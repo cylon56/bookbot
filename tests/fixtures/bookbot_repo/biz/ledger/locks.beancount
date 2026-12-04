@@ -1,0 +1,7 @@
+; Locked years. Generated. Do not edit by hand.
+
+2024-12-31 custom "year-lock" "2024" "0cfd650ff5b0320d207fc3823725d0dfcf22b5951547726bf645458480bdcd4f"
+  version: "2"
+  locked_on: "2025-01-15"
+  reason: "Synthetic fixture"
+  entries: "17"

@@ -1,0 +1,275 @@
+// Render check without a browser. Run every panel of one dashboards bundle against a real Fava and print the result as JSON.
+// Usage: node render_run.mjs BUNDLE.mjs LEDGER_URL [default|oldest] [CONCURRENCY]
+// LEDGER_URL is the address of one ledger in Fava, for example http://127.0.0.1:5000/biz. The harness does what
+// fava-dashboards does in the browser: it reads the ledger data (v2_ledger), resolves the variables, calls the
+// function of each panel with { panel, ledger, variables } and gets the rows of ledger.query from the query endpoint.
+// A panel passes when its function returns, no query fails and no text of the result is a known error text.
+const [bundle, base, pass = "default", conc = "4"] = process.argv.slice(2);
+const slug = new URL(base).pathname.replace(/^\/|\/$/g, "");
+globalThis.window = {
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  location: { pathname: `/${slug}/extension/FavaDashboards/`, search: "", href: `${base}/extension/FavaDashboards/`, reload() {} },
+  innerWidth: 1200,
+  addEventListener() {},
+  removeEventListener() {},
+  scrollTo() {},
+  dispatchEvent() {},
+  history: { state: null, replaceState() {} },
+};
+const fakeEl = () => ({ style: {}, appendChild() {}, setAttribute() {}, classList: { add() {}, remove() {} }, addEventListener() {}, remove() {} });
+globalThis.document = {
+  getElementById: () => null,
+  createElement: fakeEl,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  head: fakeEl(),
+  body: fakeEl(),
+};
+globalThis.MutationObserver = class { observe() {} disconnect() {} };
+globalThis.requestAnimationFrame = () => 0;
+// The check never writes. A panel may read with GET, and any other method is refused.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, init = {}) => {
+  if (init.method && init.method.toUpperCase() !== "GET") throw new Error(`the render check does not send ${init.method}`);
+  return realFetch(url, init);
+};
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+
+await import("./render_react_stub.mjs"); // The hook runtime, for a bundle that does not load its own copy.
+const config = (await import(bundle)).default;
+const rt = globalThis.__reactRt;
+const HOSTILE = ["<img src=x onerror=1>", `"><script>`];
+
+// ---- The ledger object, as fava-dashboards builds it ----
+// A network error ("fetch failed": Fava closed an idle connection) gets two more tries. A reply with an error does not.
+const getResponse = async (url) => {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await fetch(url);
+    } catch (e) {
+      if (tries >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
+    }
+  }
+};
+const getJson = async (url) => {
+  const res = await getResponse(url);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.success) throw new Error(`Fava: ${body.error || res.status}`);
+  return body.data;
+};
+const ledgerData = (await getJson(`${base}/extension/FavaDashboards/v2_ledger`)).ledgerData;
+let inflight = 0;
+const ledger = {
+  ...ledgerData,
+  urlFor: (u) => u,
+  query: async (bql) => {
+    inflight++;
+    try {
+      const data = await getJson(`${base}/extension/FavaDashboards/query?${new URLSearchParams({ bql })}`);
+      return data.result;
+    } finally {
+      inflight--;
+    }
+  },
+};
+// A panel may catch a failed query and hide it. So each panel gets a wrapper that records the failures.
+const ledgerFor = (log) => ({
+  ...ledger,
+  query: async (bql) => {
+    try {
+      return await ledger.query(bql);
+    } catch (e) {
+      log.push(String((e && e.message) || e).slice(0, 200));
+      throw e;
+    }
+  },
+});
+
+// ---- Text checks ----
+const TEXT_BAD = [
+  ["NaN", /\bNaN\b/],
+  ["Invalid Date", /Invalid Date/],
+  ["undefined", /\bundefined\b/],
+  ["[object Object]", /\[object Object\]/],
+  ["null", /(^|[^A-Za-z0-9_])null([^A-Za-z0-9_]|$)/],
+  // Error texts of Fava, fava-dashboards and the page code.
+  ["error text", /Traceback|error processing panel|Unknown panel kind|Something went wrong|failed to execute|Fava: |Query (error|failed)|TypeError|ReferenceError|SyntaxError/],
+];
+const RAW_BAD = TEXT_BAD.slice(0, 4);
+const decode = (s) => s.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&");
+const visible = (html) => decode(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " "));
+const raw = (html) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ");
+const snippet = (s, m) => {
+  const i = s.search(m);
+  return s.slice(Math.max(0, i - 20), i + 30).replace(/\s+/g, " ");
+};
+
+// Collect the findings of one panel result. "where" tells what kind of data the text came from.
+function check(result, kind, out) {
+  const problems = out.problems;
+  const text = (s, where) => {
+    for (const [name, re] of TEXT_BAD) if (re.test(s)) problems.push({ cls: name, where, snippet: snippet(s, re) });
+    for (const h of HOSTILE) if (s.includes(h)) { out.rawText.push(where); out.shown = true; }
+  };
+  const html = (s, where) => {
+    const v = visible(s);
+    for (const [name, re] of TEXT_BAD) if (re.test(v)) problems.push({ cls: name, where, snippet: snippet(v, re) });
+    for (const [name, re] of RAW_BAD) if (re.test(raw(s))) problems.push({ cls: `${name} (in markup)`, where, snippet: snippet(raw(s), re) });
+    for (const h of HOSTILE) if (s.includes(h)) out.rawHtml.push(where);
+    if (/&lt;img src=x|&quot;&gt;&lt;script/.test(s)) out.shown = true;
+  };
+  const seen = new Set();
+  const walk = (v, where) => {
+    if (typeof v === "string") return text(v, where);
+    if (typeof v === "number") {
+      if (Number.isNaN(v)) problems.push({ cls: "NaN", where: `${where} (number)`, snippet: "" });
+      return;
+    }
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, where));
+    if (v.dangerouslySetInnerHTML && typeof v.dangerouslySetInnerHTML.__html === "string") html(v.dangerouslySetInnerHTML.__html, `${where}.html`);
+    for (const [k, x] of Object.entries(v)) if (k !== "dangerouslySetInnerHTML" && typeof x !== "function") walk(x, `${where}.${k}`);
+  };
+  if (kind === "html") {
+    if (typeof result !== "string") problems.push({ cls: "not a string", where: kind, snippet: typeof result });
+    else html(result, "html");
+  } else {
+    if (result === undefined || result === null) problems.push({ cls: "no result", where: kind, snippet: "" });
+    walk(result, kind);
+  }
+}
+
+// ---- React panels: render the component with its hooks, run its effects and let the queries finish ----
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const idle = async () => {
+  for (let i = 0; i < 1000 && inflight > 0; i++) await sleep(5);
+  await sleep(5);
+};
+const newInst = () => ({ state: {}, effectDeps: [], memo: {}, effects: [], dirty: false, i: 0, kids: new Map(), error: null });
+async function renderInst(inst, Comp, props, depth = 0) {
+  let tree;
+  for (let round = 0; round < 8; round++) {
+    inst.dirty = false;
+    inst.effects = [];
+    inst.i = 0;
+    rt.cur = inst;
+    try {
+      tree = Comp(props);
+    } finally {
+      rt.cur = null;
+    }
+    for (const fn of inst.effects) {
+      try {
+        const r = fn();
+        if (r && typeof r.then === "function") r.catch(() => {});
+      } catch (e) {
+        inst.error = e;
+      }
+    }
+    await idle();
+    if (!inst.dirty) break;
+  }
+  if (inst.error) throw inst.error;
+  return expand(inst, tree, "r", depth);
+}
+// Replace each component element of a tree by what the component returns.
+async function expand(inst, node, path, depth) {
+  if (Array.isArray(node)) return Promise.all(node.map((n, i) => expand(inst, n, `${path}.${i}`, depth)));
+  if (!node || typeof node !== "object" || !("type" in node)) return node;
+  const children = await Promise.all((node.children || []).map((c, i) => expand(inst, c, `${path}.${i}`, depth)));
+  const props = { ...node.props };
+  if (typeof node.type === "function" && depth < 6) {
+    let kid = inst.kids.get(path);
+    if (!kid) inst.kids.set(path, (kid = newInst()));
+    return renderInst(kid, node.type, { ...props, children: children.length ? children : props.children }, depth + 1);
+  }
+  return { type: typeof node.type === "string" ? node.type : "component", props, children };
+}
+
+// A table panel is drawn by the data grid of fava-dashboards. Run the cell code of each column (valueFormatter,
+// renderCell) for the first rows, as the grid does, and check what it gives.
+const CELL_ROWS = 300;
+async function checkCells(spec, out) {
+  if (!spec || !Array.isArray(spec.columns) || !Array.isArray(spec.rows)) return;
+  for (const row of spec.rows.slice(0, CELL_ROWS)) {
+    for (const col of spec.columns) {
+      try {
+        let value = row[col.field];
+        if (col.valueGetter) value = col.valueGetter(value, row, col);
+        const formatted = col.valueFormatter ? col.valueFormatter(value, row, col) : value;
+        const sub = { problems: out.problems, rawHtml: out.rawHtml, rawText: out.rawText, shown: false };
+        if (col.valueFormatter) check({ formatted }, "cell", sub);
+        if (col.renderCell) {
+          const el = col.renderCell({ row, value, formattedValue: formatted, field: col.field, id: row.id, colDef: col });
+          check(await expand(newInst(), el, "c", 5), "cell", sub);
+        }
+        if (sub.shown) out.shown = true;
+      } catch (e) {
+        out.problems.push({ cls: "exception", where: `cell ${col.field}`, snippet: String((e && e.message) || e).slice(0, 200) });
+        return;
+      }
+    }
+  }
+}
+
+// ---- Variables: the default of each one, or the last option for the "oldest" pass ----
+async function resolveVariables(vars) {
+  const values = {};
+  for (const v of vars) {
+    const options = await v.options({ ledger, variables: values });
+    const pick = pass === "oldest" ? options[options.length - 1] : v.default ?? options[0];
+    values[v.name] = v.multiple ? [pick] : pick;
+  }
+  return values;
+}
+
+async function runPanel(dashboard, panel, index) {
+  const out = { index, title: typeof panel.title === "string" ? panel.title : "(no title)", kind: panel.kind, problems: [], rawHtml: [], rawText: [], shown: false };
+  const log = [];
+  let size = 0;
+  const t0 = Date.now();
+  try {
+    const variables = await resolveVariables([...(dashboard.variables || []), ...(panel.variables || [])]);
+    const args = { panel, ledger: ledgerFor(log), variables };
+    let result;
+    if (panel.kind === "react") {
+      result = await renderInst(newInst(), panel.spec, args);
+    } else if (["html", "echarts", "table", "d3_sankey"].includes(panel.kind)) {
+      result = await Promise.resolve(panel.spec(args));
+      await idle();
+    } else {
+      throw new Error(`Unknown panel kind ${panel.kind}`);
+    }
+    size = JSON.stringify(result, (k, v) => (typeof v === "function" ? undefined : v))?.length ?? 0;
+    check(result, panel.kind, out);
+    if (panel.kind === "table") await checkCells(result, out);
+  } catch (e) {
+    out.problems.push({ cls: "exception", where: "spec", snippet: String((e && e.message) || e).slice(0, 200) });
+  }
+  for (const f of log) out.problems.push({ cls: "rejected query", where: "query", snippet: f });
+  out.ms = Date.now() - t0;
+  out.size = size;
+  return out;
+}
+
+const result = { pass, dashboards: [] };
+const limit = Math.max(1, Number(conc));
+for (const dashboard of config.dashboards) {
+  const panels = dashboard.panels || [];
+  const outs = new Array(panels.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, panels.length) }, async () => {
+      while (next < panels.length) {
+        const i = next++;
+        outs[i] = await runPanel(dashboard, panels[i], i);
+      }
+    }),
+  );
+  result.dashboards.push({ name: dashboard.name, panels: outs });
+}
+console.log(JSON.stringify(result));
+process.exit(0);

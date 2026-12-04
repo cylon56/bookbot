@@ -1,0 +1,85 @@
+"""Fava extension: the bookbot operations as an HTTP API and as buttons in the interface.
+
+Load it in a book:  2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"
+
+Endpoints (for example http://127.0.0.1:5000/<book>/extension/BookbotOps/...):
+  GET  operations   Each operation as JSON: name, help, input schema, and its button label if it has one.
+  POST run          Body {"name": ..., "input": {...}, "confirm": "..."}. Returns the same JSON as the CLI and MCP.
+The page "Bookbot" in the sidebar shows a button for each operation that has a `ui` label.
+
+Guards: the local-only checks of bookbot.fava.guard on every request (Host, no proxy header, and for POST the header
+"X-Bookbot: run", same-origin). A real write needs the confirmation word of the operation (bookbot.ops.call). The
+repo is the folder with books.yaml at or above the folder of the book's main file. A request cannot set `root` or
+`trigger`.
+
+Writes are off by default. Fava has no login: each process that reaches the port can read the confirmation words
+(GET operations) and send them. So a real write runs only when books.yaml has `fava: {writes: true}`. The env
+variable BOOKBOT_FAVA_WRITES=0 turns the writes off for one process, whatever books.yaml says. With writes off, a
+dry run still works, and the operations list shows no confirmation word. See SECURITY.md.
+"""
+
+import os
+from pathlib import Path
+
+from fava.ext import FavaExtensionBase, extension_endpoint
+from flask import jsonify, request
+
+from bookbot import ops
+from bookbot.catalog import load_operations
+from bookbot.config import find_root, load_books
+from bookbot.fava import guard
+
+HEADER, VALUE = "X-Bookbot", "run"
+WRITES_ENV = "BOOKBOT_FAVA_WRITES"  # 0: no real write on this surface, whatever books.yaml says.
+WRITES_OFF = ("Writes are off on the Fava surface. To turn them on, set `fava: {writes: true}` in books.yaml "
+              f"(and do not set {WRITES_ENV}=0). A dry run works without it.")
+
+
+class BookbotOps(FavaExtensionBase):
+    """The bookbot operations, as an API and as buttons."""
+
+    report_title = "Bookbot"
+    has_js_module = True
+
+    def after_load_file(self) -> None:
+        load_operations(self._root())
+
+    def _root(self) -> str:
+        return str(find_root(Path(self.ledger.beancount_file_path).parent))
+
+    def writes_on(self) -> bool:
+        """True when this surface may run a real write: books.yaml allows it and the env variable does not forbid it."""
+        return os.environ.get(WRITES_ENV) != "0" and load_books(self._root()).fava.writes
+
+    @extension_endpoint
+    def operations(self):
+        why = guard.check(request, post=False)
+        if why:
+            return jsonify({"ok": False, "error": why}), 403
+        rows, writes = ops.describe(), self.writes_on()
+        if not writes:  # No word to read when no write can run.
+            rows = [{**row, "confirm": ""} for row in rows]
+        return jsonify({"ok": True, "writes": writes, "operations": rows})
+
+    @extension_endpoint(methods=["POST"])
+    def run(self):
+        why = guard.check(request, post=True, header=HEADER, value=VALUE)
+        if why:
+            return jsonify({"ok": False, "error": why}), 403
+        body = request.get_json(silent=True) or {}
+        name, data = str(body.get("name", "")), dict(body.get("input") or {})
+        spec = {s.name: s for s in ops.operations()}.get(name)
+        if spec is not None and "root" in spec.input.model_fields:
+            data["root"] = self._root()  # Always the repo of this book. A request cannot name another folder.
+        surface = "ui" if body.get("surface") == "ui" else "api"
+        if spec is not None and "trigger" in spec.input.model_fields:
+            # Who started it, for the run log. A request cannot name another trigger: the `triggers` of a step
+            # keep it for some surfaces.
+            data["trigger"] = "button" if surface == "ui" else "api"
+        if spec is not None and spec.writes and data.get("dry_run", True) is not True and not self.writes_on():
+            return jsonify({"ok": False, "error": WRITES_OFF}), 403
+        try:
+            out = ops.call(name, data, surface=surface, confirm=str(body.get("confirm", "")))
+        except ops.OpError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        return jsonify(out)

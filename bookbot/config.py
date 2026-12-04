@@ -1,0 +1,260 @@
+"""The books of a repo, from books.yaml at the repo root. Book facts live here, not in code.
+
+  books:
+    biz:
+      main: books/biz/main.beancount
+      ledger_dir: books/biz
+      locks: books/biz/locks.beancount
+      dirs: {generated: books/biz/generated}
+      files: {targets: books/biz/targets.yaml}
+
+All paths are from the repo root. Code reads them here, so a move of a book is a change of books.yaml.
+"""
+
+import os
+from functools import cache
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+CONFIG_NAME = "books.yaml"
+TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
+
+
+class UntrustedRoot(PermissionError):
+    """The books.yaml that the search found, or its folder, belongs to another user."""
+
+
+class Owner(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    email: str
+
+
+class McpConfig(BaseModel):
+    """The MCP server of the repo. A token looks like <token_prefix>_<id>_<secret>."""
+
+    model_config = ConfigDict(extra="forbid")
+    token_prefix: str
+    tokens_file: str  # In git. It holds hashes only.
+    audit_db: str  # SQLite, out of git.
+    config_file: str | None = None  # Server settings of the repo (for example push). Optional.
+
+
+class Check(BaseModel):
+    """A check of the repo that is a command (for example the targets check). Exit 0 means that it passed."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    run: list[str]
+    books: list[str] = Field(default_factory=list)  # Empty: all books.
+
+
+class Task(BaseModel):
+    """A named command of the repo (`bookbot task.run`). Not for commands that fetch, send or move money."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    run: list[str]
+    help: str
+    writes: bool = False  # True: the task changes files. It runs only with dry_run false.
+    timeout: int = 900  # Seconds.
+
+
+class Provenance(BaseModel):
+    """How the entries of a book say who posted them. For the determinism report."""
+
+    model_config = ConfigDict(extra="forbid")
+    rule_key: str = "rule"  # Metadata key that names the rule that posted the entry.
+    decided_rules: list[str] = Field(default_factory=list)  # Rule values that mean "a person decided this line".
+    learned_rules: list[str] = Field(default_factory=list)  # Rule values that mean "posted from earlier decisions".
+    decision_keys: list[str] = Field(default_factory=list)  # Metadata keys that record a decision of a person.
+
+
+class Names(BaseModel):
+    """Names that a repo may set (books.yaml `names`). Each default is a value that a repo in use has, so a rename is
+    a decision of the repo. A pure default (a word that any repo can keep) does not belong here: it stays in code."""
+
+    model_config = ConfigDict(extra="forbid")
+    lock_dir: str = ".ingest"  # The folder of the ledger lock, from the repo root. Not in git.
+    lock_file: str = "ledger.lock"
+    result_prefix: str = "REFRESH RESULT:"  # The start of the last line of a run. A cloud routine prompt reads it.
+    snapshot_file: str = "tests/snapshots/books.json"  # The digests of the closed years.
+    # The command that locks a changed year again, with {year} for the year. The year lock shows it when a lock
+    # breaks. Empty: the message has no command.
+    year_relock_command: str = ""
+    # Older names of the env variable that says "a parent process holds the ledger lock". A reader honors them, and
+    # a holder sets them for its children, so that a process that runs older code still works. See write/lock.py.
+    held_env_legacy: list[str] = Field(default_factory=list)
+
+
+class FavaConfig(BaseModel):
+    """The Fava surface of the repo (books.yaml `fava`). See bookbot.fava.ops_ext."""
+
+    model_config = ConfigDict(extra="forbid")
+    writes: bool = False  # True: the Fava extension may run an operation that writes (with its word). Default: dry runs only.
+
+
+class Book(BaseModel):
+    """One book: one legal entity or person, one main file."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    entity: str = ""
+    main: str
+    ledger_dir: str
+    locks: str = ""  # The locks file. The fingerprints are in locks/<year>.txt next to it. Empty: the book has no year locks.
+    accounts: dict[str, str] = Field(default_factory=dict)  # Role -> account, for example owner_draws.
+    rules: list[str] = Field(default_factory=list)
+    dirs: dict[str, str] = Field(default_factory=dict)  # Name -> path of a folder of this book. See dir().
+    files: dict[str, str] = Field(default_factory=dict)  # Name -> path of a config file of this book. See file().
+    provenance: Provenance = Field(default_factory=Provenance)
+    root: Path = Path(".")
+
+    def path(self, rel: str) -> Path:
+        return self.root / rel
+
+    @property
+    def main_path(self) -> Path:
+        return self.root / self.main
+
+    @property
+    def ledger_path(self) -> Path:
+        """The folder of the ledger files of this book."""
+        return self.root / self.ledger_dir
+
+    @property
+    def locks_path(self) -> Path | None:
+        """The locks file, or None for a book with no year locks."""
+        return self.root / self.locks if self.locks else None
+
+    @property
+    def rules_paths(self) -> list[Path]:
+        return [self.root / r for r in self.rules]
+
+    def dir(self, name: str) -> Path:
+        """The path of a named folder of this book (books.yaml `dirs`). An unknown name is a config error."""
+        try:
+            return self.root / self.dirs[name]
+        except KeyError:
+            raise KeyError(f"book {self.id}: no folder named {name!r} in {CONFIG_NAME} "
+                           f"(dirs: {', '.join(sorted(self.dirs)) or 'none'})") from None
+
+    def file(self, name: str) -> Path:
+        """The path of a named config file of this book (books.yaml `files`). An unknown name is a config error."""
+        try:
+            return self.root / self.files[name]
+        except KeyError:
+            raise KeyError(f"book {self.id}: no file named {name!r} in {CONFIG_NAME} "
+                           f"(files: {', '.join(sorted(self.files)) or 'none'})") from None
+
+    def require_accounts(self, *roles: str) -> dict[str, str]:
+        """The accounts for the roles that code needs. A missing role fails at once, with the names of all that miss."""
+        missing = [r for r in roles if r not in self.accounts]
+        if missing:
+            raise KeyError(f"book {self.id}: no account for the role(s) {', '.join(map(repr, missing))} in {CONFIG_NAME}")
+        return {r: self.accounts[r] for r in roles}
+
+    def account(self, role: str) -> str:
+        """The account for a role. A missing role is a config error, not a default."""
+        try:
+            return self.accounts[role]
+        except KeyError:
+            raise KeyError(f"book {self.id}: no account for the role {role!r} in {CONFIG_NAME}") from None
+
+
+class BookSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root: Path
+    owner: Owner | None = None
+    mcp: McpConfig | None = None
+    checks: list[Check] = Field(default_factory=list)
+    operations: list[str] = Field(default_factory=list)  # Modules of the repo that register operations.
+    tasks: list[Task] = Field(default_factory=list)
+    names: Names = Field(default_factory=Names)
+    fava: FavaConfig = Field(default_factory=FavaConfig)
+    facts: dict[str, str] = Field(default_factory=dict)  # Public facts of the owner that code needs (a key id, an address).
+    books: dict[str, Book]
+
+    def fact(self, name: str) -> str:
+        """A fact of books.yaml `facts`. A missing fact is a config error that names the fact and the file."""
+        try:
+            return self.facts[name]
+        except KeyError:
+            raise KeyError(f"no fact {name!r} in {CONFIG_NAME} (facts: {', '.join(sorted(self.facts)) or 'none'})") from None
+
+    def __getitem__(self, book_id: str) -> Book:
+        try:
+            return self.books[book_id]
+        except KeyError:
+            raise KeyError(f"no book {book_id!r} in {CONFIG_NAME} (books: {', '.join(self.books)})") from None
+
+    def __iter__(self):
+        return iter(self.books.values())
+
+
+def _home() -> Path | None:
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def check_owner(folder: Path) -> None:
+    """Raise UntrustedRoot when the books.yaml of folder, or the folder, belongs to another user. A books.yaml names
+    commands and modules that bookbot runs, so a file that another user can write is not safe to use."""
+    if os.environ.get(TRUST_ENV) == "1" or not hasattr(os, "geteuid"):
+        return
+    me = os.geteuid()
+    for path in (folder / CONFIG_NAME, folder):
+        if path.stat().st_uid != me:
+            raise UntrustedRoot(
+                f"{path} belongs to another user, so bookbot does not use the {CONFIG_NAME} of {folder}: it names "
+                f"commands and modules that bookbot runs. If you trust this folder, set {TRUST_ENV}=1 or give the "
+                "root explicitly.")
+
+
+def find_root(start: Path | None = None) -> Path:
+    """The folder with the books.yaml of the repo.
+
+    A start folder that has a books.yaml is the root: the caller gave it, and it is not checked. In all other cases
+    (no start, or a start with no books.yaml) the root is found by a search from the start (default: the current
+    folder) upward. The search stops after the first of: the git top level (a folder with a `.git` entry), the home
+    folder, the filesystem root. A books.yaml that the search finds must belong to the current user, and its folder
+    too (see check_owner): a file of another user on a shared machine is refused with UntrustedRoot."""
+    here = Path(start or Path.cwd()).resolve()
+    if start is not None and (here / CONFIG_NAME).is_file():
+        return here
+    home = _home()
+    for folder in (here, *here.parents):
+        if (folder / CONFIG_NAME).is_file():
+            check_owner(folder)
+            return folder
+        if folder == home or (folder / ".git").exists():
+            break
+    raise FileNotFoundError(f"no {CONFIG_NAME} in {here} or above it (the search stops at the git top level and at "
+                            "the home folder)")
+
+
+def load_books(root: Path | str | None = None) -> BookSet:
+    return _load(str(find_root(Path(root) if root else None)))
+
+
+@cache
+def _load(root: str) -> BookSet:
+    raw = yaml.safe_load((Path(root) / CONFIG_NAME).read_text()) or {}
+    books = {}
+    for book_id, spec in (raw.get("books") or {}).items():
+        spec = dict(spec or {})
+        spec.setdefault("entity", book_id)
+        books[book_id] = Book(id=book_id, root=Path(root), **spec)
+    return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
+                   tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+
+
+def names_of(root: Path | str) -> Names:
+    """The names of the repo at root. A folder without books.yaml (a test, a tool) gets the defaults."""
+    if not (Path(root) / CONFIG_NAME).is_file():
+        return Names()
+    return _load(str(Path(root))).names

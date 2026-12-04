@@ -1,0 +1,10 @@
+; Example Studio LLC (synthetic test book)
+option "title" "Example Studio LLC"
+option "operating_currency" "USD"
+
+plugin "bookbot.periods.year_lock"
+
+include "ledger/accounts.beancount"
+include "ledger/locks.beancount"
+include "ledger/2024.beancount"
+include "ledger/2025.beancount"

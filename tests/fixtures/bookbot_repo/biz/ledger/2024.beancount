@@ -1,0 +1,41 @@
+2024-01-02 * "Owner" "Opening capital"
+  Assets:Bank:Checking              5000.00 USD
+  Equity:Owner:Contributions       -5000.00 USD
+
+2024-02-10 * "Acme Widgets" "Consulting, February"
+  Assets:Bank:Checking              2400.00 USD
+  Income:Consulting                -2400.00 USD
+
+2024-03-05 * "CloudHost" "Hosting"
+  Expenses:Software                   45.00 USD
+  Assets:Bank:Checking               -45.00 USD
+
+2024-04-12 * "Paper Place" "Printer paper"
+  Expenses:Office                     32.50 USD
+  Assets:Bank:Checking               -32.50 USD
+
+2024-05-20 * "Acme Widgets" "Consulting, May"
+  Assets:Bank:Checking              3100.00 USD
+  Income:Consulting                -3100.00 USD
+
+2024-06-03 * "CodeTools" "Editor license"
+  Expenses:Software                   99.00 USD
+  Assets:Bank:Checking               -99.00 USD
+
+2024-08-15 * "Beta Gadgets" "Consulting, August"
+  Assets:Bank:Checking              1800.00 USD
+  Income:Consulting                -1800.00 USD
+
+2024-09-30 * "Owner" "Draw"
+  Equity:Owner:Draws                1000.00 USD
+  Assets:Bank:Checking             -1000.00 USD
+
+2024-11-08 * "CloudHost" "Hosting"
+  Expenses:Software                   45.00 USD
+  Assets:Bank:Checking               -45.00 USD
+
+2024-12-20 * "Beta Gadgets" "Consulting, December"
+  Assets:Bank:Checking              2200.00 USD
+  Income:Consulting                -2200.00 USD
+
+2024-12-31 balance Assets:Bank:Checking   13278.50 USD

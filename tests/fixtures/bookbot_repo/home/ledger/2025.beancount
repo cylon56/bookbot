@@ -1,0 +1,33 @@
+2025-01-31 * "Example Studio" "Salary, January"
+  Assets:Bank:Checking              3100.00 USD
+  Income:Salary                    -3100.00 USD
+
+2025-02-01 * "Sample Landlord" "Rent"
+  Expenses:Rent                     1150.00 USD
+  Assets:Bank:Checking             -1150.00 USD
+
+2025-02-08 * "Corner Market" "Groceries"
+  Expenses:Groceries                  92.10 USD
+  Assets:Bank:Checking               -92.10 USD
+
+2025-02-13 * "City Power" "Electricity"
+  Expenses:Utilities                  70.45 USD
+  Assets:Bank:Checking               -70.45 USD
+
+2025-02-28 * "Example Studio" "Salary, February"
+  Assets:Bank:Checking              3100.00 USD
+  Income:Salary                    -3100.00 USD
+
+2025-03-01 * "Sample Landlord" "Rent"
+  Expenses:Rent                     1150.00 USD
+  Assets:Bank:Checking             -1150.00 USD
+
+2025-03-10 * "Corner Market" "Groceries"
+  Expenses:Groceries                  81.00 USD
+  Assets:Bank:Checking               -81.00 USD
+
+2025-03-17 * "City Water" "Water"
+  Expenses:Utilities                  40.25 USD
+  Assets:Bank:Checking               -40.25 USD
+
+2025-03-31 balance Assets:Bank:Checking   8355.35 USD

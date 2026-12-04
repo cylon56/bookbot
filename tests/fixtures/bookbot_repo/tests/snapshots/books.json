@@ -1,0 +1,34 @@
+{
+ "biz": {
+  "closed_upto": 2024,
+  "errors": 0,
+  "years": {
+   "2024": {
+    "core": "f8ea6fb7647931c9",
+    "count": 17,
+    "full": "f8ea6fb7647931c9"
+   },
+   "2025": {
+    "core": "309d5dac1fdf9ef6",
+    "count": 10,
+    "full": "309d5dac1fdf9ef6"
+   }
+  }
+ },
+ "home": {
+  "closed_upto": 2024,
+  "errors": 0,
+  "years": {
+   "2024": {
+    "core": "a05d5730e1eba795",
+    "count": 16,
+    "full": "a05d5730e1eba795"
+   },
+   "2025": {
+    "core": "7a3a99a207e25b55",
+    "count": 9,
+    "full": "7a3a99a207e25b55"
+   }
+  }
+ }
+}

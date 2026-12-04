@@ -1,0 +1,81 @@
+# Changes of bookbot
+
+One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
+a commit that changes bookbot, and add a part here in the same commit.
+
+## 0.3.0 (2026-12-04)
+
+The first public version. A security review came before it. Some defaults are stricter: read "Changes that a repo
+must act on" before you move to this version.
+
+Changes that a repo must act on:
+
+- The package name is `bookbot-ledger`. The import name and the command stay `bookbot`. The name `bookbot` on PyPI
+  is another project.
+- Fava: a button cannot run a real write unless `books.yaml` has `fava: {writes: true}`. The env variable
+  `BOOKBOT_FAVA_WRITES=0` turns writes off for one process. Dry runs work as before.
+- The dashboard build has no default kit. Give it: `--kit KIT_DIR` or `kit=`.
+- The rule formats of one repo left `bookbot.rules`. It keeps `Format`, `load_yaml`, `parse_rules` and the engine.
+- The env variable of a held ledger lock is `BOOKBOT_LEDGER_LOCK_HELD` only. A repo lists an older name in
+  `names.held_env_legacy`.
+- The commit audit covers each commit that has no good signature, not only a commit with no signature. A repo can
+  trust the statuses `E` and `U`: `pipeline: {audit_trust: [E]}` in `sources.yaml`.
+- A token record with a key that bookbot does not know is refused. `mint` writes `role` on each new record.
+
+Security:
+
+- With no root given, the search for `books.yaml` stops at the git top level and at the home folder, and a file of
+  another user is refused (`BOOKBOT_TRUST_ROOT=1` to allow it).
+- An MCP tool never takes `root` or `trigger` from its caller.
+- The Fava endpoint checks the `Host` header exactly and refuses a request that came through a proxy.
+- The ledger lock also holds between the threads of one process. The token store is locked for each change.
+- Each whole-file write goes to a temp file and then replaces the file in one step (`--out`, the snapshot, the
+  month lock print, the run log, the guarded write).
+- `redact` masks more token shapes. It is best effort. The commit message of a run goes through it.
+- `SECURITY.md` gives the threat model: one person, one machine, Fava on localhost only.
+
+Other:
+
+- The year lock message is general. A repo gives its relock command in `names.year_relock_command`.
+- `BOOKBOT_ESBUILD=<path>` uses a local esbuild in place of `npx`.
+
+## 0.2.1 (2026-12-04)
+
+- `python -m bookbot.snapshot --write` refuses when a closed year or a closed month of the old snapshot changed, and
+  it names each one. A new close and a first snapshot are written as before. `--allow-closed-change` writes anyway:
+  use it only after the owner of the books approved the change.
+
+## 0.2.0 (2026-12-04)
+
+For a repo that closes by month, or that has no year locks. Nothing changes for a repo that closes by year and
+names its locks.
+
+- bookbot is a package of its own (its own `pyproject.toml`). Its wheel holds only `bookbot`.
+- Core dependencies only (`beancount`, `pydantic`, `pyyaml`). `mcp` and `fava` are extras. No upper pins.
+- `locks` is optional in `books.yaml`. With no lock, the `locks` check says "no locks" and passes. `Book.locks_path`
+  is then `None`.
+- Closed months in the snapshot: a book with `custom "period-close" "YYYY-MM"` entries gets a `months` key next to
+  `years`, and the `snapshot` check compares it. A book with no such entry has the same snapshot as before. The year
+  digest format did not change.
+- `bookbot.periods.month_lock`: a plugin that makes bean-check fail when a locked month changes. Options `scope`,
+  `custom`, `flag`, `meta`. `python -m bookbot.periods.month_lock MAIN YYYY-MM` prints the lock entry. The `locks`
+  check of `check.all` covers month locks too.
+- The result of `check.all` has `at` (UTC), `seconds` (of the run and of each check) and `bookbot_version`. Each
+  operation takes `--out FILE` on the command line: the result line is also written to the file, in one step.
+- A command check whose last output line is a JSON object keeps it as `data` next to `detail`.
+- `bookbot help --json`: the operations as data, with `writes` for each.
+- `write.guard`: `parse_proposed` and `check_text` take `validators`. Each one sees every proposed entry, and a
+  refusal stops the write.
+- `bookbot.dashboards.build` and `bookbot.dashboards.render`: build one `dashboards.tsx` from page sources and the kit
+  (alias `@kit`), and load each panel of given books.
+- This file, and one version source.
+- A step of `sources.yaml` can name the triggers that may run it (`triggers`).
+
+Changes that a caller can see: `CheckResult` has the new fields `seconds` and `data`, `CheckOut` has `at`, `seconds`
+and `bookbot_version`, and a book with no lock entry now says "no locks" (before: "0 locks hold").
+
+## 0.1.0.dev0 (2026-11-30 to 2026-12-03)
+
+The first build: config, snapshot, year lock, month close policy, ledger lock,
+write guard, operations (CLI, MCP, API, page), pipeline (sources, due plan, runner, status, alerts, morning summary,
+audit), rule engine, checks, tasks, determinism report, redaction.

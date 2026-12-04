@@ -1,0 +1,37 @@
+2024-01-02 * "Opening balance"
+  Assets:Bank:Checking              1200.00 USD
+  Equity:Opening-Balances          -1200.00 USD
+
+2024-01-31 * "Example Studio" "Salary, January"
+  Assets:Bank:Checking              3000.00 USD
+  Income:Salary                    -3000.00 USD
+
+2024-02-01 * "Sample Landlord" "Rent"
+  Expenses:Rent                     1100.00 USD
+  Assets:Bank:Checking             -1100.00 USD
+
+2024-02-09 * "Corner Market" "Groceries"
+  Expenses:Groceries                  86.40 USD
+  Assets:Bank:Checking               -86.40 USD
+
+2024-02-14 * "City Power" "Electricity"
+  Expenses:Utilities                  62.15 USD
+  Assets:Bank:Checking               -62.15 USD
+
+2024-02-29 * "Example Studio" "Salary, February"
+  Assets:Bank:Checking              3000.00 USD
+  Income:Salary                    -3000.00 USD
+
+2024-03-01 * "Sample Landlord" "Rent"
+  Expenses:Rent                     1100.00 USD
+  Assets:Bank:Checking             -1100.00 USD
+
+2024-03-12 * "Corner Market" "Groceries"
+  Expenses:Groceries                  74.30 USD
+  Assets:Bank:Checking               -74.30 USD
+
+2024-03-18 * "City Water" "Water"
+  Expenses:Utilities                  38.00 USD
+  Assets:Bank:Checking               -38.00 USD
+
+2024-03-31 balance Assets:Bank:Checking   4739.15 USD

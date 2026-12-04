@@ -1,0 +1,123 @@
+"""The pipeline operations on a small repo: the plan, the status and the start of a run."""
+
+import datetime as dt
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from bookbot import ops
+from bookbot.catalog import load_operations
+from bookbot.pipeline import status
+from bookbot.pipeline.sources import load_pipeline
+from bookbot.testing import copy_repo
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"  # The shared fixtures of the tests.
+FIXTURE = FIXTURES / "bookbot_repo"
+SOURCES = """
+pipeline:
+  command: [sh, -c, "echo {trigger} > ran.txt"]
+  log: log.beancount
+steps:
+  - {id: bank, run: [x], feeds: [bank-biz], windowed: true, writes: ["biz/ledger/2025.beancount"]}
+  - {id: prices, run: [x], schedule: weekly}
+sources:
+  - {id: bank-biz, name: Bank, book: biz, files: ["biz/ledger/2025.beancount"], schedule: daily, stale_days: 10, how: run it}
+  - {id: closed, book: biz, files: ["biz/ledger/2024.beancount"], schedule: closed, stale_days: 1}
+  - {id: note, book: biz, input: {file: note.yaml, key: as_of}, stale_days: 5, how: edit note.yaml}
+"""
+LOG = """
+2026-11-20 custom "ingest-run" "r1"
+  kind: "ingest-run"
+  run: "r1"
+  status: "ok"
+2026-11-20 custom "ingest-step" "r1 bank"
+  kind: "ingest-step"
+  run: "r1"
+  step: "bank"
+  status: "ok"
+2026-11-25 custom "ingest-run" "r2"
+  kind: "ingest-run"
+  run: "r2"
+  status: "checks failed"
+2026-11-25 custom "ingest-step" "r2 bank"
+  kind: "ingest-step"
+  run: "r2"
+  step: "bank"
+  status: "ok"
+2026-11-26 custom "ingest-step" "r3 prices"
+  kind: "ingest-step"
+  run: "r3"
+  step: "prices"
+  status: "skipped"
+"""
+
+
+@pytest.fixture
+def repo(tmp_path):
+    load_operations(tmp_path)
+    root = copy_repo(FIXTURE, tmp_path / "repo")
+    (root / "sources.yaml").write_text(SOURCES)
+    (root / "log.beancount").write_text(LOG)
+    (root / "note.yaml").write_text("as_of: 2026-11-01\n")
+    return root
+
+
+def test_last_good_runs_leave_out_failed_checks_and_skipped_steps(repo):
+    assert status.last_good_runs(repo / "log.beancount") == {"bank": dt.date(2026, 11, 20)}
+    assert status.last_good_runs(repo / "log.beancount", kept_only=False) == {"bank": dt.date(2026, 11, 25)}
+    assert status.last_good_runs(repo / "nope.beancount") == {}
+
+
+def test_source_status_gives_the_age_and_the_state(repo):
+    rows = {r.id: r for r in status.source_status(load_pipeline(repo / "sources.yaml"), repo, dt.date(2026, 11, 30))}
+    assert rows["bank-biz"].state == "old" and rows["bank-biz"].last.startswith("2025") and rows["bank-biz"].file_count == 1
+    assert rows["closed"].state == "closed"
+    assert (rows["note"].last, rows["note"].age, rows["note"].state) == ("2026-11-01", 29, "old")
+
+
+def test_plan_names_the_due_steps_the_window_and_the_old_sources(repo):
+    out = ops.run("pipeline.plan", {"root": str(repo), "today": "2026-11-30"})
+    assert out["ok"] and not out["running"]
+    assert out["due"] == [{"step": "bank", "reason": "last good run 10 days ago", "fetch_days": 30},
+                          {"step": "prices", "reason": "never run", "fetch_days": 0}]
+    assert [s["source"] for s in out["stale"]] == ["bank-biz", "note"]
+    late = ops.run("pipeline.plan", {"root": str(repo), "today": "2027-06-01"})
+    assert late["due"][0]["fetch_days"] == 90 and "may be missing" in late["gaps"][0]
+
+
+def test_status_reads_the_status_file(repo):
+    assert ops.run("pipeline.status", {"root": str(repo)}) == {
+        "ok": True, "running": False, "run": "", "trigger": "", "started": "", "phase": "", "status": "", "commit": "",
+        "steps": {}, "failed": [], "alerts": []}
+    (repo / ".ingest").mkdir()
+    (repo / ".ingest" / "status.json").write_text(json.dumps({
+        "run": "r9", "running": False, "status": "checks failed", "phase": "done",
+        "steps": [{"id": "bank", "status": "ok"}, {"id": "prices", "status": "failed"}], "alerts": ["A"]}))
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["steps"], out["failed"], out["alerts"]) == (False, {"ok": 1, "failed": 1}, ["prices"], ["A"])
+
+
+def test_run_is_a_dry_run_by_default_and_a_real_run_starts_the_command(repo):
+    out = ops.run("pipeline.run", {"root": str(repo)})
+    assert out["started"] is False and out["plan"]["due"] and not (repo / "ran.txt").exists()
+    with pytest.raises(ops.OpError, match="send the word 'REFRESH'"):
+        ops.call("pipeline.run", {"root": str(repo), "dry_run": False})
+    out = ops.call("pipeline.run", {"root": str(repo), "dry_run": False, "trigger": "api"}, confirm="REFRESH")
+    assert out["ok"] and out["started"] and out["pid"] > 0
+    for _ in range(200):
+        if (repo / "ran.txt").exists():
+            break
+        time.sleep(0.1)
+    assert (repo / "ran.txt").read_text().strip() == "api"
+    with pytest.raises(ops.OpError, match="trigger is one of"):
+        ops.run("pipeline.run", {"root": str(repo), "trigger": "fax"})
+
+
+def test_a_second_run_is_refused_while_one_is_in_progress(repo):
+    p = load_pipeline(repo / "sources.yaml")
+    slow = p.model_copy(update={"pipeline": p.pipeline.model_copy(update={"command": ["sleep", "3"]})})
+    status.start(slow, repo, "cli")
+    with pytest.raises(status.RunBusy):
+        status.start(slow, repo, "cli")

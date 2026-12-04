@@ -1,0 +1,128 @@
+"""The morning summary (bookbot.pipeline.morning, the operation pipeline.morning). All data is invented."""
+
+import datetime as dt
+from pathlib import Path
+
+import pytest
+from beancount.parser import parser
+
+from bookbot import ops
+from bookbot.catalog import load_operations
+from bookbot.pipeline import alerts, morning, status
+from bookbot.testing import copy_repo
+
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+
+FIXTURE = FIXTURES / "bookbot_repo"
+TODAY = dt.date(2026, 12, 3)
+SOURCES = """
+pipeline:
+  log: log.beancount
+steps:
+  - {id: bank, run: [x], feeds: [bank-biz]}
+  - {id: mail, run: [x]}
+  - {id: prices, run: [x], schedule: weekly}
+sources:
+  - {id: bank-biz, name: Bank, book: biz, files: ["biz/ledger/2025.beancount"], schedule: daily, stale_days: 10, how: run it}
+"""
+
+
+def run(rid, day, clock, trigger, state="ok", steps=(), **meta):
+    """The log text of one run with its steps: steps are (id, status)."""
+    lines = [f'{day} custom "ingest-run" "{rid}"', '  kind: "ingest-run"', f'  run: "{rid}"',
+             f'  started: "{day}T{clock}-05:00"', f'  trigger: "{trigger}"', f'  status: "{state}"']
+    lines += [f'  {k}: "{v}"' for k, v in meta.items()]
+    for sid, s in steps:
+        lines += [f'{day} custom "ingest-step" "{rid} {sid}"', '  kind: "ingest-step"', f'  run: "{rid}"', f'  step: "{sid}"',
+                  f'  status: "{s}"']
+    return "\n".join(lines) + "\n"
+
+
+def joined(*texts):
+    return alerts.join_alerts(texts)
+
+
+RUNS = [
+    run("r1", "2026-11-30", "06:30:00", "cloud-daily", steps=[("bank", "ok")], summary="ALERTS: LOGIN: bank one; OLD: mail (last 2026-11-20). bank: new 1"),
+    run("r2", "2026-12-01", "06:30:00", "cloud-daily", steps=[("bank", "ok")], alerts=joined("LOGIN: bank one", "OLD: mail (last 2026-11-20)", "HELD: 3 of 9 wallets")),
+    run("r3", "2026-12-01", "18:00:00", "button", steps=[("bank", "ok")], alerts=joined("LOGIN: bank one"), partial="only: bank"),
+    run("r4", "2026-12-02", "09:00:00", "weekly", state="ok, some steps failed", steps=[("bank", "failed"), ("mail", "skipped")],
+          alerts=joined("LOGIN: bank one", "OLD: mail (last 2026-11-21)", "PAY CHANGE: net pay 10.00 was 9.00"), not_due="prices"),
+    run("r5", "2026-12-02", "09:30:00", "weekly", steps=[("points", "ok")], partial="record")]
+LOG = "".join(RUNS)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = copy_repo(FIXTURE, tmp_path / "repo")
+    (root / "sources.yaml").write_text(SOURCES)
+    (root / "log.beancount").write_text(LOG)
+    load_operations(root)
+    return root
+
+
+def test_the_summary_of_a_log():
+    s = morning.summarize(parse(LOG), TODAY)
+    assert s.newest.run == "r4" and s.newest.status == "ok, some steps failed"  # r5 was logged for another program.
+    assert [(r.trigger, r.run) for r in s.last_runs] == [("weekly", "r5"), ("button", "r3"), ("cloud-daily", "r2")]
+    assert s.cloud_days == 2 and s.alerts_run == "r4"
+    assert [a.text for a in s.new.items] == ["PAY CHANGE: net pay 10.00 was 9.00"] and s.new.count == 1
+    assert [a.text for a in s.cleared.items] == ["HELD: 3 of 9 wallets"]  # r3 ran one step only: not compared.
+    assert [(a.text, a.first_seen, a.last_seen, a.runs) for a in s.still.items] == [
+        ("LOGIN: bank one", "r1", "r4", 3), ("OLD: mail (last 2026-11-21)", "r1", "r4", 3)]
+    assert (s.failed.items, s.skipped.items, s.not_due.items) == (["bank"], ["mail"], ["prices"])
+
+
+def parse(text):
+    return parser.parse_string(text)[0]
+
+
+def test_an_empty_log_and_a_log_with_no_cloud_run():
+    empty = morning.summarize([], TODAY)
+    assert empty.newest is None and empty.cloud_days is None and empty.new.count == 0
+    assert "The run log has no run." in morning.render(empty, morning.OldSources())
+    s = morning.summarize(parse(run("r1", "2026-12-02", "09:00:00", "cli", alerts="")), TODAY)
+    assert s.cloud_days is None and "Last cloud run: none in the run log" in morning.render(s, morning.OldSources())
+
+
+def test_a_list_has_at_most_20_items_and_a_more_number():
+    texts = [f"ALERT kind {chr(97 + n // 26)}{chr(97 + n % 26)}" for n in range(27)]
+    log = run("r1", "2026-12-01", "06:30:00", "cli", alerts="") + run("r2", "2026-12-02", "06:30:00", "cli", alerts=joined(*texts),
+                                                                      not_due=",".join(f"s{n}" for n in range(25)))
+    s = morning.summarize(parse(log), TODAY)
+    assert (s.new.count, len(s.new.items), s.new.more) == (27, 20, 7)
+    assert (s.not_due.count, len(s.not_due.items), s.not_due.more) == (25, 20, 5)
+    text = morning.render(s, morning.OldSources())
+    assert "New alerts (27):" in text and "- and 23 more" in text and len(text.splitlines()) <= 16
+
+
+def test_the_operation_reads_the_log_and_the_sources(repo):
+    out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
+    assert out["ok"] and out["newest"]["run"] == "r4" and out["cloud_days"] == 2
+    assert out["new"]["count"] == 1 and out["cleared"]["count"] == 1 and out["still"]["count"] == 2
+    assert out["failed"]["items"] == ["bank"] and out["not_due"]["items"] == ["prices"]
+    assert [s["source"] for s in out["old_sources"]["items"]] == ["bank-biz"] and out["old_sources"]["items"][0]["age"] > 10
+    lines = out["text"].splitlines()
+    assert lines[0] == "Morning summary 2026-12-03" and len(lines) <= 16
+    assert lines[1] == "Newest run: r4 (weekly), ok, some steps failed, started 2026-12-02T09:00:00-05:00"
+    assert "Last cloud run: 2 days ago" in lines and "Failed steps: bank" in lines and "Steps not due: prices" in lines
+    assert lines[lines.index("New alerts (1):") + 1] == "- PAY CHANGE: net pay 10.00 was 9.00"
+    assert "Alerts that stay: 2 (the oldest since run r1)" in lines and "Old sources (1):" in lines
+
+
+def test_the_operation_reads_a_log_of_run_files_and_writes_nothing(repo):
+    (repo / "runs").mkdir()
+    for n, text in enumerate(RUNS):  # One file for each run, as the refresh writes them.
+        (repo / "runs" / f"r{n + 1}.beancount").write_text(text)
+    (repo / "log.beancount").write_text('include "runs/*.beancount"\n')
+    assert len(status.log_entries(repo / "log.beancount")) == len(parse(LOG))
+    before = sorted((p.name, p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file())
+    out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
+    assert out["newest"]["run"] == "r4" and out["new"]["count"] == 1
+    assert sorted((p.name, p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file()) == before
+
+
+def test_the_operation_is_a_read_operation_with_no_button():
+    load_operations()
+    spec = {o.name: o for o in ops.operations()}["pipeline.morning"]
+    assert not spec.writes and spec.ui == "" and spec.tool_name == "pipeline_morning"

@@ -1,0 +1,98 @@
+"""The Fava extension gives the bookbot operations as an API and as a page. Same result as the CLI."""
+
+
+from pathlib import Path
+
+import pytest
+from fava.application import create_app
+
+from bookbot import builtin, checks, ops  # noqa: F401
+from bookbot.testing import copy_repo
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"  # The shared fixtures of the tests.
+FIXTURE = FIXTURES / "bookbot_repo"
+BASE = "/biz/extension/BookbotOps"
+LOCAL = {"Host": "127.0.0.1:5000"}
+POST = {**LOCAL, "X-Bookbot": "run"}
+
+
+@pytest.fixture
+def client(tmp_path):
+    repo = copy_repo(FIXTURE, tmp_path / "repo")
+    with (repo / "books.yaml").open("a") as f:  # Writes are off on this surface by default (test_security_fava.py).
+        f.write("\nfava:\n  writes: true\n")
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text() + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n')
+    app = create_app([str(main)])
+    app.testing = True
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug)) if hasattr(app.config.get("LEDGERS"), "ledgers_by_slug") else None
+    c = app.test_client()
+    c.base = f"/{slug}/extension/BookbotOps" if slug else BASE
+    c.repo = repo
+    return c
+
+
+def test_operations_lists_each_operation_with_its_schema(client):
+    r = client.get(f"{client.base}/operations", headers=LOCAL)
+    assert r.status_code == 200
+    rows = {o["name"]: o for o in r.get_json()["operations"]}
+    assert rows["check.all"]["ui"] == "Run all checks" and "properties" in rows["check.all"]["input"]
+
+
+def test_run_gives_the_same_result_as_the_cli_path(client):
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": "check.all", "input": {"commands": False}})
+    assert r.status_code == 200
+
+    def timeless(out):  # The time and the seconds of a run are its own.
+        return {**{k: v for k, v in out.items() if k not in ("at", "seconds")},
+                "results": [{k: v for k, v in x.items() if k != "seconds"} for x in out["results"]]}
+
+    assert timeless(r.get_json()) == timeless(ops.run("check.all", {"commands": False, "root": str(client.repo)}))
+    assert r.get_json()["at"] and r.get_json()["bookbot_version"]
+    assert r.get_json()["ok"] is True and {x["book"] for x in r.get_json()["results"]} == {"biz", "home"}
+
+
+def test_run_from_the_interface_surface(client):
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": "check.all", "surface": "ui",
+                                                               "input": {"commands": False}})
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+
+
+def test_requests_from_another_site_are_refused(client):
+    assert client.get(f"{client.base}/operations", headers={"Host": "evil.example"}).status_code == 403
+    body = {"name": "check.all", "input": {"commands": False}}
+    assert client.post(f"{client.base}/run", headers=LOCAL, json=body).status_code == 403  # No X-Bookbot header.
+    cross = {**POST, "Origin": "http://evil.example"}
+    assert client.post(f"{client.base}/run", headers=cross, json=body).status_code == 403
+
+
+def test_a_bad_request_is_a_400_with_a_message(client):
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": "nope"})
+    assert r.status_code == 400 and "no operation" in r.get_json()["error"]
+
+
+def test_the_page_and_its_script_are_served(client):
+    page = client.get(f"{client.base}/", headers=LOCAL)
+    assert page.status_code == 200 and b"bookbot-buttons" in page.data
+    script = client.get(client.base.replace("/extension/", "/extension_js_module/") + ".js", headers=LOCAL)
+    assert script.status_code == 200 and b"onExtensionPageLoad" in script.data
+
+
+def test_a_write_operation_needs_the_word_over_the_api(client):
+    (client.repo / "sources.yaml").write_text(
+        "pipeline:\n  command: [sh, -c, 'echo {trigger} > ran.txt']\nsteps:\n  - {id: a, run: [x]}\n")
+    run = {"name": "pipeline.run"}
+    dry = client.post(f"{client.base}/run", headers=POST, json=run)
+    assert dry.status_code == 200 and dry.get_json()["started"] is False and dry.get_json()["plan"]["due"]
+    refused = client.post(f"{client.base}/run", headers=POST, json={**run, "input": {"dry_run": False}})
+    assert refused.status_code == 400 and "REFRESH" in refused.get_json()["error"]
+    assert not (client.repo / "ran.txt").exists()
+    real = client.post(f"{client.base}/run", headers=POST,
+                       json={**run, "input": {"dry_run": False, "trigger": "button"}, "confirm": "REFRESH", "surface": "ui"})
+    assert real.status_code == 200 and real.get_json()["started"] is True
+    import time
+    for _ in range(200):
+        if (client.repo / "ran.txt").exists():
+            break
+        time.sleep(0.1)
+    assert (client.repo / "ran.txt").read_text().strip() == "button"

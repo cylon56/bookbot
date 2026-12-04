@@ -1,0 +1,19 @@
+# A synthetic repo for the bookbot tests. All names and amounts are invented.
+owner:
+  name: Test Owner
+  email: owner@example.com
+
+books:
+  biz:
+    entity: Example Studio LLC
+    main: biz/main.beancount
+    ledger_dir: biz/ledger
+    locks: biz/ledger/locks.beancount
+    accounts:
+      owner_contributions: Equity:Owner:Contributions
+      owner_draws: Equity:Owner:Draws
+  home:
+    entity: Test Owner (personal)
+    main: home/main.beancount
+    ledger_dir: home/ledger
+    locks: home/ledger/locks.beancount

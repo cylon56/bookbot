@@ -1,0 +1,215 @@
+"""The pipeline operations: the plan, the status and the start of a refresh. Importing this module registers them."""
+
+import datetime as dt
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from bookbot.config import find_root
+from bookbot.ops import OpError, op
+from bookbot.pipeline import status
+from bookbot.pipeline.due import plan
+from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, load_pipeline
+
+TRIGGERS = ("cli", "button", "mcp", "api")
+
+
+def _load(root: str | None) -> tuple[Path, Pipeline]:
+    folder = find_root(Path(root) if root else None)
+    path = folder / SOURCES_NAME
+    if not path.is_file():
+        raise OpError(f"no {SOURCES_NAME} in {folder}")
+    return folder, load_pipeline(path)
+
+
+class DueStep(BaseModel):
+    step: str
+    reason: str
+    fetch_days: int = 0
+
+
+class StaleSource(BaseModel):
+    source: str
+    name: str
+    age: int
+    stale_days: int
+    how: str
+
+
+class PlanIn(BaseModel):
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+    today: str | None = Field(None, description="the day to plan for, YYYY-MM-DD (default: today)")
+
+
+class PlanOut(BaseModel):
+    ok: bool
+    today: str
+    due: list[DueStep]
+    not_due: int
+    gaps: list[str]
+    stale: list[StaleSource]
+    running: bool
+
+
+def _plan(folder: Path, pipeline: Pipeline, today: dt.date) -> PlanOut:
+    log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
+    rows = plan(pipeline, status.last_good_runs(log) if log else {}, today)
+    old = [StaleSource(source=s.id, name=s.name, age=s.age, stale_days=s.stale_days, how=s.how)
+           for s in status.source_status(pipeline, folder, today) if s.state == "old"]
+    gaps = [f"{r.step}: lines from {r.gap[0]} to {r.gap[1]} may be missing. Fill them by an export."
+            for r in rows if r.gap]
+    return PlanOut(ok=True, today=str(today), due=[DueStep(step=r.step, reason=r.reason, fetch_days=r.fetch_days)
+                                                   for r in rows if r.due],
+                   not_due=sum(1 for r in rows if not r.due), gaps=gaps, stale=old,
+                   running=status.running(status.read_state(pipeline, folder)))
+
+
+@op("pipeline.plan", PlanIn, PlanOut, ui="Refresh plan")
+def pipeline_plan(inp: PlanIn) -> PlanOut:
+    """Show the steps that are due and the sources with old data. It reads files only: no fetch, no write."""
+    folder, pipeline = _load(inp.root)
+    return _plan(folder, pipeline, dt.date.fromisoformat(inp.today) if inp.today else dt.date.today())
+
+
+class StatusIn(BaseModel):
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+
+
+class StatusOut(BaseModel):
+    ok: bool
+    running: bool
+    run: str = ""
+    trigger: str = ""
+    started: str = ""
+    phase: str = ""
+    status: str = ""
+    commit: str = ""
+    steps: dict[str, int] = Field(default_factory=dict, description="the number of steps for each status")
+    failed: list[str] = Field(default_factory=list)
+    alerts: list[str] = Field(default_factory=list)
+
+
+@op("pipeline.status", StatusIn, StatusOut, ui="Refresh status")
+def pipeline_status(inp: StatusIn) -> StatusOut:
+    """Show the refresh in progress, or the result of the last one."""
+    folder, pipeline = _load(inp.root)
+    state = status.read_state(pipeline, folder)
+    live = status.running(state)
+    counts: dict[str, int] = {}
+    for s in state.get("steps", []):
+        counts[s.get("status", "")] = counts.get(s.get("status", ""), 0) + 1
+    result = str(state.get("status", ""))
+    return StatusOut(ok=live or not result or result.startswith("ok"), running=live, run=str(state.get("run", "")),
+                     trigger=str(state.get("trigger", "")), started=str(state.get("started", "")),
+                     phase=str(state.get("phase", "")), status=result, commit=str(state.get("commit", "")),
+                     steps=counts, failed=[s["id"] for s in state.get("steps", []) if s.get("status") == "failed"],
+                     alerts=[str(a)[:200] for a in state.get("alerts", [])][:10])
+
+
+class RunIn(BaseModel):
+    dry_run: bool = True
+    trigger: str = Field("cli", description="who starts the run: cli, button, mcp or api")
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+
+
+class RunOut(BaseModel):
+    ok: bool
+    started: bool
+    pid: int = 0
+    message: str = ""
+    plan: PlanOut | None = None
+
+
+@op("pipeline.run", RunIn, RunOut, writes=True, ui="Refresh", confirm="REFRESH")
+def pipeline_run(inp: RunIn) -> RunOut:
+    """Start a refresh of the books in the background: fetch, checks, commit. A dry run shows the plan only.
+
+    The run command of sources.yaml does the work. It undoes its files if a check fails. Follow it with
+    pipeline.status."""
+    folder, pipeline = _load(inp.root)
+    if inp.trigger not in TRIGGERS:
+        raise OpError(f"trigger is one of {', '.join(TRIGGERS)}")
+    if inp.dry_run:
+        return RunOut(ok=True, started=False, message="dry run: nothing started", plan=_plan(folder, pipeline, dt.date.today()))
+    try:
+        pid = status.start(pipeline, folder, inp.trigger)
+    except status.RunBusy as e:
+        return RunOut(ok=False, started=False, message=str(e))
+    return RunOut(ok=True, started=True, pid=pid, message="started. Follow it with pipeline.status.")
+
+
+class ExecuteIn(BaseModel):
+    dry_run: bool = True
+    commit: bool = Field(False, description="commit the files on the allowlist after the checks pass")
+    only: list[str] = Field(default_factory=list, description="run these steps only, due or not")
+    everything: bool = Field(False, description="run each scheduled step, due or not")
+    trigger: str = Field("cli", description="who starts the run: cli, button, mcp or api")
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+
+
+class ExecuteOut(BaseModel):
+    ok: bool
+    run: str = ""
+    status: str = ""
+    steps: dict[str, str] = Field(default_factory=dict, description="step id -> ok, failed or skipped")
+    checks: list[dict] = Field(default_factory=list)
+    alerts: list[str] = Field(default_factory=list)
+    needs_decision: list[dict] = Field(default_factory=list)
+    commit: str = ""
+    result_line: str = ""
+    plan: PlanOut | None = None
+
+
+@op("pipeline.execute", ExecuteIn, ExecuteOut, writes=True, confirm="REFRESH")
+def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
+    """Run the pipeline now and wait for it: the due steps, the checks, then the commit if asked. For a scheduler
+    and the command line. A dry run shows the plan only. To start a run in the background, use pipeline.run."""
+    from bookbot.pipeline import runner
+
+    folder, pipeline = _load(inp.root)
+    if inp.trigger not in TRIGGERS:
+        raise OpError(f"trigger is one of {', '.join(TRIGGERS)}")
+    unknown = [s for s in inp.only if s not in {x.id for x in pipeline.steps}]
+    if unknown:
+        raise OpError(f"no step {', '.join(unknown)}. Steps: {', '.join(x.id for x in pipeline.steps)}")
+    if inp.dry_run:
+        return ExecuteOut(ok=True, status="dry run: nothing ran", plan=_plan(folder, pipeline, dt.date.today()))
+    if pipeline.pipeline.engine != "bookbot":
+        raise OpError("this repo runs its pipeline with its own command (sources.yaml, pipeline.command). "
+                      "Use pipeline.run to start it.")
+    lines: list[str] = []
+    r = runner.run(folder, pipeline, runner.Options(trigger=inp.trigger, commit=inp.commit, only=inp.only or None,
+                                                    everything=inp.everything), say=lines.append)
+    return ExecuteOut(ok=r.ok, run=r.run, status=r.status, steps={s["id"]: s["status"] for s in r.steps},
+                      checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50], commit=r.commit,
+                      result_line=r.result_line)
+
+
+class ScheduleIn(BaseModel):
+    workdir: str = Field("", description="the folder of the repo on the machine that runs it (default: the repo root)")
+    label: str = Field("books.refresh", description="the launchd label")
+    utc_offset: int = Field(0, description="hours from local time to UTC, for GitHub Actions (5 for UTC-5)")
+    weekly_only: bool = Field(True, description="GitHub Actions: run on the weekly day only")
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+
+
+class ScheduleOut(BaseModel):
+    ok: bool
+    crontab: str
+    launchd: str
+    github_actions: str
+    routine_prompt: str
+
+
+@op("schedule.render", ScheduleIn, ScheduleOut)
+def schedule_render(inp: ScheduleIn) -> ScheduleOut:
+    """Give the scheduler files for the pipeline: a crontab line, a launchd plist, a GitHub Actions workflow and
+    the prompt of a cloud routine. They come from sources.yaml. It writes no file: put each text where it belongs."""
+    from bookbot.pipeline import schedule
+
+    folder, pipeline = _load(inp.root)
+    workdir = inp.workdir or str(folder)
+    return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir),
+                       launchd=schedule.launchd(pipeline, inp.label, workdir, f"{workdir}/{pipeline.pipeline.state_dir}/scheduled.log"),
+                       github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, utc_offset=inp.utc_offset),
+                       routine_prompt=schedule.routine_prompt(pipeline))

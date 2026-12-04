@@ -1,0 +1,53 @@
+# bookbot as a package of its own. It builds alone: its wheel holds only
+# the package `bookbot`. Core dependencies only; the MCP kit and the Fava kit are extras. No upper pins: the repo that
+# uses bookbot pins what it needs.
+[project]
+name = "bookbot-ledger"  # The import name and the command are `bookbot`. The name `bookbot` on PyPI is another project.
+dynamic = ["version"]  # One source: __version__ in bookbot/__init__.py. Each version has a part in CHANGELOG.md.
+description = "A framework for Beancount books that agents and people run together."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "beancount>=3",
+    "pydantic>=2",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3"]              # bookbot.mcp: tokens, typed confirmation, tools.
+fava = ["fava>=1.30"]           # bookbot.fava (the endpoint guard and the Bookbot page), bookbot.dashboards.render.
+
+[project.urls]
+Repository = "https://github.com/cylon56/bookbot"
+Changes = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
+
+[project.scripts]
+bookbot = "bookbot.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "bookbot/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["bookbot"]
+
+[tool.hatch.build.targets.sdist]
+include = ["bookbot", "README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"]
+
+# For the tests of the public repo (tests/ next to this file there). In a repo that holds bookbot as a workspace
+# member, the pytest settings of that repo apply.
+[dependency-groups]
+dev = ["pytest>=8", "bookbot-ledger[fava,mcp]"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+markers = [
+    "node: a test that starts Node or npx. It can need a download. It skips when npx or esbuild is not available (set BOOKBOT_NO_NODE=1 to force that).",
+    "live: a test that reads live books (not a copy).",
+]

@@ -54,14 +54,6 @@ on MCP a write is a confirming tool that shows its arguments in the question and
 `anthropic/requiresUserInteraction`; `confirming_tool()` and `ops.as_tool()` refuse an operation that is not on the
 mcp surface; two operations never share an MCP tool name.
 
-These fixes are in the 0.4.0 code, but the 0.4.0 part does not list them:
-
-- An `operations:` module that fails to import is one line on stderr, not a traceback for every command.
-- A repo operation named like a core one is refused alone; the rest of its module loads.
-- Two operations with one MCP tool name (`a.b_c` and `a_b.c`) are refused at registration.
-- The repo root is searched after the standard library and the installed packages: a repo file such as `csv.py` no
-  longer replaces the module of the standard library.
-
 Connectors. A step can name a connector in place of a command. bookbot has four: `simplefin` (bank feeds), `csv` and
 `ofx` (files), and `evm` (public wallets, experimental). See `docs/connectors.md`.
 

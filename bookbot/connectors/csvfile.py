@@ -70,7 +70,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 class Columns(BaseModel):
     """The header names of the columns. A list: the first column with a value (payee, description), or all values
-    joined with " / " (account)."""
+    joined with " - " (account)."""
 
     model_config = ConfigDict(extra="forbid")
     date: str
@@ -379,7 +379,7 @@ class CsvFile:
         balance = parse_amount(cell(cols.balance), opts.decimal_comma) if cols.balance else None
         payee = clean_text(first(cols.payee)) or None
         description = clean_text(first(cols.description)) or payee or "(no description)"
-        ref = clean_text(" / ".join(cell(c) for c in cols.account if cell(c)), 80) if cols.account else opts.account_ref
+        ref = clean_text(" - ".join(cell(c) for c in cols.account if cell(c)), 80) if cols.account else opts.account_ref
         ref = ref or opts.account_ref
         currency = cell(cols.currency).upper() or opts.currency
         if not CURRENCY.match(currency):

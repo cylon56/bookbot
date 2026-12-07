@@ -50,7 +50,7 @@ folder, and two exports can overlap.
 | `description` | The bank text. A list: the first column with a value. |
 | `payee` | A cleaner name, if the file has one. A list: the first column with a value. |
 | `id` | A line id of the bank, if the file has one. |
-| `account` | A column that names the account (an app export with many accounts). A list: the values are joined with ` / `. |
+| `account` | A column that names the account (an app export with many accounts). A list: the values are joined with ` - `. |
 | `currency`, `balance`, `category`, `pending` | Optional. |
 
 Other options: `delimiter` (one character), `decimal_comma` (`1.234,56`), `skip_lines` (lines before the header),
@@ -67,7 +67,7 @@ preset.
 
 | Preset | Account key | Payee | Sign |
 |---|---|---|---|
-| `rocket-money` | `Institution Name / Account Name` | `Custom Name`, else `Name` | positive is money out |
+| `rocket-money` | `Institution Name - Account Name` | `Custom Name`, else `Name` | positive is money out |
 | `mint` | `Account Name` | `Description` (the bank text is `Original Description`) | `Transaction Type`: debit is money out |
 
 A move from an app is a one-time step. Set `schedule: manual`, and `until` to the day before your bank feed starts, so
@@ -83,8 +83,8 @@ that the two do not overlap.
         Groceries: Expenses:Food:Groceries
         Dining & Drinks: Expenses:Food:Dining
       accounts:
-        "Example Bank / Rewards Card": {account: "Liabilities:Card:Example"}
-      ignore_accounts: ["Example Bank / Old Card"]
+        "Example Bank - Rewards Card": {account: "Liabilities:Card:Example"}
+      ignore_accounts: ["Example Bank - Old Card"]
 ```
 
 A line whose category is in `categories` posts with the flag `*` and `rule: "category:<name>"`. A rule of the step

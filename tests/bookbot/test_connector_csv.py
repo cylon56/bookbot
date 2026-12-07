@@ -179,7 +179,7 @@ def test_a_descending_file_takes_the_balance_of_its_newest_line(repo):
 def test_rocket_money_preset_maps_accounts_signs_and_categories(repo):
     write_sources(repo, files=["data/inbox/rm/*.csv"], preset="rocket-money",
                   categories={"Coffee Shops": "Expenses:Dining", "Refunds": "Income:Refunds"},
-                  accounts={"Example Bank / Rewards Card": {"account": "Liabilities:Card:Example"}},
+                  accounts={"Example Bank - Rewards Card": {"account": "Liabilities:Card:Example"}},
                   since="2026-11-01")
     drop(repo, "export.csv", "Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,"
          "Custom Name,Amount,Description,Category,Note,Ignored From,Tax Deductible\n"
@@ -194,12 +194,12 @@ def test_rocket_money_preset_maps_accounts_signs_and_categories(repo):
     r = run(repo, dry_run=True)
     text = r.added[OUT]
     # Money out is positive in the export: a charge is negative on the card. The category picks the other account.
-    assert '2026-12-02 * "Daily Grind" "DAILY GRIND 0042"\n  import-id: "csv:Example Bank / Rewards Card/sha256:' in text
+    assert '2026-12-02 * "Daily Grind" "DAILY GRIND 0042"\n  import-id: "csv:Example Bank - Rewards Card/sha256:' in text
     assert 'rule: "category:Coffee Shops"' in text and posting("Expenses:Dining", "5.00") in text
     # A rule wins over the category. The custom name is the payee.
     assert '* "My Market" "CORNER MARKET #12"' in text and 'rule: "groceries"' in text
     assert posting("Liabilities:Card:Example", "12.00") + "\n" + posting("Income:Refunds", "-12.00") in text
-    assert any("NOT MAPPED: CSV account 'Other Bank / Spending'" in a for a in r.report["alerts"])
+    assert any("NOT MAPPED: CSV account 'Other Bank - Spending'" in a for a in r.report["alerts"])
     assert r.report["outside"] == 1 and "OLD LINE" not in text
     assert r.report.get("unmatched", 0) == 0 and not r.report["needs_decision"]
 

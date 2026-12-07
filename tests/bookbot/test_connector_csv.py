@@ -4,6 +4,8 @@ the test, and all names, accounts and amounts are invented."""
 import datetime as dt
 import json
 import stat
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import yaml
 
 from bookbot import ops
 from bookbot.catalog import load_operations
-from bookbot.connectors import ConnectorError, Snapshot, check_options
+from bookbot.connectors import ConnectorError, Snapshot, check_options, names
 from bookbot.connectors.csvfile import CsvFile, parse_amount
 from bookbot.connectors.run import load_step, run_step
 from bookbot.testing import copy_repo
@@ -292,3 +294,13 @@ def test_the_id_does_not_change_with_the_sign_settings_or_the_number_format():
         return [t.import_id for t in CsvFile().normalize(snap, o).txns]
     a = ids("Date,Description,Amount\n12/01/2026,X Y,-1234.5\n")
     assert a == ids("Date,Description,Amount\n12/01/2026,x  y,\"-1,234.50\"\n", money_out="positive")
+
+
+def test_the_file_connectors_are_entry_points_and_run_as_a_command_with_no_secret(repo):
+    assert {"csv", "ofx", "evm"} <= set(names())
+    drop(repo, "card.csv", CARD)
+    out = subprocess.run([sys.executable, "-m", "bookbot.connectors.run", "--root", str(repo), "--step", "card",
+                          "--dry-run"], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout + out.stderr
+    report = json.loads(out.stdout.strip().splitlines()[-1])
+    assert report["new"] == 6 and "Would write home/sync/csv/2026.beancount." in out.stdout

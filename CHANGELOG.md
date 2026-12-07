@@ -53,6 +53,8 @@ Fixes:
   `names.result_prefix`.
 - The command line prints one JSON line with `ok: false` and exits with 2 for a missing or bad `books.yaml`. A bad
   file is a `ConfigError` that names the file and each key. Before, it was a Python traceback.
+- The same for a bad `sources.yaml` (`load_pipeline` raises `ConfigError`), and for a book in `books.yaml` with an
+  `id:` or `root:` key. Both were a Python traceback.
 - `fcntl` is imported only when a lock is taken. On a system without it, the read commands work and a lock says that
   it needs POSIX. Windows is still not supported (use WSL).
 - `pipeline.morning`: with a run log of bookbot's own runner, the text says "Steps not due: not in the run log", not

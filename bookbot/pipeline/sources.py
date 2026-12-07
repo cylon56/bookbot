@@ -29,7 +29,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from bookbot.config import ConfigError
 
 StepSchedule = Literal["daily", "weekly", "monthly", "manual"]
 SourceSchedule = Literal["daily", "weekly", "monthly", "manual", "closed"]
@@ -203,4 +205,17 @@ class Pipeline(BaseModel):
 
 
 def load_pipeline(path: Path | str) -> Pipeline:
-    return Pipeline.model_validate(yaml.safe_load(Path(path).read_text()) or {})
+    """The pipeline of a sources file. Raise ConfigError (a ValueError) that names the file and each problem, as
+    books.yaml does: the command line prints it as one JSON line."""
+    path = Path(path)
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: the file must be a mapping (pipeline, steps, sources)")
+    try:
+        return Pipeline.model_validate(raw)
+    except ValidationError as e:
+        problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'top level'}: {err['msg']}" for err in e.errors())
+        raise ConfigError(f"{path}: {problems}") from None

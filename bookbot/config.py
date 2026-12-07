@@ -281,6 +281,10 @@ def _load(root: str) -> BookSet:
         if not isinstance(spec or {}, dict):
             raise ConfigError(f"{path}: books.{book_id}: a book must be a mapping")
         spec = dict(spec or {})
+        fixed = sorted(k for k in ("id", "root") if k in spec)
+        if fixed:
+            raise ConfigError(f"{path}: books.{book_id}: {', '.join(fixed)}: not a key of a book (the id of a book is "
+                              "its key under `books`, and its root is the folder of books.yaml)")
         spec.setdefault("entity", book_id)
         try:
             books[book_id] = Book(id=book_id, root=Path(root), **spec)

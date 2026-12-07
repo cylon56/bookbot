@@ -14,6 +14,10 @@ books.yaml `operations`) as tools:
   QUESTION_TTL). A restart ends each open question.
 - Each tool says its kind (the `bookbot/kind` key of its `_meta`). The server does not start when a tool has none.
 - The root is fixed when the server starts. A tool caller cannot give `root` or `trigger` (see ops.surface_fixed).
+- The tools are the operations of the repo on the mcp surface (bookbot.plugins.current(root)). A plugin's operations
+  are tools only when books.yaml grants it mcp (`plugins: {<name>: {surfaces: [cli, mcp]}}`); their `_meta` has
+  `bookbot/plugin: "<name>@<version>"`. A plugin that fails to load is a line on stderr and a row of `whoami`; the
+  server starts without it. With BOOKBOT_PLUGINS_STRICT=1 the server does not start.
 
 The server needs `owner:` and `mcp:` in books.yaml. It takes the token from the env variable BOOKBOT_MCP_TOKEN and
 checks it against the token store (bookbot.mcp.auth). In this version a token must be an owner token. A token that
@@ -44,7 +48,7 @@ from mcp.server.request_state import RequestStateSecurity
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
-from bookbot import __version__, ops
+from bookbot import __version__, ops, plugins
 from bookbot.catalog import load_operations, problems
 from bookbot.config import CONFIG_NAME, ConfigError, load_books
 from bookbot.mcp import auth
@@ -60,6 +64,7 @@ KIND_KEY = "bookbot/kind"  # The key in the `_meta` of each tool that holds its 
 # its auto and bypassPermissions modes, and refuses the call where it cannot ask (claude -p). A second human gate,
 # before the question of the server. Other clients ignore it.
 USER_INTERACTION_KEY = "anthropic/requiresUserInteraction"
+PLUGIN_KEY = "bookbot/plugin"  # The key in the `_meta` of a tool of a plugin: "<name>@<version>".
 KINDS = ("read", "dry-run", "confirm")  # The kinds that this server serves. (auth.KINDS also has draft: unused.)
 CLI_HINT = ("To write without MCP, run the operation on the command line (`bookbot <operation> --no-dry-run`) or "
             "from the Bookbot page of Fava.")
@@ -298,10 +303,11 @@ class Registrar:
     """Adds each tool to the server with its kind: in the `_meta` of the tool (KIND_KEY), as a read-only hint, and as
     a note in the description. ops.attach calls add_tool. A tool with no kind is an error."""
 
-    def __init__(self, server: MCPServer, registry: Mapping[str, ops.Op]):
+    def __init__(self, server: MCPServer, registry: Mapping[str, ops.Op], versions: Mapping[str, str] | None = None):
         self.server = server
         self.specs = {s.tool_name: s for s in registry.values()}
         self.kinds: dict[str, str] = {}
+        self.versions = dict(versions or {})  # Plugin name -> its version, for the `_meta` of its tools.
 
     def add_tool(self, fn: Callable, name: str | None = None, description: str | None = None,
                  kind: str | None = None) -> None:
@@ -315,9 +321,11 @@ class Registrar:
         if kind == "confirm" and not (inspect.iscoroutinefunction(fn) and "ctx" in inspect.signature(fn).parameters):
             raise StartError(f"the tool {name} is of kind confirm, so it must ask the person (async, with ctx)")
         note = _NOTES[kind].format(word=spec.confirm if spec else "the word")
+        meta = {KIND_KEY: kind, **({USER_INTERACTION_KEY: True} if kind == "confirm" else {})}
+        if spec is not None and spec.plugin != "core":
+            meta[PLUGIN_KEY] = f"{spec.plugin}@{self.versions.get(spec.plugin, '')}".rstrip("@")
         self.server.add_tool(fn, name=name, description=f"{description or fn.__doc__ or ''}\n\n{note}".strip(),
-                             annotations=ToolAnnotations(read_only_hint=kind != "confirm"),
-                             meta={KIND_KEY: kind, **({USER_INTERACTION_KEY: True} if kind == "confirm" else {})})
+                             annotations=ToolAnnotations(read_only_hint=kind != "confirm"), meta=meta)
         self.kinds[name] = kind
 
 
@@ -346,34 +354,44 @@ class AuditedServer(MCPServer):
             _client.reset(reset)
 
 
-def mcp_operations() -> dict[str, ops.Op]:
-    """The operations that the server serves: all, but not one that is for the command line only."""
-    return {o.name: o for o in ops.operations() if not getattr(o, "cli_only", False)}
+def mcp_operations(registry: Mapping[str, ops.Op] | None = None) -> dict[str, ops.Op]:
+    """The operations that the server serves: the ones on the mcp surface (not one for the command line only, not one
+    of a plugin that books.yaml does not grant mcp)."""
+    return {o.name: o for o in ops.operations(None if registry is None else dict(registry)) if o.on("mcp")}
 
 
 def build_server(root: Path | str, caller: Caller, read_only: bool = False,
                  registry: Mapping[str, ops.Op] | None = None) -> MCPServer:
     """The MCP server for the repo at root. Call check_kinds on it before it serves."""
     root = Path(root)
+    states: list[dict] = []
+    versions: dict[str, str] = {}
     if registry is None:
         load_operations(root)
         for line in problems():  # stdout is the MCP channel.
             print(f"bookbot MCP: {line}", file=sys.stderr)
-        registry = mcp_operations()
+        if problems() and plugins.strict():
+            raise StartError(f"a plugin did not load ({plugins.STRICT_ENV}=1). Run `bookbot plugins.doctor`.")
+        cat = plugins.current(root)
+        registry = mcp_operations(cat.registry)
+        states = [{"name": s.name, "status": s.status, "version": s.version, "surfaces": s.surfaces,
+                   "errors": s.errors} for s in cat.states.values() if s.enabled]
+        versions = {s.name: s.version for s in cat.states.values()}
     registry = dict(registry)
     # A key of this process for request_state (the SDK default, with our ttl). It ends with the process.
     server = AuditedServer("bookbot", instructions=INSTRUCTIONS, version=__version__,
                            request_state_security=RequestStateSecurity.ephemeral(ttl=QUESTION_TTL), caller=caller)
-    reg = Registrar(server, registry)
+    reg = Registrar(server, registry, versions)
     ops.attach(reg, registry=registry, wrap=lambda fn: guarded(fn, caller), read_only=read_only,
                fixed={"root": str(root)}, confirm=ask_person(caller), context_type=Context)
 
     def whoami() -> dict:
-        """Who this server acts for: the token name and its expiry, read-only mode, and the kind of each tool."""
+        """Who this server acts for: the token name and its expiry, read-only mode, the kind of each tool, and the
+        state of each plugin that books.yaml turns on."""
         t = caller.token
         return {"ok": True, "token_id": caller.token_id, "token_name": t.name if t else "",
                 "token_expires_at": t.expires_at if t else "", "read_only": read_only,
-                "bookbot_version": __version__, "tools": dict(sorted(reg.kinds.items()))}
+                "bookbot_version": __version__, "tools": dict(sorted(reg.kinds.items())), "plugins": states}
 
     reg.add_tool(guarded(whoami, caller), name="whoami", kind="read")
     return server

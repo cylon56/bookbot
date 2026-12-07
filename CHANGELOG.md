@@ -81,6 +81,14 @@ Fixes:
 - `pipeline.morning`: with a run log of bookbot's own runner, the text says "Steps not due: not in the run log", not
   "none". The new field `not_due_logged` says whether the log has them.
 
+Operations of a repo:
+
+- An `operations:` module that fails to import is one line on stderr, not a traceback for every command.
+- A repo operation named like a core one is refused alone; the rest of its module loads.
+- Two operations with one MCP tool name (`a.b_c` and `a_b.c`) are refused at registration.
+- The repo root is searched after the standard library and the installed packages: a repo file such as `csv.py` no
+  longer replaces the module of the standard library.
+
 Other:
 
 - `docs/mcp.md`: "Tested clients" (which MCP clients can confirm a write, from their docs and source, checked

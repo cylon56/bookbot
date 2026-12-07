@@ -1,7 +1,17 @@
 # Connectors
 
-A connector fetches lines from a bank or another service for a step of the pipeline. bookbot has one connector:
-`simplefin`. This page tells how to set it up and what it writes.
+A connector fetches lines for a step of the pipeline: from a bank feed, from files that a person drops in a folder, or
+from a public API. bookbot has four connectors:
+
+| Connector | What it reads | Secret | Page |
+|---|---|---|---|
+| `simplefin` | Banks and cards, through a SimpleFIN server (SimpleFIN Bridge). | the access URL | this page |
+| `csv` | CSV exports of a bank, a card or an app. Presets `rocket-money`, `mint`. | none | [csv](connectors/csv.md) |
+| `ofx` | OFX and QFX statement files of a bank or a card. | none | [ofx](connectors/ofx.md) |
+| `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | [evm](connectors/evm.md) |
+
+All four use only the Python standard library. This page tells how a connector step runs, how to set up `simplefin`,
+and what ships where.
 
 ## How a connector step runs
 
@@ -49,10 +59,15 @@ The retry: when the connector command fails, the runner runs it once more with `
 fetched and saved a good answer before it failed (for example on a `writes` glob or a book that does not load), the
 retry posts that saved answer again and asks the server nothing. So a retry never spends the request budget twice.
 
+A file connector (`csv`, `ofx`) needs no `secret`. It reads the files that match its `files` globs. It makes no
+request.
+
 Each run:
 
-1. Fetch. The raw answers are saved in `.ingest/raw/<step>/` (mode 0600, not in git). They hold no credential.
-2. Normalize. Each line becomes a neutral record with an `import-id`: `simplefin:<account id>/<line id>`.
+1. Fetch. The raw answers (or the text of the files) are saved in `.ingest/raw/<step>/` (mode 0600, not in git). They
+   hold no credential. Saved answers older than `raw_keep_days` (90) are deleted.
+2. Normalize. Each line becomes a neutral record with an `import-id`: `<connector>:<account>/<line id>`, for example
+   `simplefin:<account id>/<line id>`.
 3. Post. A line whose `import-id` is in the book is skipped. A new line gets the account of the first rule that
    matches it. A line that no rule matches goes to `unmatched_out` or `unmatched_in` with the flag `!`, and the step
    report lists it in `needs_decision`.
@@ -60,6 +75,19 @@ Each run:
    and only files that the book loads.
 
 The ledger is the state. There is no side database. A run on another machine gives no duplicate.
+
+## Balances
+
+Each connector gives the balance that the service or the file reports. The step asserts it at the **start of the
+balance day**: the balance less the lines of that day that it holds. Beancount checks a `balance` entry at the start of
+its day, so a line of that day that comes in a later run (a bank that posts late, a CSV exported at noon) does not make
+the entry wrong.
+
+- A `balance` entry is written only when the book already agrees, to the last digit of the reported amount.
+- Otherwise the step writes an `observed-balance` entry and a `BALANCE DRIFT` alert. The checks still pass.
+- The book balance is per account and currency. An account with two currencies gets two checks.
+- An account with a pending line gets no balance entry that run.
+- At most one entry for an account in `balance_every_days` (7).
 
 ## The book
 
@@ -136,9 +164,12 @@ Unknown options are refused when `sources.yaml` loads. The days of a daily fetch
   Liabilities:Card:Example                       -42.10 USD
   Expenses:Groceries                              42.10 USD
 
-2026-12-07 balance Liabilities:Card:Example                        -8.35 USD
-  import-id: "simplefin-balance:ACT-0002/2026-12-07"
+2026-12-06 balance Liabilities:Card:Example                        -5.35 USD
+  import-id: "simplefin-balance:ACT-0002/2026-12-06"
 ```
+
+The balance entry is at the start of the day of the SimpleFIN `balance-date`. Its amount is the balance less the lines
+of that day posted at or before that time.
 
 A person may change an entry. Its `import-id` keeps it from coming back. To keep a deleted line out, add
 `custom "import-ignore" "<import-id>"` to the book.
@@ -198,10 +229,40 @@ affects. The mapping of the old id is still the one place that says which book a
 a test, or to fix a run. It is a dry run by default. A real run (`--no-dry-run`, or the word `REFRESH` on the api and
 ui surfaces) writes, runs `check.all`, and puts every file back if a check fails.
 
+## What ships where
+
+Connectors come in four tiers.
+
+- **Core** (in `bookbot`, standard library only): `simplefin`, `csv` (with the presets `rocket-money` and `mint`),
+  `ofx`, and `evm` (experimental). If `evm` leaves the core, it moves to `bookbot-crypto` unchanged: it uses only the
+  public connector protocol.
+- **Extras** (planned; optional dependencies of `bookbot-ledger`): `[import]`, a bridge that runs your beangulp
+  importers; `[prices]`, a step that writes `price` entries with `beanprice`; `[xlsx]`, so `csv` can read `.xlsx`.
+- **Examples** (planned; in the docs, no code in the package): prices with `bean-price` as a `run:` step, a QuickBooks
+  migration with `csv`, statement PDFs that an agent turns into the fixed CSV format, a card CSV beside SimpleFIN
+  (`since` and `until`), and exchange and wallet-app CSV maps.
+- **Separate packages** (planned; own releases, an entry point of `bookbot.connectors`): `bookbot-facts` (email
+  facts and receipts), `bookbot-crypto` (BTC, Solana, Safe, tax-tool CSV), `bookbot-ibkr` (IBKR Flex),
+  `bookbot-statements` (statement reconcile), and EU banks and brokerages. Plaid, Teller, exchanges with keys and
+  per-bank APIs are for third parties.
+
+Do not run two feeds on the same days for one account. A CSV line and a SimpleFIN line for the same charge have
+different ids, so both would post. Use `since` and `until` of the `csv` step.
+
 ## Write a connector
 
 A connector is a class with `name`, `source` (the first part of each `import-id`), an `Options` model (a subclass of
 `bookbot.connectors.PostingOptions`), `fetch(ctx) -> Snapshot` and `normalize(snapshot, options) -> Batch`, and
-optionally `window_days` (the days of a daily fetch). Only `fetch` may use the network. An `import-id` is
-`<source>:<account ref>/<line id>`; then `custom "<source>-remap" "<old ref>" "<new ref>"` works for it too. Register it as an entry point of the group `bookbot.connectors`, or name it in
-`sources.yaml` as `package.module:Class`. See `bookbot/connectors/__init__.py`.
+optionally `window_days` (the days of a daily fetch). Only `fetch` may use the network.
+
+- An `import-id` is `<source>:<account ref>/<line id>`. Then `custom "<source>-remap" "<old ref>" "<new ref>"` works
+  for it too.
+- A connector that needs no secret (a file connector) sets `needs_secret = False`.
+- A line may suggest its other account in `extra["to"]`, and say why in `extra["why"]` (the `rule` metadata). A rule of
+  the step wins over it. `csv` uses it for its `categories` map, `evm` for `transfer_account`.
+- Give a balance at the start of its day, less the lines of that day (see "Balances").
+- A network connector takes its HTTP function from `bookbot.connectors.simplefin.current_http()`. A test then wraps
+  the step in `with using_http(fake):` and makes no request.
+
+Register it as an entry point of the group `bookbot.connectors`, or name it in `sources.yaml` as
+`package.module:Class`. See `bookbot/connectors/__init__.py`.

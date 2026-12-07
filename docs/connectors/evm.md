@@ -7,6 +7,9 @@ seed phrase.
 
 One step reads one chain. Make one step for each chain.
 
+**Experimental.** The options and the ids may change in a minor release. If the core of bookbot becomes bank-only,
+this connector moves to a `bookbot-crypto` package with no change to its steps.
+
 ## What it writes
 
 Amounts are in units of the coin or the token (`ETH`, `USDC`), with no price and no cost. Open the wallet accounts
@@ -89,6 +92,8 @@ book agrees, to the last digit. Otherwise it writes an `observed-balance` entry 
 - A fetch that stopped early (an error or the request budget) writes no balance.
 
 ## Requests
+
+A retry of the runner (`--reuse-since`) posts the answer that the first try saved, and asks the explorer nothing.
 
 Per wallet: one request for each list (normal, internal, tokens; more when a list has more than `page_size`
 records), one for the coin balance and one for each token. Plus one request per run for the first block of the window.

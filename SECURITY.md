@@ -229,6 +229,23 @@ can read the balances and lines of each connected account until it is revoked at
   and quoted on one line. They go to the rules as text and never become an instruction or a directive. Each
   generated text passes the write guard (`parse_proposed`), which allows only the custom types that bookbot writes.
 
+### The csv, ofx and evm connectors
+
+- **File connectors** (`csv`, `ofx`) read only the files that match the `files` globs of the step. They make no
+  request and read no secret. The text of each file goes into the raw snapshot, with the same rules as above (0600,
+  not in git, `raw_keep_days`). A file over `max_file_mb` is not read.
+- **OFX account numbers.** The account key is the type and the last 4 characters of the number (`account_digits`).
+  The full number is not written to `sources.yaml`, the ledger or the step report. The raw snapshot holds the file
+  as it is.
+- **`evm`** (experimental) needs public addresses only, never a private key or a seed. An Etherscan key at the
+  `secret` of the step goes only in the query of each request to `base_url`: `https`, no user, no query of its own,
+  no redirect followed. The key is not in the snapshot (the saved query has no `apikey`), the output or the step
+  report. `api: blockscout` sends no key and reads no secret. `base_url` is not an allowlist: name only an explorer
+  that you trust with your addresses. The request budget is `max_requests` per run (default 60), and a retry of the
+  runner asks the explorer nothing.
+- Only the tokens in `tokens` are read. A token that is not in the list and a transfer of zero (address poisoning)
+  are counted, not posted. Text from the chain is data, like text of the bank.
+
 ## Files that bookbot writes
 
 The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.

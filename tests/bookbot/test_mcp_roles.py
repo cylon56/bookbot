@@ -66,3 +66,28 @@ def test_a_stored_unknown_role_fails_the_login(s):
     auth.save_tokens(s, rows)
     with pytest.raises(auth.AuthError, match="unknown role"):
         auth.verify(s, token)
+
+
+@pytest.mark.parametrize("prefix", ["my_books", "my-books", "1books", "", "b" * 33, "bo oks", "böoks"])
+def test_a_token_prefix_that_would_break_each_token_is_refused_at_load(tmp_path, prefix):
+    """The review: with token_prefix my_books, each new token was refused ("not a my_books MCP token"): the token is
+    split at '_'. Now books.yaml with such a prefix is an error that names the key, and the CLI prints one JSON line."""
+    from bookbot import config
+    from bookbot.config import ConfigError, McpConfig, load_books
+
+    with pytest.raises(ValueError, match="token_prefix is a letter"):
+        McpConfig(token_prefix=prefix, tokens_file="t.yaml", audit_db="a.db")
+    (tmp_path / "books.yaml").write_text(f"owner: {{name: O, email: o@example.com}}\nmcp: {{token_prefix: '{prefix}', "
+                                         "tokens_file: t.yaml, audit_db: a.db}\nbooks: {}\n")
+    config._load.cache_clear()
+    with pytest.raises(ConfigError, match="mcp.token_prefix"):
+        load_books(tmp_path)
+
+
+def test_a_good_token_prefix_mints_a_token_that_verifies(tmp_path):
+    from bookbot.config import McpConfig
+
+    assert McpConfig(token_prefix="Books2026", tokens_file="t.yaml", audit_db="a.db").token_prefix == "Books2026"
+    s = auth.McpSettings(prefix="Books2026", tokens_path=tmp_path / "t.yaml", audit_db=tmp_path / "a.db", owner="o")
+    _, token = auth.mint(s, "laptop")
+    assert auth.verify(s, token).name == "laptop"

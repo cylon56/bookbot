@@ -55,7 +55,7 @@ from its caller. If a caller sends them, the server ignores them.
      name: Your Name
      email: you@example.com
    mcp:
-     token_prefix: books              # A token looks like books_<id>_<secret>.
+     token_prefix: books              # A token looks like books_<id>_<secret>. Letters and digits only.
      tokens_file: config/mcp-tokens.yaml   # Hashes only. You can commit it.
      audit_db: .bookbot/mcp.db        # The audit log (SQLite). Keep it out of git.
    ```

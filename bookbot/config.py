@@ -12,11 +12,12 @@ All paths are from the repo root. Code reads them here, so a move of a book is a
 """
 
 import os
+import re
 from functools import cache
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CONFIG_NAME = "books.yaml"
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
@@ -37,6 +38,9 @@ class Owner(BaseModel):
     email: str
 
 
+TOKEN_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}")
+
+
 class McpConfig(BaseModel):
     """The MCP server of the repo. A token looks like <token_prefix>_<id>_<secret>."""
 
@@ -47,6 +51,16 @@ class McpConfig(BaseModel):
     config_file: str | None = None  # Server settings of the repo (for example push). Optional.
     # False: `bookbot mcp serve` also starts with no token (stdio, one person, one machine). See docs/mcp.md.
     require_token: bool = True
+
+    @field_validator("token_prefix")
+    @classmethod
+    def _prefix(cls, value: str) -> str:
+        """A letter, then up to 31 letters and digits. A `_` would split the token in the wrong place, so no token
+        would ever be valid. The redact filter knows this shape (bookbot.security.TOKEN_SHAPES)."""
+        if not TOKEN_PREFIX.fullmatch(value):
+            raise ValueError(f"token_prefix is a letter, then up to 31 letters or digits (no '_', '-' or space), "
+                             f"not {value!r}")
+        return value
 
 
 class Check(BaseModel):

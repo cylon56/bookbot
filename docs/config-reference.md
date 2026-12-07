@@ -98,7 +98,7 @@ The MCP server needs `owner` and `mcp`. The audit log records `name <email>` as 
 
 | Key | Type | Default | Required | Meaning |
 |---|---|---|---|---|
-| `token_prefix` | `str` | - | yes | A token looks like `<token_prefix>_<id>_<secret>`. |
+| `token_prefix` | `str` | - | yes | A token looks like `<token_prefix>_<id>_<secret>`. A letter, then up to 31 letters or digits: no `_`, `-` or space. |
 | `tokens_file` | path | - | yes | The token store (YAML). It holds a sha256 of each secret, never a secret. You can commit it. |
 | `audit_db` | path | - | yes | The audit log (SQLite, insert-only). Keep it out of git. `bookbot init` puts it in `.ingest/`. |
 | `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. See `mcp.md`. |

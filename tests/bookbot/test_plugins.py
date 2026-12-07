@@ -117,7 +117,7 @@ def test_an_installed_plugin_that_is_not_turned_on_is_never_imported(tmp_path, s
     assert cat.states["hello"].status == "available"
     assert f"{pkg}.plugin" not in sys.modules
     assert not any(n.startswith("hello.") for n in cat.registry)
-    doctor = ops.run("plugins.doctor", {"root": str(repo)})
+    doctor = OpHarness(repo).call("plugins.doctor")
     assert any(p["level"] == "info" and "not turned on" in p["text"] for p in doctor["problems"])
 
 
@@ -195,7 +195,7 @@ def test_a_broken_plugin_does_not_stop_core_or_another_plugin(tmp_path, site):
     assert cat.states["bad"].status == "error"
     assert "No module named 'no_such_module_xyz'" in cat.states["bad"].errors[0]
     assert "check.all" in cat.registry and "good.greet" in cat.registry
-    listed = ops.run("plugins.list", {"root": str(repo)})
+    listed = OpHarness(repo).call("plugins.list")
     assert listed["ok"] is False and {r["name"]: r["status"] for r in listed["plugins"]}["bad"] == "error"
 
 
@@ -261,7 +261,7 @@ def decide(inp):
 '''})
     cat = plugins.load_catalog(repo)
     assert cat.states["repo"].status == "ok" and "review.decide" in cat.registry
-    doctor = ops.run("plugins.doctor", {"root": str(repo)})
+    doctor = OpHarness(repo).call("plugins.doctor")
     warn = [p for p in doctor["problems"] if p["plugin"] == "repo" and p["level"] == "warning"]
     assert doctor["ok"] is True and "namespace 'review'" in warn[0]["text"]
 
@@ -358,7 +358,7 @@ def test_a_yaml_boolean_plugin_name_loads_and_the_doctor_says_to_quote_it(tmp_pa
     with (repo / "books.yaml").open("a") as f:
         f.write("plugins:\n  off: {}\n")
     assert "false" in config.load_books(repo).plugins  # books.yaml still loads.
-    doctor = ops.run("plugins.doctor", {"root": str(repo)})
+    doctor = OpHarness(repo).call("plugins.doctor")
     assert any("Quote the plugin name" in p["text"] for p in doctor["problems"])
 
 
@@ -413,15 +413,15 @@ def test_check_all_has_a_plugins_row(tmp_path, site):
     make_plugin(site, "good")
     make_plugin(site, "bad", manifest_extra="raise RuntimeError('boom')\n")
     repo = repo_with(tmp_path, {"good": {}})
-    out = ops.run("check.all", {"root": str(repo)})
+    out = OpHarness(repo).call("check.all")
     row = next(r for r in out["results"] if r["check"] == "plugins")
     assert row["ok"] is True and "good" in row["detail"]
     bad = repo_with(tmp_path / "b", {"good": {}, "bad": {}})
-    out = ops.run("check.all", {"root": str(bad)})
+    out = OpHarness(bad).call("check.all")
     row = next(r for r in out["results"] if r["check"] == "plugins")
     assert out["ok"] is False and row["ok"] is False and "boom" in row["detail"] and row["data"]["failed"] == ["bad"]
     plain = make_repo(tmp_path / "plain")
-    assert not [r for r in ops.run("check.all", {"root": str(plain)})["results"] if r["check"] == "plugins"]
+    assert not [r for r in OpHarness(plain).call("check.all")["results"] if r["check"] == "plugins"]
 
 
 # The plugins of bookbot: simplefin.
@@ -493,7 +493,7 @@ def test_the_older_connector_group_still_works_and_the_doctor_says_so(tmp_path, 
               {f"{pkg}/__init__.py": "", f"{pkg}/conn.py": CONNECTOR})
     repo = make_repo(tmp_path / "repo")
     assert load_connector("echo", repo).source == "echo"
-    doctor = ops.run("plugins.doctor", {"root": str(repo)})
+    doctor = OpHarness(repo).call("plugins.doctor")
     assert any("older entry point group" in p["text"] and "bookbot-echo" in p["text"] for p in doctor["problems"])
 
 
@@ -520,6 +520,18 @@ def test_import_effects_finds_io_at_import(tmp_path, site):
     assert plugins.import_effects(f"{clean}.plugin", [str(site)])["events"] == []
 
 
+def test_doctor_deep_reports_io_at_import(tmp_path, site):
+    target = tmp_path / "written.txt"
+    make_plugin(site, extra_ops=f"open({str(target)!r}, 'w').write('x')\n")
+    m = _pkg()
+    repo = repo_with(tmp_path, {"hello": {}}, [m], {f"{m}.py": "import socket\nsocket.getaddrinfo('localhost', 80)\n"})
+    doctor = OpHarness(repo).call("plugins.doctor", {"deep": True})
+    texts = [(p["plugin"], p["text"]) for p in doctor["problems"] if p["level"] == "warning"]
+    assert any(n == "hello" and f"does write: {target}" in t for n, t in texts), texts
+    assert any(n == "repo" and "does network: localhost" in t for n, t in texts), texts
+    assert not any("alone fails" in t for _, t in texts), texts
+
+
 def test_the_doctor_runs_the_check_of_the_plugin(tmp_path, site):
     pkg = make_plugin(site, extra_ops='''
     def doctor(root, settings):
@@ -530,7 +542,7 @@ def test_the_doctor_runs_the_check_of_the_plugin(tmp_path, site):
                                                      f"doctor='{pkg}.ops:doctor')\n")
     repo = repo_with(tmp_path, {"hello": {"config": {"greeting": "hey"}}})
     plugins.current(repo, reload=True)
-    doctor = ops.run("plugins.doctor", {"root": str(repo)})
+    doctor = OpHarness(repo).call("plugins.doctor")
     assert any(p["plugin"] == "hello" and p["text"] == "greeting is hey" for p in doctor["problems"])
 
 

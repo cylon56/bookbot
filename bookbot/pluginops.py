@@ -1,6 +1,8 @@
 """plugins.list and plugins.doctor: which plugins are installed, which are on, and what is wrong. Importing this module
 registers them. See bookbot.plugins."""
 
+import sys
+
 from pydantic import BaseModel, Field
 
 from bookbot import plugins
@@ -111,7 +113,7 @@ def plugins_doctor(inp: DoctorIn) -> DoctorOut:
         if s.status in ("ok", "partial"):
             out += _doctor_hook(cat, s)
         if inp.deep and s.enabled and s.status in ("ok", "partial") and not s.builtin:
-            paths = [str(cat.root)] if s.name == "repo" and cat.root else []
+            paths = [p for p in sys.path if p]  # The same packages as this process (the repo root last).
             manifest = cat.manifests.get(s.name)
             modules = [*([manifest.config.partition(":")[0]] if manifest and manifest.config else []), *s.modules]
             for module in dict.fromkeys(modules):

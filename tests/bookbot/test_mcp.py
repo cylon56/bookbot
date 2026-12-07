@@ -317,3 +317,37 @@ def test_ask_person_needs_free_parameter_names():
 
     with pytest.raises(ValueError, match="bookbot_plan"):
         confirming_tool(registry["odd.write"], AskPerson(), Context, registry=registry)
+
+
+def test_a_cli_only_operation_is_never_a_tool():
+    """A repo server that builds its own tool table from ops.operations() (the downstream trial) could expose
+    periods.lock or snapshot.write. confirming_tool and as_tool refuse them, as attach skips them."""
+    from pydantic import BaseModel
+
+    from bookbot import ops
+    from bookbot.mcp.confirm import AskPerson
+    from bookbot.mcp.tools import confirming_tool
+
+    class In(BaseModel):
+        dry_run: bool = True
+
+    reg: dict = {}
+
+    @ops.op("lock.it", In, In, writes=True, cli_only=True, registry=reg)
+    def lock_it(inp):
+        """Lock."""
+        return inp
+
+    spec = reg["lock.it"]
+    with pytest.raises(ValueError, match="command line only"):
+        confirming_tool(spec, AskPerson(), object, reg, fixed={})
+    with pytest.raises(ValueError, match="command line only"):
+        confirming_tool(spec, lambda ctx, word, message: None, object, reg, fixed={})
+    with pytest.raises(ValueError, match="command line only"):
+        ops.as_tool(spec, reg, fixed={})
+    import bookbot.builtin  # noqa: F401  (registers snapshot.write)
+    import bookbot.periods.ops  # noqa: F401  (registers periods.lock)
+
+    for real in ("periods.lock", "snapshot.write"):
+        with pytest.raises(ValueError, match="command line only"):
+            confirming_tool({o.name: o for o in ops.operations()}[real], AskPerson(), object, fixed={"root": "/r"})

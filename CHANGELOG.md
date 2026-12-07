@@ -10,6 +10,10 @@ move to this version. The lock digests, the month digests of the snapshot and th
 
 Changes that a repo must act on:
 
+- New operations: `periods.list` (reads), and `periods.lock` and `snapshot.write` (writes, `cli_only`). They are in
+  `ops.operations()`. A repo server that builds its own tool table must skip `cli_only` operations and give
+  `periods_list` a kind. `confirming_tool()` and `ops.as_tool()` now refuse a `cli_only` operation (ValueError), as
+  `ops.attach()` skips it.
 - MCP: `ops.attach(server)` refuses a registry that has an operation that writes. Give `confirm=` and
   `context_type=` (each write asks the person for its word), or `read_only=True`. The old way, a plain tool for each
   write with no confirmation, needs `unconfirmed_writes=True`. See "The MCP tools" in `SECURITY.md`.

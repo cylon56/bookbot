@@ -389,7 +389,10 @@ def as_tool(spec: Op, registry: dict[str, Op] | None = None, fixed: dict | None 
     """A function with one keyword parameter for each input field, so an MCP server can read its schema.
     fixed: input values that the surface sets and the caller cannot give (for example the repo root). A fixed field
     is not in the signature, so the caller cannot name it, and its value is forced at each call. The fields `root`
-    and `trigger` are always fixed (see surface_fixed)."""
+    and `trigger` are always fixed (see surface_fixed). An operation for the command line only (cli_only) is never a
+    tool: ValueError."""
+    if spec.cli_only:
+        raise ValueError(f"{spec.name} is for the command line only: it is never an MCP tool")
     fixed = surface_fixed(spec, fixed)
 
     def tool(**kwargs):

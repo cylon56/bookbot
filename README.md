@@ -141,6 +141,7 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 | The Bookbot page of Fava, with a localhost guard. Writes off by default. | 0.4 |
 | The rule engine (`bookbot.rules`), as a library for your importer | 0.4 |
 | Connectors: SimpleFIN bank sync, CSV and OFX/QFX file import, EVM wallets (experimental) | 0.5 ([docs/connectors.md](docs/connectors.md)) |
+| Plugins: packages that add operations and connectors, turned on in `books.yaml` (`plugins:`), with the command line as the default surface | 0.5 ([docs/plugins.md](docs/plugins.md)) |
 | A review queue: decide waiting lines, and add a rule, from the CLI, MCP and Fava | later |
 | Roles for MCP tokens (reader, bookkeeper) | later |
 
@@ -175,6 +176,9 @@ the agent can read. The audit log and the token file stay on your machine.
 - [`docs/personal-finance-guide.md`](docs/personal-finance-guide.md): personal books, step by step.
 - [`docs/config-reference.md`](docs/config-reference.md): each key of `books.yaml` and `sources.yaml`.
 - [`docs/init.md`](docs/init.md), [`docs/locks.md`](docs/locks.md), [`docs/mcp.md`](docs/mcp.md).
+- [`docs/connectors.md`](docs/connectors.md): connector steps (SimpleFIN, CSV, OFX, EVM). From 0.5.
+- [`docs/plugins.md`](docs/plugins.md): turn a plugin on, see what is wrong, write one (the API in `bookbot.api`).
+  An example plugin is in [`examples/bookbot-hello`](examples/bookbot-hello). From 0.5.
 - [`SECURITY.md`](SECURITY.md): the threat model. Read it before you use the Fava page or the MCP server.
 - [`CHANGELOG.md`](CHANGELOG.md): what changed in each version, and what a repo must do.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how to set up, test and send a change.

@@ -124,7 +124,7 @@ class OpHarness:
     """The operations of a repo as each surface runs them: the catalog of the repo (core, its plugins, its own
     modules), and call() with the rules of the surface.
 
-      cli   run on the command line: the operation must be on cli.
+      cli   `bookbot <name>` in the repo folder: the operation must be on cli.
       api   bookbot.ops.call (Fava): a real write needs the word (confirm=).
       ui    the same, for an operation with a button.
       mcp   the tool: root and trigger fixed, a real write asks the person, who types person_types."""
@@ -152,9 +152,11 @@ class OpHarness:
         if spec is None:
             raise ops.OpError(f"no operation {name!r}. Operations: {', '.join(sorted(reg))}")
         data = dict(data or {})
-        if surface == "cli":
+        if surface == "cli":  # As `bookbot <name>` in the repo folder: root is the repo unless the caller gives it.
             if not spec.on("cli"):
                 raise ops.OpError(f"{name} is not on the command line")
+            if "root" in spec.input.model_fields:
+                data.setdefault("root", str(self.root))
             return ops.run(name, data, reg)
         if surface in ("api", "ui"):
             if "root" in spec.input.model_fields:

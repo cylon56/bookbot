@@ -5,8 +5,65 @@ a commit that changes bookbot, and add a part here in the same commit.
 
 ## Unreleased
 
-Connectors. A step can name a connector in place of a command. The first connector is SimpleFIN. See
-`docs/connectors.md`.
+Plugins. A package can add operations and connectors through one manifest in the entry point group
+`bookbot.plugins`. It does nothing until `books.yaml plugins:` turns it on, and then only on the command line unless
+`books.yaml` grants more surfaces. See `docs/plugins.md`.
+
+Changes that a repo must act on:
+
+- A repo operation (`books.yaml operations:`) whose name bookbot has is refused alone, with a line on stderr and,
+  now, a failed `plugins` row in `check.all`; bookbot's operation keeps the name. `plugins.doctor` warns when a repo
+  operation is in a namespace that bookbot keeps (`review`, `rules`, `check`, `simplefin`, `csv`, ...): rename it
+  before a version of bookbot takes the name. Plugin names are namespaces too, so `csv`, `ofx`, `evm` and
+  `simplefin` are kept.
+- A third-party connector should move from the entry point group `bookbot.connectors` to a plugin manifest
+  (`connector: <plugin>.<name>`). The old group still works for a bare name. bookbot's own entry points in that group
+  are gone: its connectors are in plugins of bookbot.
+- `connector: evm` needs `plugins: {evm: {}}` in `books.yaml`: `evm` is experimental, so its plugin is off until a
+  repo lists it. `simplefin`, `csv` and `ofx` are on by default (`enabled: false` turns one off).
+- `connector: package.module:Class` needs a `sources.yaml` that belongs to the current user.
+- Add `BOOKBOT_PLUGINS_STRICT=1` to CI and the pre-commit hook, so that a plugin that fails to load fails the run.
+
+New:
+
+- `Op.surfaces` and `op(..., surfaces=...)`: some of `cli`, `mcp`, `api`, `ui`. Each surface asks `spec.on(surface)`.
+  `cli_only=True` is short for `surfaces=("cli",)`, and `Op.cli_only` is a property. `describe()` and `help --json`
+  have two more fields per operation: `surfaces` and `plugin`.
+- `books.yaml plugins: {<name>: {enabled, version, surfaces, config}}`. The default grant is `[cli]`. The config is
+  checked by the plugin's model; an error marks that plugin only. A YAML boolean key (`off:`) loads as `false`, and
+  `plugins.doctor` says to quote it.
+- Plugin operations are `<plugin>.<op>`. A plugin cannot take a namespace of bookbot. An operation that writes needs
+  `capabilities.writes`. Two operations never share an MCP tool name.
+- A plugin that fails to load (or an `operations:` module) never stops bookbot: one line on stderr, a `plugins` row in
+  `check.all`, a note on the Fava page, a row of the MCP `whoami`. `BOOKBOT_PLUGINS_STRICT=1`: the CLI exits 2 and the
+  MCP server does not start.
+- `bookbot plugins.list` and `bookbot plugins.doctor [--deep]`.
+- The MCP server and the Fava page use the catalog of their own repo; two ledgers in one Fava process no longer share
+  operations. A tool of a plugin has `bookbot/plugin` in its `_meta`.
+- `bookbot.api`: the public API for plugins, `API_VERSION = (1, 0)`, names loaded on first use; `bookbot.api.host`
+  for code that runs bookbot. A test freezes both.
+- `bookbot.testing`: `make_repo`, `fake_dist`, `install_source`, `OpHarness`, `assert_import_clean`.
+- `config.SecretRef`: a config field that takes `keychain:`/`env:` references only.
+- `examples/bookbot-hello`: a complete example plugin, loaded by the tests.
+- The plugins of bookbot: `simplefin`, `csv`, `ofx` (on by default) and `evm` (off until listed). Each has the
+  surfaces of its manifest unless `books.yaml` narrows them; their connectors keep their bare names.
+- Dependency: `packaging>=22` (version ranges of plugins). It is in `uv.lock`.
+
+The rules of 0.4.0 hold for each operation of a plugin: a `cli_only` operation is never an MCP tool or a Fava button;
+on MCP a write is a confirming tool that shows its arguments in the question and has
+`anthropic/requiresUserInteraction`; `confirming_tool()` and `ops.as_tool()` refuse an operation that is not on the
+mcp surface; two operations never share an MCP tool name.
+
+These fixes are in the 0.4.0 code, but the 0.4.0 part does not list them:
+
+- An `operations:` module that fails to import is one line on stderr, not a traceback for every command.
+- A repo operation named like a core one is refused alone; the rest of its module loads.
+- Two operations with one MCP tool name (`a.b_c` and `a_b.c`) are refused at registration.
+- The repo root is searched after the standard library and the installed packages: a repo file such as `csv.py` no
+  longer replaces the module of the standard library.
+
+Connectors. A step can name a connector in place of a command. bookbot has four: `simplefin` (bank feeds), `csv` and
+`ofx` (files), and `evm` (public wallets, experimental). See `docs/connectors.md`.
 
 Changes that a repo must act on:
 
@@ -17,8 +74,8 @@ New:
 
 - `Step.options`: the settings of a connector. The Options model of the connector checks them when `sources.yaml`
   loads. `options` on a step with `run` is refused.
-- `bookbot.connectors`: the records (`ImportedTxn`, `BalanceObs`, `Batch`, `Snapshot`), the entry point group
-  `bookbot.connectors`, and the shared posting code. The ledger is the state: an `import-id` that the book has is
+- `bookbot.connectors`: the records (`ImportedTxn`, `BalanceObs`, `Batch`, `Snapshot`), the lookup of a connector
+  (a plugin, the older entry point group `bookbot.connectors`, or a path), and the shared posting code. The ledger is the state: an `import-id` that the book has is
   never posted again.
 - `simplefin` connector: claim, fetch in windows of at most `chunk_days` (default 60, at most 90), a daily request
   budget (`max_requests_per_day`, default 6, at most 24), `errlist` alerts, pending lines skipped (or notes in a
@@ -34,6 +91,14 @@ New:
   dry run by default, word `REFRESH`), `simplefin.status`.
 - The runner retries a failed connector step with `--reuse-since`: the retry posts the answer that the first try
   saved, so it spends no second request.
+- `csv` connector: a column map or a preset (`rocket-money`, `mint`), files that match the `files` globs of the step,
+  `since` and `until`, a `categories` map, a balance at the start of the newest day. See `docs/connectors/csv.md`.
+- `ofx` connector: OFX 1 (SGML) and 2 (XML) and QFX files; the account key is the type and the last digits of the
+  number (`account_digits`). See `docs/connectors/ofx.md`.
+- `evm` connector (experimental): the coin, internal and token transfers and the fees of public addresses on one EVM
+  chain, through Etherscan V2 (a key) or a Blockscout explorer; a request budget per run. See
+  `docs/connectors/evm.md`.
+- A connector checks a balance per currency, at its own precision.
 
 Security:
 

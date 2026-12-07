@@ -246,6 +246,32 @@ can read the balances and lines of each connected account until it is revoked at
 - Only the tokens in `tokens` are read. A token that is not in the list and a transfer of zero (address poisoning)
   are counted, not posted. Text from the chain is data, like text of the bank.
 
+## Plugins
+
+A plugin (`docs/plugins.md`) is code of another package that runs in the bookbot process, with your rights. bookbot
+cannot sandbox it. What bookbot controls is exposure:
+
+- **Off until listed.** An installed plugin is never imported until `books.yaml plugins:` lists it. Installing a
+  package, also as a dependency of another one, changes nothing.
+- **Surfaces are granted.** The default grant is `[cli]`. A plugin's operations become MCP tools only with `mcp` in
+  its `surfaces`, and Fava buttons only with `api` and `ui`. The manifest can allow fewer surfaces; never more. On
+  the command line a write of a plugin is like each write: `--no-dry-run` writes (see "The command line").
+- **Writes are declared.** An operation that writes needs `capabilities.writes` in the manifest, and it goes through
+  the same guards as bookbot's own: a dry run by default, the word in the request on api and ui, and on MCP a
+  confirming tool that shows the arguments in its question and has `anthropic/requiresUserInteraction`. A `cli_only`
+  operation of a plugin is never a tool, whatever the grant.
+- **Names are kept.** A plugin cannot take a namespace of bookbot, the name of an operation that exists, or its MCP
+  tool name (`a.b_c` and `a_b.c` are both `a_b_c`); such an operation is refused, alone, with a message that names
+  both owners.
+- **The plugins of bookbot.** `simplefin`, `csv` and `ofx` ship with bookbot and are on in each repo, with the
+  surfaces of their manifests; `enabled: false` turns one off, and `surfaces:` narrows it. `evm` is experimental and
+  off until `books.yaml` lists it (`plugins: {evm: {}}`): it sends wallet addresses to an explorer.
+- **Code from a file.** `connector: package.module:Class` in `sources.yaml` is imported only when `sources.yaml`
+  belongs to the current user (as `books.yaml`).
+- **What it does not cover.** Malicious code in a package you install. Pin the versions (`version:` in `books.yaml`,
+  hash-pinned installs), read the `capabilities` that `plugins.list` shows, and run `bookbot plugins.doctor --deep`,
+  which imports each module in a new process and reports files written, network and programs at import.
+
 ## Files that bookbot writes
 
 The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.

@@ -1,17 +1,26 @@
 # Connectors
 
 A connector fetches lines for a step of the pipeline: from a bank feed, from files that a person drops in a folder, or
-from a public API. bookbot has four connectors:
+from a public API. bookbot has four connectors. Each one is in a plugin that bookbot ships (see `docs/plugins.md`):
 
-| Connector | What it reads | Secret | Page |
-|---|---|---|---|
-| `simplefin` | Banks and cards, through a SimpleFIN server (SimpleFIN Bridge). | the access URL | this page |
-| `csv` | CSV exports of a bank, a card or an app. Presets `rocket-money`, `mint`. | none | [csv](connectors/csv.md) |
-| `ofx` | OFX and QFX statement files of a bank or a card. | none | [ofx](connectors/ofx.md) |
-| `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | [evm](connectors/evm.md) |
+| Connector | What it reads | Secret | On by default | Page |
+|---|---|---|---|---|
+| `simplefin` | Banks and cards, through a SimpleFIN server (SimpleFIN Bridge). | the access URL | yes | this page |
+| `csv` | CSV exports of a bank, a card or an app. Presets `rocket-money`, `mint`. | none | yes | [csv](connectors/csv.md) |
+| `ofx` | OFX and QFX statement files of a bank or a card. | none | yes | [ofx](connectors/ofx.md) |
+| `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | no | [evm](connectors/evm.md) |
 
-All four use only the Python standard library. This page tells how a connector step runs, how to set up `simplefin`,
-and what ships where.
+A plugin that is on by default needs no line in `books.yaml`; `plugins: {csv: {enabled: false}}` turns one off. `evm`
+is experimental, so it is off until `books.yaml` lists it:
+
+```yaml
+plugins:
+  evm: {}
+```
+
+A step that names a connector whose plugin is off fails when `sources.yaml` loads, with a message that says what to
+add. All four use only the Python standard library. This page tells how a connector step runs, how to set up
+`simplefin`, and what ships where.
 
 ## How a connector step runs
 
@@ -233,15 +242,16 @@ ui surfaces) writes, runs `check.all`, and puts every file back if a check fails
 
 Connectors come in four tiers.
 
-- **Core** (in `bookbot`, standard library only): `simplefin`, `csv` (with the presets `rocket-money` and `mint`),
-  `ofx`, and `evm` (experimental). If `evm` leaves the core, it moves to `bookbot-crypto` unchanged: it uses only the
-  public connector protocol.
+- **Core** (in `bookbot`, standard library only, each in a plugin of bookbot): `simplefin`, `csv` (with the presets
+  `rocket-money` and `mint`), `ofx`, and `evm` (experimental, off until `books.yaml` lists it). If `evm` leaves the
+  core, it moves to `bookbot-crypto`: it uses only the public connector protocol, but its steps then name
+  `crypto.evm` (a connector of a plugin is `<plugin>.<name>`).
 - **Extras** (planned; optional dependencies of `bookbot-ledger`): `[import]`, a bridge that runs your beangulp
   importers; `[prices]`, a step that writes `price` entries with `beanprice`; `[xlsx]`, so `csv` can read `.xlsx`.
 - **Examples** (planned; in the docs, no code in the package): prices with `bean-price` as a `run:` step, a QuickBooks
   migration with `csv`, statement PDFs that an agent turns into the fixed CSV format, a card CSV beside SimpleFIN
   (`since` and `until`), and exchange and wallet-app CSV maps.
-- **Separate packages** (planned; own releases, an entry point of `bookbot.connectors`): `bookbot-facts` (email
+- **Separate packages** (planned; own releases, a plugin manifest in `bookbot.plugins`): `bookbot-facts` (email
   facts and receipts), `bookbot-crypto` (BTC, Solana, Safe, tax-tool CSV), `bookbot-ibkr` (IBKR Flex),
   `bookbot-statements` (statement reconcile), and EU banks and brokerages. Plaid, Teller, exchanges with keys and
   per-bank APIs are for third parties.
@@ -264,5 +274,8 @@ optionally `window_days` (the days of a daily fetch). Only `fetch` may use the n
 - A network connector takes its HTTP function from `bookbot.connectors.simplefin.current_http()`. A test then wraps
   the step in `with using_http(fake):` and makes no request.
 
-Register it as an entry point of the group `bookbot.connectors`, or name it in `sources.yaml` as
-`package.module:Class`. See `bookbot/connectors/__init__.py`.
+Put it in a plugin (`docs/plugins.md`): `connectors={"stripe": "bookbot_invoicing.stripe:Stripe"}` in the manifest,
+and `connector: invoicing.stripe` in `sources.yaml`, while `books.yaml` turns `invoicing` on. A connector of the repo
+itself is a path, `connector: package.module:Class` (`sources.yaml` must then belong to you). The older entry point
+group `bookbot.connectors` still works for a bare name; `plugins.doctor` says to publish a manifest in its place. See
+`bookbot/connectors/__init__.py`.

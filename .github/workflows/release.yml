@@ -1,0 +1,115 @@
+# Publish a version to PyPI and make its GitHub Release. Runs on a tag `v<version>`.
+# The one-time setup on PyPI and GitHub, and the steps of a release: docs/releasing.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# No job has a permission unless it says so below.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false  # A release builds from a clean state.
+      - name: Check the tag, __version__ and CHANGELOG.md
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' bookbot/__init__.py)"
+          if [ -z "$version" ] || [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but __version__ in bookbot/__init__.py is '$version'."
+            exit 1
+          fi
+          python3 scripts/changelog_section.py "$version" > release-notes.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install
+        run: uv sync --python 3.13
+      - name: Run tests
+        run: uv run pytest -q
+      - name: Build
+        run: uv build
+      - name: Check the files of the build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ls dist
+          test -f "dist/bookbot_ledger-$VERSION.tar.gz"
+          test -f "dist/bookbot_ledger-$VERSION-py3-none-any.whl"
+          unzip -l "dist/bookbot_ledger-$VERSION-py3-none-any.whl" | grep -q 'bookbot/py.typed'
+          if unzip -l "dist/bookbot_ledger-$VERSION-py3-none-any.whl" | grep -q ' tests/'; then
+            echo "::error::The wheel holds tests."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The environment `pypi` has a required reviewer: the upload waits for the owner.
+    # PyPI trusts only this repo, this workflow file and this environment (trusted publishing, no token).
+    environment:
+      name: pypi
+      url: https://pypi.org/project/bookbot-ledger/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted publishing and the PEP 740 attestations. Only this job has it.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          attestations: true
+
+  github-release:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # Make the release.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+      - name: Make the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          flags=(--verify-tag --title "bookbot $VERSION" --notes-file release-notes.md)
+          case "$VERSION" in *a*|*b*|*rc*|*dev*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* "${flags[@]}"

@@ -81,6 +81,7 @@ markers = [
 [tool.ruff]
 line-length = 120               # The width of the code and its comments.
 target-version = "py311"
+extend-include = ["scripts/hooks/pre-push"]  # A Python script with no .py suffix.
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

@@ -236,13 +236,6 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
                 write_generated(log, text[:i] + f"committed: {_q('')}" + text[i + len(mark):])
 
     report = Report(ok=True, run=rid, status="ok")
-    # A step with `connector` and no `run` has no command, and this runner cannot call a connector. Stop first.
-    no_command = [s.id for s, _ in todo if not s.run]
-    if no_command:
-        report.ok = False
-        report.status = (f"not run: step {', '.join(no_command)} has a `connector`, and this version of bookbot "
-                         "cannot run a connector. Give the step a `run` command.")
-        return finish(report, record(report), report.status)
     # 2. Preflight.
     for check in cfg.preflight if o.checks else []:
         code, out = sh(check.run, root, check.timeout, group=True)

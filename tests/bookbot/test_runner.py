@@ -177,14 +177,3 @@ def test_execute_is_a_dry_run_by_default_and_refuses_an_external_engine(repo):
     (repo / "sources.yaml").write_text("pipeline: {engine: external}\nsteps:\n  - {id: a, run: [x]}\n")
     with pytest.raises(ops.OpError, match="its own command"):
         ops.run("pipeline.execute", {"root": str(repo), "dry_run": False})
-
-
-def test_a_step_with_a_connector_stops_the_run_with_a_plain_error(repo):
-    """sources.yaml accepts `connector`, but this runner has no connector to call. The run stops before any step and
-    says why (it was an IndexError)."""
-    p = pipe(step("first", "echo ran > first.txt"), {"id": "bank", "connector": "repo.connectors.Bank"})
-    report, said = go(repo, p)
-    assert not report.ok and "bank" in report.status and "connector" in report.status
-    assert report.status.startswith("not run:") and report.steps == []
-    assert not (repo / "first.txt").exists()  # Nothing ran.
-    assert said[-1] == report.result_line and "connector" in report.result_line

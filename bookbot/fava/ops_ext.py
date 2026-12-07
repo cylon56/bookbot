@@ -17,6 +17,10 @@ Writes are off by default. Fava has no login: each process that reaches the port
 (GET operations) and send them. So a real write runs only when books.yaml has `fava: {writes: true}`. The env
 variable BOOKBOT_FAVA_WRITES=0 turns the writes off for one process, whatever books.yaml says. With writes off, a
 dry run still works, and the operations list shows no confirmation word. See SECURITY.md.
+
+A bad or missing books.yaml must not stop Fava: an error in after_load_file makes each page of Fava fail. The
+extension keeps the error, shows it on the Bookbot page, and each endpoint answers it (HTTP 500). Fix the file; the
+next load of the book (Fava reloads when a file of the book changes, or restart Fava) tries again.
 """
 
 import os
@@ -41,8 +45,18 @@ class BookbotOps(FavaExtensionBase):
     report_title = "Bookbot"
     has_js_module = True
 
+    load_error = ""  # Why the operations did not load. Empty: they loaded.
+
     def after_load_file(self) -> None:
-        load_operations(self._root())
+        try:
+            load_operations(self._root())
+        except Exception as e:  # noqa: BLE001  Any error here would make each page of Fava fail.
+            self.load_error = f"bookbot could not load: {type(e).__name__}: {e}"
+        else:
+            self.load_error = ""
+
+    def _failed(self):
+        return jsonify({"ok": False, "error": self.load_error}), 500
 
     def _root(self) -> str:
         return str(find_root(Path(self.ledger.beancount_file_path).parent))
@@ -56,6 +70,8 @@ class BookbotOps(FavaExtensionBase):
         why = guard.check(request, post=False)
         if why:
             return jsonify({"ok": False, "error": why}), 403
+        if self.load_error:
+            return self._failed()
         rows, writes = ops.describe(), self.writes_on()
         if not writes:  # No word to read when no write can run.
             rows = [{**row, "confirm": ""} for row in rows]
@@ -66,6 +82,8 @@ class BookbotOps(FavaExtensionBase):
         why = guard.check(request, post=True)
         if why:
             return jsonify({"ok": False, "error": why}), 403
+        if self.load_error:
+            return self._failed()
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify({"ok": False, "error": "the body must be one JSON object"}), 400

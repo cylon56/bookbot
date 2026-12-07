@@ -127,3 +127,29 @@ def test_the_endpoints_work_under_a_url_prefix(client):
 def test_a_body_that_is_not_a_json_object_is_a_400(client):
     r = client.post(f"{client.base}/run", headers=LOCAL, data="[1, 2]", content_type="application/json")
     assert r.status_code == 400 and "JSON object" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("bad", ["    unknown_key: 1\n", "books: [\n", None])
+def test_a_bad_or_missing_books_yaml_does_not_take_fava_down(tmp_path, bad):
+    """An error in the after_load_file hook of an extension makes each page of Fava fail (HTTP 500). The extension
+    keeps the error and shows it on the Bookbot page and in the endpoints. The other pages of Fava work."""
+    repo = copy_repo(FIXTURE, tmp_path / "repo")
+    if bad is None:
+        (repo / "books.yaml").unlink()
+        (repo / ".git").mkdir(exist_ok=True)  # The search for books.yaml stops here.
+    else:
+        with (repo / "books.yaml").open("a") as f:
+            f.write(bad)
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text() + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n')
+    app = create_app([str(main)])
+    app.testing = True
+    c = app.test_client()
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug))
+    assert c.get(f"/{slug}/income_statement/", headers=LOCAL).status_code == 200
+    page = c.get(f"/{slug}/extension/BookbotOps/", headers=LOCAL)
+    assert page.status_code == 200 and b"bookbot could not load" in page.data
+    r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
+    assert r.status_code == 500 and r.get_json()["error"].startswith("bookbot could not load")
+    r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
+    assert r.status_code == 500 and r.get_json()["ok"] is False

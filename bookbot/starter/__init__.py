@@ -189,7 +189,7 @@ def _finish(root: Path, name: str, demo: bool, files: list[str]) -> dict:
             return {"ok": False, "error": f"the files are written, but the lock of {DEMO_LOCK['period']} failed: {e}"}
         locked, files = [DEMO_LOCK["period"]], sorted([*files, out.prints_file])
     books = load_books(root)
-    snapshot.write(books, books.root / books.names.snapshot_file)
+    snapshot.write(books, books.root / books.names.snapshot_file, first=True)
     result = checks.check_all(checks.CheckIn(root=str(root), commands=False))
     return {"ok": result.ok, "files": files, "locked": locked, "next": NEXT,
             "checks": [f"{r.book} {r.check}: {r.detail}" for r in result.results]}

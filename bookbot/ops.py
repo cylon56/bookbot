@@ -236,6 +236,7 @@ TTY = "/dev/tty"  # The terminal of the person. A test points it elsewhere.
 STRONG_WORDS = {  # An input that makes a write stronger, and the word that it needs instead of the word of the op.
     "relock": lambda data: f"RELOCK {str(data.get('period', '')).strip()}".strip(),
     "allow_closed_change": lambda data: "CHANGE CLOSED",
+    "first": lambda data: "SNAPSHOT FIRST",  # snapshot.write with no file: nothing to compare with.
 }
 
 

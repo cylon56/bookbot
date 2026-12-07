@@ -269,3 +269,16 @@ def test_snapshot_write_refuses_a_closed_change(repo):
 def test_snapshot_write_stays_in_the_repo(repo):
     with pytest.raises(OpError, match="inside the repo"):
         ops.run("snapshot.write", {"root": str(repo), "file": "../x.json"})
+
+
+def test_snapshot_write_with_no_file_and_a_locked_year_needs_first(repo):
+    """The op refuses, and on the command line `--first` needs the word SNAPSHOT FIRST."""
+    ops.run("periods.lock", {"root": str(repo), "book": "home", "period": "2025", "on": "2026-02-01",
+                             "dry_run": False})
+    snap = repo / "tests/snapshots/books.json"
+    snap.unlink()
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False})
+    assert not out["ok"] and not out["written"] and "no snapshot file" in out["refused"][0] and not snap.exists()
+    assert ops.cli_word(ops.operations()[0], {"first": True}) == "SNAPSHOT FIRST"
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "first": True})
+    assert out["ok"] and out["written"] and snap.exists()

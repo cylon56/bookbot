@@ -17,6 +17,8 @@ Changes that a repo must act on:
   script that sent the header with a JSON body works as before. A body that is not one JSON object is a 400.
 - Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
   elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
+- `snapshot.write` refuses when there is no snapshot file and the books have a closed year or month: a deleted file
+  let any change of a closed period through. Give `--first` for the first snapshot of books that are locked already.
 - `mcp.token_prefix` is a letter, then up to 31 letters or digits. Another prefix is a config error. A prefix with
   `_` made each token invalid; one with `-` worked, but `redact` did not mask its tokens. Change the prefix and mint
   new tokens.

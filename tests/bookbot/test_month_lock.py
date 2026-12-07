@@ -424,5 +424,11 @@ def test_write_takes_a_new_close_and_a_first_snapshot(repo, monkeypatch, capsys)
     assert code == 0 and out["ok"]
     assert set(json.loads(file.read_text())["home"]["months"]) == {"2025-02", "2025-03"}
     file.unlink()
+    # The review: with the file gone, any change of a closed period went through. Now a first snapshot of books with
+    # closed periods needs --first.
+    path.write_text(path.read_text().replace("92.10", "93.10").replace("8355.35", "8354.35"))
     code, out = _write(repo, monkeypatch, capsys)
+    assert code == 1 and not out["ok"] and "no snapshot file" in out["refused"][0] and not file.exists()
+    assert "home 2025-02" in out["refused"][0] and "--first" in out["refused"][0]
+    code, out = _write(repo, monkeypatch, capsys, "--first")
     assert code == 0 and file.exists()

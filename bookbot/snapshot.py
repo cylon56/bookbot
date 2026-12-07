@@ -154,17 +154,34 @@ def closed_changes(old: dict, new: dict) -> list[str]:
     return [d for d in compare(old, new) if "changed (" in d or d.endswith("the book is gone")]
 
 
-def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_run: bool = False) -> dict:
+def closed_periods(snap: dict) -> list[str]:
+    """The closed years and months of a snapshot, as "<book> <period>"."""
+    out = []
+    for book_id, s in sorted(snap.items()):
+        out += [f"{book_id} {y}" for y in sorted(s["years"]) if int(y) <= s["closed_upto"]]
+        out += [f"{book_id} {m}" for m in sorted(s.get("months", {}))]
+    return out
+
+
+def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_run: bool = False,
+          first: bool = False) -> dict:
     """Take the snapshot of the books and write it to path (`--write`, and the operation snapshot.write).
 
     It refuses when a closed year or a closed month of the old snapshot changed, unless allow_closed_change (only
-    after the owner approved that change). With dry_run it writes nothing. The result:
+    after the owner approved that change). It also refuses when there is no old snapshot and the books have closed
+    periods, unless first (the first snapshot of books that are locked already) or allow_closed_change: else a
+    deleted file would let any change of a closed period through. With dry_run it writes nothing. The result:
       refused      the closed changes that stop the write (empty: no refusal)
       changed      the file is new or its text changes
       differences  each difference from the old snapshot, open years and metadata too"""
     new = take(books)
     old = json.loads(path.read_text()) if path.exists() else None
     refused = closed_changes(old, new) if old is not None and not allow_closed_change else []
+    closed = closed_periods(new) if old is None and not (first or allow_closed_change) else []
+    if closed:
+        refused = [f"no snapshot file ({path.name}), but the books have closed periods ({', '.join(closed[:5])}"
+                   f"{', ...' if len(closed) > 5 else ''}). Nothing to compare with. If this is the first snapshot "
+                   "of these books, give first (--first). If the file was deleted, restore it from git"]
     differences = compare(old, new, everything=True) if old is not None else []
     text = json.dumps(new, indent=1, sort_keys=True) + "\n"
     changed = write_generated(path, text, dry_run=dry_run or bool(refused))
@@ -176,13 +193,15 @@ def main(argv=None) -> int:
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--allow-closed-change", action="store_true",
                     help="with --write: write also when a closed year or month changed (owner approval first)")
+    ap.add_argument("--first", action="store_true",
+                    help="with --write: the first snapshot of books that have closed periods (no file yet)")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--file", default=None, help="snapshot file (default: tests/snapshots/books.json)")
     args = ap.parse_args(argv)
     books = load_books()
     path = Path(args.file) if args.file else books.root / books.names.snapshot_file
     if args.write:
-        refused = write(books, path, allow_closed_change=args.allow_closed_change)["refused"]
+        refused = write(books, path, allow_closed_change=args.allow_closed_change, first=args.first)["refused"]
         if refused:
             print(json.dumps({"ok": False, "written": None, "refused": refused}))
             return 1

@@ -67,7 +67,8 @@ bookbot is a tool for one person and one machine.
 
 A real write on the command line (`--no-dry-run`) runs the dry run first, shows it with the arguments on the
 terminal (`/dev/tty`), and asks the person to type the word of the operation there. A relock needs
-`RELOCK <period>`, and `snapshot.write --allow-closed-change` needs `CHANGE CLOSED`. A process with no terminal is
+`RELOCK <period>`, `snapshot.write --allow-closed-change` needs `CHANGE CLOSED`, and `snapshot.write --first` needs
+`SNAPSHOT FIRST`. A process with no terminal is
 refused: cron, a pipe, and the shell tool of an agent that runs commands with no terminal. If the dry run changes
 before the answer, nothing is written.
 

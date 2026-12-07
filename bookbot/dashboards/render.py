@@ -10,8 +10,9 @@ error text of Fava. DASHBOARDS.tsx defaults to the dashboards.tsx next to the le
 
 Needs: Node 18 or newer (global fetch) and npx (a pinned esbuild runs with `npx --yes`, network access once; or set
 BOOKBOT_ESBUILD to the path of a local esbuild program, and nothing is downloaded), and the
-`fava` command next to the Python of this process (or on PATH). The files of the harness are in `node/` next to this
-module. It imports nothing of a book repo. Each failure line names the book, the dashboard, the panel and the fault.
+`fava` command next to the Python of this process (or on PATH). With Fava 1.31, fava-dashboards 2.0.3 or newer (2.0.2
+gives query rows as arrays; the check names that fault). Checked with fava-dashboards 2.0.3 and 2.1.0. The files of
+the harness are in `node/` next to this module. It imports nothing of a book repo. Each failure line names the book, the dashboard, the panel and the fault.
 """
 
 import argparse

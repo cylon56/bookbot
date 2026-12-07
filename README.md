@@ -120,6 +120,11 @@ In a uv project, run each command with `uv run`. `bookbot init` sees the project
   `bookbot-ledger[fava]` for the Bookbot page of Fava and the dashboard render check.
 - bookbot sets no upper pin: the repo that uses it pins what it needs. It excludes Beancount 3.2.1 and 3.2.2 (their
   interpolation changes lock digests) and needs Fava 1.31 or later (the first Fava with a Host check).
+- With Fava 1.31 a repo that uses fava-dashboards needs fava-dashboards 2.0.3 or later. Fava 1.31 writes a
+  namedtuple as a JSON array, and fava-dashboards 2.0.2 gives query rows as namedtuples: each row reaches the page
+  as an array, and each panel that reads a field by name shows "undefined". The render check
+  (`python -m bookbot.dashboards.render`) says so ("query rows are arrays"). It was run with fava-dashboards 2.0.3
+  and 2.1.0.
 
 A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the operations, and
 `bookbot help --json` gives them as data (with the `writes` flag of each).

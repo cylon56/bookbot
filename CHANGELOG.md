@@ -25,6 +25,8 @@ Changes that a repo must act on:
   input), for example through Fava's `ctx.api`.
 - Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
   elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
+- fava-dashboards: with Fava 1.31 a repo needs fava-dashboards 2.0.3 or later. With 2.0.2 each query row reaches
+  the page as an array (Fava 1.31 writes a namedtuple as an array), so each panel that reads a field by name breaks.
 - `snapshot.write` refuses when there is no snapshot file and the books have a closed year or month: a deleted file
   let any change of a closed period through. Give `--first` for the first snapshot of books that are locked already.
 - `mcp.token_prefix` is a letter, then up to 31 letters or digits. Another prefix is a config error. A prefix with
@@ -65,7 +67,8 @@ Fixes:
   where Fava started.
 - The runner stops with a plain error for a step that has `connector` and no `run`. It was an IndexError.
 - Dashboard render check: it finds the file of each ledger through Fava (`api/source`), so it works with
-  fava-dashboards 2.1.0 (it stopped with StopIteration).
+  fava-dashboards 2.1.0 (it stopped with StopIteration). A query row that is an array is a fault that says to use
+  fava-dashboards 2.0.3 or newer.
 - `schedule.render`: the crontab line and the plist call the program of the command (`uv`) by its full path, as
   found on the PATH at render time; cron and launchd have no PATH of a shell. `notes` says which path. The plist logs
   to `~/Library/Logs/<label>.log` (`log` for another file): its old log folder `.ingest/` did not exist before a

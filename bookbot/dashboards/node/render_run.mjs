@@ -75,15 +75,21 @@ const ledger = {
   },
 };
 // A panel may catch a failed query and hide it. So each panel gets a wrapper that records the failures.
-const ledgerFor = (log) => ({
+// Query rows must be objects. Fava 1.31 writes a namedtuple as an array, and fava-dashboards 2.0.2 and older return
+// namedtuples: then each row is an array, and each panel that reads a field by name gets undefined.
+const ARRAY_ROWS = "query rows are arrays, not objects: Fava 1.31 needs fava-dashboards 2.0.3 or newer";
+const ledgerFor = (log, shape) => ({
   ...ledger,
   query: async (bql) => {
+    let rows;
     try {
-      return await ledger.query(bql);
+      rows = await ledger.query(bql);
     } catch (e) {
       log.push(String((e && e.message) || e).slice(0, 200));
       throw e;
     }
+    if (Array.isArray(rows) && rows.length && Array.isArray(rows[0]) && !shape.length) shape.push(ARRAY_ROWS);
+    return rows;
   },
 });
 
@@ -229,11 +235,12 @@ async function resolveVariables(vars) {
 async function runPanel(dashboard, panel, index) {
   const out = { index, title: typeof panel.title === "string" ? panel.title : "(no title)", kind: panel.kind, problems: [], rawHtml: [], rawText: [], shown: false };
   const log = [];
+  const shape = [];
   let size = 0;
   const t0 = Date.now();
   try {
     const variables = await resolveVariables([...(dashboard.variables || []), ...(panel.variables || [])]);
-    const args = { panel, ledger: ledgerFor(log), variables };
+    const args = { panel, ledger: ledgerFor(log, shape), variables };
     let result;
     if (panel.kind === "react") {
       result = await renderInst(newInst(), panel.spec, args);
@@ -250,6 +257,7 @@ async function runPanel(dashboard, panel, index) {
     out.problems.push({ cls: "exception", where: "spec", snippet: String((e && e.message) || e).slice(0, 200) });
   }
   for (const f of log) out.problems.push({ cls: "rejected query", where: "query", snippet: f });
+  for (const f of shape) out.problems.unshift({ cls: "query rows are arrays", where: "query", snippet: f });
   out.ms = Date.now() - t0;
   out.size = size;
   return out;

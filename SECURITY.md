@@ -52,7 +52,9 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
   port. This stops DNS rebinding.
 - A request with a `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP` header is refused: it came
   through a proxy.
-- A POST must have the header `X-Bookbot: run`, and must be same-origin. A page of another site cannot send it.
+- A POST must have a JSON body (`Content-Type: application/json`), and must be same-origin. A page of another site
+  cannot send it: the browser must ask first (a preflight request), and Fava does not allow it. Fava itself has no
+  such check for the endpoints of an extension. The page script sends its requests through Fava's `ctx.api`.
 - A request cannot set `root` or `trigger`.
 - **Writes are off by default.** The confirmation word of an operation is not a secret on this surface: the page
   must show it, so each process that reaches the port can read it and send it. To let the buttons write, set this

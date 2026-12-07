@@ -7,8 +7,9 @@ Endpoints (for example http://127.0.0.1:5000/<book>/extension/BookbotOps/...):
   POST run          Body {"name": ..., "input": {...}, "confirm": "..."}. Returns the same JSON as the CLI and MCP.
 The page "Bookbot" in the sidebar shows a button for each operation that has a `ui` label.
 
-Guards: the local-only checks of bookbot.fava.guard on every request (Host, no proxy header, and for POST the header
-"X-Bookbot: run", same-origin). A real write needs the confirmation word of the operation (bookbot.ops.call). The
+Guards: the local-only checks of bookbot.fava.guard on every request (Host, no proxy header, and for POST a JSON body
+with `Content-Type: application/json`, same-origin). The page script sends its requests through Fava's ctx.api, so
+the URLs are right under `fava --prefix` too. A real write needs the confirmation word of the operation (bookbot.ops.call). The
 repo is the folder with books.yaml at or above the folder of the book's main file. A request cannot set `root` or
 `trigger`.
 
@@ -29,7 +30,6 @@ from bookbot.catalog import load_operations
 from bookbot.config import find_root, load_books
 from bookbot.fava import guard
 
-HEADER, VALUE = "X-Bookbot", "run"
 WRITES_ENV = "BOOKBOT_FAVA_WRITES"  # 0: no real write on this surface, whatever books.yaml says.
 WRITES_OFF = ("Writes are off on the Fava surface. To turn them on, set `fava: {writes: true}` in books.yaml "
               f"(and do not set {WRITES_ENV}=0). A dry run works without it.")
@@ -63,10 +63,12 @@ class BookbotOps(FavaExtensionBase):
 
     @extension_endpoint(methods=["POST"])
     def run(self):
-        why = guard.check(request, post=True, header=HEADER, value=VALUE)
+        why = guard.check(request, post=True)
         if why:
             return jsonify({"ok": False, "error": why}), 403
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"ok": False, "error": "the body must be one JSON object"}), 400
         name, data = str(body.get("name", "")), dict(body.get("input") or {})
         spec = {s.name: s for s in ops.operations()}.get(name)
         if spec is not None and "root" in spec.input.model_fields:

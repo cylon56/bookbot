@@ -41,6 +41,8 @@ def test_guard():
     get = SimpleNamespace(host="127.0.0.1:5000", headers={})
     assert check(get, False) is None
     assert check(SimpleNamespace(host="evil.example", headers={}), False) == "bad host"
-    post = SimpleNamespace(host="localhost:5000", headers={"X-A": "1", "Origin": "http://localhost:5000"})
+    post = SimpleNamespace(host="localhost:5000", headers={"X-A": "1", "Origin": "http://localhost:5000",
+                                                           "Content-Type": "application/json; charset=utf-8"})
+    assert check(post, True) is None
     assert check(post, True, "X-A", "1") is None
     assert check(post, True, "X-A", "2") == "missing header"

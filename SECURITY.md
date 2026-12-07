@@ -28,9 +28,31 @@ bookbot is a tool for one person and one machine.
   to type a word before each real write. The agent cannot type it. This needs an MCP client that sends the question
   to the person (form elicitation), not to the agent.
 
+## The MCP server
+
+`bookbot mcp serve` (or `bookbot-mcp`) is the MCP server of bookbot. See `docs/mcp.md` for the setup.
+
+- stdio only. The client starts the server as you. There is no HTTP surface.
+- The root is fixed at start (`--root`, or the repo of the current folder). No tool takes `root` or `trigger`.
+- The server needs `owner:` and `mcp:` in `books.yaml`, and a valid token in `BOOKBOT_MCP_TOKEN`. It refuses to
+  start with a bad, expired or revoked token, and with no token. It checks the token again at a call when the token
+  file changed, so a revoke works with no restart.
+- Each token must be an owner token. A token with another role (`reader`, `bookkeeper`) is refused: roles are not
+  enforced yet, so such a token must not get the rights of the owner.
+- `mcp: {require_token: false}` lets the server start with no token. On stdio a token does not stop another user
+  (the file permissions do that), so this is a choice for one person on one machine. Only `books.yaml` can make it.
+- Each operation that writes is a confirming tool: a real write needs the person to type its word, through MCP form
+  elicitation. A client that cannot ask gets a refusal. A session with MCP protocol 2026-07-28 or later gets a
+  refusal too: the server asks only in the middle of a call. `--read-only` serves no write tool.
+- Each tool has a kind (`read`, `dry-run`, `confirm`) in its `_meta`. The server does not start if a tool has none.
+- Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`.
+- An error goes to the client as its message, after `redact`.
+- The agent sees each tool result, and the client sends it to the provider of the model. Ledger data in a result
+  leaves the machine.
+
 ## The MCP tools
 
-bookbot gives a kit, not a server. A server adds the operations with `bookbot.ops.attach`:
+A repo can also write a server of its own. It adds the operations with `bookbot.ops.attach`:
 
 ```python
 ops.attach(server, wrap=guard, confirm=ask_person, context_type=Context)  # Each write asks for its word.

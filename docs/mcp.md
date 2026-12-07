@@ -1,0 +1,190 @@
+# The MCP server
+
+bookbot has an MCP server. An MCP client (Claude Code, Claude Desktop, or another) starts it and talks to it on
+stdio. The server gives the operations of your repo to the agent as tools. It is for the owner of the books only.
+
+```
+bookbot mcp serve --root /path/to/books        # The client runs this. So does `bookbot-mcp --root ...`.
+bookbot mcp serve --root /path/to/books --read-only
+```
+
+It needs the extra: `bookbot-ledger[mcp]`.
+
+## What it gives
+
+Each operation is a tool. The name of the tool is the name of the operation with `_` for `.` (`task.list` is
+`task_list`). The operations of your repo (books.yaml `operations`) are tools too.
+
+Each tool has a kind. The kind is in the `_meta` of the tool (`bookbot/kind`), and in its description. The server
+does not start if a tool has no kind.
+
+| Kind | What it does | Tools of bookbot |
+|---|---|---|
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `report_determinism`, `schedule_render`, `snapshot_check`, `task_list`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH) |
+
+A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
+`checks`. Treat books.yaml as code (see `SECURITY.md`).
+
+A tool of kind confirm writes only with `dry_run: false`. Then the server:
+
+1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
+2. Asks the person, through the client, to type the word of the operation. The question shows the dry run.
+3. Runs the operation only if the person typed the word exactly.
+
+The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
+question to the person. If the client cannot ask, the server refuses the write, and nothing is written.
+
+With `--read-only` the tools of kind confirm are not there.
+
+The agent cannot choose the repo. `--root` is fixed when the server starts. No tool takes `root` or `trigger`
+from its caller. If a caller sends them, the server ignores them.
+
+## Set it up
+
+1. Add `owner:` and `mcp:` to `books.yaml`:
+
+   ```yaml
+   owner:
+     name: Your Name
+     email: you@example.com
+   mcp:
+     token_prefix: books              # A token looks like books_<id>_<secret>.
+     tokens_file: config/mcp-tokens.yaml   # Hashes only. You can commit it.
+     audit_db: .bookbot/mcp.db        # The audit log (SQLite). Keep it out of git.
+   ```
+
+2. Make a token:
+
+   ```
+   bookbot mcp token mint --name laptop          # Valid 90 days. --days N for another time.
+   ```
+
+   The token goes to stdout, one time. The token file gets its sha256 only. Put the token in the env variable
+   `BOOKBOT_MCP_TOKEN` of the MCP client. Do not put it in git.
+
+3. Add the server to your client (below). Then ask the agent to call `whoami`.
+
+Other token commands:
+
+```
+bookbot mcp token list           # The tokens, with name, role and expiry. Never a secret.
+bookbot mcp token revoke <id>    # The token stops at its next call. No restart is needed.
+```
+
+In this version each token is an owner token. The server refuses a token with another role.
+
+### With no token
+
+The server starts only with a valid token in `BOOKBOT_MCP_TOKEN`. On stdio the client starts the server as you, so
+the token does not stop another user of the machine: the file permissions do that. The token names the client in
+the audit log, and you can revoke it.
+
+If you do not want a token for local use, say so in `books.yaml`:
+
+```yaml
+mcp:
+  require_token: false
+```
+
+Then the server also starts with no token. The audit log has the token id `none` for those calls. A token that is
+given is still checked. The default is `true`. A command line option or an env variable cannot turn the token off.
+
+## Claude Code
+
+```
+claude mcp add --transport stdio --env BOOKBOT_MCP_TOKEN=<token> bookbot -- \
+  uv run --directory /path/to/books bookbot mcp serve --root /path/to/books
+```
+
+This keeps the token in the config of Claude Code in your home folder (the local scope). For a `.mcp.json` in the repo, use a
+reference to an env variable, so that the token is not in git:
+
+```json
+{
+  "mcpServers": {
+    "bookbot": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/books", "bookbot", "mcp", "serve", "--root", "/path/to/books"],
+      "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}
+    }
+  }
+}
+```
+
+Use `uv run --directory <repo>` when the repo has its own `operations` modules or its own dependencies: the server
+then runs in the environment of the repo.
+
+## Claude Desktop
+
+Add the server to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "bookbot": {
+      "command": "/full/path/to/uvx",
+      "args": ["--from", "bookbot-ledger[mcp] @ git+https://github.com/cylon56/bookbot@v0.4.0",
+               "bookbot-mcp", "--root", "/path/to/books"],
+      "env": {"BOOKBOT_MCP_TOKEN": "<token>"}
+    }
+  }
+}
+```
+
+- bookbot is not on PyPI yet. When it is, the first two arguments are `"--from", "bookbot-ledger[mcp]"`.
+- Claude Desktop does not start the command from a shell, so give the full path of `uvx` (`which uvx`).
+- `uvx` runs bookbot in an environment of its own. If the repo has its own `operations` modules, use the command
+  of the Claude Code part (`uv run --directory ...`) instead.
+- The token is in this file as plain text. Only you should be able to read the file.
+
+On macOS you can keep the token in the Keychain and start the server from a small script:
+
+```sh
+#!/bin/sh
+# bookbot-mcp.sh: start the MCP server with the token from the Keychain.
+BOOKBOT_MCP_TOKEN="$(security find-generic-password -s bookbot-mcp -a "$USER" -w)" || exit 1
+export BOOKBOT_MCP_TOKEN
+exec uv run --directory /path/to/books bookbot mcp serve --root /path/to/books
+```
+
+Put the token there one time with
+`security add-generic-password -U -s bookbot-mcp -a "$USER" -w "$(bookbot mcp token mint --name laptop)"`.
+Then the client runs the script, with no `env`.
+
+## Writes need a client that can ask
+
+A real write needs a client that supports MCP form elicitation and shows the question to the person, not to the
+agent. Support for this is different in each client and changes with each version. Check your client before you
+rely on it:
+
+1. Add a task that writes a harmless file to `books.yaml` (`tasks:`, with `writes: true`).
+2. Ask the agent to run it with `task_run` and `dry_run: false`.
+3. The client must show you a question that asks you to type RUN. If the tool answers "this client cannot ask",
+   the client has no form elicitation, and writes through MCP do not work there.
+
+Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
+an elicitation makes the word useless.
+
+The server asks in the middle of the call. That works in MCP sessions up to protocol 2025-11-25. A session with
+protocol 2026-07-28 or later has no such channel. There the server refuses each write, with a message that says so.
+
+When writes through MCP do not work, use the command line (`bookbot task.run --name x --no-dry-run`) or the Bookbot
+page of Fava.
+
+## The audit log
+
+Each call goes into the table `mcp_audit` of `mcp.audit_db`: the time, the owner, the token id, the tool, whether
+it was ok, the error, and the arguments after `bookbot.security.redact`. The start of the server and each refused
+token are there too. A write has the word that the person typed. The table only gets INSERTs: triggers refuse an
+UPDATE or a DELETE.
+
+`redact` is best effort. It masks secrets of a known form, not account names or amounts.
+
+## Privacy
+
+The agent sees each tool result. The client sends it to the provider of the model. So balances, payees, amounts,
+account names and file names in a result go to that provider. `--read-only` does not change what the agent can
+read. Use the server only with a provider whose terms you accept for your books.
+
+The audit log and the token file stay on your machine.

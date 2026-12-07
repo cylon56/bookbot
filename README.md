@@ -7,6 +7,7 @@ It is a package of its own. It imports no code of the repo that uses it.
 
 - What changed in each version: `CHANGELOG.md`.
 - The threat model and the security settings: `SECURITY.md`. Read it before you use the Fava page or the MCP kit.
+- The MCP server (`bookbot mcp serve`) and how to add it to a client: `docs/mcp.md`.
 - License: MIT (`LICENSE`).
 
 ## Install

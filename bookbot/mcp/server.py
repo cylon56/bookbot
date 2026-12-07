@@ -56,6 +56,10 @@ TOKEN_ENV = "BOOKBOT_MCP_TOKEN"
 SURFACE = "mcp-stdio"
 NO_TOKEN = "none"  # The token id in the audit log when books.yaml lets the server run with no token.
 KIND_KEY = "bookbot/kind"  # The key in the `_meta` of each tool that holds its kind.
+# In the `_meta` of each tool of kind confirm. Claude Code then asks the person before each call of the tool, also in
+# its auto and bypassPermissions modes, and refuses the call where it cannot ask (claude -p). A second human gate,
+# before the question of the server. Other clients ignore it.
+USER_INTERACTION_KEY = "anthropic/requiresUserInteraction"
 KINDS = ("read", "dry-run", "confirm")  # The kinds that this server serves. (auth.KINDS also has draft: unused.)
 CLI_HINT = ("To write without MCP, run the operation on the command line (`bookbot <operation> --no-dry-run`) or "
             "from the Bookbot page of Fava.")
@@ -304,7 +308,8 @@ class Registrar:
             raise StartError(f"the tool {name} is of kind confirm, so it must ask the person (async, with ctx)")
         note = _NOTES[kind].format(word=spec.confirm if spec else "the word")
         self.server.add_tool(fn, name=name, description=f"{description or fn.__doc__ or ''}\n\n{note}".strip(),
-                             annotations=ToolAnnotations(read_only_hint=kind != "confirm"), meta={KIND_KEY: kind})
+                             annotations=ToolAnnotations(read_only_hint=kind != "confirm"),
+                             meta={KIND_KEY: kind, **({USER_INTERACTION_KEY: True} if kind == "confirm" else {})})
         self.kinds[name] = kind
 
 

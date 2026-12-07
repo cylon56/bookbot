@@ -40,6 +40,8 @@ Fixes:
 - MCP audit log: a call with bad arguments or an unknown tool has a row (`refused`), the first round of a question
   has a row (`asked`), and a confirmed write has a row before it runs (`pending`). If that row cannot be written,
   nothing is written. The new column `status` says which step a row is; an old database gets it at the next start.
+- MCP: each tool of kind confirm has `"anthropic/requiresUserInteraction": true` in its `_meta`. Claude Code then
+  asks the person before each call, also in bypass mode, and refuses it in `claude -p`.
 - MCP audit log: each row of a call has the protocol version of the session (`protocol`) and the name and version
   that the client gave (`client`).
 - MCP: a new audit database is made with mode 600 (a new folder 700). Before, it followed the umask (often 644).

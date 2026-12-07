@@ -713,6 +713,28 @@ def test_docs_mcp_lists_each_tool_of_the_server_with_its_kind(repo):
 # What the client sees and who it is
 
 
+def test_a_confirm_tool_requires_user_interaction_in_claude_code(repo):
+    """`anthropic/requiresUserInteraction` makes Claude Code ask the person before each call, even in bypass mode.
+    The question keeps its required text field: Codex auto-accepts a form with no field under Full Access."""
+    tools = {t.name: t for t in run(server_for(repo).list_tools())}
+    assert tools["task_run"].meta == {KIND_KEY: "confirm", "anthropic/requiresUserInteraction": True}
+    assert tools["task_list"].meta == {KIND_KEY: "read"} and tools["whoami"].meta == {KIND_KEY: "read"}
+    seen = []
+
+    async def elicit(ctx, params):
+        seen.append(params.requested_schema)
+        return ElicitResult(action="decline")
+
+    server = server_for(repo)
+
+    async def go():
+        async with Client(server, mode="legacy", elicitation_callback=elicit) as c:
+            await c.call_tool("task_run", WRITE)
+
+    run(go())
+    assert seen[0]["required"] == ["confirm"] and seen[0]["properties"]["confirm"]["type"] == "string"
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_each_audit_row_of_a_call_has_the_protocol_and_the_client(repo, mode):
     root, settings, _ = repo

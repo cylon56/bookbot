@@ -26,6 +26,12 @@ does not start if a tool has no kind.
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
 
+A tool of kind confirm also has `"anthropic/requiresUserInteraction": true` in its `_meta`. Claude Code then asks you
+before each call of the tool, dry runs too, also in its auto and `bypassPermissions` modes, and refuses the call in
+`claude -p`. That is a second gate, before the question of the server. Other clients ignore the key. The question of
+the server has one required text field, `confirm`: a client that accepts an empty form by itself (Codex under Full
+Access) declines a form with a field.
+
 A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.

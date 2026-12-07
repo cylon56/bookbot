@@ -40,3 +40,10 @@ run log entries (`tests/bookbot/test_format_vectors.py`).
 
 The lock digests hash the booked numbers. A book that turns on `option "use_precise_interpolation" "TRUE"` (Beancount
 3.2.3 and later) can book an elided posting to another number. Treat that change as a relock of each closed period.
+
+Beancount keeps a load cache (a `.picklecache` file next to the main file) for a ledger that takes more than one
+second to load. The cache key covers the ledger files only: not the code of a plugin, and not a file that a plugin
+reads (Beancount issue #449). So after an upgrade of bookbot or Beancount, a cached load can still show the result
+of the old lock plugins. Run the first check after an upgrade with `BEANCOUNT_DISABLE_LOAD_CACHE=1` (or
+`bean-check -C`), or delete the `.picklecache` files. The lock digests are in the ledger files, so a change of a
+ledger file always runs the lock plugins again.

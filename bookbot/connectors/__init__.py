@@ -23,6 +23,9 @@ The import-id of a line is "<source>:<account ref>/<line id>". The account ref i
 service (ImportedTxn.account_ref). When a service gives an account a new id (a reconnect), the book records
 `custom "<source>-remap" "<old ref>" "<new ref>"`, and the posting code treats the two refs as one account: an id that
 the book has under the old ref is a known id under the new one (bookbot.connectors.post.Remaps).
+
+A connector that reads files and needs no secret sets `needs_secret = False`. A line may suggest its other account in
+`extra["to"]` (and say why in `extra["why"]`): the posting code uses it when no rule matches.
 """
 
 from __future__ import annotations
@@ -42,7 +45,9 @@ from typing import Any, ClassVar, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 GROUP = "bookbot.connectors"  # The entry point group.
-BUILTIN = {"simplefin": "bookbot.connectors.simplefin:SimpleFIN"}  # Used when the package metadata is not installed.
+BUILTIN = {  # Used when the package metadata is not installed.
+    "simplefin": "bookbot.connectors.simplefin:SimpleFIN", "csv": "bookbot.connectors.csvfile:CsvFile",
+    "ofx": "bookbot.connectors.ofx:Ofx", "evm": "bookbot.connectors.evm:Evm"}
 ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 

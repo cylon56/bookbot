@@ -154,7 +154,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
             raise ConnectorError(f"the snapshot is of the connector {snap.connector}, not {cls.name}")
         out.snapshot = _rel(Path(raw), root)
     else:
-        if not step.secret:
+        if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
             raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
         ctx = FetchContext(step=step.id, root=root, days=days, today=now.date(),
                            state_dir=root / pipeline.pipeline.state_dir, secret=lambda: resolve(step.secret),

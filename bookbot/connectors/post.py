@@ -342,18 +342,22 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         cand = Candidate(text={"payee": clean_text(t.payee or ""), "narration": t.narration}, account=account,
                          amount=-t.amount, date=t.date)
         rule = rules.first_match(cand) if rules else None
+        # A connector may suggest the other account (extra "to", for example from a category map of the step). A rule
+        # wins over it. extra "why" says where it came from, in the `rule` metadata.
+        hint = "" if rule else str(t.extra.get("to") or "")
+        why = "" if rule or not hint else str(t.extra.get("why") or "connector")
         unmatched = opts.unmatched_out if t.amount < 0 else opts.unmatched_in
-        other = (rules.target(rule, cand) if rule else None) or unmatched
+        other = (rules.target(rule, cand) if rule else None) or hint or unmatched
         if other not in idx.opened:
             res.alerts.append(f"NOT OPEN: {other} is not open in book {book.id}. Line {t.import_id} is not imported.")
             continue
-        flag = "*" if rule and profile != "staged" else "!"
-        text = render_txn(t, account, other, flag, rule.id if rule else "",
+        flag = "*" if (rule or hint) and profile != "staged" else "!"
+        text = render_txn(t, account, other, flag, rule.id if rule else why,
                           str(rule.extra.get("narration") or "") if rule else "")
         entries.append(((t.date, account, t.import_id), text, t))
         new_lines[account].append((t.date, t.amount))
         counts["new"] += 1
-        if rule is None:
+        if rule is None and not hint:
             counts["unmatched"] += 1
             if len(res.needs_decision) < 50:
                 res.needs_decision.append({"id": t.import_id, "kind": "categorize", "basis": [],

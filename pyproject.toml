@@ -55,6 +55,9 @@ bookbot-mcp = "bookbot.mcp.cli:main"
 # Connectors for a step of the pipeline (sources.yaml `connector:`). Another package can add its own to this group.
 [project.entry-points."bookbot.connectors"]
 simplefin = "bookbot.connectors.simplefin:SimpleFIN"
+csv = "bookbot.connectors.csvfile:CsvFile"
+ofx = "bookbot.connectors.ofx:Ofx"
+evm = "bookbot.connectors.evm:Evm"
 
 [build-system]
 requires = ["hatchling"]

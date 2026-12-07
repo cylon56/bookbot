@@ -70,28 +70,20 @@ bookbot is a tool for one person and one machine.
 
 ## The command line
 
-A real write on the command line (`--no-dry-run`) runs the dry run first, shows it with the arguments on the
-terminal (`/dev/tty`), and asks the person to type the word of the operation there. A relock needs
-`RELOCK <period>`, `snapshot.write --allow-closed-change` needs `CHANGE CLOSED`, and `snapshot.write --first` needs
-`SNAPSHOT FIRST`. A process with no terminal is
-refused: cron, a pipe, and the shell tool of an agent that runs commands with no terminal. If the dry run changes
-before the answer, nothing is written.
+The command line is the surface of the person. A real write needs `--no-dry-run`, and it asks for no word. So an
+agent with a shell can write. Two things slow it down, and neither is a wall:
 
-- **The scheduled run needs no word.** `pipeline.execute --no-dry-run` with no `--only` and no `--everything` runs
-  the steps that are due, then the checks, then the commit if `--commit`. cron, launchd, a routine, GitHub Actions
-  and `pipeline.run` run this command with no terminal, so it cannot ask. An agent can run it too, but it does no
-  more than the next scheduled run would do. `--only` and `--everything` ask.
-- **It is a speed bump, not a wall.** An agent with a shell runs as you. It can make a terminal of its own (`script`,
-  a pty), import bookbot in Python and call the operation, or edit the ledger files. The word stops an agent that
-  follows its rules and a command run by mistake. It does not stop a program that wants to get around it. That is
-  the threat model: bookbot does not protect the books from a program that runs as you.
 - **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code: `--no-dry-run`,
   `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`, `mcp token`, and edits of the locks,
   `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file, `.mcp.json`, `.pre-commit-config.yaml` and
   the settings file itself. A Bash deny rule matches the text of a command, so `sh -c` or a script gets around it.
-  It is a second speed bump. Keep Claude Code's permission prompt on for shell commands; do not allow
+  It is a speed bump. Keep Claude Code's permission prompt on for shell commands; do not allow
   `Bash(bookbot:*)`.
 - **`AGENTS.md`** tells the agent to never run a real write itself: it runs the dry run and gives you the command.
+
+An agent with a shell runs as you. It can import bookbot in Python and call the operation, or edit the ledger files.
+That is the threat model: bookbot does not protect the books from a program that runs as you. Use the MCP server for
+an agent: there a write needs the word that only you can type.
 
 ## The MCP tools
 

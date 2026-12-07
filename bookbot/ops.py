@@ -22,9 +22,7 @@ same code. An MCP tool is only a wrapper, so no logic exists that the CLI does n
 An operation that writes (writes=True) must have a `dry_run: bool = True` input field: a write is never the default.
 
 One operation, four surfaces, the same result on each (call() is the one door for the API and the interface):
-  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run, and the person types the word
-        of the operation at the terminal (see cli). A process with no terminal cannot write, but for the
-        scheduled run of the pipeline.
+  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run (see cli).
   mcp   A tool for an agent. The server guards it (token, audit) and asks a person for the word of a real write.
   api   HTTP with JSON (the Fava extension bookbot.fava.ops_ext, or any server that calls call()).
   ui    A button in the interface, for the operations that have a `ui` label. It calls the api.
@@ -39,7 +37,6 @@ import argparse
 import contextvars
 import inspect
 import json
-import os
 import sys
 import types
 from collections.abc import Callable
@@ -229,96 +226,12 @@ def _parser(spec: Op) -> argparse.ArgumentParser:
     return ap
 
 
-# A real write on the command line: the person types the word at the terminal
-
-
-TTY = "/dev/tty"  # The terminal of the person. A test points it elsewhere.
-STRONG_WORDS = {  # An input that makes a write stronger, and the word that it needs instead of the word of the op.
-    "relock": lambda data: f"RELOCK {str(data.get('period', '')).strip()}".strip(),
-    "allow_closed_change": lambda data: "CHANGE CLOSED",
-    "first": lambda data: "SNAPSHOT FIRST",  # snapshot.write with no file: nothing to compare with.
-}
-
-
-class NoTerminal(Exception):
-    """The process has no terminal to ask the person."""
-
-
-def scheduled_run(spec: Op, data: dict) -> bool:
-    """True for the one real write that needs no word on the command line: `pipeline.execute` with no `only` and no
-    `everything`. It runs the steps that are due, as the scheduler (cron, launchd, a routine) and pipeline.run do.
-    An agent that runs it does no more than the next scheduled run does."""
-    return spec.name == "pipeline.execute" and not data.get("only") and not data.get("everything")
-
-
-def cli_word(spec: Op, data: dict) -> str:
-    """The word that a real write needs on the command line: the word of the operation, or a stronger one for
-    a relock (RELOCK <period>) and for a change of a closed period (CHANGE CLOSED)."""
-    for key, word in STRONG_WORDS.items():
-        if data.get(key) not in (None, False, "", "false", "False", 0):
-            return word(data)
-    return spec.confirm
-
-
-def ask_terminal(word: str, text: str) -> str:
-    """Show text on the terminal of the person and read one line from it. Raise NoTerminal when the process has no
-    terminal (cron, a pipe with no terminal, a tool of an agent that runs commands with no terminal)."""
-    try:
-        fd = os.open(TTY, os.O_RDWR | os.O_NOCTTY)
-    except OSError:
-        raise NoTerminal from None
-    try:
-        if not os.isatty(fd):
-            raise NoTerminal
-        os.write(fd, f"{text}\nType {word} to confirm (anything else stops): ".encode())
-        line = b""
-        while not line.endswith(b"\n") and len(line) < 1000:
-            chunk = os.read(fd, 1000)
-            if not chunk:
-                break
-            line += chunk
-        return line.decode("utf-8", errors="replace")
-    finally:
-        os.close(fd)
-
-
-def confirm_on_terminal(spec: Op, data: dict, reg: dict[str, Op],
-                        ask: Callable[[str, str], str]) -> tuple[dict, int] | None:
-    """Run the dry run, show it with the arguments on the terminal, and ask the person for the word. None: the
-    person typed it and the dry run did not change. Else (the result to print, the exit code): nothing was written.
-    Raise OpError for a bad input."""
-    preview = run(spec.name, {**data, "dry_run": True}, reg)
-    if preview.get("ok") is False:
-        return preview, 1  # The dry run is not ok: nobody is asked.
-    word = cli_word(spec, data)
-    shown = shown_inputs(spec, data)
-    text = (f"bookbot {spec.name}: {spec.help.splitlines()[0]}\n"
-            f"Arguments: {json.dumps(shown, sort_keys=True) if shown else 'none (each input has its default)'}\n"
-            f"The dry run gave:\n{json.dumps(preview, sort_keys=True, indent=1)}")
-    try:
-        answer = ask(word, text)
-    except NoTerminal:
-        return {"ok": False, "error": (
-            f"{spec.name} writes. On the command line a real write needs the person to type {word} at a terminal, and "
-            "this process has none. Nothing was written. Run the command in your own terminal. (An agent gives the "
-            "person the command; it does not run it.)")}, 2
-    if answer.strip() != word:
-        return {"ok": False, "error": f"The person did not type {word}. Nothing was written."}, 2
-    if run(spec.name, {**data, "dry_run": True}, reg) != preview:
-        return {"ok": False, "error": "The dry run changed after the question. Nothing was written. Run it again."}, 2
-    return None
-
-
-def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None,
-        ask: Callable[[str, str], str] | None = None) -> int:
+def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) -> int:
     """`bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. Prints one JSON line. Exit 0, 1 (not
     ok) or 2. `--out FILE` also writes that line to a file (see write_out). `bookbot help --json` prints the
     operations as data: for each one its name, `writes`, help text and schemas (see describe).
 
-    A real write (--no-dry-run) shows the dry run on the terminal and needs the person to type a word there
-    (confirm_on_terminal, ask_terminal): the word of the operation, RELOCK <period> for a relock, CHANGE CLOSED for
-    --allow-closed-change. With no terminal it is refused (exit 2). The one exception is the scheduled run
-    (scheduled_run). ask: a function (word, text) -> the typed line, in place of the terminal."""
+    A real write needs --no-dry-run. The command line is the surface of the person: it asks for no word."""
     argv = list(sys.argv[1:] if argv is None else argv)
     reg = _REGISTRY if registry is None else registry
     if argv and argv[0] in ("-h", "--help", "help") and "--json" in argv[1:]:
@@ -342,14 +255,6 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None,
     data.update({k: v for k, v in args.items() if v is not None})
     spec = reg[name]
     try:
-        refused = None
-        if spec.writes and data.get("dry_run", True) is not True and not scheduled_run(spec, data):
-            refused = confirm_on_terminal(spec, data, reg, ask or ask_terminal)
-        if refused is not None:
-            print(json.dumps(refused[0], sort_keys=True))
-            if out_file:
-                write_out(out_file, json.dumps(refused[0], sort_keys=True))
-            return refused[1]
         out = run(name, data, reg)
     except OpError as e:
         out = {"ok": False, "error": str(e)}

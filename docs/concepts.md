@@ -46,10 +46,7 @@ Each operation that writes has a word:
 | `periods.lock` | `LOCK` | CLI only |
 | `snapshot.write` | `SNAPSHOT` | CLI only |
 
-- **Command line.** `--no-dry-run` runs the dry run, shows it with the arguments on the terminal (`/dev/tty`), and
-  asks for the word there. A relock needs `RELOCK <period>`, and `--allow-closed-change` needs `CHANGE CLOSED`. A
-  process with no terminal (cron, an agent tool) is refused. The one exception is the scheduled run:
-  `pipeline.execute --no-dry-run` with no `--only` and no `--everything` needs no word. See `SECURITY.md`.
+- **Command line.** `--no-dry-run` writes. It asks for no word: the command line is your surface. See `SECURITY.md`.
 - **MCP.** The server runs the dry run, then asks the person, through the client, to type the word. The agent cannot
   type it. A client that cannot ask (no MCP form elicitation) gets a refusal. See `mcp.md`.
 - **API and Fava.** A real write needs the word in the request (`confirm`), and `fava: {writes: true}` in
@@ -72,9 +69,8 @@ A request cannot set `root` or `trigger`.
 
 An operation with `cli_only` is for a person at a terminal only. It is not an MCP tool, the Fava page does not list
 it, and the API refuses it. `periods.lock` and `snapshot.write` are `cli_only`. So an agent cannot lock, relock or
-rewrite the snapshot through MCP or Fava. On the command line a real write asks for the word at the terminal, and
-`bookbot init` writes Claude Code deny rules (`.claude/settings.json`). These are speed bumps: an agent with a shell
-can still get around them (see `SECURITY.md`). Do not let an agent run `--no-dry-run` with no prompt.
+rewrite the snapshot through MCP or Fava. On the command line, `bookbot init` writes Claude Code deny rules
+(`.claude/settings.json`). That is a speed bump: an agent with a shell can still get around it (see `SECURITY.md`). Do not let an agent run `--no-dry-run` with no prompt.
 
 ## Locks and the snapshot
 

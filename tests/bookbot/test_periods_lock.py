@@ -201,37 +201,25 @@ def test_a_cli_only_op_has_no_button():
         ops.op("x.y", ops.BaseModel, ops.BaseModel, ui="X", cli_only=True, registry={})(fn)
 
 
-def test_the_cli_writes_only_with_no_dry_run_and_the_word_at_a_terminal(repo, capsys):
-    def bookbot(*args):  # A process with no terminal (a new session), as an agent tool or cron runs it.
+def test_the_cli_writes_only_with_no_dry_run(repo, capsys):
+    def bookbot(*args):  # A process with no terminal (a new session), as cron runs it.
         done = subprocess.run([sys.executable, "-m", "bookbot", *args], cwd=repo, capture_output=True, text=True,
                               timeout=120, check=False, start_new_session=True)
         return done.returncode, json.loads(done.stdout.strip().splitlines()[-1])
 
     lock = ["periods.lock", "--book", "home", "--period", "2025", "--on", "2026-02-01"]
-    code, out = bookbot(*lock)
-    assert code == 0 and out["written"] is False
     before = ops.run("periods.list", {"root": str(repo)})
+    code, out = bookbot(*lock)
+    assert code == 0 and out["written"] is False and ops.run("periods.list", {"root": str(repo)}) == before
     code, out = bookbot(*lock, "--no-dry-run")
-    assert code == 2 and "needs the person to type LOCK at a terminal" in out["error"]
-    assert ops.run("periods.list", {"root": str(repo)}) == before
-    words = []
-
-    def person(word, text):
-        words.append(word)
-        return word
-
-    assert ops.cli([*lock, "--root", str(repo), "--no-dry-run"], ask=person) == 0
-    assert json.loads(capsys.readouterr().out)["written"] is True
+    assert code == 0 and out["written"] is True
     relock = ["periods.lock", "--book", "home", "--period", "2025", "--relock", "--root", str(repo), "--no-dry-run"]
-    assert ops.cli(relock, ask=person) == 2 and "needs --reason" in json.loads(capsys.readouterr().out)["error"]
+    assert ops.cli(relock) == 2 and "needs --reason" in json.loads(capsys.readouterr().out)["error"]
     year = repo / "home/ledger/2025.beancount"
     year.write_text(year.read_text() + '\n2025-12-30 * "Corner Market" "Groceries"\n  Expenses:Groceries  5.00 USD\n'
                     '  Assets:Bank:Checking\n')
-    assert ops.cli([*relock, "--reason", "fix"], ask=lambda w, t: "LOCK") == 2  # The relock word is stronger.
-    assert "did not type RELOCK 2025" in json.loads(capsys.readouterr().out)["error"]
-    assert ops.cli([*relock, "--reason", "fix"], ask=person) == 0
+    assert ops.cli([*relock, "--reason", "fix"]) == 0
     assert json.loads(capsys.readouterr().out)["written"] is True
-    assert words == ["LOCK", "RELOCK 2025"]
 
 
 # snapshot.write
@@ -272,13 +260,12 @@ def test_snapshot_write_stays_in_the_repo(repo):
 
 
 def test_snapshot_write_with_no_file_and_a_locked_year_needs_first(repo):
-    """The op refuses, and on the command line `--first` needs the word SNAPSHOT FIRST."""
+    """The op refuses with no file when a period is locked, unless `first` is given."""
     ops.run("periods.lock", {"root": str(repo), "book": "home", "period": "2025", "on": "2026-02-01",
                              "dry_run": False})
     snap = repo / "tests/snapshots/books.json"
     snap.unlink()
     out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False})
     assert not out["ok"] and not out["written"] and "no snapshot file" in out["refused"][0] and not snap.exists()
-    assert ops.cli_word(ops.operations()[0], {"first": True}) == "SNAPSHOT FIRST"
     out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "first": True})
     assert out["ok"] and out["written"] and snap.exists()

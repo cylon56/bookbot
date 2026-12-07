@@ -74,7 +74,7 @@ the lock and the snapshot must both agree to a change.
 
 With no snapshot file, there is nothing to compare with. So when the books have a closed year or month and the
 file is missing, `snapshot.write` refuses. If the file was deleted, restore it from git. If this is the first
-snapshot of books that are locked already, give `--first` (the word at the terminal is `SNAPSHOT FIRST`).
+snapshot of books that are locked already, give `--first`.
 
 A repo can name its relock command in books.yaml (`names.year_relock_command`, with `{year}`). The error of a
 broken year lock then shows it. `bookbot init` sets it to `bookbot periods.lock ... --relock`.

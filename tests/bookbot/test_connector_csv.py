@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, Snapshot, check_options
 from bookbot.connectors.csvfile import CsvFile, parse_amount
@@ -110,8 +111,8 @@ EXPECTED = '''; Imported by bookbot (csv). Generated: new entries are added at t
   Liabilities:Card:Example                      1000.00 USD
   Income:Uncategorized                         -1000.00 USD
 
-2026-12-05 balance Liabilities:Card:Example                       944.65 USD
-  import-id: "csv-balance:default/2026-12-05"
+2026-12-04 balance Liabilities:Card:Example                       -55.35 USD
+  import-id: "csv-balance:default/2026-12-04"
 '''
 
 
@@ -153,8 +154,17 @@ def test_a_balance_that_does_not_hold_is_an_observation(repo):
     r = run(repo)
     text = (repo / OUT).read_text()
     assert "balance Liabilities:Card:Example" not in text
-    assert 'custom "observed-balance" Liabilities:Card:Example 900.00 USD' in text
+    assert 'custom "observed-balance" Liabilities:Card:Example -100.00 USD' in text
     assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
+
+
+def test_a_later_line_of_the_newest_day_does_not_make_the_balance_wrong(repo):
+    drop(repo, "card-a.csv", CARD)
+    run(repo)
+    drop(repo, "card-b.csv", "Date,Description,Amount,Balance\n12/04/2026,LATE LINE,-4.00,940.65\n")
+    r = run(repo)
+    assert r.report["new"] == 1
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
 def test_a_descending_file_takes_the_balance_of_its_newest_line(repo):

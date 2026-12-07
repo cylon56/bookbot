@@ -255,12 +255,11 @@ class CsvFile:
     def normalize(self, snap: Snapshot, opts: Options) -> Batch:
         """The records of a snapshot. Pure."""
         batch = Batch(alerts=list(snap.alerts), skipped=snap.skipped)
-        balances: dict[str, tuple[dt.date, int, Decimal, str]] = {}  # ref -> (date, order, balance, currency)
+        balances: dict[str, tuple[dt.date, int, Decimal, str]] = {}  # ref -> (day, file number, balance, currency)
         unmapped: set[str] = set()
         cats = {k.casefold(): v for k, v in opts.categories.items()}
         first_day: dt.date | None = None
-        order = 0
-        for r in snap.responses:
+        for number, r in enumerate(snap.responses):
             if r.get("what") != "file" or not isinstance(r.get("body"), str):
                 continue
             name = str((r.get("params") or {}).get("name") or "?")
@@ -270,8 +269,9 @@ class CsvFile:
             descending = len(rows) > 1 and rows[0][1] > rows[-1][1]
             occurrences: dict[tuple[str, str], int] = {}
             bad: list[int] = []
+            newest: dict[str, tuple[dt.date, Decimal, str]] = {}  # ref -> the balance after its newest line
+            day_sum: dict[tuple[str, dt.date], Decimal] = {}
             for line, day, row in (reversed(rows) if descending else rows):
-                order += 1
                 try:
                     txn, balance = self._line(row, day, opts, cats, occurrences)
                 except ValueError:
@@ -297,8 +297,15 @@ class CsvFile:
                 batch.txns.append(ImportedTxn(
                     import_id=txn.import_id, account_ref=ref, date=day, amount=txn.amount * sign, currency=cur,
                     narration=txn.narration, payee=txn.payee, pending=txn.pending, extra=txn.extra))
-                if balance is not None and not txn.pending and (ref not in balances or (day, order) > balances[ref][:2]):
-                    balances[ref] = (day, order, balance * sign, cur)
+                if not txn.pending:
+                    day_sum[(ref, day)] = day_sum.get((ref, day), Decimal(0)) + txn.amount * sign
+                    if balance is not None and (ref not in newest or day >= newest[ref][0]):
+                        newest[ref] = (day, balance * sign, cur)
+            # The balance at the start of the newest day: the balance after its last line, less the lines of that
+            # day. A line of that day that comes in a later file then does not make the balance entry wrong.
+            for ref, (day, amount, cur) in newest.items():
+                if ref not in balances or (day, number) > balances[ref][:2]:
+                    balances[ref] = (day, number, amount - day_sum[(ref, day)], cur)
             if bad:
                 shown = ", ".join(map(str, bad[:5])) + (" ..." if len(bad) > 5 else "")
                 batch.alerts.append(f"BAD ROWS: {name}: {len(bad)} row(s) with no valid date or amount "
@@ -308,8 +315,7 @@ class CsvFile:
             batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}. Map it in the step options "
                                 "(accounts), or list it in ignore_accounts.")
         for ref, (day, _, amount, cur) in sorted(balances.items()):
-            batch.balances.append(BalanceObs(account_ref=ref, on=day + dt.timedelta(days=1), amount=amount,
-                                             currency=cur))
+            batch.balances.append(BalanceObs(account_ref=ref, on=day, amount=amount, currency=cur))
         batch.window_start = first_day
         return batch
 

@@ -106,9 +106,10 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
 
 ## Balances and pending lines
 
-- With a `balance` column, the step takes the balance after the newest line of each account. It asserts that balance
-  at the start of the next day, only when the book agrees. Otherwise it writes an `observed-balance` entry and a
-  `BALANCE DRIFT` alert.
+- With a `balance` column, the step takes the balance after the newest line of each account, less the lines of that
+  day. It asserts this balance at the start of that day, only when the book agrees. Otherwise it writes an
+  `observed-balance` entry and a `BALANCE DRIFT` alert. A line of the same day in a later export does not make the
+  entry wrong.
 - The order of the file (newest first or oldest first) is found from the dates.
 - With a `pending` column, a line whose value is in `pending_values` (default `pending`) is not posted. It becomes a
   note when the step has `pending: file` and `pending_out`.

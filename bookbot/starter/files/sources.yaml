@@ -1,0 +1,28 @@
+# sources.yaml: the refresh pipeline. `bookbot pipeline.plan` shows what is due, and
+# `bookbot pipeline.execute --no-dry-run` runs it. A sources.yaml is code: it names the commands that run.
+#
+# steps:   what a refresh runs, in this order. A step is a command. Its last output line is a JSON report
+#          (counts, "skipped", "alerts", "needs_decision"). A step may change only the files of its `writes`.
+# sources: the data that the books depend on, with its age. `stale_days` makes an old source show in the plan.
+
+pipeline:
+  run_at: "06:37"  # not on the hour: bank services ask clients to spread their requests
+
+# No step yet. An example: remove `steps: []`, then the comment marks of the step.
+steps: []
+#  - id: bank-csv
+#    name: Bank CSV files in the inbox
+#    run: [python, -m, my_importer]  # your importer. It reads inbox/ and writes the imports file of a year.
+#    schedule: daily
+#    timeout: 120
+#    feeds: [bank]
+#    writes: ["books/{{name}}/imports/*.beancount"]
+
+sources: []
+#  - id: bank
+#    name: Bank and card exports
+#    book: {{name}}
+#    files: ["books/{{name}}/imports/*.beancount"]
+#    schedule: manual
+#    stale_days: 35
+#    how: "Put a CSV export of the bank in inbox/, then run bookbot pipeline.execute --no-dry-run"

@@ -1,0 +1,32 @@
+# books.yaml: the facts of this repo that bookbot reads. Every path is from the repo root.
+# A books.yaml is code: it names commands and modules that bookbot runs. Review a change of it as a change of code.
+
+books:
+  {{name}}:
+    entity: "{{title}}"
+    main: books/{{name}}/main.beancount
+    ledger_dir: books/{{name}}
+    locks: books/{{name}}/locks.beancount
+    rules:
+      - books/{{name}}/rules/categorize.yaml
+
+names:
+  snapshot_file: books/snapshot.json  # the digests of the closed years and months (bookbot snapshot.write)
+  # The year lock shows this command when an entry of a locked year changes.
+  year_relock_command: "bookbot periods.lock --book {{name}} --period {year} --relock --reason '...' --no-dry-run"
+
+# Command checks. `bookbot check.all` runs them after the built-in checks (load, locks, snapshot).
+# checks:
+#   - id: bean-check
+#     run: [bean-check, books/{{name}}/main.beancount]
+
+# Named commands (`bookbot task.list`, `bookbot task.run --name ID`). Not for commands that fetch or move money.
+# tasks:
+#   - id: bean-check
+#     run: [bean-check, books/{{name}}/main.beancount]
+#     help: Check the book with bean-check.
+
+# The Bookbot page in Fava. false (the default): its buttons run dry runs only. Read SECURITY.md of bookbot before
+# you set it to true.
+fava:
+  writes: false

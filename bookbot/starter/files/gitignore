@@ -1,0 +1,20 @@
+# Run state of bookbot: the ledger lock, the refresh status and log, raw bank answers, the MCP audit log.
+.ingest/
+# Bank exports and statements. They hold account numbers and personal lines. The ledger is the record.
+inbox/
+raw/
+# The load cache of Beancount.
+*.picklecache
+# Python and tools.
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# Secrets: never in git. Keep them in the keychain or in environment variables.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets/

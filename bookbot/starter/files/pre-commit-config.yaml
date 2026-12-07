@@ -1,0 +1,16 @@
+# pre-commit (https://pre-commit.com): run `pre-commit install` one time. Then each commit runs these hooks.
+# In a uv project, write the entry as `uv run bookbot check.all --no-commands`.
+repos:
+  - repo: local
+    hooks:
+      - id: bookbot-check
+        name: bookbot check.all
+        entry: bookbot check.all --no-commands
+        language: system
+        pass_filenames: false
+        always_run: true
+  # A secret scan of each commit. Pin a release of gitleaks that you checked, then remove the comment marks.
+  # - repo: https://github.com/gitleaks/gitleaks
+  #   rev: vX.Y.Z
+  #   hooks:
+  #     - id: gitleaks

@@ -1,0 +1,18 @@
+; The {{name}} book. This file holds options, plugins and includes only: never an entry.
+; bookbot finds it through books.yaml (books: {{name}}: main).
+
+option "title" "{{title}}"
+option "operating_currency" "USD"
+
+; Closed periods. bean-check (and so `bookbot check.all`) fails when an entry of a locked year or a locked month
+; changes. The locks are in locks.beancount. Write them with `bookbot periods.lock` (a dry run first).
+; To lock only some accounts in a year lock (for example those of a tax return), give a scope:
+;   plugin "bookbot.periods.year_lock" "scope=^(Income|Expenses:Taxes)"
+plugin "bookbot.periods.year_lock"
+plugin "bookbot.periods.month_lock"
+
+include "accounts.beancount"
+include "prices.beancount"
+include "locks.beancount"
+; One file for each year. A new year needs no edit here. A glob that matches no file is an error: keep one file.
+include "years/*.beancount"

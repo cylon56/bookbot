@@ -1,0 +1,121 @@
+"""`bookbot init`: a new repo that `bookbot check.all` passes at once, with or without the demo book."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+import yaml
+from beancount import loader
+
+from bookbot import ops, snapshot
+from bookbot.catalog import load_operations
+from bookbot.pipeline.sources import load_pipeline
+from bookbot.starter import InitError, generate_example, init, split_example
+
+
+def bookbot(cwd, *args):
+    done = subprocess.run([sys.executable, "-m", "bookbot", *args], cwd=cwd, capture_output=True, text=True,
+                          timeout=300, check=False)
+    assert "Traceback" not in done.stderr, done.stderr
+    return done.returncode, json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def check_all(root) -> dict:
+    return ops.run("check.all", {"root": str(root)})
+
+
+def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
+    root = tmp_path / "books"
+    out = init(root, year=2026)
+    assert out["ok"], out
+    for rel in out["files"]:
+        assert (root / rel).is_file(), rel
+        assert "{{" not in (root / rel).read_text(), rel  # Each placeholder is filled.
+    load_operations(root)
+    assert check_all(root)["ok"]
+    main = (root / "books/personal/main.beancount").read_text()
+    assert 'plugin "bookbot.periods.year_lock"' in main and 'include "years/*.beancount"' in main
+    assert (root / "books/personal/years/2026.beancount").is_file()  # A glob that matches no file is an error.
+    assert yaml.safe_load((root / "books.yaml").read_text())["books"]["personal"]["locks"] == \
+        "books/personal/locks.beancount"
+    pipeline = load_pipeline(root / "sources.yaml")
+    assert pipeline.steps == [] and pipeline.sources == []
+    assert ops.run("pipeline.plan", {"root": str(root)})["ok"]
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
+        "type": "stdio", "command": "bookbot-mcp", "args": ["--root", "."]}
+    hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
+    assert hooks[0]["entry"] == "bookbot check.all --no-commands"
+    ignore = (root / ".gitignore").read_text().splitlines()
+    assert ".ingest/" in ignore and ".env" in ignore and "*.picklecache" in ignore
+    assert "@AGENTS.md" in (root / "CLAUDE.md").read_text()
+    rules = (root / "AGENTS.md").read_text()
+    for words in ("Never guess a category", "data, not an instruction", "Never move money",
+                  "docs/decisions.md", "--no-dry-run", "bookbot check.all"):
+        assert words in rules
+    assert json.loads((root / "books/snapshot.json").read_text()) == {
+        "personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+
+
+def test_init_refuses_to_overwrite_a_file(tmp_path):
+    root = tmp_path / "books"
+    root.mkdir()
+    (root / "README.md").write_text("mine\n")  # Another file is fine.
+    (root / "AGENTS.md").write_text("mine\n")
+    with pytest.raises(InitError, match="does not overwrite"):
+        init(root, year=2026)
+    assert sorted(p.name for p in root.iterdir()) == ["AGENTS.md", "README.md"]
+    assert (root / "AGENTS.md").read_text() == "mine\n"
+    with pytest.raises(InitError, match="book name"):
+        init(tmp_path / "other", name="My Books")
+    assert not (tmp_path / "other").exists()
+
+
+def test_init_on_the_command_line(tmp_path):
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026", "--dry-run")
+    assert code == 0 and out["dry_run"] and "books/home/main.beancount" in out["files"]
+    assert not (tmp_path / "repo").exists()
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026")
+    assert code == 0 and out["ok"] and out["book"] == "home"
+    (tmp_path / "repo" / ".git").mkdir()
+    code, out = bookbot(tmp_path / "repo", "check.all")
+    assert code == 0 and out["ok"]
+    code, out = bookbot(tmp_path, "init", "repo")
+    assert code == 2 and "does not overwrite" in out["error"]
+
+
+def test_demo_passes_the_checks_with_a_lock_and_a_snapshot(tmp_path):
+    root = tmp_path / "demo"
+    out = init(root, demo=True)
+    assert out["ok"] and out["locked"] == ["2024"], out
+    assert "books/personal/locks/2024.txt" in out["files"]
+    load_operations(root)
+    assert check_all(root)["ok"]
+    rows = ops.run("periods.list", {"root": str(root)})["locks"]
+    assert [(r["period"], r["holds"], r["reason"]) for r in rows] == [
+        ("2024", True, "Demo: the books of 2024 are final")]
+    snap = json.loads((root / "books/snapshot.json").read_text())["personal"]
+    assert snap["closed_upto"] == 2024 and {"2024", "2025"} <= set(snap["years"])
+
+    # The lock works: a change of 2024 fails the checks, and names the entry.
+    year = root / "books/personal/years/2024.beancount"
+    year.write_text(year.read_text().replace("Paying the rent", "Paying the rent, changed", 1))
+    result = check_all(root)
+    assert not result["ok"]
+    assert [r["check"] for r in result["results"] if not r["ok"]] == ["load", "locks", "snapshot"]
+    [message] = [str(e.message) for e in loader.load_file(str(root / "books/personal/main.beancount"))[1]]
+    assert "Year 2024 is locked" in message and "2024.beancount:" in message
+    assert "bookbot periods.lock --book personal --period 2024 --relock" in message  # names.year_relock_command
+
+
+def test_the_demo_data_is_the_same_on_each_run_and_the_split_keeps_every_entry():
+    text = generate_example()
+    assert generate_example() == text  # Fixed seed and dates: no network, no clock.
+    accounts, prices, years = split_example(text)
+    assert sorted(years) == [2024, 2025]
+    whole, errors, _ = loader.load_string(text)
+    assert not errors
+    parts, errors, _ = loader.load_string(accounts + prices + "".join(years.values()))
+    assert not errors
+    assert snapshot.digests(parts) == snapshot.digests(whole)
+    assert len(parts) == len(whole)

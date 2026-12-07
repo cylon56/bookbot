@@ -1,0 +1,16 @@
+# Categorization rules of the {{name}} book. The importer of this repo reads them; bookbot itself reads no key of
+# this file yet. The first rule that matches a bank line decides it. Keep specific rules above general ones.
+#
+#   id     a unique name. The importer writes it on the entry (`rule: "<id>"`), so the determinism report counts it.
+#   payee  a regex, searched in the bank text, not case sensitive.
+#   to     the account of the other side. It must be open in accounts.beancount.
+#
+# Add a rule when the same decision of the owner comes a second time. Write the date of that decision in
+# docs/decisions.md. Do not add a rule for a payee that sells many kinds of things: a person decides those lines.
+#
+# rules:
+#   - id: rent
+#     payee: "MAPLE STREET APTS"
+#     to: Expenses:Housing:Rent
+
+rules: []

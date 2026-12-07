@@ -16,7 +16,7 @@ from functools import cache
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 CONFIG_NAME = "books.yaml"
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
@@ -24,6 +24,11 @@ TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another
 
 class UntrustedRoot(PermissionError):
     """The books.yaml that the search found, or its folder, belongs to another user."""
+
+
+class ConfigError(ValueError):
+    """books.yaml cannot be used: bad YAML, an unknown key, or a value of the wrong type. The message names the file
+    and each problem."""
 
 
 class Owner(BaseModel):
@@ -241,16 +246,35 @@ def load_books(root: Path | str | None = None) -> BookSet:
     return _load(str(find_root(Path(root) if root else None)))
 
 
+def _problems(error: ValidationError, where: str = "") -> str:
+    return "; ".join(f"{'.'.join(filter(None, (where, *map(str, e['loc'])))) or 'top level'}: {e['msg']}"
+                     for e in error.errors())
+
+
 @cache
 def _load(root: str) -> BookSet:
-    raw = yaml.safe_load((Path(root) / CONFIG_NAME).read_text()) or {}
+    path = Path(root) / CONFIG_NAME
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
+    if not isinstance(raw, dict) or not isinstance(raw.get("books") or {}, dict):
+        raise ConfigError(f"{path}: the file must be a mapping, and `books` a mapping of book ids")
     books = {}
     for book_id, spec in (raw.get("books") or {}).items():
+        if not isinstance(spec or {}, dict):
+            raise ConfigError(f"{path}: books.{book_id}: a book must be a mapping")
         spec = dict(spec or {})
         spec.setdefault("entity", book_id)
-        books[book_id] = Book(id=book_id, root=Path(root), **spec)
-    return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
-                   tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+        try:
+            books[book_id] = Book(id=book_id, root=Path(root), **spec)
+        except ValidationError as e:
+            raise ConfigError(f"{path}: {_problems(e, f'books.{book_id}')}") from None
+    try:
+        return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
+                       tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+    except ValidationError as e:
+        raise ConfigError(f"{path}: {_problems(e)}") from None
 
 
 def names_of(root: Path | str) -> Names:

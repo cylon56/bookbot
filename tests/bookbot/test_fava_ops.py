@@ -151,6 +151,7 @@ def test_a_bad_or_missing_books_yaml_does_not_take_fava_down(tmp_path, bad):
     assert page.status_code == 200 and b"bookbot could not load" in page.data
     r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
     assert r.status_code == 500 and r.get_json()["error"].startswith("bookbot could not load")
+    assert "books.yaml" in r.get_json()["error"]  # The error names the file (ConfigError, or no books.yaml).
     r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
     assert r.status_code == 500 and r.get_json()["ok"] is False
 

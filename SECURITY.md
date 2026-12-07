@@ -42,8 +42,16 @@ bookbot is a tool for one person and one machine.
 - `mcp: {require_token: false}` lets the server start with no token. On stdio a token does not stop another user
   (the file permissions do that), so this is a choice for one person on one machine. Only `books.yaml` can make it.
 - Each operation that writes is a confirming tool: a real write needs the person to type its word, through MCP form
-  elicitation. A client that cannot ask gets a refusal. A session with MCP protocol 2026-07-28 or later gets a
-  refusal too: the server asks only in the middle of a call. `--read-only` serves no write tool.
+  elicitation. A client that cannot ask gets a refusal. `--read-only` serves no write tool.
+- The question works on each MCP protocol version: in the middle of the call up to 2025-11-25, and in an
+  `InputRequiredResult` from 2026-07-28 (the client calls again with the answer). The question shows the dry run
+  and a digest of it. The server runs the dry run again before the write; if it changed, nothing is written.
+- On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
+  makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a
+  state that says the person answered. Each question also has a request id on the server that takes one answer, so
+  an answer that is sent again does not write again.
+- The word proves what the client sent, not who typed it. A client that lets the model answer an elicitation makes
+  the word useless. Check your client (`docs/mcp.md`).
 - Each tool has a kind (`read`, `dry-run`, `confirm`) in its `_meta`. The server does not start if a tool has none.
 - Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`.
 - An error goes to the client as its message, after `redact`.
@@ -55,13 +63,17 @@ bookbot is a tool for one person and one machine.
 A repo can also write a server of its own. It adds the operations with `bookbot.ops.attach`:
 
 ```python
-ops.attach(server, wrap=guard, confirm=ask_person, context_type=Context)  # Each write asks for its word.
+ops.attach(server, wrap=guard, confirm=AskPerson(), context_type=Context)  # Each write asks for its word.
 ops.attach(server, wrap=guard, read_only=True)                             # No write tools.
 ```
 
 - With `confirm=`, each operation that writes is a confirming tool (`bookbot.mcp.tools.confirming_tool`). A dry run
-  runs at once. A real write runs the dry run first, then calls `confirm(ctx, word, message)`. That function must
-  ask the person, and raise unless the person typed the word.
+  runs at once. A real write runs the dry run first, then asks the person.
+- `confirm=AskPerson(...)` (`bookbot.mcp.confirm`) asks through the resolvers of the MCP SDK, so it works on each
+  protocol version, with the checks above. `server` must be an `MCPServer`: it seals `requestState`. If you give it
+  `request_state_security`, use the same ttl as `AskPerson(ttl=...)`.
+- `confirm=` can also be a function `confirm(ctx, word, message)`. The tool calls it in the middle of the call, so
+  it works up to MCP 2025-11-25 only. It must ask the person, and raise unless the person typed the word.
 - With no `confirm=` and no `read_only=True`, `attach` refuses a registry that has a write (ValueError). It never adds
   a write tool with no confirmation by default.
 - `unconfirmed_writes=True` adds each write as a plain tool: an agent can then write with nobody asked. Do not use it

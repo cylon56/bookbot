@@ -29,11 +29,15 @@ A tool of kind read changes no file. Some of them run commands that books.yaml n
 A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
-2. Asks the person, through the client, to type the word of the operation. The question shows the dry run.
-3. Runs the operation only if the person typed the word exactly.
+2. Asks the person, through the client, to type the word of the operation. The question shows the dry run (its
+   first 700 characters), a digest of the whole dry run, and a request id.
+3. Runs the dry run again. If the result is not the one in the question, nothing is written.
+4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
+   do not.
 
 The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
-question to the person. If the client cannot ask, the server refuses the write, and nothing is written.
+question to the person. If the client cannot ask, the server refuses the write, and nothing is written. A decline,
+a cancel or a wrong word writes nothing.
 
 With `--read-only` the tools of kind confirm are not there.
 
@@ -166,8 +170,32 @@ rely on it:
 Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
 an elicitation makes the word useless.
 
-The server asks in the middle of the call. That works in MCP sessions up to protocol 2025-11-25. A session with
-protocol 2026-07-28 or later has no such channel. There the server refuses each write, with a message that says so.
+### Protocol versions
+
+The server asks in the way of the MCP protocol that the client and the server agree on:
+
+| Protocol | How the question goes |
+|---|---|
+| 2025-11-25 and before | In the middle of the call: the server sends `elicitation/create`, and the client answers it. |
+| 2026-07-28 and later | The tool call gives an `InputRequiredResult` with the question. The client shows it, then calls the tool again with the answer (`inputResponses`) and the `requestState` of the server. |
+
+Both work. The client must declare form elicitation (an empty `elicitation: {}` counts) and, on 2026-07-28, must
+answer an `InputRequiredResult` and send the `requestState` back. The tests of bookbot use the client of the MCP
+Python SDK (2.3) on both. Which protocol Claude Code or Claude Desktop use, and how they show the question, is not
+tested here: do the check above.
+
+On 2026-07-28 a question can take more than one round, and the server runs the dry run again in each round:
+
+- If the dry run changes between rounds (the books changed), the question changes too, and you are asked again.
+  Your answer to the old question is not used.
+- A request id takes one answer: a word, a decline or a cancel. If the client sends an answer again, the server
+  asks again. It does not write a second time.
+- The server seals `requestState` with a key that it makes at each start (AES-GCM, in the MCP SDK). A client cannot
+  make up or change the state, or use it for another call. A question is open for 10 minutes. A restart of the
+  server ends each open question.
+
+A write whose dry run gives another result each time (a clock time, a random name) cannot be confirmed: the
+question never stays the same. The operations of bookbot do not do that. Check the operations of your repo.
 
 When writes through MCP do not work, use the command line (`bookbot task.run --name x --no-dry-run`) or the Bookbot
 page of Fava.

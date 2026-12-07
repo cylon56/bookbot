@@ -14,7 +14,7 @@ steps:
     connector: simplefin
     secret: keychain:bookbot-simplefin       # The access URL. Never the value.
     windowed: true
-    window: {days: 14, margin: 7, catch_up_max: 90}
+    window: {days: 14, margin: 7, catch_up_max: 90}   # days: 14 is the default of a simplefin step
     timeout: 180
     feeds: [bank-home]
     profile: auto-post                       # or staged: every line gets the flag "!"
@@ -39,10 +39,20 @@ The runner runs the step as a command: `python -m bookbot.connectors.run --root 
 connector step has the same contract as any other step: one retry, the timeout, the checks, the undo and the commit.
 The connector process reads the secret itself. The secret is never in argv, in the output or in a file of the repo.
 
+The days: a daily run asks for the last `window.days` days. A `simplefin` step that does not set `window.days` asks
+for **14 days**. Each line is then in about 14 answers, so a line that the bank posts late, with an older date, still
+comes in, and the ledger keeps each one once (by its `import-id`). After an outage the runner asks for the days since
+the last good run plus `margin`, at most `catch_up_max` (90). The connector splits a long window into requests of at
+most `chunk_days` (60) days.
+
+The retry: when the connector command fails, the runner runs it once more with `--reuse-since`. If the first try
+fetched and saved a good answer before it failed (for example on a `writes` glob or a book that does not load), the
+retry posts that saved answer again and asks the server nothing. So a retry never spends the request budget twice.
+
 Each run:
 
 1. Fetch. The raw answers are saved in `.ingest/raw/<step>/` (mode 0600, not in git). They hold no credential.
-2. Normalize. Each line becomes a neutral record with an `import-id`: `simplefin:<connection>/<account>/<line>`.
+2. Normalize. Each line becomes a neutral record with an `import-id`: `simplefin:<account id>/<line id>`.
 3. Post. A line whose `import-id` is in the book is skipped. A new line gets the account of the first rule that
    matches it. A line that no rule matches goes to `unmatched_out` or `unmatched_in` with the flag `!`, and the step
    report lists it in `needs_decision`.
@@ -80,12 +90,18 @@ A mapped account that is not open is an alert, and its lines wait.
 3. List the accounts and copy their ids to `options.accounts`:
 
    ```sh
-   bookbot simplefin.accounts --step bank
+   bookbot simplefin.fetch_accounts --step bank   # One request (no lines). Command line only.
+   bookbot simplefin.accounts --step bank         # The last saved answer. No request.
    ```
+
+   `simplefin.accounts` never asks the server: it lists the newest saved answer (of a run of the step, or of
+   `fetch_accounts`) and says how old it is (`as_of`, `age_hours`). It is the one an agent can call through MCP.
+   `simplefin.fetch_accounts` makes a request, so it is for the command line only, like `simplefin.claim`.
 
 4. Run the step: `bookbot pipeline.run` (or `pipeline.execute --only bank --no-dry-run`).
 
-`simplefin.claim` is for the command line only. It is never an MCP tool and never runs on the Fava page.
+`simplefin.claim` and `simplefin.fetch_accounts` are for the command line only. They are never MCP tools and never
+run on the Fava page. No MCP tool or Fava button sends a request to the server.
 
 ## Options of the simplefin connector
 
@@ -105,15 +121,16 @@ A mapped account that is not open is an alert, and its lines wait.
 | `max_requests_per_day` | `6` | The local request budget (at most 24, the limit of the server). |
 | `chunk_days` | `60` | Days in one request (at most 90, the limit of the server). |
 | `timezone` | this machine | The time zone of the dates (IANA name). |
-| `raw_keep_days` | `180` | Saved answers older than this are deleted. |
+| `raw_keep_days` | `90` | Saved answers older than this are deleted each time a fetch saves one. |
 
-Unknown options are refused when `sources.yaml` loads.
+Unknown options are refused when `sources.yaml` loads. The days of a daily fetch are `window.days` of the step (default
+14 for `simplefin`), not an option.
 
 ## What it writes
 
 ```beancount
 2026-12-01 * "Corner Market" "CORNER MARKET #12"
-  import-id: "simplefin:CON-0002/ACT-0002/TRN-C1"
+  import-id: "simplefin:ACT-0002/TRN-C1"
   rule: "groceries"
   transacted: 2026-11-30
   Liabilities:Card:Example                       -42.10 USD
@@ -132,6 +149,38 @@ Some servers give old lines new ids, for example after a reconnect. A new line w
 as a booked line, within `rotation_days`, whose old id is gone from the answer, is not posted. The step report has a
 `possible-duplicate` item for it. Three equal charges with three ids stay three entries.
 
+## A reconnect: remap the account
+
+After a reconnect at the server an account can have a new id. The step then says `NOT MAPPED: SimpleFIN account
+<new id>` and posts nothing for it. Tell bookbot that the new id is the old account:
+
+```sh
+bookbot simplefin.status --step bank                       # The old id stops getting lines; the new one is not mapped.
+bookbot simplefin.remap --step bank --old ACT-0002 --new ACT-0009              # A dry run: shows the entry.
+bookbot simplefin.remap --step bank --old ACT-0002 --new ACT-0009 --no-dry-run
+```
+
+It adds one entry to the generated file of this year, then runs `check.all` (and puts the file back if it fails):
+
+```beancount
+2026-12-08 custom "simplefin-remap" "ACT-0002" "ACT-0009"
+```
+
+From then on the two ids are one account:
+
+- A line booked as `simplefin:ACT-0002/TRN-C1` is known as `simplefin:ACT-0009/TRN-C1`: no duplicate.
+- The new id gets the mapping of the old one (`options.accounts`). Nothing changes in `sources.yaml`.
+- New lines are written with the new id. Old entries keep theirs: nothing is rewritten.
+- If the server gave the lines new ids too, the check of "Ids that change" holds them as `possible-duplicate`.
+- A chain works (`A` to `B`, then `B` to `C`). A remap that would make a loop is refused.
+
+On the api and ui surfaces a real remap needs the word `REMAP`.
+
+Why an entry in the book and not a setting in `sources.yaml`: the book is the dedup state. The `import-id` entries and
+`import-ignore` are in the book, so the remap is too. A copy of the book, a run on another machine, or a replay of an
+old answer gives the same result, the remap has a date, and it is in the same commit history as the entries it
+affects. The mapping of the old id is still the one place that says which book account the lines go to.
+
 ## Errors and alerts
 
 - `errlist` of the server becomes alerts (`SIMPLEFIN con.auth: ...`). The server asks each app to show them.
@@ -140,7 +189,8 @@ as a booked line, within `rotation_days`, whose old id is gone from the answer, 
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
   say what to fix.
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
-  mapped, and mapped accounts with no line for 45 days (a replaced card?). It reads files only.
+  mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
+  only.
 
 ## Replay
 
@@ -151,6 +201,7 @@ ui surfaces) writes, runs `check.all`, and puts every file back if a check fails
 ## Write a connector
 
 A connector is a class with `name`, `source` (the first part of each `import-id`), an `Options` model (a subclass of
-`bookbot.connectors.PostingOptions`), `fetch(ctx) -> Snapshot` and `normalize(snapshot, options) -> Batch`. Only
-`fetch` may use the network. Register it as an entry point of the group `bookbot.connectors`, or name it in
+`bookbot.connectors.PostingOptions`), `fetch(ctx) -> Snapshot` and `normalize(snapshot, options) -> Batch`, and
+optionally `window_days` (the days of a daily fetch). Only `fetch` may use the network. An `import-id` is
+`<source>:<account ref>/<line id>`; then `custom "<source>-remap" "<old ref>" "<new ref>"` works for it too. Register it as an entry point of the group `bookbot.connectors`, or name it in
 `sources.yaml` as `package.module:Class`. See `bookbot/connectors/__init__.py`.

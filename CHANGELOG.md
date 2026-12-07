@@ -3,14 +3,14 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
-## Unreleased (draft)
+## Unreleased
 
 Connectors. A step can name a connector in place of a command. The first connector is SimpleFIN. See
 `docs/connectors.md`.
 
 Changes that a repo must act on:
 
-- None. A step with `connector:` stopped the run with an error in 0.4.0. It now runs
+- None. A step with `connector:` stopped the run with an error in 0.4.0 (that stopgap is gone). It now runs
   `python -m bookbot.connectors.run`.
 
 New:
@@ -20,16 +20,28 @@ New:
 - `bookbot.connectors`: the records (`ImportedTxn`, `BalanceObs`, `Batch`, `Snapshot`), the entry point group
   `bookbot.connectors`, and the shared posting code. The ledger is the state: an `import-id` that the book has is
   never posted again.
-- `simplefin` connector: claim, fetch in windows of at most 90 days, a daily request budget, `errlist` alerts,
-  pending lines as notes (optional), balance entries only when they hold, a check for ids that change.
-- Operations: `simplefin.claim` (command line only), `simplefin.accounts`, `simplefin.replay` (a dry run by default,
-  word `REFRESH`), `simplefin.status`.
+- `simplefin` connector: claim, fetch in windows of at most `chunk_days` (default 60, at most 90), a daily request
+  budget (`max_requests_per_day`, default 6, at most 24), `errlist` alerts, pending lines skipped (or notes in a
+  file), balance entries only when they hold, a check for ids that change. A line that no rule matches is posted with
+  the flag `!` to `Expenses:Uncategorized` or `Income:Uncategorized`. The import-id is
+  `simplefin:<account id>/<line id>`.
+- A connector step with no `window.days` asks for the days of its connector: 14 for SimpleFIN, so that a line that
+  posts late still comes in.
+- Saved answers (`.ingest/raw/<step>/`, mode 0600, not in git) are deleted after `raw_keep_days` (default 90).
+- Operations: `simplefin.claim` and `simplefin.fetch_accounts` (command line only: they make a request),
+  `simplefin.accounts` (the last saved answer and its age, no request), `simplefin.remap` (after a reconnect:
+  `custom "simplefin-remap" "<old>" "<new>"` in the book, a dry run by default, word `REMAP`), `simplefin.replay` (a
+  dry run by default, word `REFRESH`), `simplefin.status`.
+- The runner retries a failed connector step with `--reuse-since`: the retry posts the answer that the first try
+  saved, so it spends no second request.
 
 Security:
 
 - `redact` masks a URL in base64 (a SimpleFIN setup token is one).
 - The claim URL and the access URL must be https on a host in `allowed_hosts`. No redirect is followed.
 - A secret reference is read in the connector process only. `keychain:` stores the value through stdin, not argv.
+- No MCP tool and no Fava button sends a request to the SimpleFIN server. See "Connectors and SimpleFIN" in
+  `SECURITY.md`.
 
 ## 0.4.0 (2026-12-07)
 

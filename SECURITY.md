@@ -194,6 +194,41 @@ after a word such as `token` or `password`, and tokens of a known shape (a bookb
 - The status file (`<state_dir>/status.json`) holds the `needs_decision` items of a step with no filter. It is not
   in git.
 
+## Connectors and SimpleFIN
+
+A connector step (`docs/connectors.md`) reads a bank feed. The SimpleFIN access URL is a password: anyone who has it
+can read the balances and lines of each connected account until it is revoked at the server.
+
+- **The secret flow.** `bookbot simplefin.claim --step bank` reads the setup token from the terminal (not shown) or
+  from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
+  claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`, Linux
+  `secret-tool`; the value goes on stdin), then reads it back to check it. `sources.yaml` holds only the reference
+  (`keychain:NAME` or `env:NAME`), never the value. The connector process (`python -m bookbot.connectors.run`) reads
+  the secret itself: it is not in the environment or the argv of the runner, and a replay never reads it.
+- **A setup token works one time.** If the claim gets HTTP 403, someone may have claimed the token first. Revoke it at
+  the server and make a new one. A setup token in output is masked by `redact` (a URL in base64), and an access URL
+  by the user-and-password filter.
+- **The host allowlist.** The claim URL and the access URL must be `https`, on port 443, on a host in the
+  `allowed_hosts` of the step (default: the two SimpleFIN Bridge hosts). The match is exact (no suffix match). A
+  redirect is never followed, so the credentials go only to the host that was checked. The host is checked before a
+  request counts toward the budget. Add another host only if you trust that server with your bank data.
+- **The request budget.** The server allows about 24 requests a day and can turn off an access that asks for more.
+  bookbot keeps its own count (`max_requests_per_day`, default 6, at most 24) in `<state_dir>/simplefin/`. A retry
+  of the runner posts the answer that the failed try saved and asks the server nothing.
+- **Which surfaces make a request.** Only the step (through the runner) and the command-line operations
+  `simplefin.claim` and `simplefin.fetch_accounts`. Both are `cli_only`: never an MCP tool, never on the Fava page,
+  refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer and says how old it is.
+  `simplefin.replay` and `simplefin.remap` write to the book, so through MCP they are confirming tools (words
+  `REFRESH` and `REMAP`).
+- **Raw snapshots.** Each fetch saves the raw answers in `<state_dir>/raw/<step>/` (by default `.ingest/raw/`): mode
+  0600 in a folder of mode 0700, with a `.gitignore` of `*` so that no copy of the repo commits them. They hold
+  account names, balances and lines, but no credential: a snapshot with a user and password in a URL is not saved.
+  They are deleted after `raw_keep_days` (default 90) each time a fetch saves one. Delete the folder to remove them
+  all; a replay then has nothing to read.
+- **Text of the server is data.** Names, payees and descriptions are cleaned (no control characters, a length cap)
+  and quoted on one line. They go to the rules as text and never become an instruction or a directive. Each
+  generated text passes the write guard (`parse_proposed`), which allows only the custom types that bookbot writes.
+
 ## Files that bookbot writes
 
 The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.

@@ -199,6 +199,10 @@ after a word such as `token` or `password`, and tokens of a known shape (a bookb
 
 ## Files that bookbot writes
 
+The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.
+The token store is written with mode 600 (it holds hashes only). The files of `bookbot init` hold no secret and
+follow your umask. The log of a background run is mode 600.
+
 A whole-file write goes to a temp file with a random name in the same folder, then replaces the file in one step.
 A reader never sees half a file, and a symlink at the path is replaced, not followed. Files that are appended to or
 held open (the lock file, the log of a background run) are written in place.

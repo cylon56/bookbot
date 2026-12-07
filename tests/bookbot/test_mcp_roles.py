@@ -91,3 +91,19 @@ def test_a_good_token_prefix_mints_a_token_that_verifies(tmp_path):
     s = auth.McpSettings(prefix="Books2026", tokens_path=tmp_path / "t.yaml", audit_db=tmp_path / "a.db", owner="o")
     _, token = auth.mint(s, "laptop")
     assert auth.verify(s, token).name == "laptop"
+
+
+def test_a_new_audit_database_is_for_its_owner_only(tmp_path):
+    import os
+    import stat
+
+    old = os.umask(0o022)
+    try:
+        s = auth.McpSettings(prefix="bbt", tokens_path=tmp_path / "t.yaml", audit_db=tmp_path / "log" / "a.db",
+                             owner="o")
+        auth.audit(s, token_id="x", surface="s", tool="t", args={}, ok=True)
+    finally:
+        os.umask(old)
+    for path in (s.audit_db, *s.audit_db.parent.glob("a.db-*")):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+    assert stat.S_IMODE(s.audit_db.parent.stat().st_mode) == 0o700

@@ -40,6 +40,7 @@ Fixes:
 - MCP audit log: a call with bad arguments or an unknown tool has a row (`refused`), the first round of a question
   has a row (`asked`), and a confirmed write has a row before it runs (`pending`). If that row cannot be written,
   nothing is written. The new column `status` says which step a row is; an old database gets it at the next start.
+- MCP: a new audit database is made with mode 600 (a new folder 700). Before, it followed the umask (often 644).
 - `pipeline.execute`: the dry run plans with `only`, `everything` and `trigger`, and says whether the run commits
   (`would_commit`).
 - Fava: the page script calls the endpoints through Fava's `ctx.api`. Under `fava --prefix` the old URLs were wrong.

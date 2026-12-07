@@ -191,9 +191,14 @@ def store_lock(s: McpSettings, path: Path | None = None):
 
 
 def connect(s: McpSettings, path: Path | None = None) -> sqlite3.Connection:
-    """Open the audit database. The folder and the table are made if they are missing."""
+    """Open the audit database. The folder and the table are made if they are missing. A new folder is 0700 and a
+    new database 0600 (SQLite gives its -wal and -shm files the mode of the database): the log holds the arguments of
+    each call."""
     path = Path(path or s.audit_db)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not path.exists():
+        with contextlib.suppress(FileExistsError):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     db = sqlite3.connect(path, timeout=30)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)

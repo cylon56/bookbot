@@ -4,7 +4,6 @@ All of it is read from files (the run log, the ledger files of the sources, the 
 """
 
 import datetime as dt
-import fcntl
 import glob
 import json
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 import yaml
 from beancount.parser import parser
 
+from bookbot import posix
 from bookbot.pipeline.sources import Pipeline
 
 
@@ -162,6 +162,7 @@ def start(pipeline: Pipeline, root: Path, trigger: str) -> int:
     run lock until it ends. The run takes the ledger lock itself. Raise RunBusy when a run is in progress."""
     folder = state_dir(pipeline, root)
     folder.mkdir(exist_ok=True)
+    fcntl = posix.fcntl("a background run")
     with (folder / "run.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

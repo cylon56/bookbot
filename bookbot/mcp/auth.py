@@ -23,7 +23,6 @@ import base64
 import contextlib
 import dataclasses
 import datetime as dt
-import fcntl
 import hashlib
 import hmac
 import json
@@ -34,6 +33,8 @@ import tempfile
 from pathlib import Path
 
 import yaml
+
+from bookbot import posix
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mcp_audit (
@@ -172,6 +173,7 @@ def save_tokens(s: McpSettings, rows: list[dict], path: Path | None = None) -> N
 def store_lock(s: McpSettings, path: Path | None = None):
     """Hold an exclusive lock for a read-change-write of the token store, so that two writers do not lose a record.
     The lock is a flock on the folder of the store: no extra file, and it holds across the replace of the store."""
+    fcntl = posix.fcntl("the lock of the token store")
     folder = Path(path or s.tokens_path).parent
     folder.mkdir(parents=True, exist_ok=True)
     fd = os.open(folder, os.O_RDONLY)

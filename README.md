@@ -18,7 +18,8 @@ package, `bookbot-ledger`, from a version tag of the repo:
 uv add "bookbot-ledger @ git+https://github.com/cylon56/bookbot@v0.3.0"
 ```
 
-It needs Python 3.11 or later, and Linux or macOS (it uses POSIX file locks).
+It needs Python 3.11 or later, and Linux or macOS (it uses POSIX file locks and process groups). Windows is not
+supported: there the read commands work, and each lock (ledger, run, token store) stops with an error. Use WSL.
 
 Core dependencies: `beancount`, `pydantic`, `pyyaml`. Extras: `bookbot-ledger[mcp]` for the MCP kit, `bookbot-ledger[fava]` for the
 Fava kit and the dashboard render check. bookbot sets no upper pin: the repo that uses it pins what it needs. It

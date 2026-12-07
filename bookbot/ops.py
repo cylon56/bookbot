@@ -63,7 +63,12 @@ class Op:
 
     @property
     def tool_name(self) -> str:
-        return self.name.replace(".", "_").replace("-", "_")
+        return tool_name(self.name)
+
+
+def tool_name(name: str) -> str:
+    """The MCP tool name of an operation: `books.list` is `books_list`. Two operations never share one."""
+    return name.replace(".", "_").replace("-", "_")
 
 
 class OpError(Exception):
@@ -93,6 +98,16 @@ def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bo
             owner = getattr(reg[name].fn, "__module__", "?")
             refused.append(f"operation {name!r} of {getattr(fn, '__module__', '?')} is not loaded: {owner} already "
                            "has an operation of that name. Rename it.")
+            return fn
+        tool = tool_name(name)
+        clash = next((o for o in reg.values() if o.tool_name == tool), None)
+        if clash is not None:  # Two names with one MCP tool name: an agent would call the wrong one.
+            why = (f"operation {name!r} has the MCP tool name {tool!r}, and so has {clash.name!r} "
+                   f"({getattr(clash.fn, '__module__', '?')}). Rename one of them.")
+            refused = REFUSED.get()
+            if refused is None:
+                raise ValueError(why)
+            refused.append(f"{why} {name!r} is not loaded.")
             return fn
         doc = inspect.getdoc(fn) or ""
         if not doc:
@@ -310,6 +325,9 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
     for spec in operations(registry):
         if spec.cli_only or (read_only and spec.writes):
             continue
+        if spec.tool_name in names:  # A registry made without op() can still have two.
+            raise ValueError(f"two operations have the MCP tool name {spec.tool_name!r}, one of them {spec.name!r}. "
+                             "Rename one of them.")
         if spec.writes and confirm is not None:
             from bookbot.mcp.tools import confirming_tool  # The kit has no MCP SDK import, so this is cheap.
 

@@ -115,3 +115,23 @@ def test_a_repo_operation_with_a_core_name_is_refused_alone(tmp_path):
     assert any("'check.all'" in line for line in catalog.problems())
     catalog.load_operations(repo)  # A second load (Fava reloads a book) still reports it.
     assert any("'check.all'" in line for line in catalog.problems())
+
+
+def test_a_repo_operation_with_the_tool_name_of_another_is_refused_alone(tmp_path):
+    m = _name()
+    text = GOOD.format(ns=m).replace(f'"{m}.fine"', f'"{m}.a_b"') + textwrap.dedent(f'''
+        @op("{m}_a.b", I, O)
+        def clash(inp):
+            "The same MCP tool name as {m}.a_b."
+            return O()
+
+        @op("{m}.later", I, O)
+        def later(inp):
+            "An operation after the refused one."
+            return O()
+        ''')
+    repo = make_repo(tmp_path, [m], {f"{m}.py": text})
+    code, out, err = bookbot(repo, "help")
+    assert code == 0 and "Traceback" not in err, err
+    assert f"{m}.a_b" in out and f"{m}.later" in out and f"{m}_a.b" not in out
+    assert f"MCP tool name '{m}_a_b'" in err

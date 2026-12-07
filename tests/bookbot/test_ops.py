@@ -83,6 +83,38 @@ def test_an_operation_needs_a_docstring_and_a_unique_name(reg):
             """Again."""
 
 
+def test_two_operations_never_share_one_mcp_tool_name():
+    """`a.b_c` and `a_b.c` are both the tool `a_b_c`. The second one is refused when it registers."""
+    registry: dict = {}
+
+    @ops.op("a.b_c", AddIn, AddOut, registry=registry)
+    def first(inp):
+        """First."""
+
+    with pytest.raises(ValueError, match="MCP tool name 'a_b_c'.*'a.b_c'"):
+        @ops.op("a_b.c", AddIn, AddOut, registry=registry)
+        def second(inp):
+            """Second."""
+    with pytest.raises(ValueError, match="MCP tool name 'a_b_c'"):
+        @ops.op("a-b.c", AddIn, AddOut, registry=registry)
+        def third(inp):
+            """Third."""
+    assert list(registry) == ["a.b_c"]
+
+
+def test_attach_refuses_two_tools_with_one_name(reg):
+    """A registry made by hand (not by op()) can still have two: attach() refuses it."""
+    spec = reg["math.add"]
+    hand = {"math.add": spec, "math_add": ops.Op("math_add", spec.fn, AddIn, AddOut, False, "Add.")}
+
+    class Server:
+        def add_tool(self, fn, name=None, description=None):
+            pass
+
+    with pytest.raises(ValueError, match="MCP tool name 'math_add'"):
+        ops.attach(Server(), hand, read_only=True)
+
+
 def test_as_tool_has_the_signature_of_the_input_model(reg):
     tool = ops.as_tool(reg["math.add"], reg)
     sig = inspect.signature(tool)

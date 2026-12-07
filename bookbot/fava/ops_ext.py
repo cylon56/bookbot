@@ -72,7 +72,7 @@ class BookbotOps(FavaExtensionBase):
             return jsonify({"ok": False, "error": why}), 403
         if self.load_error:
             return self._failed()
-        rows, writes = ops.describe(), self.writes_on()
+        rows, writes = [r for r in ops.describe() if not r["cli_only"]], self.writes_on()
         if not writes:  # No word to read when no write can run.
             rows = [{**row, "confirm": ""} for row in rows]
         return jsonify({"ok": True, "writes": writes, "operations": rows})

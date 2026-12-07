@@ -28,6 +28,9 @@ One operation, four surfaces, the same result on each (call() is the one door fo
   ui    A button in the interface, for the operations that have a `ui` label. It calls the api.
 On the api and ui surfaces a real write needs the confirmation word of the operation in the request. So a script or
 a page cannot write by accident: a person sees the dry run first, then gives the word.
+
+An operation with cli_only=True is a command for a person at a terminal only (for example one that reads a secret
+from the terminal). attach() does not make it a tool, and call() refuses it on every surface.
 """
 
 import argparse
@@ -55,6 +58,7 @@ class Op:
     help: str
     ui: str = ""  # The label of its button in the interface. Empty: not in the interface.
     confirm: str = ""  # The word that a real write needs on the api and ui surfaces.
+    cli_only: bool = False  # True: the command line only. Never an MCP tool, never on the api or ui surface.
 
     @property
     def tool_name(self) -> str:
@@ -73,7 +77,7 @@ CONFIRM_WORD = "BOOK"
 
 
 def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bool = False, ui: str = "",
-       confirm: str = CONFIRM_WORD, registry: dict[str, Op] | None = None) -> Callable:
+       confirm: str = CONFIRM_WORD, cli_only: bool = False, registry: dict[str, Op] | None = None) -> Callable:
     """Register a function as an operation. The first line of its docstring is the help text."""
 
     def register(fn: Callable) -> Callable:
@@ -87,7 +91,9 @@ def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bo
             field = input.model_fields.get("dry_run")
             if field is None or field.annotation is not bool or field.default is not True:
                 raise ValueError(f"operation {name!r} writes, so its input needs `dry_run: bool = True`")
-        reg[name] = Op(name, fn, input, output, writes, doc, ui, confirm if writes else "")
+        if cli_only and ui:
+            raise ValueError(f"operation {name!r} is for the command line only, so it has no button")
+        reg[name] = Op(name, fn, input, output, writes, doc, ui, confirm if writes else "", cli_only)
         return fn
 
     return register
@@ -122,6 +128,8 @@ def call(name: str, data: dict | None = None, *, surface: str = "api", confirm: 
     spec = reg.get(name)
     if spec is None:
         raise OpError(f"no operation {name!r}. Operations: {', '.join(sorted(reg)) or 'none'}")
+    if spec.cli_only:
+        raise OpError(f"{name} is for the command line only. Run `bookbot {name}` in a terminal")
     if surface == "ui" and not spec.ui:
         raise OpError(f"{name} is not an operation of the interface")
     data = dict(data or {})
@@ -133,7 +141,8 @@ def call(name: str, data: dict | None = None, *, surface: str = "api", confirm: 
 def describe(registry: dict[str, Op] | None = None, ui_only: bool = False) -> list[dict]:
     """Each operation as data: for an API client, and for the interface to draw a button and a form."""
     return [{"name": s.name, "tool": s.tool_name, "help": s.help, "writes": s.writes, "ui": s.ui,
-             "confirm": s.confirm, "input": s.input.model_json_schema(), "output": s.output.model_json_schema()}
+             "confirm": s.confirm, "cli_only": s.cli_only, "input": s.input.model_json_schema(),
+             "output": s.output.model_json_schema()}
             for s in operations(registry) if s.ui or not ui_only]
 
 
@@ -273,7 +282,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
                                 for a server that an agent calls. It exists for a test or a server that confirms in
                                 its own way.
     With none of them, a registry that has a write is an error (ValueError). It is never a silent default."""
-    writes = [s.name for s in operations(registry) if s.writes]
+    writes = [s.name for s in operations(registry) if s.writes and not s.cli_only]
     if writes and not read_only:
         if confirm is None and not unconfirmed_writes:
             raise ValueError(
@@ -285,7 +294,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
             raise ValueError("confirm= needs context_type=: the Context class of the MCP SDK (the server injects it)")
     names = []
     for spec in operations(registry):
-        if read_only and spec.writes:
+        if spec.cli_only or (read_only and spec.writes):
             continue
         if spec.writes and confirm is not None:
             from bookbot.mcp.tools import confirming_tool  # The kit has no MCP SDK import, so this is cheap.
@@ -303,6 +312,7 @@ def render_docs(registry: dict[str, Op] | None = None) -> str:
     lines = ["| Operation | MCP tool | Writes | What it does | Input |", "|---|---|---|---|---|"]
     for spec in operations(registry):
         fields = ", ".join(f"`{n}`" + ("" if f.is_required() else "?") for n, f in spec.input.model_fields.items())
-        lines.append(f"| `{spec.name}` | `{spec.tool_name}` | {'yes' if spec.writes else 'no'} | "
+        lines.append(f"| `{spec.name}` | {'none (command line only)' if spec.cli_only else f'`{spec.tool_name}`'} | "
+                     f"{'yes' if spec.writes else 'no'} | "
                      f"{spec.help.splitlines()[0]} | {fields or 'none'} |")
     return "\n".join(lines) + "\n"

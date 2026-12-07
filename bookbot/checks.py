@@ -53,6 +53,32 @@ class CheckOut(BaseModel):
     at: str = ""  # When the checks ended, in UTC (YYYY-MM-DDTHH:MM:SSZ).
     seconds: float = 0.0  # The time of all checks.
     bookbot_version: str = ""
+    warnings: list[str] = Field(default_factory=list)  # Not a failure: something for the owner to look at.
+
+
+AGENT_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
+ANSWER_HOOKS = ("Elicitation", "ElicitationResult")  # Claude Code hooks that can answer an MCP question.
+
+
+def agent_settings_warnings(root) -> list[str]:
+    """Warnings for the Claude Code settings of the repo: a hook that can answer the question of the MCP server in
+    place of the person (Elicitation, ElicitationResult). A repo's settings can come with a clone or a pull."""
+    out = []
+    for rel in AGENT_SETTINGS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            hooks = (json.loads(path.read_text()) or {}).get("hooks") or {}
+        except (OSError, ValueError, AttributeError) as e:
+            out.append(f"{rel}: cannot read it ({type(e).__name__}). Check that it has no Elicitation hook.")
+            continue
+        found = [h for h in ANSWER_HOOKS if isinstance(hooks, dict) and h in hooks]
+        if found:
+            out.append(f"{rel} has a hook {', '.join(found)}: it can answer the question of the MCP server in place "
+                       "of the person, and a write needs the person's word. Remove it unless you wrote it and know "
+                       "what it does (SECURITY.md).")
+    return out
 
 
 def _seconds(start: float) -> float:
@@ -155,4 +181,5 @@ def check_all(inp: CheckIn) -> CheckOut:
                 continue
             results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
-                    at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__)
+                    at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
+                    warnings=agent_settings_warnings(books.root))

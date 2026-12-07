@@ -53,7 +53,12 @@ bookbot is a tool for one person and one machine.
   state that says the person answered. Each question also has a request id on the server that takes one answer, so
   an answer that is sent again does not write again.
 - The word proves what the client sent, not who typed it. A client that lets the model answer an elicitation makes
-  the word useless. Check your client (`docs/mcp.md`).
+  the word useless. Check your client (`docs/mcp.md`, "Tested clients").
+- Something other than the person can answer the question, with no change to bookbot: a Claude Code `Elicitation`
+  (or `ElicitationResult`) hook, and the `onElicitation` callback of an Agent SDK app. A hook can come with the
+  repo: a committed `.claude/settings.json` is code. Review a change of it like a change of `books.yaml`, and look at
+  your own settings and plugins too. `bookbot check.all` warns when the repo's `.claude/settings.json` or
+  `.claude/settings.local.json` has such a hook. The `.claude/settings.json` of `bookbot init` has no hook.
 - Each tool has a kind (`read`, `dry-run`, `confirm`) in its `_meta`. The server does not start if a tool has none.
 - Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`:
   calls with bad arguments, the first round of a question (`asked`), and a row before each confirmed write

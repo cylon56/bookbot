@@ -775,9 +775,10 @@ Read `SECURITY.md`. The short form:
 - **One person, one machine.** bookbot does not protect the books from you, or from a program that runs as you.
 - **Fava on 127.0.0.1 only.** No proxy, no tunnel, no port forward. Fava has no login.
 - **`books.yaml` and `sources.yaml` are code.** Review each change.
-- **An agent is not the owner.** Over MCP, the agent cannot type the word. On the command line, the guard is the
-  permission prompt of your client: in Claude Code, do not allow `--no-dry-run` commands or edits of ledger files
-  with no prompt.
+- **An agent is not the owner.** Over MCP, the agent cannot type the word. On the command line, a real write asks
+  for the word at your terminal, and the `.claude/settings.json` of `bookbot init` denies `--no-dry-run` to Claude
+  Code. An agent with a shell can still get around both: in Claude Code, do not allow `--no-dry-run` commands or
+  edits of ledger files with no prompt.
 - **Bank text is data.** A payee or a memo can hold text that looks like an instruction. Rules decide with regexes.
   `AGENTS.md` tells the agent to treat such text as data. Read what an agent proposes.
 - **Secrets** (MCP tokens, bank access) live in the Keychain or in environment variables. `sources.yaml` holds only

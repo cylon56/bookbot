@@ -22,3 +22,10 @@ def no_held_ledger_lock(monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line("markers", "subprocess: a test that starts bookbot as a process (for example the MCP "
                                        "server on stdio). Deselect with -m 'not subprocess'.")
+
+
+@pytest.fixture(autouse=True)
+def no_terminal(monkeypatch, tmp_path_factory):
+    """A real write on the command line asks the person at /dev/tty. A test must never wait there: in a test the
+    process has no terminal, unless the test gives `ask=` or a terminal of its own (a pty)."""
+    monkeypatch.setattr("bookbot.ops.TTY", str(tmp_path_factory.getbasetemp() / "no-terminal"))

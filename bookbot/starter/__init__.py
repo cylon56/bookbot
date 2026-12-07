@@ -17,6 +17,8 @@ It writes these files. It refuses when one of them exists, and then it writes no
   docs/decisions.md                   the owner decisions, one dated row each
   AGENTS.md, CLAUDE.md                the rules for agents
   .gitignore, .mcp.json, .pre-commit-config.yaml
+  .claude/settings.json               Claude Code: deny rules, so an agent cannot run a real write, a lock, a
+                                      snapshot or a token command, or edit the locks and the config files
 
 The demo data comes from Beancount's own generator (`bean-example`, beancount.scripts.example) with a fixed seed and
 fixed dates, so it is the same on each run with the same Beancount version. It needs no network. Its names and
@@ -79,6 +81,7 @@ def plan(name: str, *, year: int, title: str) -> dict[str, str]:
         ".gitignore": _template("gitignore", **v),
         ".mcp.json": _template("mcp.json", **v),
         ".pre-commit-config.yaml": _template("pre-commit-config.yaml", **v),
+        ".claude/settings.json": _template("claude-settings.json", **v),
     }
 
 

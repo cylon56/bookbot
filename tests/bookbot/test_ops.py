@@ -63,8 +63,107 @@ def test_cli_prints_one_json_line_and_sets_the_exit_code(reg, capsys):
 
 def test_a_write_is_a_dry_run_by_default(reg, capsys):
     assert ops.run("note.write", {"text": "x"}, reg)["total"] == 0
-    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], reg) == 0
+    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], reg, ask=lambda word, text: "BOOK\n") == 0
     assert json.loads(capsys.readouterr().out)["total"] == 1
+
+
+# A real write on the command line asks the person at the terminal
+
+
+def test_a_cli_write_with_no_terminal_is_refused(reg, capsys):
+    """An agent that runs commands with no terminal (or cron) cannot write with --no-dry-run alone."""
+    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], reg) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert not out["ok"] and "needs the person to type BOOK at a terminal" in out["error"]
+    assert "Nothing was written" in out["error"]
+
+
+def test_a_cli_write_shows_the_arguments_and_the_dry_run_and_needs_the_exact_word(reg, capsys):
+    asked = []
+
+    def person(answer):
+        def ask(word, text):
+            asked.append((word, text))
+            return answer
+        return ask
+
+    assert ops.cli(["note.write", "--text", "hello", "--no-dry-run"], reg, ask=person("book")) == 2
+    assert "did not type BOOK" in json.loads(capsys.readouterr().out)["error"]
+    word, text = asked[0]
+    assert word == "BOOK" and 'Arguments: {"text": "hello"}' in text and '"total": 0' in text
+    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], reg, ask=person("  BOOK \n")) == 0
+    assert json.loads(capsys.readouterr().out)["total"] == 1
+    assert ops.cli(["note.write", "--text", "x"], reg, ask=person("")) == 0  # A dry run asks nobody.
+    assert len(asked) == 2
+
+
+def test_a_relock_and_a_closed_change_need_a_stronger_word():
+    spec = ops.Op("periods.lock", lambda i: i, BaseModel, BaseModel, True, "Lock.", confirm="LOCK", cli_only=True)
+    assert ops.cli_word(spec, {"period": "2025"}) == "LOCK"
+    assert ops.cli_word(spec, {"period": " 2025 ", "relock": True}) == "RELOCK 2025"
+    assert ops.cli_word(spec, {"allow_closed_change": True}) == "CHANGE CLOSED"
+
+
+def test_the_scheduled_run_needs_no_word():
+    """cron, launchd, a routine and pipeline.run run `pipeline.execute --no-dry-run` with no terminal. It runs the
+    due steps only. `only` or `everything` makes it a run that a person chose, so it asks."""
+    spec = ops.Op("pipeline.execute", lambda i: i, BaseModel, BaseModel, True, "Run.", confirm="REFRESH")
+    assert ops.scheduled_run(spec, {"dry_run": False, "commit": True, "trigger": "cli"})
+    assert not ops.scheduled_run(spec, {"dry_run": False, "only": ["wipe"]})
+    assert not ops.scheduled_run(spec, {"dry_run": False, "everything": True})
+    other = ops.Op("task.run", lambda i: i, BaseModel, BaseModel, True, "Run.", confirm="RUN")
+    assert not ops.scheduled_run(other, {"dry_run": False})
+
+
+def test_a_cli_write_stops_when_the_dry_run_changes_before_the_answer(capsys):
+    registry: dict = {}
+    calls = []
+
+    @ops.op("note.write", WriteIn, AddOut, writes=True, registry=registry)
+    def write(inp: WriteIn) -> AddOut:
+        """Write a note."""
+        calls.append(inp.dry_run)
+        return AddOut(ok=True, total=len(calls) if inp.dry_run else 100)
+
+    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], registry, ask=lambda w, t: "BOOK") == 2
+    assert "dry run changed" in json.loads(capsys.readouterr().out)["error"] and False not in calls
+
+
+PTY_CHECK = """
+import os, pty, sys
+from bookbot import ops
+pid, fd = pty.fork()
+if pid == 0:  # The child: its controlling terminal is the pty.
+    try:
+        os._exit(0 if ops.ask_terminal("RUN", "the dry run").strip() == "RUN" else 3)
+    except BaseException:
+        os._exit(4)
+shown = b""
+while b"Type RUN to confirm" not in shown:
+    chunk = os.read(fd, 1024)
+    if not chunk:
+        sys.exit("the child ended before it asked")
+    shown += chunk
+os.write(fd, b"RUN\\n")
+while True:  # Read the echo to the end: on macOS a process waits at exit until its terminal output is read.
+    try:
+        if not os.read(fd, 1024):
+            break
+    except OSError:  # EIO: the child closed the terminal.
+        break
+_, status = os.waitpid(pid, 0)
+print(b"the dry run" in shown, os.waitstatus_to_exitcode(status))
+"""
+
+
+def test_ask_terminal_reads_the_word_from_a_real_terminal():
+    """With a terminal (a pty here) the question goes to the terminal, and the answer comes from it. The pty is made
+    in a process of its own: a fork of the test process (with threads) can deadlock."""
+    import subprocess
+    import sys
+
+    done = subprocess.run([sys.executable, "-c", PTY_CHECK], capture_output=True, text=True, timeout=60, check=False)
+    assert done.stdout.split() == ["True", "0"], done.stderr
 
 
 def test_a_writing_operation_needs_a_dry_run_field():

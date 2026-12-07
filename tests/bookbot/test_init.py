@@ -123,3 +123,20 @@ def test_the_demo_data_is_the_same_on_each_run_and_the_split_keeps_every_entry()
     assert not errors
     assert snapshot.digests(parts) == snapshot.digests(whole)
     assert len(parts) == len(whole)
+
+
+def test_init_writes_claude_code_deny_rules_and_no_hook(tmp_path):
+    """The agent of a new repo cannot run a real write, a lock, a snapshot or a token command through Claude Code's
+    Bash tool, or edit the locks and the config files. The file has no hook: a hook (Elicitation) could answer the
+    question of the MCP server in place of the person."""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    settings = json.loads((root / ".claude/settings.json").read_text())
+    assert set(settings) == {"$schema", "permissions"} and set(settings["permissions"]) == {"deny"}
+    deny = settings["permissions"]["deny"]
+    for rule in ("Bash(*--no-dry-run*)", "Bash(*periods.lock*)", "Bash(*snapshot.write*)", "Bash(*mcp token*)",
+                 "Edit(books/*/locks.beancount)", "Edit(books/*/locks/**)", "Edit(books.yaml)",
+                 "Edit(config/mcp-tokens.yaml)", "Edit(.claude/settings.json)"):
+        assert rule in deny
+    rules = (root / "AGENTS.md").read_text()
+    assert "You never run a real write yourself" in rules and "give the owner\n   the exact command" in rules

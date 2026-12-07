@@ -18,6 +18,14 @@ Changes that a repo must act on:
 - Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
   elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
 - `option "use_precise_interpolation" "TRUE"` in a book can change the booked numbers: relock each closed period.
+- Command line: a real write (`--no-dry-run`) shows the dry run and the arguments on the terminal and asks for the
+  word of the operation there (`RELOCK <period>` for a relock, `CHANGE CLOSED` for `--allow-closed-change`). With
+  no terminal it is refused. The scheduled run (`pipeline.execute --no-dry-run` with no `--only` and no
+  `--everything`) needs no word, so cron, launchd, routines and `pipeline.run` work as before. A script that ran
+  another write with `--no-dry-run` must run it in a terminal now, or call `bookbot.ops.run` from Python.
+- `bookbot init` writes `.claude/settings.json` with Claude Code deny rules for real writes, locks, the snapshot,
+  token commands and the config files. `AGENTS.md` tells the agent to give the owner the command of a real write,
+  not to run it. Copy both into an older repo by hand.
 
 Fixes:
 

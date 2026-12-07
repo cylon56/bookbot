@@ -126,3 +126,19 @@ def test_the_operation_is_a_read_operation_with_no_button():
     load_operations()
     spec = {o.name: o for o in ops.operations()}["pipeline.morning"]
     assert not spec.writes and spec.ui == "" and spec.tool_name == "pipeline_morning"
+
+
+def test_a_log_of_the_bookbot_runner_does_not_claim_that_every_step_was_due():
+    """bookbot's own runner logs no `not_due` (the run log text is a contract, so it stays as it is). The summary must
+    not say "Steps not due: none" for such a log: it does not know."""
+    from bookbot.pipeline import runner
+
+    rec = {"id": "r1", "started": "2026-12-02T06:30:00-05:00", "trigger": "cli", "status": "ok", "summary": ""}
+    text = runner.log_entries(rec, [{"id": "bank", "name": "Bank", "status": "ok", "counts": {}}])
+    s = morning.summarize(parse(text), TODAY)
+    assert s.not_due_logged is False and s.not_due.count == 0
+    lines = morning.render(s, morning.OldSources()).splitlines()
+    assert "Steps not due: not in the run log" in lines and "Steps not due: none" not in lines
+    logged = morning.summarize(parse(run("r1", "2026-12-02", "09:00:00", "cli", not_due="")), TODAY)
+    assert logged.not_due_logged is True
+    assert "Steps not due: none" in morning.render(logged, morning.OldSources())

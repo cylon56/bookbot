@@ -5,6 +5,10 @@
   the steps that failed, were skipped or were not due in the newest run
   the sources with old data
 
+Some values come only from a run log that another runner wrote (`engine: external`): the steps that were not due
+(`not_due`), a `cloud...` trigger, and `partial`. bookbot's own runner does not log them, so the summary says
+"not in the run log" for the steps that were not due, and "none in the run log" for the cloud run.
+
 No model writes it and no network is used: the same files give the same summary. Each list has at most MAX_ITEMS
 items and a `more` number. `text` is the same summary as about 15 plain lines, for a terminal or an email.
 Importing this module registers the operation `pipeline.morning`.
@@ -79,6 +83,8 @@ class Summary(BaseModel):
     failed: Names = Field(default_factory=Names)
     skipped: Names = Field(default_factory=Names)
     not_due: Names = Field(default_factory=Names)
+    not_due_logged: bool = Field(True, description="false: the newest run did not log the steps that were not due "
+                                 "(bookbot's own runner does not), so `not_due` is empty because it is not known")
 
 
 def _names(items: Iterable[str]) -> Names:
@@ -128,6 +134,7 @@ def summarize(entries: Iterable, today: dt.date, patterns: Iterable = ()) -> Sum
     out.failed = _names(str(e.meta.get("step")) for e in steps if e.meta.get("status") == "failed")
     out.skipped = _names(str(e.meta.get("step")) for e in steps if e.meta.get("status") == "skipped")
     out.not_due = _names(x for x in str(newest.meta.get("not_due", "")).split(",") if x)
+    out.not_due_logged = "not_due" in newest.meta
     return out
 
 
@@ -154,6 +161,9 @@ def render(s: Summary, old: OldSources) -> str:
     lines.append(f"Alerts that stay: {s.still.count}" + (
         f" (the oldest since run {min(a.first_seen for a in s.still.items)})" if s.still.items else ""))
     for title, group in (("Failed steps", s.failed), ("Skipped steps", s.skipped), ("Steps not due", s.not_due)):
+        if group is s.not_due and not s.not_due_logged:
+            lines.append(f"{title}: not in the run log")
+            continue
         lines.append(f"{title}: " + (", ".join(group.items) + (f" and {group.more} more" if group.more else "") if group.count else "none"))
     lines += _listed("Old sources", old, lambda x: f"{x.name} (last {x.last}, {x.age} days, limit {x.stale_days})")
     if not old.count:

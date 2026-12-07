@@ -236,9 +236,10 @@ def test_normalize_makes_records_with_ids_dates_and_errlist_alerts():
         dt.date(2026, 12, 1), Decimal("-42.10"), "Corner Market", "CORNER MARKET #12", dt.date(2026, 11, 30))
     assert any(a.startswith("SIMPLEFIN con.auth") and "Reconnect Other Bank" in a for a in batch.alerts)
     assert any(a.startswith("NOT MAPPED: SimpleFIN account ACT-SAV-0003") for a in batch.alerts)
-    # The balance of the card: reported at 18:00, plus the line that posted at 20:00 the same day.
+    # The balance of the card: reported at 18:00 on 2026-12-06. No line of that day is in it (SNACK BAR posts at
+    # 20:00), so it is the balance at the start of that day.
     card = next(b for b in batch.balances if b.account_ref == "ACT-CRD-0002")
-    assert (card.on, card.amount) == (dt.date(2026, 12, 7), Decimal("-8.35"))
+    assert (card.on, card.amount) == (dt.date(2026, 12, 6), Decimal("-5.35"))
     assert {a.id for a in batch.accounts} == {"ACT-CHK-0001", "ACT-CRD-0002", "ACT-SAV-0003", "ACT-PTS-0004"}
     assert "simplefin:ACT-SAV-0003/TRN-S1" in batch.seen  # Seen, though not mapped.
 
@@ -265,7 +266,19 @@ def test_invert_changes_the_sign_of_lines_and_balances():
     inverted = opts(accounts={"ACT-CRD-0002": {"account": "Liabilities:Card:Example", "invert": True}})
     batch = SimpleFIN().normalize(snap_of(body("v2_day1")), inverted)
     assert next(t for t in batch.txns if t.import_id.endswith("TRN-C1")).amount == Decimal("42.10")
-    assert batch.balances[0].amount == Decimal("8.35")
+    assert batch.balances[0].amount == Decimal("5.35")
+
+
+def test_the_balance_is_at_the_start_of_its_day_less_the_lines_of_that_day_that_it_holds():
+    """Reported at 18:00 on 2026-12-07: STREAMING CO (12:00 that day) is in it, a line at 20:00 is not. The record
+    is at the start of 2026-12-07, less the 12:00 line only."""
+    b = body("v2_day2")
+    card = next(a for a in b["accounts"] if a["id"] == "ACT-CRD-0002")
+    late = int(dt.datetime(2026, 12, 7, 20, tzinfo=dt.UTC).timestamp())
+    card["transactions"].append({"id": "TRN-C10", "posted": late, "amount": "-4.00", "description": "LATE"})
+    batch = SimpleFIN().normalize(snap_of(b, fetched="2026-12-08T06:37:00+00:00"), opts(accounts=MAP))
+    (bal,) = [x for x in batch.balances if x.account_ref == "ACT-CRD-0002"]
+    assert (bal.on, bal.amount) == (dt.date(2026, 12, 7), Decimal("-18.34") - Decimal("-9.99"))
 
 
 def test_text_of_the_server_is_cleaned():

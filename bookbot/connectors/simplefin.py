@@ -442,12 +442,13 @@ class SimpleFIN:
                 return
             stamp = int(a["balance-date"])
             day = day_of(stamp, tz)
-            # Lines of the balance day that posted after the balance time are not in it, but a balance entry on the
-            # next day counts them.
-            later = sum((Decimal(str(t["amount"])) * sign for t in a["txns"].values()
-                         if not _is_pending(t) and int(t.get("posted") or 0) > stamp
-                         and day_of(t["posted"], tz) == day), Decimal(0))
-            batch.balances.append(BalanceObs(account_ref=aid, on=day + dt.timedelta(days=1), amount=amount + later,
+            # The balance at the start of the balance day: the balance less the lines of that day that it holds
+            # (posted at or before the balance time). As csv, ofx and evm do. A line of that day that comes in a later
+            # fetch (a bank that posts late) then does not make the balance entry wrong.
+            earlier = sum((Decimal(str(t["amount"])) * sign for t in a["txns"].values()
+                           if not _is_pending(t) and int(t.get("posted") or 0) <= stamp
+                           and day_of(t["posted"], tz) == day), Decimal(0))
+            batch.balances.append(BalanceObs(account_ref=aid, on=day, amount=amount - earlier,
                                              currency=cur, reported_at=dt.datetime.fromtimestamp(stamp, dt.UTC)))
 
 

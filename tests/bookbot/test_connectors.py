@@ -142,17 +142,17 @@ EXPECTED_DAY1 = '''; Imported by bookbot (simplefin). Generated: new entries are
   Assets:Bank:Checking                           -60.00 USD
   Expenses:Utilities                              60.00 USD
 
+2026-12-06 custom "observed-balance" Assets:Bank:Checking 1234.56 USD
+  import-id: "simplefin-observed:ACT-CHK-0001/2026-12-06"
+  ledger: "8295.35 USD"
+
 2026-12-06 ! "SNACK BAR"
   import-id: "simplefin:ACT-CRD-0002/TRN-C8"
   Liabilities:Card:Example                        -3.00 USD
   Expenses:Uncategorized                           3.00 USD
 
-2026-12-07 custom "observed-balance" Assets:Bank:Checking 1234.56 USD
-  import-id: "simplefin-observed:ACT-CHK-0001/2026-12-07"
-  ledger: "8295.35 USD"
-
-2026-12-07 balance Liabilities:Card:Example                        -8.35 USD
-  import-id: "simplefin-balance:ACT-CRD-0002/2026-12-07"
+2026-12-06 balance Liabilities:Card:Example                        -5.35 USD
+  import-id: "simplefin-balance:ACT-CRD-0002/2026-12-06"
 '''
 
 
@@ -238,6 +238,42 @@ def test_a_balance_that_does_not_hold_is_an_observation_and_the_checks_still_pas
     # The next day: the drift is an alert again, but no second observation within balance_every_days.
     r = replay(repo, "v2_day3", 9)
     assert r.report["balances_drift"] == 1 and (repo / OUT).read_text().count("observed-balance") == 1
+
+
+def test_the_balance_is_asserted_at_the_start_of_its_day_so_a_late_line_of_that_day_keeps_the_checks_green(repo):
+    """The balance of 2026-12-06 18:00 is -5.35. It holds no line of that day (SNACK BAR posts at 20:00), so the entry
+    is -5.35 at the start of 2026-12-06. The next fetch brings a line of 2026-12-06 that the bank posted late: the
+    entry stays right. The balance of 2026-12-07 holds STREAMING CO (12:00 that day): less it, -9.35 at its start."""
+    write_sources(repo, balance_every_days=1)
+    r = replay(repo, "v2_day1", 7)
+    assert r.report["balances_ok"] == 1 and checks_pass(repo)
+    body = json.loads((SF / "v2_day2.json").read_text())
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    late = int(dt.datetime(2026, 12, 6, 21, tzinfo=dt.UTC).timestamp())
+    card["transactions"].append({"id": "TRN-C9", "posted": late, "amount": "-1.00", "description": "LATE KIOSK"})
+    card["balance"] = "-19.34"
+    r = replay(repo, "v2_day2", 8, text=json.dumps(body))
+    text = (repo / OUT).read_text()
+    assert "TRN-C9" in text and r.report["balances_ok"] == 1 and not r.report.get("balances_drift")
+    assert "2026-12-06 balance Liabilities:Card:Example                        -5.35 USD" in text
+    assert "2026-12-07 balance Liabilities:Card:Example                        -9.35 USD" in text
+    assert checks_pass(repo)
+
+
+def test_a_balance_less_the_lines_of_its_day_is_an_observation_when_the_book_does_not_agree(repo):
+    """Only a balance that the book already has is asserted. Here the book misses a line of the balance day that the
+    bank holds: the start-of-day amount drifts, so it is an observation and an alert, and the checks pass."""
+    body = json.loads((SF / "v2_day1.json").read_text())
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    card["balance"] = "-6.35"  # One dollar more than the lines give.
+    r = replay(repo, "v2_day1", 7, text=json.dumps(body))
+    text = (repo / OUT).read_text()
+    assert r.report.get("balances_ok", 0) == 0 and r.report["balances_drift"] == 2
+    assert any(a.startswith("BALANCE DRIFT: Liabilities:Card:Example: simplefin -6.35 USD, book -5.35 USD at the "
+                            "start of 2026-12-06") for a in r.report["alerts"])
+    assert '2026-12-06 custom "observed-balance" Liabilities:Card:Example -6.35 USD' in text
+    assert "balance Liabilities:Card:Example" not in text.replace("observed-balance", "")
+    assert checks_pass(repo)
 
 
 def test_a_line_in_a_closed_year_is_not_imported(repo):

@@ -105,9 +105,10 @@ def _index_entries(idx: Index, entries) -> None:
             idx.ignored.add(str(e.values[0].value))
         elif isinstance(e, data.Open):
             idx.opened.add(e.account)
-        elif isinstance(e, data.Balance):
-            if e.date > idx.last_balance.get(e.account, dt.date.min):
-                idx.last_balance[e.account] = e.date
+        elif isinstance(e, data.Balance) or (isinstance(e, data.Custom) and e.type == OBSERVED_TYPE and e.values):
+            account = e.account if isinstance(e, data.Balance) else str(e.values[0].value)
+            if e.date > idx.last_balance.get(account, dt.date.min):
+                idx.last_balance[account] = e.date  # A balance entry or an observation: the last check of the account.
         elif isinstance(e, data.Transaction) and iid:
             text = _key(" ".join(x for x in (e.payee, e.narration) if x))
             for p in e.postings:
@@ -289,25 +290,25 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if b.account_ref in pending_refs:
             counts["balances_held"] += 1  # A pending line may be in the balance of the service.
             continue
-        last = idx.last_balance.get(m.account)
-        if last and (b.on - last).days < opts.balance_every_days:
-            continue
         bid = f"{source}-balance:{b.account_ref}/{b.on}"
         oid = f"{source}-observed:{b.account_ref}/{b.on}"
         if bid in idx.ids or oid in idx.ids or _closed(idx, b.on):
             continue
         book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[m.account])
         holds = book_amount.quantize(Decimal("0.01")) == b.amount.quantize(Decimal("0.01"))
+        if not holds:  # Each run says it. An entry is written at most once in balance_every_days.
+            counts["balances_drift"] += 1
+            res.alerts.append(f"BALANCE DRIFT: {m.account}: {source} {_amount(b.amount)} {b.currency}, "
+                              f"book {_amount(book_amount)} {b.currency} at the start of {b.on}")
+        last = idx.last_balance.get(m.account)
+        if last and (b.on - last).days < opts.balance_every_days:
+            continue
         if holds and opts.balances == "verify":
             text = f"{b.on} balance {m.account:<40} {_amount(b.amount):>12} {b.currency}\n  {IMPORT_ID}: {quote(bid)}\n"
             counts["balances_ok"] += 1
         else:
             text = (f'{b.on} custom "{OBSERVED_TYPE}" {m.account} {_amount(b.amount)} {b.currency}\n'
                     f"  {IMPORT_ID}: {quote(oid)}\n  ledger: {quote(_amount(book_amount) + ' ' + b.currency)}\n")
-            if not holds:
-                counts["balances_drift"] += 1
-                res.alerts.append(f"BALANCE DRIFT: {m.account}: {source} {_amount(b.amount)} {b.currency}, "
-                                  f"book {_amount(book_amount)} {b.currency} at the start of {b.on}")
         entries.append(((b.on, m.account, "~" + bid), text, None))
     # 3. Write the text, per file.
     by_path: dict[Path, list[str]] = defaultdict(list)

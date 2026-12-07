@@ -224,6 +224,9 @@ def test_a_balance_that_does_not_hold_is_an_observation_and_the_checks_still_pas
     assert any(a.startswith("BALANCE DRIFT: Assets:Bank:Checking: simplefin 1234.56 USD") for a in r.report["alerts"])
     assert "balance Assets:Bank:Checking" not in (repo / OUT).read_text()
     assert checks_pass(repo)
+    # The next day: the drift is an alert again, but no second observation within balance_every_days.
+    r = replay(repo, "v2_day3", 9)
+    assert r.report["balances_drift"] == 1 and (repo / OUT).read_text().count("observed-balance") == 1
 
 
 def test_a_line_in_a_closed_year_is_not_imported(repo):

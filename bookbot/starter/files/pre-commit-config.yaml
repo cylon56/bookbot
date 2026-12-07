@@ -1,5 +1,5 @@
 # pre-commit (https://pre-commit.com): run `pre-commit install` one time. Then each commit runs these hooks.
-# In a uv project, write the entry as `uv run bookbot check.all --no-commands`.
+# In a uv project, write the entry as `uv run bookbot check.all --no-commands` (bookbot init --uv does).
 repos:
   - repo: local
     hooks:

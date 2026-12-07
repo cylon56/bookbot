@@ -110,8 +110,9 @@ uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.4.0
 uv run bookbot init .
 ```
 
-In a uv project, run each command with `uv run`. Then also change `.mcp.json` and `.pre-commit-config.yaml` to
-`uv run ...` (see `docs/init.md`).
+In a uv project, run each command with `uv run`. `bookbot init` sees the project (a `uv.lock` or a
+`pyproject.toml`) and writes `.mcp.json` and `.pre-commit-config.yaml` with `uv run ...` (`--uv`, `--no-uv`; see
+`docs/init.md`).
 
 - Python 3.11 or later, and Linux or macOS (bookbot uses POSIX file locks and process groups). Windows is not
   supported: there the read commands work, and each lock (ledger, run, token store) stops with an error. Use WSL.

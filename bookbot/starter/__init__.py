@@ -3,6 +3,8 @@
   bookbot init mybooks                 an empty book "personal": books.yaml, the ledger files, the agent rules
   bookbot init mybooks --demo          the same, with two years of invented data, 2024 locked, and a snapshot
   bookbot init mybooks --name home     the book id is "home"
+  bookbot init mybooks --uv            .mcp.json and the pre-commit hook run `uv run ...` (a uv project). The default
+                                       is --uv when the folder has a uv.lock or a pyproject.toml; --no-uv turns it off
 
 It writes these files. It refuses when one of them exists, and then it writes nothing:
 
@@ -60,13 +62,30 @@ def _template(file: str, **values: str) -> str:
     return text
 
 
-def plan(name: str, *, year: int, title: str) -> dict[str, str]:
-    """The files of a new repo with an empty book: path (from the repo root) -> text."""
+def uv_project(target: Path) -> bool:
+    """True when target is (or will be) a uv project: it has a uv.lock or a pyproject.toml."""
+    return (target / "uv.lock").is_file() or (target / "pyproject.toml").is_file()
+
+
+def _uv_files(files: dict[str, str]) -> dict[str, str]:
+    """.mcp.json and .pre-commit-config.yaml for a uv project: each runs bookbot with `uv run`."""
+    mcp = json.loads(files[".mcp.json"])
+    for server in mcp["mcpServers"].values():
+        server["args"] = ["run", server["command"], *server["args"]]
+        server["command"] = "uv"
+    hook = files[".pre-commit-config.yaml"]
+    hook = "\n".join(line for line in hook.split("\n") if not line.startswith("# In a uv project"))
+    hook = hook.replace("entry: bookbot check.all", "entry: uv run bookbot check.all")
+    return {**files, ".mcp.json": json.dumps(mcp, indent=2) + "\n", ".pre-commit-config.yaml": hook}
+
+
+def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str]:
+    """The files of a new repo with an empty book: path (from the repo root) -> text. uv: a uv project (_uv_files)."""
     book = f"books/{name}"
     v = {"name": name, "title": title, "year": str(year)}
     from bookbot.periods.ops import HEADER  # The header that periods.lock writes in a new locks file.
 
-    return {
+    files = {
         "books.yaml": _template("books.yaml", **v),
         "sources.yaml": _template("sources.yaml", **v),
         f"{book}/main.beancount": _template("main.beancount", **v),
@@ -83,6 +102,7 @@ def plan(name: str, *, year: int, title: str) -> dict[str, str]:
         ".pre-commit-config.yaml": _template("pre-commit-config.yaml", **v),
         ".claude/settings.json": _template("claude-settings.json", **v),
     }
+    return _uv_files(files) if uv else files
 
 
 def generate_example() -> str:
@@ -124,12 +144,12 @@ def split_example(text: str) -> tuple[str, str, dict[int, str]]:
     return text_of(accounts, "\n\n"), text_of(prices, "\n"), {y: text_of(b, "\n\n") for y, b in sorted(years.items())}
 
 
-def demo_files(name: str) -> dict[str, str]:
+def demo_files(name: str, uv: bool = False) -> dict[str, str]:
     """The files of the demo book: those of plan(), with the data of bean-example."""
     accounts, prices, years = split_example(generate_example())
     note = (f"; Demo data: invented by Beancount's generator (bean-example, seed {DEMO['seed']}, "
             f"{DEMO['begin']} to {DEMO['end']}).\n")
-    files = plan(name, year=min(years), title=DEMO_TITLE)
+    files = plan(name, year=min(years), title=DEMO_TITLE, uv=uv)
     book = f"books/{name}"
     files[f"{book}/accounts.beancount"] = _template("accounts.beancount", name=name) + "\n" + note + "\n" + accounts
     files[f"{book}/prices.beancount"] = _template("prices.beancount", name=name) + note + "\n" + prices
@@ -140,9 +160,10 @@ def demo_files(name: str) -> dict[str, str]:
 
 
 def init(target: Path | str, *, name: str = "personal", demo: bool = False, year: int | None = None,
-         dry_run: bool = False) -> dict:
+         dry_run: bool = False, uv: bool | None = None) -> dict:
     """Write a new repo in target (a new or an existing folder). Return the result as data. Raise InitError when the
-    name is bad or a file exists (then nothing is written)."""
+    name is bad or a file exists (then nothing is written). uv: run bookbot with `uv run` in .mcp.json and the
+    pre-commit hook; None: when target is a uv project (uv_project)."""
     if not NAME.match(name):
         raise InitError(f"the book name is lower case letters, digits, '-' and '_', and starts with a letter: "
                         f"not {name!r}")
@@ -150,14 +171,15 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
     if target.exists() and not target.is_dir():
         raise InitError(f"{target} exists and is not a folder")
     title = DEMO_TITLE if demo else f"The {name} book"
-    files = demo_files(name) if demo else plan(name, year=year or dt.date.today().year, title=title)
+    uv = uv_project(target) if uv is None else uv
+    files = demo_files(name, uv) if demo else plan(name, year=year or dt.date.today().year, title=title, uv=uv)
     snapshot_rel = "books/snapshot.json"
     there = sorted(p for p in [*files, snapshot_rel] if (target / p).exists() or (target / p).is_symlink())
     if there:
         raise InitError(f"{target} has {len(there)} of the files already ({', '.join(there[:5])}"
                         f"{', ...' if len(there) > 5 else ''}). bookbot init does not overwrite a file. Use a new "
                         "folder, or move those files away")
-    out = {"ok": True, "root": str(target), "book": name, "demo": demo, "dry_run": dry_run,
+    out = {"ok": True, "root": str(target), "book": name, "demo": demo, "dry_run": dry_run, "uv": uv,
            "files": sorted([*files, snapshot_rel]), "locked": [], "checks": None}
     if dry_run:
         return out
@@ -203,9 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default="personal", help="the book id (default: personal)")
     ap.add_argument("--year", type=int, default=None, help="the first year file (default: this year; not with --demo)")
     ap.add_argument("--dry-run", action="store_true", help="list the files and write nothing")
+    ap.add_argument("--uv", action=argparse.BooleanOptionalAction, default=None,
+                    help=".mcp.json and the pre-commit hook run `uv run ...` (default: when DIR has a uv.lock or a "
+                         "pyproject.toml)")
     args = ap.parse_args(argv)
     try:
-        out = init(args.dir, name=args.name, demo=args.demo, year=args.year, dry_run=args.dry_run)
+        out = init(args.dir, name=args.name, demo=args.demo, year=args.year, dry_run=args.dry_run, uv=args.uv)
     except InitError as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2

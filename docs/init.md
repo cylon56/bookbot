@@ -7,7 +7,10 @@ bookbot init mybooks                 # an empty book with the id "personal"
 bookbot init mybooks --name home     # the book id is "home"
 bookbot init mybooks --demo          # a book with two years of invented data
 bookbot init mybooks --dry-run       # list the files, write nothing
+bookbot init mybooks --uv            # .mcp.json and the pre-commit hook run `uv run ...`
 ```
+
+In a uv project (the folder has a `uv.lock` or a `pyproject.toml`), `--uv` is the default. `--no-uv` turns it off.
 
 It prints one JSON line: the files, the checks and the next steps. It needs no network.
 
@@ -68,10 +71,10 @@ entry. Undo the change, and the check passes again.
 ## Next steps
 
 1. `git init`, then commit the files.
-2. `pre-commit install`, if you use pre-commit. In a uv project, change the hook entry to
-   `uv run bookbot check.all --no-commands`.
-3. In `.mcp.json`, `bookbot-mcp` must be on the PATH of your MCP client. In a uv project, use the command `uv` with
-   the arguments `run bookbot-mcp --root .`.
+2. `pre-commit install`, if you use pre-commit. In a uv project, the hook entry is
+   `uv run bookbot check.all --no-commands` (`--uv`).
+3. In `.mcp.json`, `bookbot-mcp` must be on the PATH of your MCP client. In a uv project, `init` writes the command
+   `uv` with the arguments `run bookbot-mcp --root .` (`--uv`).
 4. Add accounts to `accounts.beancount`, and entries to the year files.
 5. Add a step to `sources.yaml` when you have an importer.
 6. Lock a year when it is final: see `docs/locks.md`.

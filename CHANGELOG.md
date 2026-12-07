@@ -59,6 +59,8 @@ Fixes:
   file is a `ConfigError` that names the file and each key. Before, it was a Python traceback.
 - The same for a bad `sources.yaml` (`load_pipeline` raises `ConfigError`), and for a book in `books.yaml` with an
   `id:` or `root:` key. Both were a Python traceback.
+- `bookbot init --uv` writes `.mcp.json` and `.pre-commit-config.yaml` that run bookbot with `uv run`. It is the
+  default in a folder with a `uv.lock` or a `pyproject.toml`; `--no-uv` turns it off. Before, both needed a hand edit.
 - `fcntl` is imported only when a lock is taken. On a system without it, the read commands work and a lock says that
   it needs POSIX. Windows is still not supported (use WSL).
 - `pipeline.morning`: with a run log of bookbot's own runner, the text says "Steps not due: not in the run log", not

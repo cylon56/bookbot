@@ -140,3 +140,27 @@ def test_init_writes_claude_code_deny_rules_and_no_hook(tmp_path):
         assert rule in deny
     rules = (root / "AGENTS.md").read_text()
     assert "You never run a real write yourself" in rules and "give the owner\n   the exact command" in rules
+
+
+@pytest.mark.parametrize("how", ["flag", "uv.lock", "pyproject.toml"])
+def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
+    root = tmp_path / "books"
+    root.mkdir()
+    if how != "flag":
+        (root / how).write_text("")
+    out = init(root, year=2026, uv=True if how == "flag" else None)
+    assert out["ok"] and out["uv"] is True
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
+        "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."],
+        "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}}
+    hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
+    assert hooks[0]["entry"] == "uv run bookbot check.all --no-commands"
+
+
+def test_init_no_uv_wins_over_the_detection(tmp_path):
+    root = tmp_path / "books"
+    root.mkdir()
+    (root / "uv.lock").write_text("")
+    code, out = bookbot(tmp_path, "init", str(root), "--no-uv", "--year", "2026")
+    assert code == 0 and out["uv"] is False
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"]["command"] == "bookbot-mcp"

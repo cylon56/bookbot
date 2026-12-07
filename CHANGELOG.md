@@ -32,6 +32,9 @@ Fixes:
 - MCP: the question of a real write shows the arguments of the call, not only the dry run. Before, a dry run that
   did not echo an argument hid it from the person: `pipeline_execute` with `only` and `commit` asked the same
   question as a plain run. The digest in the question covers the arguments and the dry run.
+- MCP audit log: a call with bad arguments or an unknown tool has a row (`refused`), the first round of a question
+  has a row (`asked`), and a confirmed write has a row before it runs (`pending`). If that row cannot be written,
+  nothing is written. The new column `status` says which step a row is; an old database gets it at the next start.
 - `pipeline.execute`: the dry run plans with `only`, `everything` and `trigger`, and says whether the run commits
   (`would_commit`).
 - Fava: the page script calls the endpoints through Fava's `ctx.api`. Under `fava --prefix` the old URLs were wrong.

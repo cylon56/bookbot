@@ -607,3 +607,90 @@ def test_the_question_keeps_its_text_in_each_round_with_arguments(repo):
 
     one, two = run(go())
     assert one == two and 'Arguments: {"name": "touch"}' in one
+
+
+# The audit log has a row for each step
+
+
+def statuses(settings) -> list[tuple[str, str]]:
+    db = sqlite3.connect(settings.audit_db)
+    try:
+        return db.execute("SELECT tool, status FROM mcp_audit WHERE tool != 'login' ORDER BY id").fetchall()
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_write_has_an_asked_row_a_pending_row_then_its_end(repo, mode):
+    """The review: the first round on 2026-07-28 left no row, and the row of a write came only after it ran."""
+    root, settings, _ = repo
+    result, _ = run(call(server_for(repo), "task_run", WRITE, answer="RUN", mode=mode))
+    assert data(result)["ok"]
+    assert statuses(settings) == [("task_run", "asked"), ("task_run", "pending"), ("task_run", "ok")]
+    rows = audit_rows(settings)
+    assert '"confirmed": "RUN"' in rows[-2][6] and '"request": ' in rows[-3][6]
+
+
+def test_the_rounds_of_one_question_have_one_asked_row(repo):
+    root, settings, _ = repo
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            again = await c.session.call_tool("task_run", WRITE, allow_input_required=True,
+                                              request_state=first.request_state)
+            return await c.session.call_tool("task_run", WRITE, allow_input_required=True,
+                                             input_responses=reply(again), request_state=again.request_state)
+
+    assert data(run(go()))["ok"]
+    assert statuses(settings) == [("task_run", "asked"), ("task_run", "pending"), ("task_run", "ok")]
+
+
+def test_no_pending_row_means_no_write(repo, monkeypatch):
+    """If the row before the write cannot go in (a locked or full disk), nothing is written."""
+    root, settings, _ = repo
+    real = auth.audit
+
+    def audit(*a, **kw):
+        if kw.get("status") == "pending":
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(auth, "audit", audit)
+    result, asked = run(call(server_for(repo), "task_run", WRITE, answer="RUN"))
+    assert result.is_error and len(asked) == 1 and not (root / "touched.txt").exists()
+    assert statuses(settings)[-1] == ("task_run", "error")
+
+
+def test_bad_arguments_and_an_unknown_tool_are_logged(repo):
+    root, settings, _ = repo
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            bad = await c.session.call_tool("task_run", {"name": 5, "dry_run": "maybe"}, allow_input_required=True)
+            unknown = await c.session.call_tool("no_such_tool", {}, allow_input_required=True)
+            return bad, unknown
+
+    bad, unknown = run(go())
+    assert bad.is_error and unknown.is_error
+    rows = audit_rows(settings)
+    assert statuses(settings) == [("task_run", "refused"), ("no_such_tool", "refused")]
+    assert rows[-2][5] == "bad arguments: dry_run, name" and rows[-1][5] == "unknown tool"
+
+
+def test_an_old_audit_table_gets_the_status_column(tmp_path):
+    s = auth.McpSettings(prefix="bbt", tokens_path=tmp_path / "t.yaml", audit_db=tmp_path / "a.db", owner="o")
+    db = sqlite3.connect(s.audit_db)
+    db.executescript(auth.SCHEMA.replace(",\n  status      TEXT NOT NULL DEFAULT ''", ""))
+    db.execute("INSERT INTO mcp_audit (at, who, token_id, surface, tool, args_sha256, ok) "
+               "VALUES ('t', 'o', 'x', 's', 'old', 'h', 1)")
+    db.commit()
+    db.close()
+    auth.audit(s, token_id="x", surface="s", tool="new", args={}, ok=True, status="asked")
+    db = sqlite3.connect(s.audit_db)
+    assert db.execute("SELECT tool, status FROM mcp_audit ORDER BY id").fetchall() == [("old", ""), ("new", "asked")]
+    with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
+        db.execute("UPDATE mcp_audit SET status = 'ok'")
+    db.close()

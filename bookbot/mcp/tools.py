@@ -148,6 +148,11 @@ class Questions:
         while len(self.open) >= self.most:
             del self.open[min(self.open, key=lambda k: self.open[k][1])]
 
+    def opened(self, key: tuple[str, str]) -> bool:
+        """True when this question has an open request id: a later round of the same question."""
+        found = self.open.get(key)
+        return found is not None and self.clock() - found[1] < self.ttl
+
     def ask(self, key: tuple[str, str]) -> str:
         now = self.clock()
         if key in self.open and now - self.open[key][1] < self.ttl:
@@ -193,7 +198,8 @@ def _asking_tool(spec: ops.Op, asker: AskPerson, context_type: type, registry: d
         return {**defaults, **args, **fixed}
 
     async def plan(**kwargs) -> _Plan:
-        ctx, data = kwargs.pop("ctx"), inputs(kwargs)
+        ctx = kwargs.pop("ctx")
+        args, data = dict(kwargs), inputs(kwargs)
         if data.get("dry_run", True) is True:
             return _Plan("dry-run")
         try:
@@ -210,7 +216,14 @@ def _asking_tool(spec: ops.Op, asker: AskPerson, context_type: type, registry: d
         if preview.get("ok") is False:
             return _Plan("failed", preview=preview)
         key = (digest(data), digest(preview))
+        new = not questions.opened(key)
         request = questions.ask(key)
+        if new:
+            try:
+                asker.asked(spec.tool_name, args, request)
+            except Exception as e:  # noqa: BLE001  (for example the audit log cannot be written: ask nobody)
+                questions.close(key, request)
+                return _Plan("stop", e)
         text = question(spec, shown, preview, digest(list(key)), request)
         return _Plan("ask", preview=preview, key=key, request=request, question=text)
 

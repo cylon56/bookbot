@@ -20,14 +20,18 @@ class AskPerson:
       check       called before the dry run and the question. It raises to stop (for example for a revoked token).
                   Then nobody is asked and nothing is written.
       confirmed   called with the word when the person typed it, just before the write (for example for the audit log).
+                  If it raises, nothing is written.
+      asked       called with (tool name, arguments, request id) when a new question goes to the person (the first
+                  round). If it raises, nobody is asked.
       hint        a sentence at the end of a refusal (for example how to write without MCP).
       ttl         seconds that a question stays open. Make it the ttl of the request_state of the server.
     """
 
     def __init__(self, *, check: Callable[[], None] | None = None, confirmed: Callable[[str], None] | None = None,
-                 hint: str = "", ttl: float = QUESTION_TTL):
+                 hint: str = "", ttl: float = QUESTION_TTL, asked: Callable[[str, dict, str], None] | None = None):
         self.check = check or (lambda: None)
         self.confirmed = confirmed or (lambda word: None)
+        self.asked = asked or (lambda tool, args, request: None)
         self.hint = hint
         self.ttl = ttl
 

@@ -210,7 +210,18 @@ page of Fava.
 Each call goes into the table `mcp_audit` of `mcp.audit_db`: the time, the owner, the token id, the tool, whether
 it was ok, the error, and the arguments after `bookbot.security.redact`. The start of the server and each refused
 token are there too. A write has the word that the person typed. The table only gets INSERTs: triggers refuse an
-UPDATE or a DELETE.
+UPDATE or a DELETE. The triggers do not stop you, or a program that runs as you, from deleting the file.
+
+A call can have more than one row. The column `status` says which step a row is:
+
+| Status | When |
+|---|---|
+| `asked` | A question went to the person (its first round). The detail has the request id. |
+| `pending` | The person typed the word, and the write starts. This row goes in before the write: if it cannot be written, nothing is written. A `pending` row with no row after it means the server stopped during the write. |
+| `ok`, `error` | The end of a call. |
+| `refused` | The call did not reach the tool: arguments that do not fit the schema, or an unknown tool. |
+
+An audit database from an older version gets the column at the next start. Its old rows have an empty status.
 
 `redact` is best effort. It masks secrets of a known form, not account names or amounts.
 

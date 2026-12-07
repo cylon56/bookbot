@@ -19,7 +19,9 @@ The server needs `owner:` and `mcp:` in books.yaml. It takes the token from the 
 checks it against the token store (bookbot.mcp.auth). In this version a token must be an owner token. A token that
 is revoked or expires stops working at the next call. With `mcp: {require_token: false}` the server also starts with
 no token. Each call, refusals too, goes into the insert-only audit log (`mcp.audit_db`), with the arguments after
-bookbot.security.redact.
+bookbot.security.redact. The `status` of a row: ok or error (the end of a call), asked (a question went to the
+person: its first round), pending (a confirmed write starts: written before it runs, so a crash leaves a trace), and
+refused (the call did not reach the tool: bad arguments or an unknown tool).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.request_state import RequestStateSecurity
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 
 from bookbot import __version__, ops
 from bookbot.catalog import load_operations, problems
@@ -64,6 +67,7 @@ INSTRUCTIONS = """These tools keep the Beancount books of one person, the owner.
 - Do not change a closed month or a closed year unless the owner asks for it."""
 
 _confirmed: contextvars.ContextVar[str] = contextvars.ContextVar("bookbot_mcp_confirmed", default="")
+_call: contextvars.ContextVar[tuple[str, dict] | None] = contextvars.ContextVar("bookbot_mcp_call", default=None)
 
 
 class StartError(Exception):
@@ -196,7 +200,7 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
         @functools.wraps(fn)
         async def wrapper(*a, **kw):
             args = begin(kw)
-            reset = _confirmed.set("")
+            reset, call = _confirmed.set(""), _call.set((name, args))
             try:
                 try:
                     result = await fn(*a, **kw)
@@ -205,6 +209,7 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
                 return end(args, result)
             finally:
                 _confirmed.reset(reset)
+                _call.reset(call)
     else:
         @functools.wraps(fn)
         def wrapper(*a, **kw):
@@ -221,9 +226,22 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
 
 
 def ask_person(caller: Caller) -> AskPerson:
-    """How the confirming tools ask the person (bookbot.mcp.tools). The token is checked before each question, and
-    the word that the person typed goes into the audit row of the call."""
-    return AskPerson(check=caller.check, confirmed=_confirmed.set, hint=CLI_HINT, ttl=QUESTION_TTL)
+    """How the confirming tools ask the person (bookbot.mcp.tools). The token is checked before each question. A new
+    question gets an audit row (status asked). When the person typed the word, a row with status pending goes in
+    before the write runs (if it cannot be written, nothing is written), and the word goes into the row of the end."""
+
+    def asked(tool: str, args: dict, request: str) -> None:
+        auth.audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=tool, args=args, ok=True,
+                   status="asked", detail=redact(json.dumps({"args": args, "request": request}, sort_keys=True,
+                                                            default=str)))
+
+    def confirmed(word: str) -> None:
+        name, args = _call.get() or ("", {})
+        auth.audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=name, args=args, ok=False,
+                   status="pending", detail=_detail(args, word))
+        _confirmed.set(word)
+
+    return AskPerson(check=caller.check, confirmed=confirmed, asked=asked, hint=CLI_HINT, ttl=QUESTION_TTL)
 
 
 # The server
@@ -268,6 +286,28 @@ class Registrar:
         self.kinds[name] = kind
 
 
+class AuditedServer(MCPServer):
+    """An MCPServer that also logs a call that does not reach the tool: arguments that fail the input schema, or an
+    unknown tool. The guard (guarded) logs every call that reaches the tool."""
+
+    def __init__(self, *args, caller: Caller, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.caller = caller
+
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as e:
+            cause = e.__cause__
+            if isinstance(cause, ValidationError) or (cause is None and str(e).startswith("Unknown tool")):
+                fields = sorted({".".join(str(p) for p in err["loc"]) for err in cause.errors()}) if cause else []
+                error = f"bad arguments: {', '.join(fields)}" if cause else "unknown tool"
+                args = arguments if isinstance(arguments, dict) else {}
+                auth.audit(self.caller.settings, token_id=self.caller.token_id, surface=SURFACE, tool=str(name)[:100],
+                           args=args, ok=False, status="refused", error=error, detail=_detail(args))
+            raise
+
+
 def mcp_operations() -> dict[str, ops.Op]:
     """The operations that the server serves: all, but not one that is for the command line only."""
     return {o.name: o for o in ops.operations() if not getattr(o, "cli_only", False)}
@@ -284,8 +324,8 @@ def build_server(root: Path | str, caller: Caller, read_only: bool = False,
         registry = mcp_operations()
     registry = dict(registry)
     # A key of this process for request_state (the SDK default, with our ttl). It ends with the process.
-    server = MCPServer("bookbot", instructions=INSTRUCTIONS, version=__version__,
-                       request_state_security=RequestStateSecurity.ephemeral(ttl=QUESTION_TTL))
+    server = AuditedServer("bookbot", instructions=INSTRUCTIONS, version=__version__,
+                           request_state_security=RequestStateSecurity.ephemeral(ttl=QUESTION_TTL), caller=caller)
     reg = Registrar(server, registry)
     ops.attach(reg, registry=registry, wrap=lambda fn: guarded(fn, caller), read_only=read_only,
                fixed={"root": str(root)}, confirm=ask_person(caller), context_type=Context)

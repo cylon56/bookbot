@@ -55,7 +55,10 @@ bookbot is a tool for one person and one machine.
 - The word proves what the client sent, not who typed it. A client that lets the model answer an elicitation makes
   the word useless. Check your client (`docs/mcp.md`).
 - Each tool has a kind (`read`, `dry-run`, `confirm`) in its `_meta`. The server does not start if a tool has none.
-- Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`.
+- Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`:
+  calls with bad arguments, the first round of a question (`asked`), and a row before each confirmed write
+  (`pending`; if it cannot be written, nothing is written). The triggers stop an UPDATE or a DELETE through SQLite,
+  not a program that runs as you and deletes the file.
 - An error goes to the client as its message, after `redact`.
 - The agent sees each tool result, and the client sends it to the provider of the model. Ledger data in a result
   leaves the machine.

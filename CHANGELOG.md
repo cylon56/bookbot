@@ -51,6 +51,9 @@ Fixes:
 
 Other:
 
+- The privacy pre-push hook (for maintainers) no longer prints a ref name or a path that has a private word: it
+  counts them. It reads binary files and files marked `-diff` (`git show --text`), splits lines at newlines only,
+  NFKC-normalises the text, and reads the author and committer. A scan error stops the push.
 - README: how to skip the Beancount load cache after an upgrade (it does not see a change of plugin code).
 
 ## 0.3.0 (2026-12-04)

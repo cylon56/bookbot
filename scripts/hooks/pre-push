@@ -5,11 +5,14 @@ The list is a file outside the repo: BOOKBOT_PRIVATE_WORDS, or else ~/.config/bo
 or phrase on each line. Blank lines and lines that start with `#` are skipped. A match ignores case, and a word
 also matches inside a longer word. Never commit the list: it names what must not be public.
 
-For each commit that the push sends, the hook reads the lines that the commit adds, the paths of the files, and the
-message. Tag messages too. It does not read the author or committer name, or the content of binary files.
+For each commit that the push sends, the hook reads the lines that the commit adds (binary files and files marked
+`-diff` in .gitattributes too: `git show --text`), the paths of the files, the message, and the author and committer.
+Tag messages and the names of the refs too. Text is NFKC-normalised and case-folded before the match.
 
-On a match it prints each place (file and line, or commit message) and exits 1. It never prints a word of the list
-or the line that has it. With no list file it prints a warning and lets the push go.
+On a match it prints each place and exits 1: `file:line` of an added line, or the commit and the line of a message.
+It never prints a word of the list, the line that has it, a ref name, or a path that has a word (an agent that runs
+`git push` reads this output). Such places are only counted, with a command to run in your own terminal. If the scan
+fails (a git error, an unreadable list), the push stops. With no list file it prints a warning and lets the push go.
 
 Install: ln -s ../../scripts/hooks/pre-push .git/hooks/pre-push
 Skip one push (only if you are sure): git push --no-verify
@@ -21,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 ZERO = re.compile(r"^0+$")
@@ -31,12 +35,16 @@ def words_path() -> Path:
     return Path(os.environ.get("BOOKBOT_PRIVATE_WORDS") or Path.home() / ".config/bookbot/private-words.txt")
 
 
+def fold(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
 def load_words(path: Path) -> list[str]:
     words = []
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
-            words.append(line.casefold())
+            words.append(fold(line))
     return words
 
 
@@ -48,8 +56,24 @@ def git(*args: str) -> str:
 
 
 def has_word(text: str, words: list[str]) -> bool:
-    folded = text.casefold()
+    folded = fold(text)
     return any(w in folded for w in words)
+
+
+class Found:
+    """The places with a word. `shown`: places that are safe to print. `hidden`: the count of places whose name
+    itself has a word (a path or a ref name): they are never printed."""
+
+    def __init__(self):
+        self.shown: list[str] = []
+        self.hidden = 0
+
+    def add(self, place: str) -> None:
+        if place not in self.shown:
+            self.shown.append(place)
+
+    def __len__(self) -> int:
+        return len(self.shown) + self.hidden
 
 
 def outgoing_commits(remote: str, local_sha: str, remote_sha: str) -> list[str]:
@@ -62,16 +86,20 @@ def outgoing_commits(remote: str, local_sha: str, remote_sha: str) -> list[str]:
     return git("rev-list", "--reverse", local_sha, "--not", *exclude).split()
 
 
-def scan_patch(patch: str, commit: str, words: list[str], found: list[str]) -> None:
-    """Add a place to `found` for each added line and each path of the patch that has a word."""
+def scan_patch(patch: str, commit: str, words: list[str], found: Found) -> None:
+    """Add a place to `found` for each added line and each path of the patch that has a word. A path with a word is
+    counted, never shown. Lines are split at \\n only: a binary file can hold other line breaks."""
     path = None
     new_left = old_left = 0  # Lines left in the current hunk.
     line_no = 0
-    for line in patch.splitlines():
+    for line in patch.split("\n"):
         if new_left or old_left:
             if line.startswith("+"):
                 if has_word(line[1:], words):
-                    found.append(f"{path}:{line_no} (commit {commit[:12]})")
+                    if path is not None and not has_word(path, words):
+                        found.add(f"{path}:{line_no} (commit {commit[:12]})")
+                    else:
+                        found.hidden += 1
                 line_no += 1
                 new_left -= 1
             elif line.startswith("-"):
@@ -91,16 +119,12 @@ def scan_patch(patch: str, commit: str, words: list[str], found: list[str]) -> N
                 if line.startswith("+++ ") or path is None:
                     path = name
                 if has_word(name, words):
-                    place = f"{name} (a path, commit {commit[:12]})"
-                    if place not in found:
-                        found.append(place)
+                    found.hidden += 1
         elif line.startswith("rename to ") or line.startswith("copy to "):
             name = line.split(" to ", 1)[1]
             path = name
             if has_word(name, words):
-                place = f"{name} (a path, commit {commit[:12]})"
-                if place not in found:
-                    found.append(place)
+                found.hidden += 1
         else:
             m = HUNK.match(line)
             if m:
@@ -109,24 +133,52 @@ def scan_patch(patch: str, commit: str, words: list[str], found: list[str]) -> N
                 new_left = int(m.group(3)) if m.group(3) is not None else 1
 
 
-def scan_commit(commit: str, words: list[str], found: list[str]) -> None:
-    for n, text in enumerate(git("log", "-1", "--format=%B", commit).splitlines(), start=1):
+def scan_commit(commit: str, words: list[str], found: Found) -> None:
+    for n, text in enumerate(git("log", "-1", "--format=%B", commit).split("\n"), start=1):
         if has_word(text, words):
-            found.append(f"commit {commit[:12]} message, line {n}")
+            found.add(f"commit {commit[:12]} message, line {n}")
+    if has_word(git("log", "-1", "--format=%an%n%ae%n%cn%n%ce", commit), words):
+        found.add(f"commit {commit[:12]} author or committer")
     patch = git(
-        "show", "--format=", "--patch", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+        "show", "--format=", "--patch", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
         "--diff-merges=first-parent", "--src-prefix=a/", "--dst-prefix=b/", commit,
     )
     scan_patch(patch, commit, words, found)
 
 
-def scan_tag(sha: str, words: list[str], found: list[str]) -> None:
+def scan_tag(sha: str, words: list[str], found: Found) -> None:
     if git("cat-file", "-t", sha).strip() != "tag":
         return
     body = git("cat-file", "tag", sha).split("\n\n", 1)
-    for n, text in enumerate(body[1].splitlines() if len(body) > 1 else [], start=1):
+    for n, text in enumerate(body[1].split("\n") if len(body) > 1 else [], start=1):
         if has_word(text, words):
-            found.append(f"tag {sha[:12]} message, line {n}")
+            found.add(f"tag {sha[:12]} message, line {n}")
+
+
+class ScanError(Exception):
+    """The scan cannot be trusted. The push stops."""
+
+
+def scan(remote: str, updates: str, words: list[str]) -> Found:
+    found = Found()
+    seen: set[str] = set()
+    for update in updates.splitlines():
+        if not update.strip():
+            continue
+        parts = update.split()
+        if len(parts) != 4:
+            raise ScanError("a line of the ref list from git has not 4 fields")
+        local_ref, local_sha, remote_ref, remote_sha = parts
+        if ZERO.match(local_sha):
+            continue  # A delete sends nothing.
+        if has_word(local_ref, words) or has_word(remote_ref, words):
+            found.hidden += 1  # A ref name: never printed.
+        scan_tag(local_sha, words, found)
+        for commit in outgoing_commits(remote, local_sha, remote_sha):
+            if commit not in seen:
+                seen.add(commit)
+                scan_commit(commit, words, found)
+    return found
 
 
 def main(argv: list[str]) -> int:
@@ -135,35 +187,29 @@ def main(argv: list[str]) -> int:
     if not path.is_file():
         print(f"pre-push: warning: no private word list at {path}. The privacy scan did not run.", file=sys.stderr)
         return 0
-    words = load_words(path)
-    if not words:
-        print(f"pre-push: warning: the private word list {path} is empty. The privacy scan did not run.",
-              file=sys.stderr)
-        return 0
-
-    found: list[str] = []
-    seen: set[str] = set()
-    for update in sys.stdin.read().splitlines():
-        parts = update.split()
-        if len(parts) != 4:
-            continue
-        local_ref, local_sha, _remote_ref, remote_sha = parts
-        if ZERO.match(local_sha):
-            continue  # A delete sends nothing.
-        if has_word(local_ref, words):
-            found.append(f"{local_ref} (a ref name)")
-        scan_tag(local_sha, words, found)
-        for commit in outgoing_commits(remote, local_sha, remote_sha):
-            if commit not in seen:
-                seen.add(commit)
-                scan_commit(commit, words, found)
+    try:
+        words = load_words(path)
+        if not words:
+            print(f"pre-push: warning: the private word list {path} is empty. The privacy scan did not run.",
+                  file=sys.stderr)
+            return 0
+        found = scan(remote, sys.stdin.read(), words)
+    except Exception as e:  # noqa: BLE001  (fail closed; the message of a git error can hold a ref name or a path)
+        code = f", exit {e.returncode}" if isinstance(e, subprocess.CalledProcessError) else ""
+        print(f"pre-push: the privacy scan failed ({type(e).__name__}{code}). The push did not run. Fix the cause, "
+              "or skip the scan for one push with --no-verify if you are sure.", file=sys.stderr)
+        return 1
 
     if not found:
         return 0
     print(f"pre-push: {len(found)} place(s) have a word of the private list ({path}). The words are not shown.",
           file=sys.stderr)
-    for place in found:
+    for place in found.shown:
         print(f"  {place}", file=sys.stderr)
+    if found.hidden:
+        print(f"  {found.hidden} more in a path or a ref name: not shown here. In your own terminal (not through an "
+              f"agent), list them with: git ls-files | grep -i -F -f {path} ; git for-each-ref --format='%(refname)' "
+              f"| grep -i -F -f {path}", file=sys.stderr)
     print("pre-push: fix them (rewrite the commits if needed), then push again. The push did not run.",
           file=sys.stderr)
     return 1

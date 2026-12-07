@@ -105,5 +105,8 @@ Use the active voice. Say what to do, then why. Use the same word for the same t
 maintainer's own books). It reads the words from a file outside the repo: `~/.config/bookbot/private-words.txt`, or
 the file that `BOOKBOT_PRIVATE_WORDS` names. Put one word or phrase on each line (`#` starts a comment). Install it
 once in each clone with `ln -s ../../scripts/hooks/pre-push .git/hooks/pre-push`. On a match it prints the file and
-line, not the word, and the push does not run. Without the list file it prints a warning and lets the push go.
+line, not the word, and the push does not run. A ref name or a path that has a word is never printed: it is counted,
+with a command to list them in your own terminal. It reads binary files and files marked `-diff` too, and the author
+and committer. If the scan fails, the push does not run. Without the list file it prints a warning and lets the push
+go.
 Never commit the word list, and never paste it in an issue or a log.

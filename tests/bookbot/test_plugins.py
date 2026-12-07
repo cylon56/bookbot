@@ -453,6 +453,31 @@ def test_simplefin_can_be_turned_off_or_narrowed(tmp_path):
     assert load_connector("simplefin") is SimpleFIN  # No books.yaml given: the plugins of bookbot are on.
 
 
+def test_csv_and_ofx_are_on_by_default_and_evm_is_off_until_listed(tmp_path):
+    """bookbot ships a plugin for each connector. The file connectors are on in each repo; evm is experimental (it
+    sends wallet addresses to an explorer), so a repo turns it on by name."""
+    from bookbot.connectors import ConnectorError, load_connector, names
+    from bookbot.connectors.csvfile import CsvFile
+    from bookbot.connectors.evm import Evm
+
+    plain = make_repo(tmp_path / "plain")
+    cat = plugins.current(plain, reload=True)
+    assert {n: (s.builtin, s.status) for n, s in cat.states.items() if n in plugins.BUILTIN} == {
+        "csv": (True, "ok"), "evm": (True, "available"), "ofx": (True, "ok"), "simplefin": (True, "ok")}
+    assert load_connector("csv", plain) is CsvFile and set(names(plain)) >= {"csv", "ofx", "simplefin"}
+    with pytest.raises(ConnectorError, match=r"plugin 'evm' is not turned on in books.yaml. Add `plugins: \{evm"):
+        load_connector("evm", plain)
+    listed = make_repo(tmp_path / "listed", plugins={"evm": {}, "csv": {"enabled": False}})
+    cat = plugins.current(listed, reload=True)
+    assert cat.states["evm"].status == "ok" and cat.states["csv"].status == "disabled"
+    assert load_connector("evm", listed) is Evm and "csv" not in names(listed)
+    with pytest.raises(ConnectorError, match="disabled"):
+        load_connector("csv", listed)
+    typo = plugins.current(make_repo(tmp_path / "typo", plugins={"evn": {}}), reload=True).states["evn"]
+    assert typo.status == "missing" and "no installed package" in typo.errors[0]
+    assert {"csv", "evm", "ofx", "simplefin"} <= plugins.RESERVED
+
+
 # Connectors of a plugin.
 
 

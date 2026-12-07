@@ -156,3 +156,68 @@ def test_the_older_load_operations_still_fills_the_global_registry(tmp_path, sit
     load_operations(make_repo(tmp_path / "other"))
     with pytest.raises(ops.OpError, match="no operation"):
         ops.run("hello.greet", {})  # The next load replaces the plugin operations of the last one.
+
+
+# The rules of 0.4 hold for a plugin: the question shows the arguments, the confirm tool asks in Claude Code too, and a
+# cli_only operation is never a tool, whatever books.yaml grants.
+
+WRITE_MANIFEST = """
+from bookbot.api import Capabilities, Plugin
+PLUGIN = Plugin(name="note", api=(1, 0), ops=("{pkg}.ops",), capabilities=Capabilities(writes=True))
+"""
+
+WRITE_OPS = """
+from pydantic import BaseModel
+from bookbot.api import op
+
+class In(BaseModel):
+    text: str
+    dry_run: bool = True
+
+class Out(BaseModel):
+    ok: bool = True
+    dry_run: bool = True
+
+@op("note.write", In, Out, writes=True, confirm="NOTE")
+def write(inp):
+    "Write a note."
+    return Out(dry_run=inp.dry_run)
+
+@op("note.secret", In, Out, writes=True, confirm="NOTE", cli_only=True)
+def secret(inp):
+    "Read a secret at the terminal."
+    return Out(dry_run=inp.dry_run)
+"""
+
+
+def test_a_write_of_a_plugin_on_mcp_asks_with_its_arguments_and_a_cli_only_one_is_no_tool(tmp_path, site):
+    from mcp.types import ElicitResult
+
+    from bookbot.mcp.server import KIND_KEY, USER_INTERACTION_KEY
+
+    pkg = "bbs_" + uuid.uuid4().hex[:8]
+    fake_dist(site, f"bookbot-note-{pkg}", "0.3.0", {"bookbot.plugins": {"note": f"{pkg}.plugin:PLUGIN"}},
+              {f"{pkg}/__init__.py": "", f"{pkg}/plugin.py": WRITE_MANIFEST.format(pkg=pkg),
+               f"{pkg}/ops.py": WRITE_OPS})
+    root = make_repo(tmp_path / "repo", plugins={"note": {"surfaces": ["cli", "mcp"]}}, settings=MCP)
+    plugins.current(root, reload=True)
+    _, settings = settings_for(root)
+    server = build_server(root, login(settings, None, require_token=False))
+    asyncio.run(check_kinds(server))
+    asked = []
+
+    async def decline(ctx, params):
+        asked.append(params.message)
+        return ElicitResult(action="decline")
+
+    async def go():
+        async with Client(server, mode="legacy", elicitation_callback=decline) as c:
+            listed = {t.name: t for t in (await c.list_tools()).tools}
+            result = await c.call_tool("note_write", {"text": "hello", "dry_run": False})
+            return listed, result
+
+    listed, result = asyncio.run(go())
+    assert "note_secret" not in listed  # cli_only: never a tool, also with mcp granted.
+    assert listed["note_write"].meta == {KIND_KEY: "confirm", USER_INTERACTION_KEY: True, PLUGIN_KEY: "note@0.3.0"}
+    assert len(asked) == 1 and 'Arguments: {"text": "hello"}' in asked[0] and "NOTE" in asked[0]
+    assert result.is_error  # Declined: nothing was written.

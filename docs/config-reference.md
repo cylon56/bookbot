@@ -1,6 +1,7 @@
 # Configuration reference
 
-This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.4 reads them. The source of truth is the
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.4 reads them, with the keys that 0.5
+adds (marked "0.5"). The source of truth is the
 pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If this page and the code do not agree,
 the code is right: please report the difference.
 
@@ -50,10 +51,25 @@ How to read the tables:
 | `mcp` | [mcp](#mcp) | none | the MCP server | The token store and the audit log of the MCP server. |
 | `checks` | list of [check](#checks) | `[]` | `check.all` | Commands that `check.all` runs after the built-in checks. |
 | `operations` | `list[str]` | `[]` | each surface | Python modules of the repo that register operations (`@op`). bookbot imports them from the repo root. |
+| `plugins` | map: plugin name -> [plugin](#pluginsname) | `{}` | each surface | 0.5. The installed plugins that this repo turns on (`docs/plugins.md`). A plugin that is not listed is never imported, but for the plugins of bookbot that are on by default (`simplefin`, `csv`, `ofx`). |
 | `tasks` | list of [task](#tasks) | `[]` | `task.list`, `task.run` | Named commands of the repo. |
 | `names` | [names](#names) | the defaults below | the ledger lock, the runner, the snapshot, the year lock | Names and paths that a repo may change. |
 | `fava` | [fava](#fava) | `{writes: false}` | the Bookbot page of Fava | The settings of the Bookbot page. |
 | `facts` | map: `str` -> `str` | `{}` | accessor only (`BookSet.fact(name)`) | Public facts that the code of the repo needs (a key id, a first invoice number). Not secrets. |
+
+### plugins.NAME
+
+0.5. One entry of `plugins:`. See `docs/plugins.md`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `bool` | `true` | `false`: listed, but never imported. It also turns off a plugin of bookbot. |
+| `version` | `str` | `""` (any) | A range of the package version, for example `">=0.3,<0.4"`. |
+| `surfaces` | `list` of `cli`, `mcp`, `api`, `ui` | `[cli]`; a plugin of bookbot: the surfaces of its manifest | The surfaces that this repo grants. An operation runs on a surface when it, the manifest and this grant all allow it. |
+| `config` | map | `{}` | The settings of the plugin, checked by its own model. A secret is a reference (`keychain:`/`env:`). |
+
+Quote a name that YAML reads as a boolean (`'off': {}`). `repo` is the name of the `operations:` modules: it takes
+no entry.
 
 ### books.ID
 
@@ -203,7 +219,8 @@ An item of `preflight` or `checks`.
 | `id` | `str` | - | yes | Unique. |
 | `name` | `str` | `""` | no | For the log and the summary. |
 | `run` | `list[str]` | `[]` | one of `run`, `connector` | The command, run from the repo root. Its last output line can be the [step report](#the-step-report). |
-| `connector` | `str` | `""` | one of `run`, `connector` | A connector (module path). **Not usable in 0.4**: the schema accepts it, and the runner stops with an error ("this version of bookbot cannot run a connector"). Connectors come in 0.5 (`connectors.md`). |
+| `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `evm` (a plugin of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. In 0.4 the runner stops with an error. |
+| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. |
 | `schedule` | `daily`, `weekly`, `monthly`, `manual` | `daily` | no | When the step is due. `manual`: only with `--only ID`. |
 | `timeout` | `int` (seconds) | `300` | no | |
 | `needs` | `list[str]` | `[]` | no | Steps that run first. A due step pulls them in. |
@@ -211,7 +228,7 @@ An item of `preflight` or `checks`.
 | `writes` | `list[str]` (globs) | `[]` | no | The only files that the step may change. A run commits only these (and `pipeline.writes`). |
 | `windowed` | `bool` | `false` | no | `true`: the runner replaces the value after `--days` in `run` with the fetch window. |
 | `window` | [window](#window) | the defaults below | no | |
-| `secret` | `str` | `""` | no | A reference: `keychain:NAME` or `env:NAME`. A value is refused at load. bookbot reads nothing from it in 0.4: your step reads the secret. |
+| `secret` | `str` | `""` | no | A reference: `keychain:NAME` or `env:NAME`. A value is refused at load. bookbot reads nothing from it in 0.4: your step reads the secret. In 0.5 a connector step reads it in the connector process. |
 | `profile` | `auto-post`, `staged`, `""` | `""` | no | Not used by bookbot 0.4. |
 | `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`). |
 
@@ -260,6 +277,7 @@ The runner reads the last output line of a step, if it is a JSON object:
 |---|---|
 | `BOOKBOT_MCP_TOKEN` | The token of the MCP server. The MCP client sets it. Never put it in git. |
 | `BOOKBOT_TRUST_ROOT=1` | Use a `books.yaml` that another user owns (for example in a container). |
+| `BOOKBOT_PLUGINS_STRICT=1` | 0.5. A plugin (or an `operations:` module) that fails to load is an error: the command line exits 2, and the MCP server does not start. Set it in CI and in the pre-commit hook. |
 | `BOOKBOT_FAVA_WRITES=0` | No real write on the Fava surface for this process. It cannot turn writes on. |
 | `BOOKBOT_LEDGER_LOCK_HELD=1` | Set by a parent that holds the ledger lock, for its children. Do not set it by hand: a process that has it writes without the lock. |
 | `BOOKBOT_ESBUILD=<path>` | A local esbuild for the dashboard build, in place of `npx`. |

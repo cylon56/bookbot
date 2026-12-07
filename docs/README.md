@@ -16,7 +16,7 @@ These docs are for bookbot 0.4. Start with the quickstart in the main `README.md
   environment variables and the conventions of the command line.
 - [`locks.md`](locks.md): `periods.lock`, `periods.list`, relocks, and the load cache.
 - [`mcp.md`](mcp.md): the MCP server, its tokens, the setup of Claude Code and Claude Desktop, and the audit log.
-- [`connectors.md`](connectors.md): bank sync and file import (planned for 0.5).
+- `connectors.md` (in 0.5): bank sync and file import.
 - `bookbot help` and `bookbot help --json`: the operations of your repo, with their inputs.
 
 ## Project

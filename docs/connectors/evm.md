@@ -33,6 +33,15 @@ rules:
 
 ## Set up a step
 
+The `evm` plugin ships with bookbot but is off until `books.yaml` lists it (see `docs/plugins.md`):
+
+```yaml
+plugins:
+  evm: {}
+```
+
+Then add the step to `sources.yaml`:
+
 ```yaml
 steps:
   - id: eth

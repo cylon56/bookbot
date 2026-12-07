@@ -3,6 +3,7 @@ posting. All addresses, hashes and amounts are invented."""
 
 import datetime as dt
 import json
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -12,16 +13,16 @@ import yaml
 from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, check_options
-from bookbot.connectors.evm import Evm
+from bookbot.connectors import run as run_module
 from bookbot.connectors.run import load_step, run_step
-from bookbot.connectors.simplefin import HttpResponse
+from bookbot.connectors.simplefin import HttpResponse, using_http
 from bookbot.testing import copy_repo
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 NOW = dt.datetime(2026, 12, 7, 6, 37, tzinfo=dt.UTC)
 OUT = "home/sync/evm/2026.beancount"
 W = "0x" + "1" * 40  # The wallet.
-O = "0x" + "2" * 40  # A second wallet of the step.
+W2 = "0x" + "2" * 40  # A second wallet of the step.
 X = "0x" + "a" * 40  # Someone else.
 C = "0x" + "c" * 40  # The USDC contract of the test.
 S = "0x" + "d" * 40  # A spam token that calls itself USDC.
@@ -42,9 +43,9 @@ def ts(day: int, hour: int = 12) -> str:
 
 
 def tx(h, day, frm, to, value, block, gas=21000, price=10**10, error="0", fn="", hour=12):
-    return {"hash": h, "timeStamp": ts(day, hour), "from": frm, "to": to, "value": str(value), "blockNumber": str(block),
-            "gasUsed": str(gas), "gasPrice": str(price), "isError": error, "txreceipt_status": "0" if error == "1" else "1",
-            "functionName": fn}
+    return {"hash": h, "timeStamp": ts(day, hour), "from": frm, "to": to, "value": str(value),
+            "blockNumber": str(block), "gasUsed": str(gas), "gasPrice": str(price), "isError": error,
+            "txreceipt_status": "0" if error == "1" else "1", "functionName": fn}
 
 
 def ttx(h, day, frm, to, value, block, log, contract=C, decimals="6"):
@@ -53,7 +54,7 @@ def ttx(h, day, frm, to, value, block, log, contract=C, decimals="6"):
 
 
 def chain_data():
-    """The history of W (and one line of O)."""
+    """The history of W (and one line of W2)."""
     return {
         ("txlist", W): [
             tx("0xt1", 1, X, W, WEI // 2, 101),
@@ -61,7 +62,7 @@ def chain_data():
             tx("0xt3", 3, W, C, 0, 103, gas=50000, price=2 * 10**10, fn="transfer(address _to, uint256 _value)"),
             tx("0xt7", 5, W, X, WEI // 10, 107, gas=30000, error="1"),
             tx("0xt8", 7, X, W, WEI // 100, 108, hour=5),
-            tx("0xt9", 6, W, O, WEI // 20, 109),
+            tx("0xt9", 6, W, W2, WEI // 20, 109),
         ],
         ("txlistinternal", W): [{"hash": "0xi1", "timeStamp": ts(6), "from": X, "to": W, "value": str(WEI // 20),
                                  "blockNumber": "106", "isError": "0", "traceId": "0_1"}],
@@ -71,7 +72,7 @@ def chain_data():
             ttx("0xt5", 4, S, W, 1000_000000, 105, 2, contract=S),
             ttx("0xt6", 5, W, "0x" + "a" * 38 + "bb", 0, 106, 9),
         ],
-        ("txlist", O): [tx("0xt9", 6, W, O, WEI // 20, 109)],
+        ("txlist", W2): [tx("0xt9", 6, W, W2, WEI // 20, 109)],
     }
 
 
@@ -93,7 +94,8 @@ class Explorer:
             rows = sorted((r for r in self.data.get((action, q["address"]), [])
                            if int(r["blockNumber"]) >= int(q["startblock"])), key=lambda r: int(r["blockNumber"]))
             rows = rows[:int(q["offset"])]
-            body = {"status": "1" if rows else "0", "message": "OK" if rows else "No transactions found", "result": rows}
+            found = {"status": "1", "message": "OK"} if rows else {"status": "0", "message": "No transactions found"}
+            body = {**found, "result": rows}
         else:
             key = (q["address"], q.get("contractaddress", "native"))
             body = {"status": "1", "message": "OK", "result": str(self.balances.get(key, 0))}
@@ -101,7 +103,7 @@ class Explorer:
 
 
 # ETH now: 1.0 + 0.5 - 0.2 - 0.00021 - 0.001 - 0.0003 - 0.05 - 0.00021 + 0.05 + 0.01. USDC now: 50 - 25 + 100.
-BALANCES = {(W, "native"): 1_308280000000000000, (W, C): 125_000000, (O, "native"): WEI // 20, (O, C): 0}
+BALANCES = {(W, "native"): 1_308280000000000000, (W, C): 125_000000, (W2, "native"): WEI // 20, (W2, C): 0}
 
 
 def write_sources(root: Path, **options) -> None:
@@ -134,10 +136,11 @@ def repo(tmp_path):
 
 
 def run(root: Path, explorer: Explorer | None = None, **kw):
+    """Run the step as the runner does: the connector makes its own HTTP calls, through using_http()."""
     pipeline, step = load_step(root, "chain")
     explorer = explorer or Explorer(chain_data(), BALANCES)
-    result = run_step(root, pipeline, step, 14, now=NOW, connector=Evm(http=explorer, sleep=lambda s: None),
-                      resolve=lambda ref: KEY, **kw)
+    with using_http(explorer):
+        result = run_step(root, pipeline, step, 14, now=NOW, resolve=lambda ref: KEY, **kw)
     return result, explorer
 
 
@@ -154,7 +157,7 @@ def entry(day, flag, text, iid, account, amount, other, cur, rule=""):
 
 U, F, M = "Expenses:Uncategorized", "Expenses:Crypto:Fees", "Assets:Crypto:Main"
 EXPECTED = "\n".join([
-    entry(1, "!", f"Received ETH from 0xaaaa...aaaa", "0xt1/v", M, "0.50", "Income:Uncategorized", "ETH"),
+    entry(1, "!", "Received ETH from 0xaaaa...aaaa", "0xt1/v", M, "0.50", "Income:Uncategorized", "ETH"),
     entry(2, "*", "Network fee", "0xt2/fee", M, "-0.00021", F, "ETH", "fees"),
     entry(2, "!", "Sent ETH to 0xaaaa...aaaa", "0xt2/v", M, "-0.20", U, "ETH"),
     entry(3, "*", "Network fee (transfer)", "0xt3/fee", M, "-0.001", F, "ETH", "fees"),
@@ -209,11 +212,12 @@ def test_a_block_with_more_records_than_a_page_is_an_alert(repo):
 
 def test_a_transfer_between_two_wallets_of_the_step_uses_the_transfer_account(repo):
     write_sources(repo, transfer_account="Assets:Crypto:Transfers",
-                  wallets={W: {"account": "Assets:Crypto:Main"}, O: {"account": "Assets:Crypto:Second"}})
+                  wallets={W: {"account": "Assets:Crypto:Main"}, W2: {"account": "Assets:Crypto:Second"}})
     r, _ = run(repo, dry_run=True)
     text = r.added[OUT]
-    out_leg = f'2026-12-06 * "Sent ETH to 0x2222...2222"\n  import-id: "evm:ethereum:{W}/0xt9/v"\n  rule: "own-wallet"'
-    in_leg = f'2026-12-06 * "Received ETH from 0x1111...1111"\n  import-id: "evm:ethereum:{O}/0xt9/v"\n  rule: "own-wallet"'
+    own = '\n  rule: "own-wallet"'
+    out_leg = f'2026-12-06 * "Sent ETH to 0x2222...2222"\n  import-id: "evm:ethereum:{W}/0xt9/v"{own}'
+    in_leg = f'2026-12-06 * "Received ETH from 0x1111...1111"\n  import-id: "evm:ethereum:{W2}/0xt9/v"{own}'
     assert out_leg in text and in_leg in text
     assert posting("Assets:Crypto:Transfers", "0.05", "ETH") in text
     assert posting("Assets:Crypto:Transfers", "-0.05", "ETH") in text
@@ -237,8 +241,8 @@ def test_blockscout_needs_no_key_and_sends_none(repo):
     write_sources(repo, api="blockscout", base_url="https://explorer.example.org/api")
     pipeline, step = load_step(repo, "chain")
     explorer = Explorer(chain_data(), BALANCES)
-    run_step(repo, pipeline, step, 14, now=NOW, connector=Evm(http=explorer, sleep=lambda s: None),
-             resolve=lambda ref: pytest.fail("no secret is read"), dry_run=True)
+    with using_http(explorer):
+        run_step(repo, pipeline, step, 14, now=NOW, resolve=lambda ref: pytest.fail("no secret is read"), dry_run=True)
     assert explorer.queries and all("apikey" not in q and "chainid" not in q for q in explorer.queries)
 
 
@@ -247,8 +251,10 @@ def test_etherscan_with_no_secret_is_a_clear_error(repo):
 
     def missing(ref):
         raise ConnectorError("the env variable TEST_ETHERSCAN_KEY is not set")
-    with pytest.raises(ConnectorError, match="the etherscan api needs a key"):
-        run_step(repo, pipeline, step, 14, now=NOW, connector=Evm(http=Explorer({}, {})), resolve=missing)
+    explorer = Explorer({}, {})
+    with using_http(explorer), pytest.raises(ConnectorError, match="the etherscan api needs a key"):
+        run_step(repo, pipeline, step, 14, now=NOW, resolve=missing)
+    assert not explorer.queries
 
 
 def test_a_token_whose_decimals_differ_is_an_alert(repo):
@@ -272,3 +278,20 @@ def test_the_options_are_checked_at_load():
                 {**good, "chain": "Ethereum Mainnet"}):
         with pytest.raises(ConnectorError):
             check_options("evm", bad)
+
+
+def test_the_command_reads_the_key_and_a_retry_posts_the_saved_answer_with_no_request(repo, monkeypatch, capsys):
+    """run.main, as the runner starts it: the explorer of using_http(), the key from the secret of the step. A retry
+    (--reuse-since) replays the snapshot of the first try and asks the explorer nothing."""
+    monkeypatch.setenv("TEST_ETHERSCAN_KEY", KEY)
+    explorer = Explorer(chain_data(), BALANCES)
+    since = time.time() - 1
+    with using_http(explorer):
+        assert run_module.main(["--root", str(repo), "--step", "chain", "--dry-run"]) == 0
+        asked = len(explorer.queries)
+        assert run_module.main(["--root", str(repo), "--step", "chain", "--reuse-since", str(since)]) == 0
+    assert asked and len(explorer.queries) == asked
+    assert all(q["apikey"] == KEY for q in explorer.queries)
+    out = capsys.readouterr().out
+    report = json.loads(out.strip().splitlines()[-1])
+    assert report["requests"] == 0 and report["new"] == 11 and "with no request" in out and KEY not in out

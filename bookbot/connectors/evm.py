@@ -27,6 +27,9 @@ in, but then the balance check shows the difference.
 The balance is asserted at the start of the day of the fetch: the balance now, less the lines of today. Only when the
 book agrees. A chain whose fee has a second part (the L1 data fee of OP Stack chains) is not exact: its coin balance
 shows a drift.
+
+The requests go through the HTTP function of SimpleFIN: `with bookbot.connectors.simplefin.using_http(fake):` around
+the step gives the explorer of a test (or the proxy of a host app). `Evm(http=...)` still takes one directly.
 """
 
 from __future__ import annotations
@@ -56,7 +59,7 @@ from bookbot.connectors import (
     clean_text,
 )
 from bookbot.connectors.secrets import SecretError
-from bookbot.connectors.simplefin import Http, HttpRequest, _zone, day_of, stamp_of, urllib_http
+from bookbot.connectors.simplefin import Http, HttpRequest, _zone, current_http, day_of, stamp_of
 
 ADDRESS = re.compile(r"^0x[0-9a-f]{40}$")
 DEFAULT_URL = {"etherscan": "https://api.etherscan.io/v2/api"}
@@ -164,8 +167,8 @@ class Evm:
     needs_secret = False  # Etherscan needs a key. A Blockscout explorer often does not.
     Options = Options
 
-    def __init__(self, http: Http = urllib_http, sleep: Callable[[float], None] = time.sleep) -> None:
-        self.http, self.sleep = http, sleep
+    def __init__(self, http: Http | None = None, sleep: Callable[[float], None] = time.sleep) -> None:
+        self.http, self.sleep = http, sleep  # http None: current_http() at each request (see using_http).
 
     # Fetch.
 
@@ -196,7 +199,8 @@ class Evm:
             state["used"] += 1
             query = {**({"chainid": str(opts.chain_id)} if opts.api == "etherscan" else {}), **params}
             url = f"{opts.url()}?{urllib.parse.urlencode({**query, **({'apikey': key} if key else {})})}"
-            resp = self.http(HttpRequest("GET", url, {"Accept": "application/json"}, None, opts.timeout))
+            resp = (self.http or current_http())(HttpRequest("GET", url, {"Accept": "application/json"}, None,
+                                                             opts.timeout))
             try:
                 body = json.loads(resp.body) if resp.status == 200 else None
             except ValueError:

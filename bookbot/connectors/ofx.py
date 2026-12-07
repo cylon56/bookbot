@@ -226,7 +226,8 @@ class Ofx:
                     continue
                 payee = t.text("NAME") or t.text("PAYEE", "NAME")
                 memo = t.text("MEMO")
-                text = clean_text(" ".join(x for x in (payee, memo if memo != payee else "") if x)) or "(no description)"
+                words = (payee, memo if memo != payee else "")
+                text = clean_text(" ".join(x for x in words if x)) or "(no description)"
                 user = t.text("DTUSER")
                 try:
                     transacted = ofx_date(user) if user else None

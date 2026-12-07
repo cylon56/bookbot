@@ -117,7 +117,8 @@ class Options(PostingOptions):
     delimiter: str = Field(",", min_length=1, max_length=1)
     encoding: str = "utf-8-sig"
     skip_lines: int = Field(0, ge=0)  # Lines before the header.
-    skip_when: dict[str, list[str]] = Field(default_factory=dict)  # Column -> values that leave the line out. "*": any value.
+    # Column -> values that leave the line out. "*": any value.
+    skip_when: dict[str, list[str]] = Field(default_factory=dict)
     currency: str = "USD"
     account_ref: str = "default"  # The account of every line when the file has no account column.
     categories: dict[str, str] = Field(default_factory=dict)  # Category -> book account.
@@ -404,7 +405,7 @@ class CsvFile:
 
 
 def _amount_keys(cells: list[str], opts: Options) -> list[str]:
-    """The amount cells as numbers ("1,234.50" and "1234.5" are the same), so the hash does not change with the format."""
+    """The amount cells as numbers ("1,234.50" and "1234.5" are the same): the hash does not change with the format."""
     out = []
     for c in cells:
         try:

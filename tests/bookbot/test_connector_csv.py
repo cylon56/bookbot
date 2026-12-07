@@ -142,7 +142,8 @@ def test_the_same_file_twice_and_an_overlapping_export_give_no_duplicate(repo):
     before = (repo / OUT).read_text()
     again = run(repo)
     assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and (repo / OUT).read_text() == before
-    # A second export repeats two days (the three equal fares too) and adds one line. The amount is formatted another way.
+    # A second export repeats two days (the three equal fares too) and adds one line. The amount is formatted another
+    # way.
     drop(repo, "card-b.csv", "Date,Description,Amount,Balance\n"
          "12/06/2026,SNACK BAR,-3.00,941.65\n12/04/2026,PAYMENT THANK YOU,1000.0,944.65\n"
          "12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n")
@@ -194,7 +195,8 @@ def test_rocket_money_preset_maps_accounts_signs_and_categories(repo):
     r = run(repo, dry_run=True)
     text = r.added[OUT]
     # Money out is positive in the export: a charge is negative on the card. The category picks the other account.
-    assert '2026-12-02 * "Daily Grind" "DAILY GRIND 0042"\n  import-id: "csv:Example Bank - Rewards Card/sha256:' in text
+    head = '2026-12-02 * "Daily Grind" "DAILY GRIND 0042"\n'
+    assert head + '  import-id: "csv:Example Bank - Rewards Card/sha256:' in text
     assert 'rule: "category:Coffee Shops"' in text and posting("Expenses:Dining", "5.00") in text
     # A rule wins over the category. The custom name is the payee.
     assert '* "My Market" "CORNER MARKET #12"' in text and 'rule: "groceries"' in text

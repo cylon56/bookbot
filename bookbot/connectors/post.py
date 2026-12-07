@@ -376,7 +376,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if remaps.id(bid) in known_ids or remaps.id(oid) in known_ids or _closed(idx, b.on):
             continue
         book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[(m.account, b.currency)])
-        # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last digit.
+        # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last
+        # digit.
         places = Decimal(1).scaleb(min(-2, b.amount.as_tuple().exponent))
         holds = book_amount.quantize(places) == b.amount.quantize(places)
         if not holds:  # Each run says it. An entry is written at most once in balance_every_days.

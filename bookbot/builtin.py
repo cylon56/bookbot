@@ -8,7 +8,6 @@ from bookbot import snapshot
 from bookbot.config import load_books
 from bookbot.ops import OpError, op
 
-
 ROOT_HELP = "the repo root (default: the nearest folder with a books.yaml)"
 
 

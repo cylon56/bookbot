@@ -77,3 +77,16 @@ markers = [
     "live: a test that reads live books (not a copy).",
 ]
 
+# Lint only. The code is not run through a formatter: do not run `ruff format` on the whole tree.
+[tool.ruff]
+line-length = 120               # The width of the code and its comments.
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 170           # E501 only. Some lines (mostly test data) are longer than 120. Do not make it worse.
+
+[tool.ruff.lint.isort]
+known-first-party = ["bookbot"]

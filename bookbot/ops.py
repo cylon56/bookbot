@@ -197,6 +197,8 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
         return 0
     if not argv or argv[0] in ("-h", "--help", "help"):
         width = max((len(n) for n in reg), default=0)
+        print(f"{'init':<{width}}  Make a new books repo: bookbot init DIR [--demo]. It needs no books.yaml.")
+        print(f"{'mcp':<{width}}  The MCP server and its tokens: bookbot mcp serve, bookbot mcp token mint|list|revoke.")
         for spec in operations(reg):
             print(f"{spec.name:<{width}}  {'(writes) ' if spec.writes else ''}{spec.help.splitlines()[0]}")
         return 0

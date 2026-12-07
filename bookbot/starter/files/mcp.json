@@ -3,7 +3,8 @@
     "books": {
       "type": "stdio",
       "command": "bookbot-mcp",
-      "args": ["--root", "."]
+      "args": ["--root", "."],
+      "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}
     }
   }
 }

@@ -9,8 +9,8 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
-  # A secret scan of each commit. Pin a release of gitleaks that you checked, then remove the comment marks.
-  # - repo: https://github.com/gitleaks/gitleaks
-  #   rev: vX.Y.Z
-  #   hooks:
-  #     - id: gitleaks
+  # A secret scan of each commit.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks

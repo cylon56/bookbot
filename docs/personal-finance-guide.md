@@ -719,9 +719,11 @@ uv run bookbot schedule.render --workdir "$PWD"
 It gives a crontab line, a launchd plist, a GitHub Actions workflow and a prompt for a cloud routine. Before you use
 them:
 
-- The crontab line and the plist call `uv` with no path. cron and launchd do not have the PATH of your shell. Write
-  the full path of `uv` (`which uv`).
-- The plist writes its log to `.ingest/scheduled.log`. Make the folder `.ingest/` first.
+- cron and launchd do not have the PATH of your shell. So the crontab line and the plist call `uv` by its full path,
+  as `schedule.render` found it on its own PATH (`notes` says which). Run `schedule.render` on the machine that runs
+  the job, or give the full path there.
+- The plist writes its log to `~/Library/Logs/<label>.log` (`--log FILE` for another file). launchd does not make
+  a folder, so the folder of the log must exist.
 - The workflow names its actions by tag (`actions/checkout@v4`). Replace each tag with a commit SHA that you checked
   (`SECURITY.md`). The workflow has no write permission and no git identity: add them if it must commit.
 

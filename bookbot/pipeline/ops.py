@@ -1,6 +1,7 @@
 """The pipeline operations: the plan, the status and the start of a refresh. Importing this module registers them."""
 
 import datetime as dt
+import shutil
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -196,6 +197,8 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
 class ScheduleIn(BaseModel):
     workdir: str = Field("", description="the folder of the repo on the machine that runs it (default: the repo root)")
     label: str = Field("books.refresh", description="the launchd label")
+    log: str = Field("", description="the log file of the launchd job (default: ~/Library/Logs/<label>.log, a folder "
+                                     "that macOS has for each user; launchd does not make a folder)")
     utc_offset: int = Field(0, description="hours from local time to UTC, for GitHub Actions (5 for UTC-5)")
     weekly_only: bool = Field(True, description="GitHub Actions: run on the weekly day only")
     root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
@@ -207,17 +210,38 @@ class ScheduleOut(BaseModel):
     launchd: str
     github_actions: str
     routine_prompt: str
+    notes: list[str] = Field(default_factory=list, description="what to check before you use the files")
+
+
+def _full_path(argv: list[str]) -> tuple[list[str], str]:
+    """The command with the full path of its program, from the PATH of this process (cron and launchd have no PATH
+    of a shell). And a note: which path, or that none was found."""
+    if not argv or "/" in argv[0]:
+        return argv, ""
+    found = shutil.which(argv[0])
+    if found is None:
+        return argv, (f"`{argv[0]}` is not on the PATH here: the crontab line and the plist call it with no path. "
+                      "Write its full path on the machine that runs them.")
+    path = str(Path(found).absolute())
+    return [path, *argv[1:]], (f"The crontab line and the plist call {path} (found on the PATH here). On another "
+                               "machine, check the path.")
 
 
 @op("schedule.render", ScheduleIn, ScheduleOut)
 def schedule_render(inp: ScheduleIn) -> ScheduleOut:
     """Give the scheduler files for the pipeline: a crontab line, a launchd plist, a GitHub Actions workflow and
-    the prompt of a cloud routine. They come from sources.yaml. It writes no file: put each text where it belongs."""
+    the prompt of a cloud routine. They come from sources.yaml. It writes no file: put each text where it belongs.
+
+    The crontab line and the plist call the program of the command by its full path, found on the PATH of this
+    process (`notes` says which). The workflow and the routine keep the command as it is."""
     from bookbot.pipeline import schedule
 
     folder, pipeline = _load(inp.root)
     workdir = inp.workdir or str(folder)
-    return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir),
-                       launchd=schedule.launchd(pipeline, inp.label, workdir, f"{workdir}/{pipeline.pipeline.state_dir}/scheduled.log"),
+    argv, note = _full_path(pipeline.pipeline.argv())
+    log = inp.log or str(Path.home() / "Library" / "Logs" / f"{inp.label}.log")
+    return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir, argv),
+                       launchd=schedule.launchd(pipeline, inp.label, workdir, log, argv),
+                       notes=[n for n in (note, f"The plist writes its log to {log}. Its folder must exist.") if n],
                        github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, utc_offset=inp.utc_offset),
                        routine_prompt=schedule.routine_prompt(pipeline, names_of(folder).result_prefix))

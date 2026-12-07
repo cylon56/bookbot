@@ -134,3 +134,26 @@ def test_the_dry_run_of_execute_shows_the_plan_of_its_own_inputs(repo):
     (repo / "sources.yaml").write_text(SOURCES.replace("schedule: weekly}", "schedule: weekly, triggers: [button]}"))
     mcp = ops.run("pipeline.execute", {"root": str(repo), "trigger": "mcp"})
     assert [d["step"] for d in mcp["plan"]["due"]] == ["bank"]  # prices runs on the button only.
+
+
+def test_schedule_render_gives_the_full_path_of_the_program_and_a_log_folder_that_exists(repo, tmp_path, monkeypatch):
+    """cron and launchd have no PATH of a shell, and launchd does not make the folder of its log."""
+    import plistlib
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sh = bin_dir / "sh"
+    sh.write_text("#!/bin/sh\n")
+    sh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    out = ops.run("schedule.render", {"root": str(repo), "label": "books.test"})
+    assert f"&& {sh} -c " in out["crontab"]
+    plist = plistlib.loads(out["launchd"].encode())
+    assert plist["ProgramArguments"][0] == str(sh)
+    assert plist["StandardOutPath"] == str(Path.home() / "Library/Logs/books.test.log")
+    assert "run: sh -c " in out["github_actions"] and str(sh) not in out["github_actions"]  # PATH of the runner.
+    assert any(str(sh) in n for n in out["notes"])
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    out = ops.run("schedule.render", {"root": str(repo), "log": "/var/log/books.log"})
+    assert "&& sh -c " in out["crontab"] and "not on the PATH here" in out["notes"][0]
+    assert plistlib.loads(out["launchd"].encode())["StandardOutPath"] == "/var/log/books.log"

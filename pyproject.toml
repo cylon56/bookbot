@@ -6,9 +6,28 @@ name = "bookbot-ledger"  # The import name and the command are `bookbot`. The na
 dynamic = ["version"]  # One source: __version__ in bookbot/__init__.py. Each version has a part in CHANGELOG.md.
 description = "A framework for Beancount books that agents and people run together."
 readme = "README.md"
-license = "MIT"
+license = "MIT"  # An SPDX expression (PEP 639). So no "License ::" classifier: PEP 639 deprecates them.
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+keywords = [
+    "beancount", "fava", "plaintext accounting", "personal finance", "mcp", "llm agents", "bookkeeping",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Financial :: Accounting",
+    "Typing :: Typed",
+]
 dependencies = [
     # 3.2.1 and 3.2.2 interpolate an elided posting with the finest tolerance. That changes the booked number, so the
     # year and month lock digests change with no edit of the ledger. 3.2.3 made it an option, off by default.
@@ -24,7 +43,10 @@ fava = ["fava>=1.31"]           # bookbot.fava (the endpoint guard and the Bookb
 
 [project.urls]
 Repository = "https://github.com/cylon56/bookbot"
-Changes = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/cylon56/bookbot#readme"
+Issues = "https://github.com/cylon56/bookbot/issues"
+Security = "https://github.com/cylon56/bookbot/blob/main/SECURITY.md"
+Changelog = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bookbot = "bookbot.__main__:main"
@@ -37,7 +59,7 @@ build-backend = "hatchling.build"
 path = "bookbot/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["bookbot"]
+packages = ["bookbot"]          # With bookbot/py.typed (PEP 561): the package has inline types.
 
 [tool.hatch.build.targets.sdist]
 include = ["bookbot", "README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"]
@@ -54,3 +76,4 @@ markers = [
     "node: a test that starts Node or npx. It can need a download. It skips when npx or esbuild is not available (set BOOKBOT_NO_NODE=1 to force that).",
     "live: a test that reads live books (not a copy).",
 ]
+

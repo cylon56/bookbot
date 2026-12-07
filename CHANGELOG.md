@@ -75,6 +75,9 @@ Fixes:
 
 Other:
 
+- `docs/mcp.md`: "Tested clients" (which MCP clients can confirm a write, from their docs and source, checked
+  2026-12-07, not yet by hand), the check to do by hand for each client, and the env variable form of the token in
+  each client.
 - Release: `uv.lock` is in git, for CI and the release only (users get no upper pins). The release runs the tests
   with the lock and no Node in one job, and builds in another job with hatchling pinned by hash
   (`scripts/build-constraints.txt`) and `SOURCE_DATE_EPOCH` from the commit. The weekly CI run tests the newest

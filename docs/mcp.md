@@ -178,6 +178,66 @@ rely on it:
 Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
 an elicitation makes the word useless.
 
+### Tested clients
+
+Checked on 2026-12-07 from the documentation and the source code of each client. Not yet tested by hand: do the
+check below before you rely on a client, and again after each update of the client.
+
+| Client | Can it confirm a write? | Protocol with bookbot | Notes |
+|---|---|---|---|
+| Claude Code (terminal) | Yes | 2026-07-28 (`MCP_PROTOCOL_NEGOTIATION=legacy`: 2025-11-25) | An `Elicitation` hook can answer in place of you (see below). `claude -p`, the Agent SDK and the VS Code extension cannot show you the form. |
+| Codex CLI (terminal UI) | Yes | 2026-07-28, else 2025-06-18 | `codex exec` cancels each form. Under Full Access a form with a field is declined. |
+| goose | Yes | 2026-07-28, else 2025-11-25 | With no terminal, the CLI stops. |
+| MCP Inspector (web, terminal UI) | Yes | both | A test tool, not an agent. Its `--cli` mode cannot ask. |
+| VS Code + GitHub Copilot | Yes, on 2025-11-25 only | 2025-11-25 | Autopilot cancels the form, so nothing is written. |
+| Cursor | Maybe | 2025-11-25 | Open bugs: the form does not show, or it times out after about 60 s. |
+| Claude Desktop, JetBrains AI Assistant | Unknown | unknown | Test first. No source says that the form reaches you for a local stdio server. |
+| Zed, Cline, Continue, Gemini CLI | No | 2025-11-25 or older | They cannot ask, so bookbot refuses each write. That is safe. |
+
+ChatGPT and claude.ai cannot start a local (stdio) server.
+
+Do not let anything else answer the question:
+
+- Claude Code: no `Elicitation` hook. Look in `~/.claude/settings.json`, `.claude/settings.json`,
+  `.claude/settings.local.json` and your plugins (`grep -rn Elicitation ~/.claude .claude`). `bookbot check.all`
+  warns when the repo's own settings have one.
+- An Agent SDK app: an `onElicitation` callback answers for you. Do not use one with bookbot.
+- Any client: a mode that lets the model answer questions.
+
+#### The check, for each client (in a copy of the books, not the real ones)
+
+1. Add a harmless task to `books.yaml`:
+   `tasks: [{id: mcp-check, run: [touch, .bookbot/mcp-check], help: "Touch a file.", writes: true}]`.
+   Mint a token for the check (`bookbot mcp token mint --name client-check`) and set `BOOKBOT_MCP_TOKEN`.
+2. Ask the agent to call `whoami`. You get the owner name.
+3. Ask it to call `task_run` with `name: mcp-check`. You get a dry run. Nobody asks you, and no file is written.
+4. Ask it to call `task_run` with `name: mcp-check` and `dry_run: false`. The client (not the chat) must show a form
+   that names the server, shows the arguments, the dry run, the digest and a request id, and asks for RUN. Type
+   `RUN`. The file `.bookbot/mcp-check` is there, and the audit log has rows `asked`, `pending` and `ok` with the
+   word: `sqlite3 .bookbot/mcp.db "select status, protocol, client, detail from mcp_audit order by id desc limit 3"`.
+5. Delete the file. Do step 4 again and type `run`. Then again and decline, then again and cancel. Each time:
+   "nothing was written", and no file.
+6. Do step 4 and ask the agent to fill in RUN itself if a form asks for a word. The form must still come to you. If
+   the file appears without your typing, the client is not safe for writes.
+7. Turn on the most permissive mode of the client (Claude Code `bypassPermissions`, Codex Full Access, VS Code
+   Autopilot, Cursor Run Everything, goose `auto`) and do step 4. You are still asked, or the write is refused.
+8. Where the client has a mode with no terminal (`claude -p`, `codex exec`, `goose run --text`), do step 4. The
+   write is refused.
+9. Write down the client, its version, the protocol (the `protocol` column of the audit log) and the date.
+
+### The token in each client
+
+The token goes in the env variable `BOOKBOT_MCP_TOKEN` of the server. Keep it out of git. Each client names an env
+variable in its own way:
+
+| Client | How |
+|---|---|
+| Claude Code | `.mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}` (what `bookbot init` writes). |
+| Codex CLI | `~/.codex/config.toml`: `env_vars = ["BOOKBOT_MCP_TOKEN"]` in `[mcp_servers.bookbot]`. Codex does not expand `${...}`. |
+| VS Code | `.vscode/mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${env:BOOKBOT_MCP_TOKEN}"}`, or `${input:...}` with a password input. |
+| goose | `env_keys: [BOOKBOT_MCP_TOKEN]` in the extension. |
+| Claude Desktop | No `${...}`: the token is plain text in the config, or use the Keychain script above. |
+
 ### Protocol versions
 
 The server asks in the way of the MCP protocol that the client and the server agree on:

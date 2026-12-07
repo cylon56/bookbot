@@ -46,7 +46,9 @@ def load_operations(root: Path | str | None = None) -> list[str]:
         return []
     modules = load_books(folder).operations
     if modules and str(folder) not in sys.path:
-        sys.path.insert(0, str(folder))  # The repo modules are not installed: they are files of the repo.
+        # The repo modules are not installed: they are files of the repo. The root goes last, so a file of the repo
+        # named like a module of the standard library or of an installed package (csv.py) cannot replace it.
+        sys.path.append(str(folder))
     for name in modules:
         refused: list[str] = []
         token = ops.REFUSED.set(refused)

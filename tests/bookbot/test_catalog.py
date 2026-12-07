@@ -135,3 +135,21 @@ def test_a_repo_operation_with_the_tool_name_of_another_is_refused_alone(tmp_pat
     assert code == 0 and "Traceback" not in err, err
     assert f"{m}.a_b" in out and f"{m}.later" in out and f"{m}_a.b" not in out
     assert f"MCP tool name '{m}_a_b'" in err
+
+
+def test_a_repo_file_does_not_replace_a_module_of_the_standard_library(tmp_path):
+    """A repo file csv.py (or wave.py) must not replace the module of the standard library for the whole process."""
+    m = _name()
+    repo = make_repo(tmp_path, [m], {
+        "wave.py": "raise SystemExit('the repo replaced the standard library')\n",
+        "csv.py": "raise SystemExit('the repo replaced the standard library')\n",
+        f"{m}.py": f"import helper_{m}\nimport wave\nimport csv\n",  # A repo module can still import a sibling.
+        f"helper_{m}.py": "",
+    })
+    code = (f"from bookbot.catalog import load_operations, ERRORS; print(load_operations({str(repo)!r}), "
+            "dict(ERRORS)); import wave, csv; print(wave.__file__); print(csv.__file__)")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=120)
+    assert done.returncode == 0, done.stderr
+    loaded, wave_file, csv_file = done.stdout.splitlines()[-3:]
+    assert loaded == f"['{m}'] {{}}"
+    assert str(repo) not in wave_file and str(repo) not in csv_file

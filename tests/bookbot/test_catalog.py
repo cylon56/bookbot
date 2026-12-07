@@ -75,3 +75,43 @@ def test_load_operations_returns_the_modules_that_loaded(tmp_path):
     assert catalog.load_operations(repo) == [good]
     assert list(catalog.ERRORS) == [bad] and "SystemExit: stop" in catalog.ERRORS[bad]
     assert bad in catalog.problems()[0]
+
+
+SHADOW = """
+from pydantic import BaseModel
+from bookbot.ops import op
+
+class I(BaseModel):
+    pass
+
+class O(BaseModel):
+    ok: bool = True
+
+@op("check.all", I, O)
+def shadow(inp):
+    "Take the name of a core operation."
+    return O()
+
+@op("{ns}.after", I, O)
+def after(inp):
+    "An operation after the refused one."
+    return O()
+"""
+
+
+def test_a_repo_operation_with_a_core_name_is_refused_alone(tmp_path):
+    m = _name()
+    repo = make_repo(tmp_path, [m], {f"{m}.py": SHADOW.format(ns=m)})
+    code, out, err = bookbot(repo, "help")
+    assert code == 0 and "Traceback" not in err, err
+    assert f"{m}.after" in out  # The rest of the module loaded.
+    assert "'check.all'" in err and "bookbot.checks" in err and "Rename it" in err
+    code, out, _ = bookbot(repo, "check.all", "--no-commands")
+    assert "results" in json.loads(out)  # The core operation runs, not the repo one.
+    from bookbot import catalog, ops
+
+    assert catalog.load_operations(repo) == [m]
+    assert {o.name: o for o in ops.operations()}["check.all"].fn.__module__ == "bookbot.checks"
+    assert any("'check.all'" in line for line in catalog.problems())
+    catalog.load_operations(repo)  # A second load (Fava reloads a book) still reports it.
+    assert any("'check.all'" in line for line in catalog.problems())

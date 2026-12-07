@@ -34,6 +34,7 @@ from the terminal). attach() does not make it a tool, and call() refuses it on e
 """
 
 import argparse
+import contextvars
 import inspect
 import json
 import sys
@@ -70,6 +71,9 @@ class OpError(Exception):
 
 
 _REGISTRY: dict[str, Op] = {}
+# While the catalog imports a module of books.yaml `operations`, an operation whose name is taken is refused alone:
+# the reason goes to this list, and the rest of the module loads. Outside of it, a taken name is a ValueError.
+REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("bookbot_ops_refused", default=None)
 
 
 SURFACES = ("cli", "mcp", "api", "ui")
@@ -83,7 +87,13 @@ def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bo
     def register(fn: Callable) -> Callable:
         reg = _REGISTRY if registry is None else registry
         if name in reg:
-            raise ValueError(f"operation {name!r} is registered two times")
+            refused = REFUSED.get()
+            if refused is None:
+                raise ValueError(f"operation {name!r} is registered two times")
+            owner = getattr(reg[name].fn, "__module__", "?")
+            refused.append(f"operation {name!r} of {getattr(fn, '__module__', '?')} is not loaded: {owner} already "
+                           "has an operation of that name. Rename it.")
+            return fn
         doc = inspect.getdoc(fn) or ""
         if not doc:
             raise ValueError(f"operation {name!r} needs a docstring: it is the help text of the tool")

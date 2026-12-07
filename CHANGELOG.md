@@ -3,6 +3,43 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.4.0 (2026-12-07)
+
+Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you
+move to this version. The lock digests, the month digests of the snapshot and the run log text did not change.
+
+Changes that a repo must act on:
+
+- MCP: `ops.attach(server)` refuses a registry that has an operation that writes. Give `confirm=` and
+  `context_type=` (each write asks the person for its word), or `read_only=True`. The old way, a plain tool for each
+  write with no confirmation, needs `unconfirmed_writes=True`. See "The MCP tools" in `SECURITY.md`.
+- Fava: a POST to an endpoint needs `Content-Type: application/json`. The header `X-Bookbot: run` is not needed. A
+  script that sent the header with a JSON body works as before. A body that is not one JSON object is a 400.
+- Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
+  elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
+- `option "use_precise_interpolation" "TRUE"` in a book can change the booked numbers: relock each closed period.
+
+Fixes:
+
+- Fava: the page script calls the endpoints through Fava's `ctx.api`. Under `fava --prefix` the old URLs were wrong.
+- Fava: a missing or bad `books.yaml` made each page of Fava fail (HTTP 500). The Bookbot page now shows the error,
+  the endpoints answer it, and the other pages work.
+- `books.list` and `snapshot.check` take `root`. Before, on the Fava surface they read the `books.yaml` of the folder
+  where Fava started.
+- The runner stops with a plain error for a step that has `connector` and no `run`. It was an IndexError.
+- `schedule.render`: the routine prompt gives a command that runs (no `--json` with no value), and it uses
+  `names.result_prefix`.
+- The command line prints one JSON line with `ok: false` and exits with 2 for a missing or bad `books.yaml`. A bad
+  file is a `ConfigError` that names the file and each key. Before, it was a Python traceback.
+- `fcntl` is imported only when a lock is taken. On a system without it, the read commands work and a lock says that
+  it needs POSIX. Windows is still not supported (use WSL).
+- `pipeline.morning`: with a run log of bookbot's own runner, the text says "Steps not due: not in the run log", not
+  "none". The new field `not_due_logged` says whether the log has them.
+
+Other:
+
+- README: how to skip the Beancount load cache after an upgrade (it does not see a change of plugin code).
+
 ## 0.3.0 (2026-12-04)
 
 The first public version. A security review came before it. Some defaults are stricter: read "Changes that a repo

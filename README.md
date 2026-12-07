@@ -15,7 +15,7 @@ bookbot is not on PyPI. The name `bookbot` there is another project: do not run 
 package, `bookbot-ledger`, from a version tag of the repo:
 
 ```
-uv add "bookbot-ledger @ git+https://github.com/cylon56/bookbot@v0.3.0"
+uv add "bookbot-ledger @ git+https://github.com/cylon56/bookbot@v0.4.0"
 ```
 
 It needs Python 3.11 or later, and Linux or macOS (it uses POSIX file locks and process groups). Windows is not

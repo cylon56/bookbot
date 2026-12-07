@@ -27,12 +27,16 @@ A book that cannot load the plugin yet can give the same options in one entry. T
 
   2026-01-01 custom "month-lock-options" "flag=*;meta=decided_by"
 
-To write a lock (this command prints the entry and writes nothing unless you give --prints-dir):
+To write a lock, with its fingerprint file and its period-close entry (a dry run first; see periods/ops.py):
+
+  bookbot periods.lock --period 2026-01 --no-dry-run
+
+This command prints the entry and writes nothing unless you give --prints-dir:
 
   python -m bookbot.periods.month_lock <main.beancount> 2026-01 --prints-dir <folder of the locks file>/locks
 
-To change a locked month, the owner must approve it. Then replace the lock entry and its fingerprint file with the
-output of that command.
+To change a locked month, the owner must approve it. Then relock it:
+bookbot periods.lock --period 2026-01 --relock --reason '...' --no-dry-run
 """
 
 import argparse
@@ -175,7 +179,7 @@ def month_lock(entries, options_map, config=None):
             lock.meta,
             f"Month {month} is locked, but its entries changed. "
             f"Do not change {month} without owner approval. Undo the change, or after owner approval write a new "
-            f"lock: python -m bookbot.periods.month_lock <main file> {month}. {detail}",
+            f"lock: bookbot periods.lock --period {month} --relock --reason '...' --no-dry-run. {detail}",
             lock))
     return entries, errors
 

@@ -1,12 +1,14 @@
 """The operations that every repo with a books.yaml has. Importing this module registers them."""
 
 import json
+from contextlib import nullcontext
 
 from pydantic import BaseModel, Field
 
 from bookbot import snapshot
 from bookbot.config import load_books
 from bookbot.ops import OpError, op
+from bookbot.write.lock import ledger_lock
 
 ROOT_HELP = "the repo root (default: the nearest folder with a books.yaml)"
 
@@ -62,3 +64,36 @@ def snapshot_check(inp: SnapshotIn) -> SnapshotOut:
         raise OpError("the snapshot file must be inside the repo")
     diffs = snapshot.compare(json.loads(path.read_text()), snapshot.take(books), everything=inp.everything)
     return SnapshotOut(ok=not diffs, differences=diffs)
+
+
+class SnapshotWriteIn(BaseModel):
+    allow_closed_change: bool = Field(False, description="write also when a closed year or month changed (only after "
+                                                         "the owner approved that change)")
+    file: str | None = Field(None, description="the snapshot file (default: names.snapshot_file of books.yaml)")
+    dry_run: bool = Field(True, description="show what would change and write nothing")
+    root: str | None = Field(None, description=ROOT_HELP)
+
+
+class SnapshotWriteOut(BaseModel):
+    ok: bool
+    dry_run: bool
+    file: str
+    written: bool  # True: the file changed on disk.
+    changed: bool  # True: the snapshot is new or differs from the file.
+    refused: list[str]  # The closed years and months that changed. Not empty: nothing is written.
+    differences: list[str]  # Each difference from the file, open years and metadata too.
+
+
+@op("snapshot.write", SnapshotWriteIn, SnapshotWriteOut, writes=True, confirm="SNAPSHOT", cli_only=True)
+def snapshot_write(inp: SnapshotWriteIn) -> SnapshotWriteOut:
+    """Write the snapshot of the closed years and months (after a lock). It refuses a change of a closed period."""
+    books = load_books(inp.root)
+    path = (books.root / (inp.file or books.names.snapshot_file)).resolve()
+    if not path.is_relative_to(books.root.resolve()):
+        raise OpError("the snapshot file must be inside the repo")
+    with nullcontext() if inp.dry_run else ledger_lock(books.root, purpose="snapshot.write"):
+        result = snapshot.write(books, path, allow_closed_change=inp.allow_closed_change, dry_run=inp.dry_run)
+    refused = result["refused"]
+    return SnapshotWriteOut(ok=not refused, dry_run=inp.dry_run, file=str(path.relative_to(books.root.resolve())),
+                            written=result["changed"] and not inp.dry_run and not refused, changed=result["changed"],
+                            refused=refused, differences=result["differences"])

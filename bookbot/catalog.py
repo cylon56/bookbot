@@ -9,8 +9,8 @@ from pathlib import Path
 
 from bookbot.config import find_root, load_books
 
-BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.pipeline.audit", "bookbot.pipeline.morning", "bookbot.pipeline.ops",
-           "bookbot.report", "bookbot.tasks")
+BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.periods.ops", "bookbot.pipeline.audit", "bookbot.pipeline.morning",
+           "bookbot.pipeline.ops", "bookbot.report", "bookbot.tasks")
 
 
 def load_operations(root: Path | str | None = None) -> list[str]:

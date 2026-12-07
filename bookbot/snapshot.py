@@ -154,6 +154,23 @@ def closed_changes(old: dict, new: dict) -> list[str]:
     return [d for d in compare(old, new) if "changed (" in d or d.endswith("the book is gone")]
 
 
+def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_run: bool = False) -> dict:
+    """Take the snapshot of the books and write it to path (`--write`, and the operation snapshot.write).
+
+    It refuses when a closed year or a closed month of the old snapshot changed, unless allow_closed_change (only
+    after the owner approved that change). With dry_run it writes nothing. The result:
+      refused      the closed changes that stop the write (empty: no refusal)
+      changed      the file is new or its text changes
+      differences  each difference from the old snapshot, open years and metadata too"""
+    new = take(books)
+    old = json.loads(path.read_text()) if path.exists() else None
+    refused = closed_changes(old, new) if old is not None and not allow_closed_change else []
+    differences = compare(old, new, everything=True) if old is not None else []
+    text = json.dumps(new, indent=1, sort_keys=True) + "\n"
+    changed = write_generated(path, text, dry_run=dry_run or bool(refused))
+    return {"refused": refused, "changed": changed, "differences": differences}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--write", action="store_true")
@@ -164,17 +181,14 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     books = load_books()
     path = Path(args.file) if args.file else books.root / books.names.snapshot_file
-    new = take(books)
     if args.write:
-        if path.exists() and not args.allow_closed_change:
-            refused = closed_changes(json.loads(path.read_text()), new)
-            if refused:
-                print(json.dumps({"ok": False, "written": None, "refused": refused}))
-                return 1
-        write_generated(path, json.dumps(new, indent=1, sort_keys=True) + "\n")
+        refused = write(books, path, allow_closed_change=args.allow_closed_change)["refused"]
+        if refused:
+            print(json.dumps({"ok": False, "written": None, "refused": refused}))
+            return 1
         print(json.dumps({"ok": True, "written": str(path)}))
         return 0
-    diffs = compare(json.loads(path.read_text()), new, everything=args.all)
+    diffs = compare(json.loads(path.read_text()), take(books), everything=args.all)
     print(json.dumps({"ok": not diffs, "differences": diffs}))
     return 1 if diffs else 0
 

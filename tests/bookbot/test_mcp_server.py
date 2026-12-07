@@ -694,3 +694,17 @@ def test_an_old_audit_table_gets_the_status_column(tmp_path):
     with pytest.raises(sqlite3.IntegrityError, match="insert-only"):
         db.execute("UPDATE mcp_audit SET status = 'ok'")
     db.close()
+
+
+def test_docs_mcp_lists_each_tool_of_the_server_with_its_kind(repo):
+    """docs/mcp.md "What it gives" missed periods_list. The table must name each tool that the server serves."""
+    import re
+
+    kinds = run(check_kinds(server_for(repo)))
+    table = (Path(__file__).resolve().parents[2] / "docs/mcp.md").read_text()
+    rows = {m.group(1): set(re.findall(r"`(\w+)`", m.group(2)))
+            for m in re.finditer(r"^\| (read|confirm) \| [^|]* \| (.*) \|$", table, re.M)}
+    served = set(kinds)
+    documented = rows["read"] | rows["confirm"]
+    assert served == documented, (served - documented, documented - served)
+    assert all((kinds[n] == "read") == (n in rows["read"]) for n in served)

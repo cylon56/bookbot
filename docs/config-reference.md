@@ -1,0 +1,280 @@
+# Configuration reference
+
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.4 reads them. The source of truth is the
+pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If this page and the code do not agree,
+the code is right: please report the difference.
+
+Both files are code. They name commands that bookbot runs and modules that it imports. Review a change of them as a
+change of code. See `SECURITY.md`.
+
+How to read the tables:
+
+- **Type**: the YAML type. `list[str]` is a YAML list of strings. `map` is a YAML mapping.
+- **Default**: the value when the key is not there. "required" means that the file does not load without it.
+- **Used by**: the part of bookbot that reads the key. "accessor only" means that bookbot itself reads nothing: it
+  gives the value to the code of your repo through a method (for example `book.account("review")`).
+- Each path is relative to the repo root (the folder with `books.yaml`).
+
+## How a file is checked
+
+- `books.yaml`: each section is strict. An unknown key inside `books.<id>`, `owner`, `mcp`, `checks`, `tasks`,
+  `names`, `fava` or `provenance` stops the load. **An unknown key at the top level is ignored with no error.** So a
+  typo such as `check:` (for `checks:`) gives no error and no check. Read the output of `bookbot check.all` after a
+  change.
+- A bad `books.yaml` (bad YAML, an unknown key, a value of the wrong type) is a `ConfigError`. The command line
+  prints one JSON line and exits with 2:
+
+  ```
+  {"ok": false, "error": "/path/to/books.yaml: books.personal.mian: Extra inputs are not permitted"}
+  ```
+
+  The Bookbot page of Fava shows the same error, and the other pages of Fava still work.
+- `id` or `root` in a book stops the load with a Python traceback (`TypeError`). bookbot sets them: do not give them.
+- `sources.yaml`: each level is strict, the top level too. In 0.4 an error in `sources.yaml` prints a Python
+  traceback (a pydantic `ValidationError`) and exits with 1. The last lines name the key.
+- bookbot reads `books.yaml` one time for each process. Restart Fava and the MCP server after you change it.
+
+---
+
+## books.yaml
+
+`bookbot init` writes a `books.yaml` with one book, `owner`, `mcp`, `names` and `fava`, and with `checks` and
+`tasks` in comments.
+
+### Top level
+
+| Key | Type | Default | Used by | Meaning |
+|---|---|---|---|---|
+| `books` | map: book id -> [book](#booksid) | required (an empty map loads) | each operation | The books of the repo. The id is the key (for example `personal`). |
+| `owner` | [owner](#owner) | none | the MCP server | The person who owns the books. The MCP server needs it. |
+| `mcp` | [mcp](#mcp) | none | the MCP server | The token store and the audit log of the MCP server. |
+| `checks` | list of [check](#checks) | `[]` | `check.all` | Commands that `check.all` runs after the built-in checks. |
+| `operations` | `list[str]` | `[]` | each surface | Python modules of the repo that register operations (`@op`). bookbot imports them from the repo root. |
+| `tasks` | list of [task](#tasks) | `[]` | `task.list`, `task.run` | Named commands of the repo. |
+| `names` | [names](#names) | the defaults below | the ledger lock, the runner, the snapshot, the year lock | Names and paths that a repo may change. |
+| `fava` | [fava](#fava) | `{writes: false}` | the Bookbot page of Fava | The settings of the Bookbot page. |
+| `facts` | map: `str` -> `str` | `{}` | accessor only (`BookSet.fact(name)`) | Public facts that the code of the repo needs (a key id, a first invoice number). Not secrets. |
+
+### books.ID
+
+One book is one main Beancount file: one person or one legal entity.
+
+| Key | Type | Default | Required | Used by | Meaning |
+|---|---|---|---|---|---|
+| `main` | path | - | yes | each check, the snapshot, `periods.lock`, `report.determinism` | The main file of the book. |
+| `ledger_dir` | path | - | yes | accessor only (`book.ledger_path`) | The folder of the ledger files. |
+| `entity` | `str` | the book id | no | `books.list` | A display name. |
+| `locks` | path | `""` (no locks) | no | `periods.lock`, `periods.list`, `books.list` | The locks file. The fingerprints are in `locks/<period>.txt` next to it. `periods.lock` refuses a book with no `locks`. |
+| `accounts` | map: role -> account | `{}` | no | accessor only (`book.account(role)`, `book.require_accounts(...)`) | Accounts that the code of the repo asks for by role (for example `uncategorized`). A missing role is an error when code asks for it. |
+| `rules` | `list[path]` | `[]` | no | accessor only (`book.rules_paths`) | The rule files of the book. bookbot does not read them: the code of the repo loads them with `bookbot.rules.load_yaml`. |
+| `dirs` | map: name -> path | `{}` | no | accessor only (`book.dir(name)`) | Named folders of the book. |
+| `files` | map: name -> path | `{}` | no | accessor only (`book.file(name)`) | Named config files of the book. |
+| `provenance` | [provenance](#provenance) | the defaults below | no | `report.determinism` | How an entry says who decided it. |
+
+### provenance
+
+`report.determinism` sorts each transaction of a year into one kind. A transaction with the flag `!` is `waiting`.
+Else it is `decided` if it has one of `decision_keys`, or its `rule_key` value is in `decided_rules`. Else it is
+`other` if it has no `rule_key`. Else it is `learned` if its rule value is in `learned_rules`, or `rule`.
+share = (rule + learned) / (rule + learned + decided + waiting).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `rule_key` | `str` | `rule` | The metadata key that names the rule that posted the entry. |
+| `decided_rules` | `list[str]` | `[]` | Rule values that mean "a person decided this line". |
+| `learned_rules` | `list[str]` | `[]` | Rule values that mean "posted from earlier decisions". |
+| `decision_keys` | `list[str]` | `[]` | Metadata keys that record a decision of a person (for example `decided`). |
+
+### owner
+
+The MCP server needs `owner` and `mcp`. The audit log records `name <email>` as the caller.
+
+| Key | Type | Default | Required |
+|---|---|---|---|
+| `name` | `str` | - | yes |
+| `email` | `str` | - | yes |
+
+### mcp
+
+| Key | Type | Default | Required | Meaning |
+|---|---|---|---|---|
+| `token_prefix` | `str` | - | yes | A token looks like `<token_prefix>_<id>_<secret>`. |
+| `tokens_file` | path | - | yes | The token store (YAML). It holds a sha256 of each secret, never a secret. You can commit it. |
+| `audit_db` | path | - | yes | The audit log (SQLite, insert-only). Keep it out of git. `bookbot init` puts it in `.ingest/`. |
+| `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. See `mcp.md`. |
+| `config_file` | path | none | no | Server settings of the repo. bookbot does not read it. |
+
+### checks
+
+`check.all` runs each command from the repo root, after the built-in checks (load, locks, snapshot). Exit code 0
+passes. The last output line is the detail. If that line is a JSON object, the result also has it as `data`. Each
+command has 300 seconds. `bookbot check.all --no-commands` skips them.
+
+| Key | Type | Default | Required | Meaning |
+|---|---|---|---|---|
+| `id` | `str` | - | yes | The name in the result. |
+| `run` | `list[str]` | - | yes | The command, as a list (no shell). |
+| `books` | `list[str]` | `[]` (all books) | no | Run it only when one of these books is checked. bookbot does not check that the ids exist. |
+
+### tasks
+
+| Key | Type | Default | Required | Meaning |
+|---|---|---|---|---|
+| `id` | `str` | - | yes | The name (`bookbot task.run --name ID`). |
+| `run` | `list[str]` | - | yes | The command, run from the repo root. |
+| `help` | `str` | - | yes | One line for `task.list` and the Fava page. |
+| `writes` | `bool` | `false` | no | `true`: the task changes files, so it runs only with `--no-dry-run` (and the word `RUN` on MCP, the API and the page). |
+| `timeout` | `int` (seconds) | `900` | no | |
+
+Do not make a task for a command that fetches data, sends a message or moves money. `task.run` is an operation that
+writes, on each surface.
+
+### names
+
+Each default is the value of a repo in use. Change one only if your repo uses another name.
+
+| Key | Type | Default | Used by | Meaning |
+|---|---|---|---|---|
+| `lock_dir` | path | `.ingest` | the ledger lock | The folder of the lock file. Keep it out of git. |
+| `lock_file` | `str` | `ledger.lock` | the ledger lock | |
+| `result_prefix` | `str` | `REFRESH RESULT:` | the runner, `schedule.render` | The start of the last line of a refresh. A scheduler or a routine reads it. |
+| `snapshot_file` | path | `tests/snapshots/books.json` | `check.all`, `snapshot.check`, `snapshot.write` | The digests of the closed years and months. `bookbot init` sets `books/snapshot.json`. |
+| `year_relock_command` | `str` | `""` | the year-lock plugin | The command that the error of a broken year lock shows, with `{year}`. Empty: a general text. `bookbot init` sets a `bookbot periods.lock ... --relock` command. |
+| `held_env_legacy` | `list[str]` | `[]` | the ledger lock | Older names of `BOOKBOT_LEDGER_LOCK_HELD`, for a repo that used another name. |
+
+### fava
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `writes` | `bool` | `false` | `true`: a button or an API call may run a real write, with the word of the operation. `false`: dry runs only. `BOOKBOT_FAVA_WRITES=0` turns writes off for one Fava process, whatever this says. |
+
+---
+
+## sources.yaml
+
+The refresh pipeline. `bookbot init` writes one with no step and no source, and an example of each in comments. Only
+`pipeline.*`, `schedule.render` and `audit.commits` read it. With no file they return
+`{"ok": false, "error": "no sources.yaml in ..."}` and exit with 2.
+
+### Top level
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pipeline` | [pipeline](#pipeline) | the defaults below | The settings of a run. |
+| `steps` | list of [step](#steps) | `[]` | What a run does, in order. |
+| `sources` | list of [source](#sources) | `[]` | The data that the books depend on, with its age. |
+
+Checks at load: the step ids are unique, the source ids are unique, each `needs` names a step, each `feeds` names a
+source, and the steps do not need each other in a circle.
+
+### pipeline
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `run_at` | `str` `HH:MM` | `06:30` | The local time of the scheduled run (`schedule.render`). Checked: hours 0-23, minutes 0-59. |
+| `weekly_on` | `mon` to `sun` | `mon` | The day of the weekly steps. |
+| `command` | `list[str]` | `[uv, run, bookbot, pipeline.execute, --no-dry-run, --commit, --trigger, "{trigger}"]` | The command of a scheduled run and of `pipeline.run`. `{trigger}` becomes who started it. Outside a uv project, `uv run` runs the `bookbot` of your PATH. |
+| `engine` | `bookbot` or `external` | `bookbot` | `bookbot`: `pipeline.execute` runs the steps. `external`: `command` is the repo's own runner, and `pipeline.execute` refuses a real run. |
+| `preflight` | list of [command](#command) | `[]` | Code tests before the steps. A failure stops the run. |
+| `checks` | list of [command](#command) | `[]` | Data checks after `check.all`. A failure undoes the run. |
+| `pre_commit` | `list[str]` | `[]` | A command on the staged files before the commit (a secret scan, for example `gitleaks protect --staged`). Not 0: no commit. |
+| `push` | `bool` | `false` | Push after the commit. |
+| `keep_runs` | `int` | `60` | Runs that stay in the run log. |
+| `retry_wait` | `int` (seconds) | `15` | The wait before the one retry of a failed step. No retry after a timeout. |
+| `writes` | `list[str]` (globs) | `[]` | Files that a run may commit besides the `writes` of the steps. Put the run log here. |
+| `log` | path | `""` | The run log (a Beancount file of `custom "ingest-run"` and `"ingest-step"` entries). The main file does not need to include it. Empty: no log, so no step has a last good run and each step is due at each run. |
+| `state_dir` | path | `.ingest` | `status.json`, the run lock and `last-run.log`. Keep it out of git. |
+| `audit_trust` | list of `E`, `U` | `[]` | Git signature states that `audit.commits` trusts besides `G`. See `SECURITY.md`. |
+
+### command
+
+An item of `preflight` or `checks`.
+
+| Key | Type | Default | Required |
+|---|---|---|---|
+| `id` | `str` | - | yes |
+| `run` | `list[str]` | - | yes |
+| `timeout` | `int` (seconds) | `600` | no |
+
+### steps
+
+| Key | Type | Default | Required | Meaning |
+|---|---|---|---|---|
+| `id` | `str` | - | yes | Unique. |
+| `name` | `str` | `""` | no | For the log and the summary. |
+| `run` | `list[str]` | `[]` | one of `run`, `connector` | The command, run from the repo root. Its last output line can be the [step report](#the-step-report). |
+| `connector` | `str` | `""` | one of `run`, `connector` | A connector (module path). **Not usable in 0.4**: the schema accepts it, and the runner stops with an error ("this version of bookbot cannot run a connector"). Connectors come in 0.5 (`connectors.md`). |
+| `schedule` | `daily`, `weekly`, `monthly`, `manual` | `daily` | no | When the step is due. `manual`: only with `--only ID`. |
+| `timeout` | `int` (seconds) | `300` | no | |
+| `needs` | `list[str]` | `[]` | no | Steps that run first. A due step pulls them in. |
+| `feeds` | `list[str]` | `[]` | no | The sources that the step refreshes. |
+| `writes` | `list[str]` (globs) | `[]` | no | The only files that the step may change. A run commits only these (and `pipeline.writes`). |
+| `windowed` | `bool` | `false` | no | `true`: the runner replaces the value after `--days` in `run` with the fetch window. |
+| `window` | [window](#window) | the defaults below | no | |
+| `secret` | `str` | `""` | no | A reference: `keychain:NAME` or `env:NAME`. A value is refused at load. bookbot reads nothing from it in 0.4: your step reads the secret. |
+| `profile` | `auto-post`, `staged`, `""` | `""` | no | Not used by bookbot 0.4. |
+| `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`). |
+
+### window
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `days` | `int` | `30` | The normal fetch window. |
+| `margin` | `int` | `7` | Days added after an outage. |
+| `catch_up_max` | `int` | `90` | The most days to ask for. Beyond it the plan shows a `FETCH GAP` (fill it with an export). |
+
+### sources
+
+| Key | Type | Default | Required | Meaning |
+|---|---|---|---|---|
+| `id` | `str` | - | yes | Unique. |
+| `name` | `str` | `""` | no | |
+| `book` | `str` | - | yes | A book id. bookbot does not check that it exists. |
+| `entity` | `str` | `""` | no | Not used by bookbot 0.4. |
+| `files` | `list[str]` (globs) | `[]` | no | The ledger files of the source. The age is the newest entry date in them. |
+| `input` | map `{file, key}` | none | no | A hand-kept input file. `file` (required in the map) can have `{year}`. With `key` (a dotted path in a YAML file) the date is that value. With no `key` it is the date of the last commit that changed the file. |
+| `schedule` | `daily`, `weekly`, `monthly`, `manual`, `closed` | `manual` | no | `closed`: a source that is no longer used. |
+| `stale_days` | `int` | none (never old) | no | Days after which the data is old: `pipeline.plan` lists it. |
+| `how` | `str` | `""` | no | How to refresh it (shown with an old source). |
+
+### The step report
+
+The runner reads the last output line of a step, if it is a JSON object:
+
+```json
+{"new": 21, "posted": 19, "review": 2,
+ "needs_decision": [{"kind": "category", "text": "2026-11-06 DR. LEE FAMILY CLINIC -80.00 USD"}]}
+```
+
+- Each number is a count. It goes to the run log and the commit message.
+- `skipped: true`: the step did not do its work (for example, it has no credentials). The run goes on.
+- `alerts`: texts for a person. They go through `bookbot.security.redact`. A step must not print a secret.
+- `needs_decision`: objects for a person or an agent, for example `{kind, text}`. The run adds the step id.
+- An exit code that is not 0: the step failed. It runs one more time after `retry_wait`.
+
+---
+
+## Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `BOOKBOT_MCP_TOKEN` | The token of the MCP server. The MCP client sets it. Never put it in git. |
+| `BOOKBOT_TRUST_ROOT=1` | Use a `books.yaml` that another user owns (for example in a container). |
+| `BOOKBOT_FAVA_WRITES=0` | No real write on the Fava surface for this process. It cannot turn writes on. |
+| `BOOKBOT_LEDGER_LOCK_HELD=1` | Set by a parent that holds the ledger lock, for its children. Do not set it by hand: a process that has it writes without the lock. |
+| `BOOKBOT_ESBUILD=<path>` | A local esbuild for the dashboard build, in place of `npx`. |
+| `BOOKBOT_NO_NODE=1` | Tests of bookbot: skip the tests that need Node. |
+| `BOOKBOT_PRIVATE_WORDS=<file>` | The maintainer's pre-push hook (`scripts/hooks/pre-push`): the list of private words. Default: `~/.config/bookbot/private-words.txt`. |
+| `BEANCOUNT_DISABLE_LOAD_CACHE=1` | Beancount's own variable: no load cache. Use it for the first check after an upgrade (see the README). |
+
+## Command line conventions
+
+- `bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. A field `since_days` is the flag
+  `--since-days`. A `bool` field is `--x` or `--no-x`. A list field takes several values. A field of another type is
+  given with `--json` only. `--out FILE` also writes the result line to a file.
+- The output is one JSON line. Exit 0: ok. Exit 1: `"ok": false`. Exit 2: a refused input or a bad `books.yaml`.
+- An operation that writes is a dry run unless you give `--no-dry-run`.
+- `bookbot help` lists the operations. `bookbot help --json` gives them as data, with the JSON Schema of each input
+  and output.
+- `bookbot init` and `bookbot mcp` are commands, not operations. They need no `books.yaml` (`init`) or read it
+  themselves (`mcp`).

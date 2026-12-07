@@ -1,0 +1,55 @@
+name: Feature
+description: Propose a new feature or a change of behavior.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a question or an early idea, use Discussions first. An issue is for a change that you can describe.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you want to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The change you propose
+      description: What should bookbot do? Give an example command, operation or `books.yaml` part if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways
+      description: What else did you try or think about?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Command line
+        - MCP tools
+        - Fava page
+        - Locks, snapshot, checks
+        - Pipeline, sources, schedule
+        - Rules and import
+        - Docs
+        - Other
+  - type: checkboxes
+    id: contracts
+    attributes:
+      label: Contracts
+      description: The lock digests, the month digests of the snapshot and the run log text must not change without
+        a migration (see CONTRIBUTING.md).
+      options:
+        - label: This change can break one of these contracts.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I can send a pull request for this.

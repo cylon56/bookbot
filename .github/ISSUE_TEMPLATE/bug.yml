@@ -1,0 +1,84 @@
+name: Bug
+description: bookbot does something wrong, or stops with an error.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. A security problem is not a bug report: send a private report (see SECURITY.md).
+
+        **Remove private data before you send.** An issue is public. Do not paste account names, payees, amounts,
+        file paths with your name, tokens or keys. Make a small example with made-up data if you can.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did bookbot do? Paste the error or the result line.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see the problem
+      description: The commands, the operation and its arguments, and a small `books.yaml` or ledger part if it matters.
+      placeholder: |
+        1. bookbot check.all --root ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Command line (bookbot ...)
+        - MCP tools
+        - Fava page or endpoints
+        - Python API
+        - Pipeline or schedule
+        - Install or packaging
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: bookbot version
+      description: 'Run: python -c "import bookbot; print(bookbot.__version__)"'
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Your OS, the Python version, and the versions of Beancount and Fava (`uv pip list` or `pip list`).
+        For an MCP problem, also the MCP client and its version.
+      placeholder: |
+        OS: macOS 15
+        Python: 3.13
+        Beancount: 3.2.3
+        Fava: 1.31
+        MCP client: ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: The full output or traceback. Remove private data first.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I removed private data (accounts, payees, amounts, names, tokens) from this report.
+          required: true

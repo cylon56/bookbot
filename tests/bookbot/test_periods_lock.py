@@ -149,8 +149,8 @@ def test_a_month_lock_writes_the_close_and_the_lock(repo):
     main = repo / "home/main.beancount"
     out = lock(repo, period="2025-02", on="2025-03-05")
     assert any("bookbot.periods.month_lock" in w for w in out["warnings"])
-    main.write_text(main.read_text().replace('plugin "bookbot.periods.year_lock"\n',
-                                             'plugin "bookbot.periods.year_lock"\nplugin "bookbot.periods.month_lock"\n'))
+    plugins = 'plugin "bookbot.periods.year_lock"\n'
+    main.write_text(main.read_text().replace(plugins, plugins + 'plugin "bookbot.periods.month_lock"\n'))
     out = lock(repo, period="2025-02", on="2025-03-05", dry_run=False)
     assert out["written"] and not out["warnings"] and out["kind"] == "month"
     text = (repo / "home/ledger/locks.beancount").read_text()
@@ -160,7 +160,7 @@ def test_a_month_lock_writes_the_close_and_the_lock(repo):
     assert errors(main) == [] and check_all(repo)["ok"]
 
     year = repo / "home/ledger/2025.beancount"
-    feb = [ln for ln in year.read_text().splitlines() if ln.startswith("2025-02-")][0]
+    feb = next(ln for ln in year.read_text().splitlines() if ln.startswith("2025-02-"))
     year.write_text(year.read_text().replace(feb, feb + " ^approved", 1))  # A link is locked text.
     assert any("Month 2025-02 is locked" in m and "periods.lock" in m for m in errors(main))
     out = lock(repo, period="2025-02", relock=True, reason="Owner approved a link", on="2025-04-01", dry_run=False)
@@ -176,7 +176,7 @@ def test_lock_and_snapshot_write_are_for_the_command_line_only(repo):
         assert spec.cli_only and spec.writes
         with pytest.raises(OpError, match="command line only"):
             ops.call(name, {"root": str(repo)}, surface="api")
-        row = [r for r in ops.describe() if r["name"] == name][0]
+        row = next(r for r in ops.describe() if r["name"] == name)
         assert row["cli_only"] is True
     assert "none (command line only)" in ops.render_docs()
 

@@ -86,7 +86,8 @@ def _holds_year(entries, lock, scope, customs) -> tuple[bool, int]:
 
 def _holds_month(entries, lock, opts) -> tuple[bool, int]:
     prints = [fp for fp, _ in month_lock.fingerprints(entries, str(lock.values[0].value), opts)]
-    return lock.meta.get("version") == month_lock.VERSION and yl.digest_of(prints) == str(lock.values[1].value), len(prints)
+    holds = lock.meta.get("version") == month_lock.VERSION and yl.digest_of(prints) == str(lock.values[1].value)
+    return holds, len(prints)
 
 
 def _remove_block(text: str, lineno: int) -> tuple[str, int]:

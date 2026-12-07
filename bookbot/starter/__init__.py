@@ -131,7 +131,8 @@ def demo_files(name: str) -> dict[str, str]:
     files[f"{book}/accounts.beancount"] = _template("accounts.beancount", name=name) + "\n" + note + "\n" + accounts
     files[f"{book}/prices.beancount"] = _template("prices.beancount", name=name) + note + "\n" + prices
     for year, text in years.items():
-        files[f"{book}/years/{year}.beancount"] = _template("year.beancount", name=name, year=str(year)) + note + "\n" + text
+        head = _template("year.beancount", name=name, year=str(year))
+        files[f"{book}/years/{year}.beancount"] = head + note + "\n" + text
     return files
 
 

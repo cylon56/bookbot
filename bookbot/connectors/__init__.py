@@ -7,9 +7,15 @@ A connector has three parts. Only the first one uses the network.
   posting     Shared code (bookbot.connectors.post): the Batch, the book and the rules give the ledger text.
 
 A step names its connector in sources.yaml (`connector: simplefin`) and gives its settings in `options`. The name is
-an entry point of the group `bookbot.connectors`, or a path "package.module:Class". The runner runs the step as a
-command, `python -m bookbot.connectors.run` (see run.py), so a connector step has the same contract as any other step:
-the last output line is the JSON step report.
+looked up in this order (load_connector):
+  1. A bare name of a plugin of bookbot (simplefin, csv, ofx; evm when books.yaml lists it), unless books.yaml turns
+     that plugin off.
+  2. `<plugin>.<name>`: a connector in the manifest of a plugin (bookbot.plugins) that books.yaml turns on.
+  3. A bare name in the entry point group `bookbot.connectors`: the older way for a package to add a connector. It
+     still works; plugins.doctor says to publish a `bookbot.plugins` manifest in its place.
+  4. A path "package.module:Class" (a connector of the repo). sources.yaml must belong to the current user.
+The runner runs the step as a command, `python -m bookbot.connectors.run` (see run.py), so a connector step has the
+same contract as any other step: the last output line is the JSON step report.
 
   class Example:
       name = "example"
@@ -44,10 +50,7 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-GROUP = "bookbot.connectors"  # The entry point group.
-BUILTIN = {  # Used when the package metadata is not installed.
-    "simplefin": "bookbot.connectors.simplefin:SimpleFIN", "csv": "bookbot.connectors.csvfile:CsvFile",
-    "ofx": "bookbot.connectors.ofx:Ofx", "evm": "bookbot.connectors.evm:Evm"}
+GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin manifest is the way now.
 ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 
@@ -232,24 +235,63 @@ class Connector(Protocol):
 # Lookup.
 
 
-def _entry_points() -> dict[str, str]:
+def alias_connectors() -> dict[str, tuple[str, str]]:
+    """Name -> ("module:Class", package) of the entry point group bookbot.connectors. Broken metadata: none."""
     try:
-        return {ep.name: ep.value for ep in metadata.entry_points(group=GROUP)}
-    except Exception:  # Broken metadata of another package: use the built-in names.
+        return {ep.name: (ep.value, ep.dist.metadata["Name"] if ep.dist else "?")
+                for ep in metadata.entry_points(group=GROUP)}
+    except Exception:  # noqa: BLE001  Broken metadata of another package: no alias connectors.
         return {}
 
 
-def names() -> list[str]:
-    """The names of the installed connectors."""
-    return sorted(set(BUILTIN) | set(_entry_points()))
+def names(root: Path | str | None = None) -> list[str]:
+    """The names of the connectors that a step can use: those of bookbot, of the plugins that books.yaml of root turns
+    on, and of the older group bookbot.connectors."""
+    from bookbot import plugins
+
+    out = set(alias_connectors())
+    try:
+        cat = plugins.current(root)
+    except Exception:  # noqa: BLE001  A list for a message: a bad books.yaml shows elsewhere.
+        cat = None
+    if cat is None:
+        out |= {c for b in plugins.BUILTIN if b not in plugins.BUILTIN_OFF for c in plugins._builtin_connectors(b)}
+    for state in cat.states.values() if cat else ():
+        if state.status in ("ok", "partial"):
+            out |= set(state.connectors)
+    return sorted(out)
 
 
-def load_connector(name: str) -> type:
-    """The connector class for a name (an entry point) or a path "package.module:Class"."""
-    target = _entry_points().get(name) or BUILTIN.get(name) or (name if ":" in name else "")
-    if not target:
-        raise ConnectorError(f"no connector {name!r}. Connectors: {', '.join(names())}. "
-                             "Or give a path: package.module:Class")
+def _target(name: str, root: Path | None) -> str:
+    from bookbot import plugins
+    from bookbot.config import CONFIG_NAME, check_owner_file
+
+    if ":" in name:  # A connector of the repo. sources.yaml names code to import: it must be the user's own.
+        if root is not None and (root / "sources.yaml").is_file():
+            check_owner_file(root / "sources.yaml")
+        return name
+    builtin = plugins.builtin_connectors()
+    if "." in name or name in builtin:
+        try:
+            return plugins.current(root).connector(name)
+        except LookupError as e:
+            raise ConnectorError(str(e)) from None
+        except FileNotFoundError:
+            if name in builtin and not set(plugins.BUILTIN_OFF) & {p for p in plugins.BUILTIN
+                                                                   if name in plugins._builtin_connectors(p)}:
+                return builtin[name]  # No books.yaml: the plugins of bookbot are on (not those of BUILTIN_OFF).
+            raise ConnectorError(f"connector {name!r} is of a plugin, and no {CONFIG_NAME} turns it on") from None
+    alias = alias_connectors().get(name)
+    if alias:
+        return alias[0]
+    raise ConnectorError(f"no connector {name!r}. Connectors: {', '.join(names(root)) or 'none'}. A connector of a "
+                         "plugin is <plugin>.<name>; a connector of the repo is a path package.module:Class")
+
+
+def load_connector(name: str, root: Path | str | None = None) -> type:
+    """The connector class for a name (see the lookup order at the top), for the repo at root (default: the repo of
+    the current folder)."""
+    target = _target(name, Path(root) if root else None)
     module, _, attr = target.partition(":")
     try:
         cls = getattr(importlib.import_module(module), attr)
@@ -261,9 +303,9 @@ def load_connector(name: str) -> type:
     return cls
 
 
-def check_options(name: str, options: dict) -> PostingOptions:
+def check_options(name: str, options: dict, root: Path | str | None = None) -> PostingOptions:
     """The options of a step, checked by the Options model of its connector."""
-    cls = load_connector(name)
+    cls = load_connector(name, root)
     try:
         return cls.Options.model_validate(options or {})
     except ValidationError as e:

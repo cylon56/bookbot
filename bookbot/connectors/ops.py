@@ -57,7 +57,7 @@ def _step(root: str | None, step_id: str):
         raise OpError(str(e)) from None
     if step.connector != "simplefin":
         raise OpError(f"step {step_id} does not use the simplefin connector")
-    return folder, pipeline, step, check_options(step.connector, step.options)
+    return folder, pipeline, step, check_options(step.connector, step.options, folder)
 
 
 def _check_all(folder: Path, book_id: str):

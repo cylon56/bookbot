@@ -3,6 +3,7 @@
 import json
 import sys
 
+from bookbot import plugins
 from bookbot.catalog import load_operations, problems
 from bookbot.config import ConfigError, UntrustedRoot
 from bookbot.ops import cli
@@ -12,7 +13,8 @@ from bookbot.posix import NoPosixLocks
 def main() -> int:
     """Run the command. A config problem (no books.yaml, a bad books.yaml, a books.yaml of another user) is one JSON
     line with `ok: false` and exit code 2, as an OpError is. So is a lock on a system with no POSIX locks.
-    A module of books.yaml `operations` that does not load is one line on stderr; the other operations work.
+    A plugin (or a module of books.yaml `operations`) that does not load is one line on stderr; the other operations
+    work. With BOOKBOT_PLUGINS_STRICT=1 it is an error: one JSON line, exit 2 (for CI and the pre-commit hook).
     `bookbot init DIR` makes a new repo (bookbot.starter): it needs no books.yaml."""
     if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
         from bookbot.mcp.cli import main as mcp_main
@@ -26,7 +28,11 @@ def main() -> int:
         load_operations()
         for line in problems():  # stderr: stdout stays one JSON line.
             print(f"bookbot: {line}", file=sys.stderr)
-        return cli()
+        if problems() and plugins.strict():
+            print(json.dumps({"ok": False, "error": f"a plugin did not load ({plugins.STRICT_ENV}=1). Run `bookbot "
+                              "plugins.doctor` to see why."}))
+            return 2
+        return cli(registry=plugins.current().registry)
     except (UntrustedRoot, ConfigError, FileNotFoundError, NoPosixLocks) as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2

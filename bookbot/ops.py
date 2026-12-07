@@ -29,8 +29,13 @@ One operation, four surfaces, the same result on each (call() is the one door fo
 On the api and ui surfaces a real write needs the confirmation word of the operation in the request. So a script or
 a page cannot write by accident: a person sees the dry run first, then gives the word.
 
-An operation with cli_only=True is a command for a person at a terminal only (for example one that reads a secret
-from the terminal). attach() does not make it a tool, and call() refuses it on every surface.
+Each operation has `surfaces`: the ones where it may show and run (default: all four). Each surface asks
+`spec.on(surface)`: attach() adds only the operations on mcp, call() refuses one that is not on its surface, cli()
+one that is not on cli. cli_only=True is short for surfaces=("cli",): a command for a person at a terminal only (for
+example one that reads a secret from the terminal). `Op.cli_only` stays as a property.
+
+The operations of the repo and of plugins are checked one by one when they load (bookbot.plugins): a taken name or
+MCP tool name refuses that one operation, not its module.
 """
 
 import argparse
@@ -39,7 +44,7 @@ import inspect
 import json
 import sys
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Union, get_args, get_origin
 
@@ -47,6 +52,10 @@ from pydantic import BaseModel, ValidationError
 
 from bookbot.config import find_root
 from bookbot.generated import replace_file
+
+SURFACES = ("cli", "mcp", "api", "ui")
+ALL_SURFACES = frozenset(SURFACES)
+CONFIRM_WORD = "BOOK"
 
 
 @dataclass(frozen=True)
@@ -59,7 +68,18 @@ class Op:
     help: str
     ui: str = ""  # The label of its button in the interface. Empty: not in the interface.
     confirm: str = ""  # The word that a real write needs on the api and ui surfaces.
-    cli_only: bool = False  # True: the command line only. Never an MCP tool, never on the api or ui surface.
+    # The surfaces that may show and run it. The catalog narrows it for a plugin (its manifest and the books.yaml grant).
+    surfaces: frozenset = ALL_SURFACES
+    plugin: str = "core"  # Who registered it: core, repo (books.yaml `operations`), or the name of a plugin.
+
+    @property
+    def cli_only(self) -> bool:
+        """True: the command line only. Never an MCP tool, never on the api or ui surface."""
+        return self.surfaces == frozenset({"cli"})
+
+    def on(self, surface: str) -> bool:
+        """True when the operation may show and run on this surface. The ui surface also needs a button label."""
+        return surface in self.surfaces and (surface != "ui" or bool(self.ui))
 
     @property
     def tool_name(self) -> str:
@@ -76,39 +96,22 @@ class OpError(Exception):
 
 
 _REGISTRY: dict[str, Op] = {}
-# While the catalog imports a module of books.yaml `operations`, an operation whose name is taken is refused alone:
-# the reason goes to this list, and the rest of the module loads. Outside of it, a taken name is a ValueError.
-REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("bookbot_ops_refused", default=None)
-
-
-SURFACES = ("cli", "mcp", "api", "ui")
-CONFIRM_WORD = "BOOK"
+# While the catalog (bookbot.plugins) imports a module of the repo or of a plugin, op() adds each operation to this
+# list, not to _REGISTRY. The catalog then checks each one on its own (name, namespace, MCP tool name, surfaces) and
+# keeps it or refuses it. So a taken name refuses one operation, never the module.
+STAGING: contextvars.ContextVar[list[Op] | None] = contextvars.ContextVar("bookbot_ops_staging", default=None)
 
 
 def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bool = False, ui: str = "",
-       confirm: str = CONFIRM_WORD, cli_only: bool = False, registry: dict[str, Op] | None = None) -> Callable:
-    """Register a function as an operation. The first line of its docstring is the help text."""
+       confirm: str = CONFIRM_WORD, surfaces: Iterable[str] | None = None, cli_only: bool = False,
+       registry: dict[str, Op] | None = None) -> Callable:
+    """Register a function as an operation. The first line of its docstring is the help text.
+    surfaces: where it may show and run (default: all of SURFACES). cli_only=True is short for surfaces=("cli",)."""
+    allowed = frozenset(("cli",) if cli_only else SURFACES if surfaces is None else surfaces)
+    if not allowed or not allowed <= ALL_SURFACES:
+        raise ValueError(f"operation {name!r}: surfaces must be some of {', '.join(SURFACES)}, not {sorted(allowed)}")
 
     def register(fn: Callable) -> Callable:
-        reg = _REGISTRY if registry is None else registry
-        if name in reg:
-            refused = REFUSED.get()
-            if refused is None:
-                raise ValueError(f"operation {name!r} is registered two times")
-            owner = getattr(reg[name].fn, "__module__", "?")
-            refused.append(f"operation {name!r} of {getattr(fn, '__module__', '?')} is not loaded: {owner} already "
-                           "has an operation of that name. Rename it.")
-            return fn
-        tool = tool_name(name)
-        clash = next((o for o in reg.values() if o.tool_name == tool), None)
-        if clash is not None:  # Two names with one MCP tool name: an agent would call the wrong one.
-            why = (f"operation {name!r} has the MCP tool name {tool!r}, and so has {clash.name!r} "
-                   f"({getattr(clash.fn, '__module__', '?')}). Rename one of them.")
-            refused = REFUSED.get()
-            if refused is None:
-                raise ValueError(why)
-            refused.append(f"{why} {name!r} is not loaded.")
-            return fn
         doc = inspect.getdoc(fn) or ""
         if not doc:
             raise ValueError(f"operation {name!r} needs a docstring: it is the help text of the tool")
@@ -116,12 +119,34 @@ def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bo
             field = input.model_fields.get("dry_run")
             if field is None or field.annotation is not bool or field.default is not True:
                 raise ValueError(f"operation {name!r} writes, so its input needs `dry_run: bool = True`")
-        if cli_only and ui:
+        if ui and allowed == frozenset({"cli"}):
             raise ValueError(f"operation {name!r} is for the command line only, so it has no button")
-        reg[name] = Op(name, fn, input, output, writes, doc, ui, confirm if writes else "", cli_only)
+        if ui and "ui" not in allowed:
+            raise ValueError(f"operation {name!r} has a button label, so its surfaces need ui")
+        spec = Op(name, fn, input, output, writes, doc, ui, confirm if writes else "", allowed)
+        staged = STAGING.get() if registry is None else None
+        if staged is not None:
+            staged.append(spec)  # The catalog checks it (bookbot.plugins).
+            return fn
+        reg = _REGISTRY if registry is None else registry
+        why = clash(reg, spec)
+        if why:
+            raise ValueError(why)
+        reg[name] = spec
         return fn
 
     return register
+
+
+def clash(registry: dict[str, Op], spec: Op) -> str:
+    """Why spec cannot join the registry: its name is taken, or its MCP tool name. Empty: it can."""
+    if spec.name in registry:
+        return f"operation {spec.name!r} is registered two times"
+    other = next((o for o in registry.values() if o.tool_name == spec.tool_name), None)
+    if other is not None:  # Two names with one MCP tool name: an agent would call the wrong one.
+        return (f"operation {spec.name!r} has the MCP tool name {spec.tool_name!r}, and so has {other.name!r} "
+                f"({getattr(other.fn, '__module__', '?')}). Rename one of them.")
+    return ""
 
 
 def operations(registry: dict[str, Op] | None = None) -> list[Op]:
@@ -157,6 +182,9 @@ def call(name: str, data: dict | None = None, *, surface: str = "api", confirm: 
         raise OpError(f"{name} is for the command line only. Run `bookbot {name}` in a terminal")
     if surface == "ui" and not spec.ui:
         raise OpError(f"{name} is not an operation of the interface")
+    if not spec.on(surface):
+        raise OpError(f"{name} is not on the {surface} surface (its surfaces: {', '.join(sorted(spec.surfaces))}). "
+                      "For a plugin, books.yaml plugins.<name>.surfaces grants them.")
     data = dict(data or {})
     if spec.writes and data.get("dry_run", True) is not True and surface in ("api", "ui") and confirm != spec.confirm:
         raise OpError(f"{name} writes. Run it as a dry run first, then send the word {spec.confirm!r} to confirm.")
@@ -182,8 +210,8 @@ def shown_inputs(spec: Op, data: dict, hidden: tuple[str, ...] | list[str] = ())
 def describe(registry: dict[str, Op] | None = None, ui_only: bool = False) -> list[dict]:
     """Each operation as data: for an API client, and for the interface to draw a button and a form."""
     return [{"name": s.name, "tool": s.tool_name, "help": s.help, "writes": s.writes, "ui": s.ui,
-             "confirm": s.confirm, "cli_only": s.cli_only, "input": s.input.model_json_schema(),
-             "output": s.output.model_json_schema()}
+             "confirm": s.confirm, "cli_only": s.cli_only, "surfaces": sorted(s.surfaces), "plugin": s.plugin,
+             "input": s.input.model_json_schema(), "output": s.output.model_json_schema()}
             for s in operations(registry) if s.ui or not ui_only]
 
 
@@ -243,11 +271,16 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
         print(f"{'init':<{width}}  Make a new books repo: bookbot init DIR [--demo]. It needs no books.yaml.")
         print(f"{'mcp':<{width}}  The MCP server and its tokens: bookbot mcp serve, bookbot mcp token mint|list|revoke.")
         for spec in operations(reg):
-            print(f"{spec.name:<{width}}  {'(writes) ' if spec.writes else ''}{spec.help.splitlines()[0]}")
+            if spec.on("cli"):
+                print(f"{spec.name:<{width}}  {'(writes) ' if spec.writes else ''}{spec.help.splitlines()[0]}")
         return 0
     name, rest = argv[0], argv[1:]
     if name not in reg:
         print(json.dumps({"ok": False, "error": f"no operation {name!r}. Run `bookbot help`."}))
+        return 2
+    if not reg[name].on("cli"):
+        print(json.dumps({"ok": False, "error": f"{name} is not on the command line (its surfaces: "
+                                                f"{', '.join(sorted(reg[name].surfaces))})"}))
         return 2
     args = vars(_parser(reg[name]).parse_args(rest))
     out_file = args.pop(OUT_DEST)
@@ -294,10 +327,13 @@ def as_tool(spec: Op, registry: dict[str, Op] | None = None, fixed: dict | None 
     """A function with one keyword parameter for each input field, so an MCP server can read its schema.
     fixed: input values that the surface sets and the caller cannot give (for example the repo root). A fixed field
     is not in the signature, so the caller cannot name it, and its value is forced at each call. The fields `root`
-    and `trigger` are always fixed (see surface_fixed). An operation for the command line only (cli_only) is never a
-    tool: ValueError."""
+    and `trigger` are always fixed (see surface_fixed). An operation that is not on the mcp surface (cli_only, or a
+    plugin whose grant leaves mcp out) is never a tool: ValueError."""
     if spec.cli_only:
         raise ValueError(f"{spec.name} is for the command line only: it is never an MCP tool")
+    if not spec.on("mcp"):
+        raise ValueError(f"{spec.name} is not on the mcp surface ({', '.join(sorted(spec.surfaces))}): "
+                         "it is never a tool")
     fixed = surface_fixed(spec, fixed)
 
     def tool(**kwargs):
@@ -333,7 +369,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
                                 for a server that an agent calls. It exists for a test or a server that confirms in
                                 its own way.
     With none of them, a registry that has a write is an error (ValueError). It is never a silent default."""
-    writes = [s.name for s in operations(registry) if s.writes and not s.cli_only]
+    writes = [s.name for s in operations(registry) if s.writes and s.on("mcp")]
     if writes and not read_only:
         if confirm is None and not unconfirmed_writes:
             raise ValueError(
@@ -345,7 +381,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
             raise ValueError("confirm= needs context_type=: the Context class of the MCP SDK (the server injects it)")
     names = []
     for spec in operations(registry):
-        if spec.cli_only or (read_only and spec.writes):
+        if not spec.on("mcp") or (read_only and spec.writes):
             continue
         if spec.tool_name in names:  # A registry made without op() can still have two.
             raise ValueError(f"two operations have the MCP tool name {spec.tool_name!r}, one of them {spec.name!r}. "
@@ -366,7 +402,8 @@ def render_docs(registry: dict[str, Op] | None = None) -> str:
     lines = ["| Operation | MCP tool | Writes | What it does | Input |", "|---|---|---|---|---|"]
     for spec in operations(registry):
         fields = ", ".join(f"`{n}`" + ("" if f.is_required() else "?") for n, f in spec.input.model_fields.items())
-        lines.append(f"| `{spec.name}` | {'none (command line only)' if spec.cli_only else f'`{spec.tool_name}`'} | "
+        tool = f"`{spec.tool_name}`" if spec.on("mcp") else "none (command line only)" if spec.cli_only else "none"
+        lines.append(f"| `{spec.name}` | {tool} | "
                      f"{'yes' if spec.writes else 'no'} | "
                      f"{spec.help.splitlines()[0]} | {fields or 'none'} |")
     return "\n".join(lines) + "\n"

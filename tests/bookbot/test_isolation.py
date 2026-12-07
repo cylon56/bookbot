@@ -12,8 +12,9 @@ import bookbot
 
 PACKAGE = Path(bookbot.__file__).resolve().parent
 TESTS = Path(__file__).resolve().parent
-# The import names of the dependencies (core: beancount, pydantic, pyyaml; extras: mcp, fava, and flask, which fava brings).
-DEPENDENCIES = {"beancount", "pydantic", "yaml", "mcp", "fava", "flask"}
+# The import names of the dependencies (core: beancount, packaging, pydantic, pyyaml; extras: mcp, fava, and flask, which
+# fava brings).
+DEPENDENCIES = {"beancount", "packaging", "pydantic", "yaml", "mcp", "fava", "flask"}
 ALLOWED = {"bookbot"} | DEPENDENCIES | set(sys.stdlib_module_names)
 ALLOWED_IN_TESTS = ALLOWED | {"pytest"}
 

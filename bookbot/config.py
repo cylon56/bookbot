@@ -15,9 +15,10 @@ import os
 import re
 from functools import cache
 from pathlib import Path
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CONFIG_NAME = "books.yaml"
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
@@ -117,6 +118,33 @@ class FavaConfig(BaseModel):
     writes: bool = False  # True: the Fava extension may run an operation that writes (with its word). Default: dry runs only.
 
 
+Surface = Literal["cli", "mcp", "api", "ui"]
+
+
+def _secret_ref(value: str) -> str:
+    if not value.startswith(("keychain:", "env:")) or len(value.split(":", 1)[1].strip()) == 0:
+        raise ValueError("a secret is a reference (keychain:NAME or env:NAME), never the value itself")
+    return value
+
+
+# A config field that holds a secret takes only a reference to it. A plugin uses it in its config model, so a pasted
+# secret in books.yaml is an error at load. bookbot.connectors.secrets resolves a reference.
+SecretRef = Annotated[str, AfterValidator(_secret_ref)]
+
+
+class PluginEntry(BaseModel):
+    """One plugin that this repo turns on (books.yaml `plugins: {<name>: {...}}`). An installed plugin that is not
+    listed is never imported. `config` is checked by the plugin's own model when the plugin loads (bookbot.plugins)."""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = True  # False: listed, but never imported.
+    version: str = ""  # A version range of the package, for example ">=0.3,<0.4". Empty: any.
+    # The surfaces that this repo grants. Not given: the command line only (a plugin bookbot ships: all that its
+    # manifest allows). An agent (mcp) or a page (api, ui) gets an operation of a plugin only when it is listed here.
+    surfaces: list[Surface] | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
 class Book(BaseModel):
     """One book: one legal entity or person, one main file."""
 
@@ -192,6 +220,7 @@ class BookSet(BaseModel):
     mcp: McpConfig | None = None
     checks: list[Check] = Field(default_factory=list)
     operations: list[str] = Field(default_factory=list)  # Modules of the repo that register operations.
+    plugins: dict[str, PluginEntry] = Field(default_factory=dict)  # Installed plugins that this repo turns on.
     tasks: list[Task] = Field(default_factory=list)
     names: Names = Field(default_factory=Names)
     fava: FavaConfig = Field(default_factory=FavaConfig)
@@ -220,6 +249,16 @@ def _home() -> Path | None:
         return Path.home().resolve()
     except (OSError, RuntimeError):
         return None
+
+
+def check_owner_file(path: Path) -> None:
+    """Raise UntrustedRoot when the file at path belongs to another user (as check_owner does for books.yaml). For a
+    file that names code to import, for example a `connector: package.module:Class` of sources.yaml."""
+    if os.environ.get(TRUST_ENV) == "1" or not hasattr(os, "geteuid"):
+        return
+    if path.stat().st_uid != os.geteuid():
+        raise UntrustedRoot(f"{path} belongs to another user, so bookbot does not import the code that it names. If "
+                            f"you trust it, set {TRUST_ENV}=1.")
 
 
 def check_owner(folder: Path) -> None:
@@ -290,8 +329,14 @@ def _load(root: str) -> BookSet:
             books[book_id] = Book(id=book_id, root=Path(root), **spec)
         except ValidationError as e:
             raise ConfigError(f"{path}: {_problems(e, f'books.{book_id}')}") from None
+    plugins = raw.get("plugins") or {}
+    if isinstance(plugins, dict):
+        # YAML 1.1 reads a key like `off:` or `yes:` as a boolean. Keep it as "false"/"true", so the file still loads;
+        # plugins.doctor says to quote the name.
+        plugins = {(k if isinstance(k, str) else str(k).lower()): v for k, v in plugins.items()}
     try:
         return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
+                       plugins=plugins,
                        tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
     except ValidationError as e:
         raise ConfigError(f"{path}: {_problems(e)}") from None

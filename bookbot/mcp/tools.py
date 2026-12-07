@@ -64,13 +64,16 @@ def confirming_tool(spec: ops.Op, confirm: AskPerson | Callable[[Any, str, str],
     defaults: input values for this surface, which the caller can replace. fixed: input values that the caller cannot
     give (for example the repo root): a fixed field is not in the signature and its value is forced. The fields
     `root` and `trigger` are always fixed (bookbot.ops.surface_fixed): `root` is the repo of the server, and
-    `trigger` is the `trigger` of defaults, or "mcp". An operation with cli_only is refused
-    (ValueError)."""
+    `trigger` is the `trigger` of defaults, or "mcp". An operation that is not on the mcp surface (cli_only, or a
+    plugin whose grant leaves mcp out) is refused (ValueError)."""
     if not spec.writes:
         raise ValueError(f"{spec.name} does not write: use bookbot.ops.attach")
     if spec.cli_only:
         raise ValueError(f"{spec.name} is for the command line only: it is never an MCP tool (skip cli_only "
                          "operations, as bookbot.ops.attach does)")
+    if not spec.on("mcp"):
+        raise ValueError(f"{spec.name} is not on the mcp surface ({', '.join(sorted(spec.surfaces))}): "
+                         "it is never a tool")
 
     fixed = ops.surface_fixed(spec, fixed, trigger=str((defaults or {}).get("trigger", "mcp")))
     params = [inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY, annotation=f.annotation,

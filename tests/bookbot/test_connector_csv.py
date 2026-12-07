@@ -298,8 +298,8 @@ def test_the_id_does_not_change_with_the_sign_settings_or_the_number_format():
     assert a == ids("Date,Description,Amount\n12/01/2026,x  y,\"-1,234.50\"\n", money_out="positive")
 
 
-def test_the_file_connectors_are_entry_points_and_run_as_a_command_with_no_secret(repo):
-    assert {"csv", "ofx", "evm"} <= set(names())
+def test_the_file_connectors_are_plugins_of_bookbot_and_run_as_a_command_with_no_secret(repo):
+    assert {"csv", "ofx", "simplefin"} <= set(names(repo)) and "evm" not in names(repo)  # evm: off until listed.
     drop(repo, "card.csv", CARD)
     out = subprocess.run([sys.executable, "-m", "bookbot.connectors.run", "--root", str(repo), "--step", "card",
                           "--dry-run"], capture_output=True, text=True, check=False)

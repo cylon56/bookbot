@@ -139,8 +139,8 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     reuse_since: a retry. Replay the good snapshot saved since then, if there is one (see reusable_snapshot)."""
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
-    cls = load_connector(step.connector)
-    opts = check_options(step.connector, step.options)
+    cls = load_connector(step.connector, root)
+    opts = check_options(step.connector, step.options, root)
     conn = connector or cls()
     book = book_of(root, pipeline, step, opts)
     folder = raw_dir(root, pipeline, step.id)

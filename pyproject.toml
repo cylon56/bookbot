@@ -32,6 +32,7 @@ dependencies = [
     # 3.2.1 and 3.2.2 interpolate an elided posting with the finest tolerance. That changes the booked number, so the
     # year and month lock digests change with no edit of the ledger. 3.2.3 made it an option, off by default.
     "beancount>=3,!=3.2.1,!=3.2.2",
+    "packaging>=22",  # Version ranges of plugins (books.yaml plugins.<name>.version). Pure Python, small.
     "pydantic>=2",
     "pyyaml>=6",
 ]
@@ -51,13 +52,6 @@ Changelog = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
 [project.scripts]
 bookbot = "bookbot.__main__:main"
 bookbot-mcp = "bookbot.mcp.cli:main"
-
-# Connectors for a step of the pipeline (sources.yaml `connector:`). Another package can add its own to this group.
-[project.entry-points."bookbot.connectors"]
-simplefin = "bookbot.connectors.simplefin:SimpleFIN"
-csv = "bookbot.connectors.csvfile:CsvFile"
-ofx = "bookbot.connectors.ofx:Ofx"
-evm = "bookbot.connectors.evm:Evm"
 
 [build-system]
 requires = ["hatchling"]

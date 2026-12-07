@@ -228,3 +228,55 @@ def test_out_writes_the_same_line_to_a_file_in_one_step(reg, capsys, tmp_path):
     assert "bad input" in json.loads(target.read_text())["error"]
     assert [p.name for p in target.parent.iterdir()] == ["result.json"]
     assert "out" not in AddIn.model_fields and ops.OUT_DEST not in AddIn.model_fields
+
+
+@pytest.mark.parametrize("surfaces,ui,expected", [
+    (None, "", {"cli": True, "mcp": True, "api": True, "ui": False}),
+    (None, "Add", {"cli": True, "mcp": True, "api": True, "ui": True}),
+    (("cli",), "", {"cli": True, "mcp": False, "api": False, "ui": False}),
+    (("cli", "api"), "", {"cli": True, "mcp": False, "api": True, "ui": False}),
+    (("mcp",), "", {"cli": False, "mcp": True, "api": False, "ui": False}),
+])
+def test_each_surface_asks_on(surfaces, ui, expected, capsys):
+    """One question for every surface: spec.on(surface). cli(), call() and attach() all ask it."""
+    reg: dict = {}
+
+    @ops.op("math.add", AddIn, AddOut, surfaces=surfaces, ui=ui, registry=reg)
+    def add(inp):
+        """Add."""
+        return AddOut(ok=True, total=0)
+
+    spec = reg["math.add"]
+    assert {s: spec.on(s) for s in ops.SURFACES} == expected
+    assert spec.cli_only is (surfaces == ("cli",))
+    assert (ops.cli(["math.add", "--a", "1"], reg) == 0) is expected["cli"]
+    capsys.readouterr()
+    for surface in ("api", "ui"):
+        if expected[surface]:
+            assert ops.call("math.add", {"a": 1}, surface=surface, registry=reg)["ok"]
+        else:
+            with pytest.raises(ops.OpError):
+                ops.call("math.add", {"a": 1}, surface=surface, registry=reg)
+
+    class Server:
+        def add_tool(self, fn, name=None, description=None):
+            pass
+
+    assert (ops.attach(Server(), reg, read_only=True) == ["math_add"]) is expected["mcp"]
+
+
+def test_cli_only_is_short_for_the_cli_surface():
+    reg: dict = {}
+
+    @ops.op("x.y", AddIn, AddOut, cli_only=True, registry=reg)
+    def fn(inp):
+        """Do x."""
+
+    assert reg["x.y"].surfaces == {"cli"} and reg["x.y"].cli_only
+    assert ops.describe(reg)[0]["cli_only"] is True and ops.describe(reg)[0]["surfaces"] == ["cli"]
+    with pytest.raises(ValueError, match="surfaces must be some of"):
+        ops.op("x.z", AddIn, AddOut, surfaces=("cli", "fax"), registry=reg)
+    with pytest.raises(ValueError, match="need ui"):
+        @ops.op("x.w", AddIn, AddOut, surfaces=("cli", "api"), ui="W", registry=reg)
+        def w(inp):
+            """W."""

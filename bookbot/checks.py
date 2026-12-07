@@ -162,6 +162,21 @@ def run_command(check_id: str, run: list[str], root: Path, book: str) -> CheckRe
                        detail=_short(last or f"exit {done.returncode}"), data=_json_object(last))
 
 
+def plugin_check(books) -> list[CheckResult]:
+    """One `plugins` row when the repo has plugins or `operations` modules: not ok when one of them did not load or
+    lost an operation (the CLI still works; this row makes CI and the pre-commit hook see it). No row otherwise."""
+    from bookbot import plugins
+
+    cat = plugins.current(books.root)
+    if not (books.plugins or books.operations or cat.failed or cat.problems):
+        return []
+    failed = cat.lines()
+    loaded = [s.name for s in cat.states.values() if s.status == "ok" and (s.name in books.plugins or s.name == "repo")]
+    detail = "; ".join(failed) if failed else f"loaded: {', '.join(loaded) or 'none'}"
+    return [CheckResult(book="all", check="plugins", ok=not failed, detail=_short(detail),
+                        data={"failed": [s.name for s in cat.failed], "problems": cat.problems})]
+
+
 @op("check.all", CheckIn, CheckOut, ui="Run all checks")
 def check_all(inp: CheckIn) -> CheckOut:
     """Check the books in one call: load, year locks, snapshot, and the command checks. Exit 1 when one fails."""
@@ -180,6 +195,7 @@ def check_all(inp: CheckIn) -> CheckOut:
             if check.books and not wanted & set(check.books):
                 continue
             results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
+    results += plugin_check(books)
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
                     at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
                     warnings=agent_settings_warnings(books.root))

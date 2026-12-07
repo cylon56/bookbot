@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, model_validator
 
 from bookbot.config import ConfigError
 
@@ -84,7 +84,7 @@ class Step(BaseModel):
         return not trigger or not self.triggers or trigger in self.triggers
 
     @model_validator(mode="after")
-    def _one_way_to_run(self):
+    def _one_way_to_run(self, info: ValidationInfo):
         if bool(self.run) == bool(self.connector):
             raise ValueError(f"step {self.id}: give `run` or `connector` (one of them)")
         if self.secret and not self.secret.startswith(("keychain:", "env:")):
@@ -93,9 +93,10 @@ class Step(BaseModel):
             raise ValueError(f"step {self.id}: `options` is for a connector step only")
         if self.connector:
             from bookbot.connectors import ConnectorError, check_options, load_connector
+            root = (info.context or {}).get("root")  # load_pipeline gives it: the repo of sources.yaml.
             try:
-                check_options(self.connector, self.options)
-                default_days = getattr(load_connector(self.connector), "window_days", 0)
+                check_options(self.connector, self.options, root)
+                default_days = getattr(load_connector(self.connector, root), "window_days", 0)
             except ConnectorError as e:
                 raise ValueError(f"step {self.id}: {e}") from None
             if default_days and "days" not in self.window.model_fields_set:  # The connector knows its overlap.
@@ -230,7 +231,8 @@ class Pipeline(BaseModel):
 
 def load_pipeline(path: Path | str) -> Pipeline:
     """The pipeline of a sources file. Raise ConfigError (a ValueError) that names the file and each problem, as
-    books.yaml does: the command line prints it as one JSON line."""
+    books.yaml does: the command line prints it as one JSON line. A connector of a step is looked up for the repo of
+    the file (its books.yaml plugins)."""
     path = Path(path)
     try:
         raw = yaml.safe_load(path.read_text()) or {}
@@ -239,7 +241,7 @@ def load_pipeline(path: Path | str) -> Pipeline:
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: the file must be a mapping (pipeline, steps, sources)")
     try:
-        return Pipeline.model_validate(raw)
+        return Pipeline.model_validate(raw, context={"root": path.resolve().parent})
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'top level'}: {err['msg']}" for err in e.errors())
         raise ConfigError(f"{path}: {problems}") from None

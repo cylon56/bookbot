@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bookbot import ops
+from bookbot import config, ops, plugins
 from bookbot.catalog import load_operations
-from bookbot.connectors import ConnectorError, check_options
+from bookbot.connectors import ConnectorError, check_options, names
 from bookbot.connectors import run as run_module
 from bookbot.connectors.run import load_step, run_step
 from bookbot.connectors.simplefin import HttpResponse, using_http
@@ -131,6 +131,8 @@ def repo(tmp_path):
     (root / "home" / "rules" / "evm.yaml").write_text(
         'rules:\n  - {id: fees, payee: "network fee", to: Expenses:Crypto:Fees}\n')
     (root / ".gitignore").write_text(".ingest/\n*.picklecache\n")
+    with (root / "books.yaml").open("a") as f:  # evm is a plugin of bookbot that is off until books.yaml lists it.
+        f.write("plugins:\n  evm: {}\n")
     write_sources(root)
     return root
 
@@ -264,10 +266,28 @@ def test_a_token_whose_decimals_differ_is_an_alert(repo):
     assert any(a.startswith("EVM TOKEN: USDC: the explorer says 18 decimals") for a in r.report["alerts"])
 
 
-def test_the_options_are_checked_at_load():
+def test_evm_is_off_until_books_yaml_lists_it(repo):
+    """evm is experimental: bookbot ships it, but a repo turns it on by name (books.yaml plugins: {evm: {}})."""
+    books = repo / "books.yaml"
+    books.write_text(books.read_text().replace("plugins:\n  evm: {}\n", ""))
+    config._load.cache_clear()  # books.yaml is read one time for each root.
+    plugins.current(repo, reload=True)
+    with pytest.raises(ConnectorError, match="plugin 'evm' is not turned on in books.yaml"):
+        check_options("evm", {"out": "x/{year}.beancount", "wallets": {W: {"account": "Assets:Crypto:Main"}}}, repo)
+    assert "evm" not in names(repo) and {"csv", "ofx", "simplefin"} <= set(names(repo))
+    with pytest.raises(ValueError, match="plugin 'evm' is not turned on"):
+        load_step(repo, "chain")
+    books.write_text(books.read_text() + "plugins:\n  evm: {}\n")
+    config._load.cache_clear()
+    plugins.current(repo, reload=True)
+    assert "evm" in names(repo) and load_step(repo, "chain")[1].connector == "evm"
+
+
+def test_the_options_are_checked_at_load(repo):
     good = {"out": "x/{year}.beancount", "wallets": {W: {"account": "Assets:Crypto:Main"}},
             "tokens": {"USDC": {"contract": C, "decimals": 6}}}
-    opts = check_options("evm", good)
+    plugins.current(repo, reload=True)
+    opts = check_options("evm", good, repo)
     assert sorted(opts.accounts) == [f"ethereum:{W}/ETH", f"ethereum:{W}/USDC"]
     for bad in ({**good, "wallets": {"0x123": {"account": "Assets:Crypto:Main"}}},
                 {**good, "tokens": {"USDC": {"contract": "0xabc", "decimals": 6}}},
@@ -277,7 +297,7 @@ def test_the_options_are_checked_at_load():
                 {**good, "base_url": "https://user:pw@explorer.example.org/api"},
                 {**good, "chain": "Ethereum Mainnet"}):
         with pytest.raises(ConnectorError):
-            check_options("evm", bad)
+            check_options("evm", bad, repo)
 
 
 def test_the_command_reads_the_key_and_a_retry_posts_the_saved_answer_with_no_request(repo, monkeypatch, capsys):

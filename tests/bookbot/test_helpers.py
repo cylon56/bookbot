@@ -46,3 +46,13 @@ def test_guard():
     assert check(post, True) is None
     assert check(post, True, "X-A", "1") is None
     assert check(post, True, "X-A", "2") == "missing header"
+
+
+def test_the_guard_needs_json_for_each_caller_also_with_a_custom_header():
+    """The downstream trial: a repo extension that passed its own header (X-Ingest: run) and sent no body got a 403
+    in 0.4. The rule is for each caller of guard.check, as the CHANGELOG says. The fix: send JSON."""
+    headers = {"X-Ingest": "run", "Origin": "http://127.0.0.1:5000"}
+    old = SimpleNamespace(host="127.0.0.1:5000", headers=headers)
+    assert check(old, True, "X-Ingest", "run") == "the body must be JSON (Content-Type: application/json)"
+    new = SimpleNamespace(host="127.0.0.1:5000", headers={**headers, "Content-Type": "application/json"})
+    assert check(new, True, "X-Ingest", "run") is None

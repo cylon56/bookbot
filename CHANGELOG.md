@@ -19,6 +19,10 @@ Changes that a repo must act on:
   write with no confirmation, needs `unconfirmed_writes=True`. See "The MCP tools" in `SECURITY.md`.
 - Fava: a POST to an endpoint needs `Content-Type: application/json`. The header `X-Bookbot: run` is not needed. A
   script that sent the header with a JSON body works as before. A body that is not one JSON object is a 400.
+- Fava: the JSON rule is in the shared guard, `bookbot.fava.guard.check(req, post=True, ...)`. So it holds for each
+  caller, a repo's own Fava extension too, also one that passes its own `header=` and `value=`: a POST without
+  `Content-Type: application/json` is a 403. To move: send that type and a JSON body (`"{}"` when there is no
+  input), for example through Fava's `ctx.api`.
 - Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
   elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
 - `snapshot.write` refuses when there is no snapshot file and the books have a closed year or month: a deleted file

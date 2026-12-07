@@ -140,12 +140,13 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 | The MCP server: `bookbot mcp serve`, tokens, insert-only audit log, a typed word for each write, `--read-only` | 0.4 |
 | The Bookbot page of Fava, with a localhost guard. Writes off by default. | 0.4 |
 | The rule engine (`bookbot.rules`), as a library for your importer | 0.4 |
-| Connectors: SimpleFIN bank sync, and file import (CSV, OFX) | planned for 0.5 (`docs/connectors.md`) |
+| Connectors: SimpleFIN bank sync, CSV and OFX/QFX file import, EVM wallets (experimental) | 0.5 ([docs/connectors.md](docs/connectors.md)) |
 | A review queue: decide waiting lines, and add a rule, from the CLI, MCP and Fava | later |
 | Roles for MCP tokens (reader, bookkeeper) | later |
 
-Until 0.5, a pipeline step is a command of your own: for example a script that reads the CSV exports of your bank.
-`docs/personal-finance-guide.md` has one.
+In 0.4 a pipeline step is a command of your own: for example a script that reads the CSV exports of your bank.
+`docs/personal-finance-guide.md` has one. From 0.5 a step can name a connector in place of a command (see
+[docs/connectors.md](docs/connectors.md)).
 
 ## Who it is for
 

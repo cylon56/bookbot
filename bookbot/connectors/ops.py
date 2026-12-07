@@ -1,17 +1,23 @@
 """The SimpleFIN operations. Importing this module registers them.
 
-  simplefin.claim     Command line only. Read a setup token from the terminal, claim it, store the access URL.
-  simplefin.accounts  The accounts at the server, with their ids and whether the step maps them. One request.
-  simplefin.replay    Post a saved snapshot again, with no network. A dry run by default.
-  simplefin.status    The requests of today, the last errors, the balance dates, the accounts that are not mapped.
+  simplefin.claim           Command line only. Read a setup token from the terminal, claim it, store the access URL.
+  simplefin.accounts        The accounts of the last saved answer, with their ids and mapping. No network.
+  simplefin.fetch_accounts  Command line only. Ask the server for the accounts now (one request), then the same list.
+  simplefin.remap           After a reconnect: record that an old account id is now a new one. A dry run by default.
+  simplefin.replay          Post a saved snapshot again, with no network. A dry run by default.
+  simplefin.status          The requests of today, the last errors, the balance dates, the accounts that are not mapped.
 
-A real fetch and post is a step of the pipeline (pipeline.run): it has the checks, the undo and the commit.
+A real fetch and post is a step of the pipeline (pipeline.run): it has the checks, the undo and the commit. Only the
+command-line operations (claim, fetch_accounts) and the step make a request: no MCP tool or Fava button does.
+
+A test gives its own HTTP function with `bookbot.connectors.simplefin.using_http(fake)` around the call.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import getpass
+import re
 import sys
 from pathlib import Path
 
@@ -20,15 +26,19 @@ from pydantic import BaseModel, Field
 from bookbot.config import find_root
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options
 from bookbot.connectors import secrets as secret_refs
+from bookbot.connectors.post import HEADER, REMAP_SUFFIX, Remaps, apply_remaps, check_path, generated_files, index_book
 from bookbot.connectors.run import book_of, load_step, newest_snapshot, raw_dir, run_step, save_snapshot
 from bookbot.connectors.simplefin import Budget, SimpleFIN, SimpleFINError, check_url, claim, decode_setup_token
+from bookbot.generated import write_generated
 from bookbot.ops import OpError, op
-from bookbot.write.guard import WriteRejected, guarded_write
+from bookbot.write.guard import WriteRejected, guarded_write, parse_proposed
 from bookbot.write.lock import LedgerBusy, ledger_lock
 
 CONFIRM = "REFRESH"
+REMAP_CONFIRM = "REMAP"
+REMAP_TYPE = SimpleFIN.source + REMAP_SUFFIX
 ROOT_HELP = "the repo root (default: the nearest folder with a books.yaml)"
-_http = None  # A test sets its own HTTP function here. None: urllib.
+REF = re.compile(r'^[^\s"\\/]{1,200}$')  # An account id of the server: no space, quote, backslash or slash.
 
 
 def read_setup_token() -> str:
@@ -50,8 +60,24 @@ def _step(root: str | None, step_id: str):
     return folder, pipeline, step, check_options(step.connector, step.options)
 
 
-def _connector() -> SimpleFIN:
-    return SimpleFIN(_http) if _http else SimpleFIN()
+def _check_all(folder: Path, book_id: str):
+    from bookbot import ops
+
+    def check() -> str:
+        out = ops.run("check.all", {"root": str(folder), "books": [book_id], "commands": True})
+        return "; ".join(f"{r['book']} {r['check']}: {r['detail']}" for r in out["results"] if not r["ok"])
+
+    return check
+
+
+def _book_view(folder: Path, pipeline, step, opts):
+    """(the options with the remaps of the book, the remaps, the index). A book that does not load: no remaps."""
+    try:
+        idx = index_book(book_of(folder, pipeline, step, opts), generated_files(folder, opts))
+    except ConnectorError:
+        return opts, Remaps(SimpleFIN.source), None
+    remaps = Remaps.of(idx, SimpleFIN.source)
+    return apply_remaps(opts, remaps), remaps, idx
 
 
 class ClaimIn(BaseModel):
@@ -89,7 +115,7 @@ def simplefin_claim(inp: ClaimIn) -> ClaimOut:
         return ClaimOut(ok=True, host=host, secret=step.secret,
                         message="the token is good. Run again with --no-dry-run to claim it: it works one time only.")
     try:
-        access = claim(token, opts.allowed_hosts, _http) if _http else claim(token, opts.allowed_hosts)
+        access = claim(token, opts.allowed_hosts)
         secret_refs.store(step.secret, access)
         if secret_refs.resolve(step.secret) != access:
             raise secret_refs.SecretError("the keychain does not give back the stored value")
@@ -116,23 +142,74 @@ class AccountRow(BaseModel):
     currency: str
     balance: str
     balance_date: str
-    mapped: str = Field("", description="the book account in the step options, or empty")
+    mapped: str = Field("", description="the book account in the step options (or by a remap), or empty")
     ignored: bool = False
+    remapped_from: list[str] = Field(default_factory=list, description="old ids that a remap gives to this id")
 
 
 class AccountsOut(BaseModel):
     ok: bool
     accounts: list[AccountRow] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
+    snapshot: str = Field("", description="the saved answer that the list comes from")
+    as_of: str = Field("", description="when the server gave that answer (ISO time)")
+    age_hours: float | None = Field(None, description="how old that answer is, in hours")
     requests_today: int = 0
     max_requests: int = 0
+    message: str = ""
+
+
+def _age(as_of: str, now: dt.datetime) -> float | None:
+    try:
+        then = dt.datetime.fromisoformat(as_of)
+    except ValueError:
+        return None
+    then = then if then.tzinfo else then.astimezone()
+    return round((now - then).total_seconds() / 3600, 1)
+
+
+def _accounts_from(folder: Path, pipeline, step, opts, path: Path, now: dt.datetime) -> AccountsOut:
+    snap = Snapshot.from_json(path.read_text())
+    eff, remaps, _ = _book_view(folder, pipeline, step, opts)
+    batch = SimpleFIN().normalize(snap, eff.model_copy(update={"accounts": {}, "ignore_accounts": []}))
+    budget = Budget(folder / pipeline.pipeline.state_dir, step.id, opts.max_requests_per_day, now.date())
+    rows = [AccountRow(id=a.id, name=a.name, connection=a.connection, currency=a.currency, balance=a.balance,
+                       balance_date=a.balance_date, mapped=eff.accounts[a.id].account if a.id in eff.accounts else "",
+                       ignored=a.id in eff.ignore_accounts,
+                       remapped_from=sorted(o for o in remaps.pairs if remaps.ref(o) == a.id)) for a in batch.accounts]
+    age = _age(snap.fetched_at, now)
+    alerts = [a for a in batch.alerts if not a.startswith("NOT MAPPED")]
+    return AccountsOut(ok=not batch.skipped, accounts=rows, alerts=alerts,
+                       snapshot=path.name, as_of=snap.fetched_at, age_hours=age, requests_today=budget.used,
+                       max_requests=opts.max_requests_per_day,
+                       message=f"from the answer saved at {snap.fetched_at}"
+                               + (f" ({age:g} hours old)" if age is not None else "")
+                               + ". No request was made. For a list from the server now, run `bookbot "
+                               f"simplefin.fetch_accounts --step {step.id}` in a terminal (one request).")
 
 
 @op("simplefin.accounts", AccountsIn, AccountsOut)
 def simplefin_accounts(inp: AccountsIn) -> AccountsOut:
-    """List the accounts at the SimpleFIN server, with their ids, balances and mapping. One request (no lines).
+    """List the accounts of the last saved SimpleFIN answer, with their ids, balances and mapping. No network.
 
-    Use the ids for `accounts` in the step options. The request counts toward the daily budget of the step."""
+    The list comes from the newest snapshot of the step (a run of the step, or simplefin.fetch_accounts) and says
+    how old it is. Use the ids for `accounts` in the step options."""
+    folder, pipeline, step, opts = _step(inp.root, inp.step)
+    now = dt.datetime.now().astimezone()
+    path = newest_snapshot(raw_dir(folder, pipeline, step.id), accounts=True)
+    if path is None:
+        return AccountsOut(ok=False, max_requests=opts.max_requests_per_day,
+                           message=f"no saved answer yet. Run `bookbot simplefin.fetch_accounts --step {step.id}` in "
+                                   "a terminal (one request), or run the step.")
+    return _accounts_from(folder, pipeline, step, opts, path, now)
+
+
+@op("simplefin.fetch_accounts", AccountsIn, AccountsOut, cli_only=True)
+def simplefin_fetch_accounts(inp: AccountsIn) -> AccountsOut:
+    """Ask the SimpleFIN server for its accounts now (one request, no lines), save the answer and list them.
+
+    Command line only: the request counts toward the daily budget of the step, and the server can turn off an
+    access that asks too often. simplefin.accounts then lists the same answer with no request."""
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     if not step.secret:
         raise OpError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
@@ -140,22 +217,120 @@ def simplefin_accounts(inp: AccountsIn) -> AccountsOut:
     state = folder / pipeline.pipeline.state_dir
     ctx = FetchContext(step=step.id, root=folder, days=1, today=now.date(), state_dir=state,
                        secret=lambda: secret_refs.resolve(step.secret), options=opts, now=now)
-    conn = _connector()
     try:
-        snap = conn.fetch(ctx, balances_only=True)
+        snap = SimpleFIN().fetch(ctx, balances_only=True)
     except (SimpleFINError, secret_refs.SecretError) as e:
-        return AccountsOut(ok=False, alerts=[str(e)])
-    if snap.responses:
-        snap.step = step.id
-        save_snapshot(raw_dir(folder, pipeline, step.id), snap, now, opts.raw_keep_days, prefix="accounts-")
-    batch = conn.normalize(snap, opts.model_copy(update={"accounts": {}, "ignore_accounts": []}))
-    budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
-    rows = [AccountRow(id=a.id, name=a.name, connection=a.connection, currency=a.currency, balance=a.balance,
-                       balance_date=a.balance_date, mapped=opts.accounts[a.id].account if a.id in opts.accounts else "",
-                       ignored=a.id in opts.ignore_accounts) for a in batch.accounts]
-    alerts = [a for a in batch.alerts if not a.startswith("NOT MAPPED")]
-    return AccountsOut(ok=not batch.skipped, accounts=rows, alerts=alerts, requests_today=budget.used,
-                       max_requests=opts.max_requests_per_day)
+        return AccountsOut(ok=False, alerts=[str(e)], max_requests=opts.max_requests_per_day)
+    if not snap.responses:
+        budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
+        return AccountsOut(ok=False, alerts=snap.alerts, requests_today=budget.used,
+                           max_requests=opts.max_requests_per_day, message="no request was made")
+    snap.step = step.id
+    path = save_snapshot(raw_dir(folder, pipeline, step.id), snap, now, opts.raw_keep_days, prefix="accounts-")
+    out = _accounts_from(folder, pipeline, step, opts, path, now)
+    out.message = "from the server now (one request)."
+    return out
+
+
+class RemapIn(BaseModel):
+    step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
+    old: str = Field(description="the account id at the server before the reconnect (the one in the book)")
+    new: str = Field(description="the account id at the server now (see simplefin.accounts)")
+    dry_run: bool = True
+    root: str | None = Field(None, description=ROOT_HELP)
+
+
+class RemapOut(BaseModel):
+    ok: bool
+    entry: str = Field("", description="the entry that is added (or would be)")
+    file: str = ""
+    book_account: str = Field("", description="the book account of the old id, which the new id gets")
+    lines_under_old: int = Field(0, description="imported entries in the book with the old id")
+    new_in_last_answer: bool = Field(False, description="the new id is in the newest saved answer")
+    message: str = ""
+
+
+@op("simplefin.remap", RemapIn, RemapOut, writes=True, confirm=REMAP_CONFIRM)
+def simplefin_remap(inp: RemapIn) -> RemapOut:
+    """After a reconnect at the server: record that a SimpleFIN account id is now a new id. A dry run by default.
+
+    It adds `custom "simplefin-remap" "<old>" "<new>"` to the generated file of this year. The book is the state: a
+    line booked under the old id is then known under the new id (no duplicate), the new id gets the mapping of the
+    old one, and the check for changed line ids still holds a new line that looks like an old one. A real run
+    (--no-dry-run, or the word REMAP on the api and ui surfaces) runs check.all and puts the file back if it fails."""
+    folder, pipeline, step, opts = _step(inp.root, inp.step)
+    old, new = inp.old.strip(), inp.new.strip()
+    for what, ref in (("old", old), ("new", new)):
+        if not REF.match(ref):
+            raise OpError(f"the {what} id {ref!r} is not an account id of SimpleFIN (no space, quote or slash)")
+    if old == new:
+        raise OpError("the old id and the new id are the same")
+    book = book_of(folder, pipeline, step, opts)
+    today = dt.date.today()
+    path = folder / opts.out.replace("{year}", str(today.year))
+    rel = path.relative_to(folder).as_posix()
+    entry = f'{today} custom "{REMAP_TYPE}" "{old}" "{new}"\n'
+    try:
+        parse_proposed(entry, allowed_custom=(REMAP_TYPE,))
+    except WriteRejected as e:
+        raise OpError(f"the entry was refused by the write guard: {e}") from None
+
+    def plan():
+        idx = index_book(book, generated_files(folder, opts))
+        remaps = Remaps.of(idx, SimpleFIN.source)
+        if remaps.ref(old) == remaps.ref(new):
+            return None, idx, remaps
+        if old in remaps.pairs:
+            raise OpError(f"{old} is remapped to {remaps.ref(old)} already. Remap {remaps.ref(old)} to {new}")
+        if new in remaps.pairs:
+            raise OpError(f"{new} was replaced by {remaps.ref(new)} in an earlier remap. Give the newest id")
+        eff = apply_remaps(opts, remaps)
+        prefix = f"{SimpleFIN.source}:{old}/"
+        lines = sum(1 for i in idx.ids if i.startswith(prefix))
+        if old not in eff.accounts and old not in eff.ignore_accounts and not lines:
+            raise OpError(f"{old} is not mapped in step {step.id} and no line of the book has it. Check the id "
+                          "(simplefin.status lists the mapped accounts)")
+        if old in eff.accounts and new in opts.accounts and opts.accounts[new].account != eff.accounts[old].account:
+            raise OpError(f"{new} is mapped to {opts.accounts[new].account} in step {step.id}, and {old} to "
+                          f"{eff.accounts[old].account}. Fix the mapping first")
+        check_path(path, folder, step.writes, book, idx)
+        return lines, idx, eff
+
+    last = newest_snapshot(raw_dir(folder, pipeline, step.id), accounts=True)
+    seen_new = False
+    if last is not None:
+        try:
+            batch = SimpleFIN().normalize(Snapshot.from_json(last.read_text()), opts)
+            seen_new = any(a.id == new for a in batch.accounts)
+        except (ConnectorError, ValueError):
+            seen_new = False
+    try:
+        with ledger_lock(folder, wait=0, purpose="simplefin.remap"):
+            lines, idx, eff = plan()
+            if lines is None:
+                return RemapOut(ok=True, message=f"{old} and {new} are one account already: nothing to do")
+            account = eff.accounts[old].account if old in eff.accounts else ""
+            out = RemapOut(ok=True, entry=entry.rstrip("\n"), file=rel, book_account=account, lines_under_old=lines,
+                           new_in_last_answer=seen_new)
+            note = "" if seen_new else f" Note: {new} is not in the newest saved answer of the step."
+            if inp.dry_run:
+                out.message = f"dry run: nothing written. Run again with --no-dry-run to add it to {rel}.{note}"
+                return out
+
+            def write() -> None:
+                text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                write_generated(path, text.rstrip("\n") + "\n\n" + entry)
+
+            guarded_write([path], write, _check_all(folder, book.id))
+            out.message = (f"written to {rel}. Commit it. The next run of the step treats {old} and {new} as one "
+                           f"account.{note}")
+            return out
+    except LedgerBusy as e:
+        return RemapOut(ok=False, message=str(e))
+    except WriteRejected as e:
+        return RemapOut(ok=False, message=f"checks failed, the file was put back: {e}")
+    except ConnectorError as e:
+        return RemapOut(ok=False, message=str(e))
 
 
 class ReplayIn(BaseModel):
@@ -181,8 +356,6 @@ class ReplayOut(BaseModel):
 def simplefin_replay(inp: ReplayIn) -> ReplayOut:
     """Post a saved SimpleFIN snapshot again, with no network: for a rule change, a test or a fix. A dry run shows
     the new entries. A real run writes them, runs check.all, and puts every file back if a check fails."""
-    from bookbot import ops
-
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     where = raw_dir(folder, pipeline, step.id)
     path = (folder / inp.raw) if inp.raw else newest_snapshot(where)
@@ -198,13 +371,8 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
                 result = preview
             else:
                 paths = [folder / f for f in preview.files]
-
-                def check() -> str:
-                    out = ops.run("check.all", {"root": str(folder), "books": [book.id], "commands": True})
-                    bad = [f"{r['book']} {r['check']}: {r['detail']}" for r in out["results"] if not r["ok"]]
-                    return "; ".join(bad)
-
-                result = guarded_write(paths, lambda: run_step(folder, pipeline, step, 0, raw=path), check)
+                result = guarded_write(paths, lambda: run_step(folder, pipeline, step, 0, raw=path),
+                                       _check_all(folder, book.id))
     except LedgerBusy as e:
         return ReplayOut(ok=False, message=str(e))
     except WriteRejected as e:
@@ -243,6 +411,7 @@ class StatusOut(BaseModel):
     errors: list[str] = Field(default_factory=list, description="the errlist of the last fetch")
     accounts: list[AccountState] = Field(default_factory=list)
     not_mapped: list[str] = Field(default_factory=list)
+    remaps: list[str] = Field(default_factory=list, description="the account remaps of the book: old -> new")
 
 
 DORMANT_DAYS = 45
@@ -252,8 +421,6 @@ DORMANT_DAYS = 45
 def simplefin_status(inp: StatusIn) -> StatusOut:
     """Show the SimpleFIN state of a step: the requests of today, the errors and balance dates of the last fetch,
     the accounts that are not mapped and the mapped accounts with no line for 45 days. It reads files only."""
-    from bookbot.connectors.post import index_book
-
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     today = dt.date.today()
     budget = Budget(folder / pipeline.pipeline.state_dir, step.id, opts.max_requests_per_day, today)
@@ -263,19 +430,18 @@ def simplefin_status(inp: StatusIn) -> StatusOut:
         return out
     snap = Snapshot.from_json(path.read_text())
     out.last_snapshot, out.last_fetch = path.name, snap.fetched_at
-    batch = SimpleFIN().normalize(snap, opts)
+    eff, remaps, idx = _book_view(folder, pipeline, step, opts)
+    out.remaps = [f"{old} -> {new}" for old, new in sorted(remaps.pairs.items())]
+    batch = SimpleFIN().normalize(snap, eff)
     out.errors = [a for a in batch.alerts if a.startswith("SIMPLEFIN")]
     out.not_mapped = [f"{a.id} ({a.connection} {a.name})".strip() for a in batch.accounts
-                      if not a.mapped and a.id not in opts.ignore_accounts]
-    try:
-        idx = index_book(book_of(folder, pipeline, step, opts), [])
-    except ConnectorError:
-        idx = None
+                      if not a.mapped and a.id not in eff.ignore_accounts]
     for a in batch.accounts:
         if not a.mapped:
             continue
+        prefix = f"{SimpleFIN.source}:{a.id}/"
         last = max((k.date for k in (idx.known.get(a.mapped, []) if idx else [])
-                    if k.import_id.startswith(f"{SimpleFIN.source}:") and f"/{a.id}/" in k.import_id), default=None)
+                    if remaps.id(k.import_id).startswith(prefix)), default=None)
         out.accounts.append(AccountState(id=a.id, name=a.name, mapped=a.mapped, balance_date=a.balance_date,
                                          last_line=str(last or ""),
                                          dormant=bool(last and (today - last).days >= DORMANT_DAYS)))

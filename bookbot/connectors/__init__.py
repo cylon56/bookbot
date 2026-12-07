@@ -13,10 +13,16 @@ the last output line is the JSON step report.
 
   class Example:
       name = "example"
-      source = "example"            # The first part of each import-id: "example:<id>".
+      source = "example"            # The first part of each import-id: "example:<account ref>/<line id>".
       Options = PostingOptions      # Or a subclass with the settings of the service. extra="forbid".
+      window_days = 14              # Optional: the days of a daily fetch when the step does not set window.days.
       def fetch(self, ctx: FetchContext) -> Snapshot: ...  # ctx.options holds the checked options.
       def normalize(self, snap: Snapshot, opts) -> Batch: ...
+
+The import-id of a line is "<source>:<account ref>/<line id>". The account ref is the id of the account at the
+service (ImportedTxn.account_ref). When a service gives an account a new id (a reconnect), the book records
+`custom "<source>-remap" "<old ref>" "<new ref>"`, and the posting code treats the two refs as one account: an id that
+the book has under the old ref is a known id under the new one (bookbot.connectors.post.Remaps).
 """
 
 from __future__ import annotations

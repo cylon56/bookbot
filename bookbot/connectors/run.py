@@ -2,6 +2,11 @@
 
   python -m bookbot.connectors.run --root ROOT --step bank --days 14
   python -m bookbot.connectors.run --root ROOT --step bank --replay .ingest/raw/bank/20261207-063700.json --dry-run
+  python -m bookbot.connectors.run --root ROOT --step bank --days 14 --reuse-since 1796625420
+
+--reuse-since EPOCH: the runner adds it when it retries a failed connector step. A snapshot that this step saved at
+or after that time, with each answer good, is posted again with no network: an error after the fetch (a `writes`
+glob, a book that does not load) does not spend the request budget twice. With no such snapshot it fetches.
 
 The step comes from ROOT/sources.yaml. The secret is read here, in this process: it is never in argv or in the
 environment of the runner. The output is a few plain lines and, last, the JSON step report (see
@@ -26,7 +31,7 @@ from pathlib import Path
 from bookbot.config import Book, load_books
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector, write_private
 from bookbot.connectors import secrets as secret_refs
-from bookbot.connectors.post import post
+from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, post
 from bookbot.generated import write_generated
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, Step, load_pipeline
 from bookbot.security import redact
@@ -41,6 +46,7 @@ class StepRun:
     files: list[str] = field(default_factory=list)  # Paths from the root that changed (or would change).
     added: dict[str, str] = field(default_factory=dict)  # Path -> the added text.
     snapshot: str = ""  # The saved snapshot, from the root.
+    reused: bool = False  # True: a retry posted the snapshot of the failed try again (no request).
     lines: list[str] = field(default_factory=list)  # Plain output lines.
 
 
@@ -78,7 +84,7 @@ def raw_dir(root: Path, pipeline: Pipeline, step_id: str) -> Path:
     return root / pipeline.pipeline.state_dir / "raw" / step_id
 
 
-def save_snapshot(folder: Path, snap: Snapshot, now: dt.datetime, keep_days: int = 180, prefix: str = "") -> Path:
+def save_snapshot(folder: Path, snap: Snapshot, now: dt.datetime, keep_days: int = 90, prefix: str = "") -> Path:
     """Save a snapshot (mode 0600, not in git) and delete the ones older than keep_days. A snapshot with a
     credential in a URL is not saved."""
     text = snap.to_json()
@@ -103,16 +109,34 @@ def save_snapshot(folder: Path, snap: Snapshot, now: dt.datetime, keep_days: int
     return path
 
 
-def newest_snapshot(folder: Path) -> Path | None:
-    files = sorted(p for p in folder.glob("*.json") if not p.name.startswith("accounts-"))
+def newest_snapshot(folder: Path, accounts: bool = False) -> Path | None:
+    """The newest snapshot of a fetch in the folder. accounts: an accounts list (accounts-*.json) counts too."""
+    files = sorted((p for p in folder.glob("*.json") if accounts or not p.name.startswith("accounts-")),
+                   key=lambda p: p.name.removeprefix("accounts-"))
     return files[-1] if files else None
+
+
+def reusable_snapshot(folder: Path, since: float) -> Path | None:
+    """The newest fetch snapshot saved at or after `since` (epoch seconds) whose answers are all good, or None."""
+    found = []
+    for p in folder.glob("*.json"):
+        if p.name.startswith("accounts-") or p.stat().st_mtime < since:
+            continue
+        try:
+            snap = Snapshot.from_json(p.read_text())
+        except (ConnectorError, ValueError, OSError):
+            continue
+        if snap.responses and not snap.skipped and all(r.get("status") == 200 for r in snap.responses):
+            found.append(p)
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
 def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector=None, raw: Path | None = None,
              dry_run: bool = False, now: dt.datetime | None = None,
-             resolve: Callable[[str], str] = secret_refs.resolve) -> StepRun:
+             resolve: Callable[[str], str] = secret_refs.resolve, reuse_since: float | None = None) -> StepRun:
     """Run the step. connector: an instance (a test gives one with its own HTTP function). raw: replay this
-    snapshot, with no network. dry_run: write nothing (a fetch still saves its snapshot: the requests counted)."""
+    snapshot, with no network. dry_run: write nothing (a fetch still saves its snapshot: the requests counted).
+    reuse_since: a retry. Replay the good snapshot saved since then, if there is one (see reusable_snapshot)."""
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
     cls = load_connector(step.connector)
@@ -121,6 +145,9 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     book = book_of(root, pipeline, step, opts)
     folder = raw_dir(root, pipeline, step.id)
     out = StepRun(report={})
+    if raw is None and reuse_since is not None:
+        raw = reusable_snapshot(folder, reuse_since)
+        out.reused = raw is not None
     if raw is not None:
         snap = Snapshot.from_json(Path(raw).read_text())
         if snap.connector != getattr(cls, "name", snap.connector):
@@ -134,23 +161,28 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
                            options=opts, now=now)
         snap = conn.fetch(ctx)
         if snap.responses:
-            out.snapshot = _rel(save_snapshot(folder, snap, now, getattr(opts, "raw_keep_days", 180)), root)
-    batch = conn.normalize(snap, opts)
+            out.snapshot = _rel(save_snapshot(folder, snap, now, getattr(opts, "raw_keep_days", 90)), root)
     with ledger_lock(root, wait=30, purpose=f"connector step {step.id}"):
+        # The book first: its remaps give the mapping of an account that the service gave a new id.
+        idx = index_book(book, generated_files(root, opts))
+        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+        batch = conn.normalize(snap, opts)
         res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
-                   today=now.date())
+                   today=now.date(), idx=idx)
         for path, text in sorted(res.files.items()):
             changed = write_generated(path, text, dry_run=dry_run)
             if changed:
                 out.files.append(_rel(path, root))
     out.added = {_rel(p, root): t for p, t in res.added.items()}
     counts = {k: v for k, v in sorted(res.counts.items()) if v}
-    counts["requests"] = sum(1 for r in snap.responses)
+    counts["requests"] = 0 if raw is not None else len(snap.responses)
     skipped = batch.skipped and not res.files
     out.report = {**counts, "skipped": skipped, "alerts": [redact(a) for a in res.alerts],
                   "needs_decision": res.needs_decision}
     verb = "Would write" if dry_run else "Wrote"
-    out.lines = [f"{cls.name}: {counts.get('new', 0)} new, {counts.get('dupes', 0)} known, "
+    out.lines = [*([f"Retry: posted the snapshot of the failed try again ({out.snapshot}), with no request."]
+                   if out.reused else []),
+                 f"{cls.name}: {counts.get('new', 0)} new, {counts.get('dupes', 0)} known, "
                  f"{counts.get('suspect', 0)} possible duplicates, {counts.get('pending', 0)} pending.",
                  *(f"{verb} {f}." for f in out.files), *out.report["alerts"]]
     return out
@@ -170,13 +202,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--days", type=int, default=0, help="days to fetch (default: the window of the step)")
     ap.add_argument("--replay", default=None, metavar="SNAPSHOT", help="use this saved snapshot: no network")
     ap.add_argument("--dry-run", action="store_true", help="write nothing")
+    ap.add_argument("--reuse-since", type=float, default=None, metavar="EPOCH",
+                    help="a retry: post the good snapshot saved since then again, with no request (if there is one)")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve()
     try:
         pipeline, step = load_step(root, args.step)
         days = min(args.days or step.window.days, step.window.catch_up_max)
         result = run_step(root, pipeline, step, days, raw=Path(args.replay) if args.replay else None,
-                          dry_run=args.dry_run)
+                          dry_run=args.dry_run, reuse_since=args.reuse_since)
     except (ConnectorError, secret_refs.SecretError, OSError, ValueError) as e:
         print(redact(f"error: {e}"))
         print(json.dumps({"alerts": [redact(f"{args.step}: {e}")]}))

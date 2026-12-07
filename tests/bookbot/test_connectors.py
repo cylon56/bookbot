@@ -1,10 +1,14 @@
 """Connector steps: posting, idempotency, the ops and the runner. No network: snapshots of invented SimpleFIN answers
 (tests/fixtures/simplefin), or an HTTP function of the test. All ids, names and amounts are invented."""
 
+import contextlib
 import datetime as dt
+import io
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -14,9 +18,10 @@ from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, Snapshot
 from bookbot.connectors import ops as sf_ops
+from bookbot.connectors import run as run_module
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.run import load_step, run_step
-from bookbot.connectors.simplefin import HttpResponse, SimpleFIN
+from bookbot.connectors.simplefin import HttpResponse, SimpleFIN, using_http
 from bookbot.pipeline import proc, runner
 from bookbot.testing import copy_repo
 
@@ -63,9 +68,9 @@ def repo(tmp_path):
     return root
 
 
-def snapshot(root: Path, name: str, day: int, days: int = 14) -> Path:
-    """A saved snapshot of a fixture body, as a fetch on that day would save it."""
-    body = json.loads((SF / f"{name}.json").read_text())
+def snapshot(root: Path, name: str, day: int, days: int = 14, text: str | None = None) -> Path:
+    """A saved snapshot of a fixture body (or of `text`), as a fetch on that day would save it."""
+    body = json.loads(text if text is not None else (SF / f"{name}.json").read_text())
     start = (at(day).date() - dt.timedelta(days=days)).isoformat()
     snap = Snapshot("simplefin", "bank", at(day).isoformat(), start, days,
                     [{"what": "accounts", "params": {}, "status": 200, "body": body}])
@@ -75,9 +80,15 @@ def snapshot(root: Path, name: str, day: int, days: int = 14) -> Path:
     return path
 
 
-def replay(root: Path, name: str, day: int, **kw):
+def replay(root: Path, name: str, day: int, text: str | None = None, **kw):
     pipeline, step = load_step(root, "bank")
-    return run_step(root, pipeline, step, 14, raw=snapshot(root, name, day), now=at(day), **kw)
+    return run_step(root, pipeline, step, 14, raw=snapshot(root, name, day, text=text), now=at(day), **kw)
+
+
+def reconnected(name: str, line_ids: bool = False) -> str:
+    """A fixture body after a reconnect at the server: the card has a new account id (and new line ids)."""
+    text = (SF / f"{name}.json").read_text().replace("ACT-CRD-0002", "ACT-CRD-0009")
+    return text.replace('"TRN-C', '"TRN-Z') if line_ids else text
 
 
 def checks_pass(root: Path) -> bool:
@@ -89,50 +100,50 @@ EXPECTED_DAY1 = '''; Imported by bookbot (simplefin). Generated: new entries are
 ; custom "import-ignore" "<import-id>" to the book.
 
 2026-12-01 * "Corner Market" "CORNER MARKET #12"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C1"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C1"
   rule: "groceries"
   transacted: 2026-11-30
   Liabilities:Card:Example                       -42.10 USD
   Expenses:Groceries                              42.10 USD
 
 2026-12-02 ! "COFFEE CART"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C2"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C2"
   Liabilities:Card:Example                        -5.00 USD
   Expenses:Uncategorized                           5.00 USD
 
 2026-12-03 * "TRANSIT FARE"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C3"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C3"
   rule: "transit"
   Liabilities:Card:Example                        -2.75 USD
   Expenses:Transit                                 2.75 USD
 
 2026-12-03 * "TRANSIT FARE"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C4"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C4"
   rule: "transit"
   Liabilities:Card:Example                        -2.75 USD
   Expenses:Transit                                 2.75 USD
 
 2026-12-03 * "TRANSIT FARE"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C5"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C5"
   rule: "transit"
   Liabilities:Card:Example                        -2.75 USD
   Expenses:Transit                                 2.75 USD
 
 2026-12-04 * "PAYMENT THANK YOU"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C6"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C6"
   rule: "card-payment"
   Liabilities:Card:Example                        50.00 USD
   Assets:Bank:Checking                           -50.00 USD
 
 2026-12-05 * "Electricity"
-  import-id: "simplefin:CON-0001/ACT-CHK-0001/TRN-K1"
+  import-id: "simplefin:ACT-CHK-0001/TRN-K1"
   rule: "power"
   raw-description: "CITY POWER BILL"
   Assets:Bank:Checking                           -60.00 USD
   Expenses:Utilities                              60.00 USD
 
 2026-12-06 ! "SNACK BAR"
-  import-id: "simplefin:CON-0002/ACT-CRD-0002/TRN-C8"
+  import-id: "simplefin:ACT-CRD-0002/TRN-C8"
   Liabilities:Card:Example                        -3.00 USD
   Expenses:Uncategorized                           3.00 USD
 
@@ -173,7 +184,7 @@ def test_overlapping_windows_give_no_duplicate_and_a_new_id_for_an_old_line_is_h
     # TRN-C2 is gone from the answer and TRN-C2X has the same account, amount, text and date: not posted.
     assert r.report["suspect"] == 1 and "TRN-C2X" not in text
     (held,) = [d for d in r.report["needs_decision"] if d["kind"] == "possible-duplicate"]
-    assert held["id"].endswith("TRN-C2X") and held["basis"] == ["simplefin:CON-0002/ACT-CRD-0002/TRN-C2"]
+    assert held["id"].endswith("TRN-C2X") and held["basis"] == ["simplefin:ACT-CRD-0002/TRN-C2"]
     assert r.report["pending"] == 1 and not (repo / PENDING).exists()  # Pending: skip.
     assert checks_pass(repo)
 
@@ -183,7 +194,7 @@ def test_a_pending_line_moves_from_the_pending_file_to_the_book_when_it_posts(re
     replay(repo, "v2_day1", 7)
     r = replay(repo, "v2_day2", 8)
     assert r.report["pending"] == 1 and "Pending: BOOK SHOP -12.00 USD" in (repo / PENDING).read_text()
-    assert "simplefin-pending:CON-0001/ACT-CHK-0001/TRN-K2" in (repo / PENDING).read_text()
+    assert "simplefin-pending:ACT-CHK-0001/TRN-K2" in (repo / PENDING).read_text()
     assert "BOOK SHOP" not in (repo / OUT).read_text()
     assert checks_pass(repo)
     r = replay(repo, "v2_day3", 9)
@@ -202,7 +213,7 @@ def test_a_line_that_a_person_deleted_and_ignored_does_not_come_back(repo):
     hand = '2026-12-02 * "Coffee with a friend"\n  Liabilities:Card:Example  -5.00 USD\n  Expenses:Coffee  5.00 USD\n\n'
     out.write_text(text[:start] + hand + text[text.index("2026-12-03", start):])  # Booked by hand, with no import-id.
     (repo / "home" / "ledger" / "sync-accounts.beancount").open("a").write(
-        '2026-12-07 custom "import-ignore" "simplefin:CON-0002/ACT-CRD-0002/TRN-C2"\n')
+        '2026-12-07 custom "import-ignore" "simplefin:ACT-CRD-0002/TRN-C2"\n')
     r = replay(repo, "v2_day1", 7)
     assert r.report["ignored"] == 1 and "COFFEE CART" not in out.read_text() and r.files == []
     assert checks_pass(repo)
@@ -308,21 +319,46 @@ def test_status_shows_errors_and_accounts_that_are_not_mapped(repo):
     assert card["mapped"] == "Liabilities:Card:Example" and card["last_line"] == "2026-12-06" and not card["dormant"]
 
 
-def test_accounts_lists_the_server_accounts_with_one_request(repo, monkeypatch):
+def test_accounts_answers_from_the_last_saved_answer_with_no_request(repo, monkeypatch):
+    """simplefin.accounts is a read tool of MCP: it never asks the server. It lists the newest saved answer and says
+    how old it is."""
+    calls = []
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    with using_http(lambda req: calls.append(req) or HttpResponse(500, b"")):
+        out = ops.call("simplefin.accounts", {"root": str(repo), "step": "bank"})
+        assert not out["ok"] and "simplefin.fetch_accounts" in out["message"] and calls == []
+        snapshot(repo, "v2_day1", 7)
+        out = ops.call("simplefin.accounts", {"root": str(repo), "step": "bank"})
+    assert out["ok"] and calls == [] and out["as_of"] == at(7).isoformat() and isinstance(out["age_hours"], float)
+    assert "No request was made" in out["message"] and "hours old" in out["message"]
+    rows = {r["id"]: r for r in out["accounts"]}
+    assert rows["ACT-CRD-0002"]["mapped"] == "Liabilities:Card:Example" and rows["ACT-SAV-0003"]["ignored"]
+    assert not (repo / ".ingest" / "simplefin").exists()  # No request was counted.
+    spec = next(o for o in ops.operations() if o.name == "simplefin.accounts")
+    assert not spec.writes and not spec.cli_only
+
+
+def test_fetch_accounts_is_for_the_command_line_only_and_makes_one_request(repo, monkeypatch):
     calls = []
 
     def http(req):
         calls.append(req)
         return HttpResponse(200, (SF / "v2_day1.json").read_bytes())
 
-    monkeypatch.setattr(sf_ops, "_http", http)
     monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
-    out = ops.run("simplefin.accounts", {"root": str(repo), "step": "bank"})
+    with using_http(http):
+        with pytest.raises(ops.OpError, match="command line only"):
+            ops.call("simplefin.fetch_accounts", {"root": str(repo), "step": "bank"})
+        assert calls == []
+        out = ops.run("simplefin.fetch_accounts", {"root": str(repo), "step": "bank"})
     assert out["ok"] and len(calls) == 1 and "balances-only=1" in calls[0].url and out["requests_today"] == 1
-    rows = {r["id"]: r for r in out["accounts"]}
-    assert rows["ACT-CRD-0002"]["mapped"] == "Liabilities:Card:Example" and rows["ACT-SAV-0003"]["ignored"]
+    assert out["snapshot"].startswith("accounts-") and out["age_hours"] is not None
     assert list((repo / ".ingest" / "raw" / "bank").glob("accounts-*.json"))
     assert "pw-71ab0c3d5e" not in json.dumps(out)
+    # The read op now lists the same answer, with no request.
+    with using_http(lambda req: calls.append(req) or HttpResponse(500, b"")):
+        listed = ops.call("simplefin.accounts", {"root": str(repo), "step": "bank"})
+    assert listed["snapshot"] == out["snapshot"] and len(calls) == 1
 
 
 def test_claim_is_for_the_command_line_only_and_never_shows_the_secret(repo, monkeypatch):
@@ -334,7 +370,6 @@ def test_claim_is_for_the_command_line_only_and_never_shows_the_secret(repo, mon
     store: dict[str, str] = {}
     requests = []
     monkeypatch.setattr(sf_ops, "read_setup_token", lambda: token + "\n")
-    monkeypatch.setattr(sf_ops, "_http", lambda req: requests.append(req) or HttpResponse(200, ACCESS.encode()))
     monkeypatch.setattr(secret_refs, "store", lambda ref, value: store.__setitem__(ref, value))
     monkeypatch.setattr(secret_refs, "resolve", lambda ref: store[ref])
     spec = next(o for o in ops.operations() if o.name == "simplefin.claim")
@@ -343,15 +378,20 @@ def test_claim_is_for_the_command_line_only_and_never_shows_the_secret(repo, mon
         ops.call("simplefin.claim", {"root": str(repo), "step": "bank"})
 
     class Server:
-        tools: dict = {}
+        def __init__(self):
+            self.tools: dict = {}
 
         def add_tool(self, fn, name=None, description=None):
             self.tools[name] = fn
 
-    assert "simplefin_claim" not in ops.attach(Server(), fixed={"root": str(repo)})
-    dry = ops.run("simplefin.claim", {"root": str(repo), "step": "bank"})
-    assert dry["ok"] and not dry["claimed"] and requests == [] and store == {}
-    out = ops.run("simplefin.claim", {"root": str(repo), "step": "bank", "dry_run": False})
+    # Even when write tools are allowed, a command-line operation is never a tool.
+    names = ops.attach(Server(), fixed={"root": str(repo)}, unconfirmed_writes=True)
+    assert "simplefin_claim" not in names and "simplefin_fetch_accounts" not in names
+    assert "simplefin_accounts" in names and "simplefin_remap" in names
+    with using_http(lambda req: requests.append(req) or HttpResponse(200, ACCESS.encode())):
+        dry = ops.run("simplefin.claim", {"root": str(repo), "step": "bank"})
+        assert dry["ok"] and not dry["claimed"] and requests == [] and store == {}
+        out = ops.run("simplefin.claim", {"root": str(repo), "step": "bank", "dry_run": False})
     assert out["claimed"] and store == {"keychain:bookbot-test-simplefin": ACCESS} and len(requests) == 1
     assert "pw-71ab0c3d5e" not in json.dumps(out) and token not in json.dumps(out)
 
@@ -435,3 +475,175 @@ def test_the_command_of_a_connector_step_has_the_days_of_the_window(repo):
     assert cmd[-4:] == ["--step", "bank", "--days", "67"] and str(repo) in cmd
     assert runner.connector_command(repo, step, 0)[-1] == "14"
 
+
+
+# A reconnect: the server gives an account a new id.
+
+
+def remap(root: Path, old: str, new: str, **kw) -> dict:
+    return ops.run("simplefin.remap", {"root": str(root), "step": "bank", "old": old, "new": new, **kw})
+
+
+def test_a_remap_after_a_reconnect_keeps_the_import_idempotent(repo):
+    replay(repo, "v2_day1", 7)
+    before = (repo / OUT).read_text()
+    # Before the remap the new id is not mapped: nothing of the card is posted, and the alert names the remedy.
+    r = replay(repo, "v2_day2", 8, text=reconnected("v2_day2"))
+    assert r.report["unmapped"] == 1 and "TRN-C7" not in (repo / OUT).read_text()
+    assert any(a.startswith("NOT MAPPED: SimpleFIN account ACT-CRD-0009") and "simplefin.remap" in a
+               for a in r.report["alerts"])
+    # A dry run by default; a real write needs the word on the api surface.
+    dry = remap(repo, "ACT-CRD-0002", "ACT-CRD-0009")
+    assert dry["ok"] and dry["entry"].endswith('custom "simplefin-remap" "ACT-CRD-0002" "ACT-CRD-0009"')
+    assert dry["book_account"] == "Liabilities:Card:Example" and dry["lines_under_old"] == 7
+    assert dry["file"] == f"home/sync/simplefin/{dt.date.today().year}.beancount" and dry["new_in_last_answer"]
+    assert "simplefin-remap" not in "".join(p.read_text() for p in (repo / "home/sync/simplefin").glob("*.beancount"))
+    with pytest.raises(ops.OpError, match="send the word 'REMAP'"):
+        ops.call("simplefin.remap", {"root": str(repo), "step": "bank", "old": "ACT-CRD-0002", "new": "ACT-CRD-0009",
+                                     "dry_run": False})
+    out = ops.call("simplefin.remap", {"root": str(repo), "step": "bank", "old": "ACT-CRD-0002",
+                                       "new": "ACT-CRD-0009", "dry_run": False}, confirm="REMAP")
+    assert out["ok"] and checks_pass(repo)
+    # The same answer again: the old lines are known under the new id. Only the new line is posted, under the new id.
+    r = replay(repo, "v2_day2", 8, text=reconnected("v2_day2"))
+    text = (repo / OUT).read_text()
+    assert r.report["new"] == 1 and r.report["dupes"] == 7 and not r.report.get("unmapped")
+    assert 'import-id: "simplefin:ACT-CRD-0009/TRN-C7"' in text and text.startswith(before.rstrip("\n"))
+    # The check for changed line ids still holds: TRN-C2 is gone and TRN-C2X looks like it.
+    (held,) = [d for d in r.report["needs_decision"] if d["kind"] == "possible-duplicate"]
+    assert held["id"] == "simplefin:ACT-CRD-0009/TRN-C2X" and held["basis"] == ["simplefin:ACT-CRD-0002/TRN-C2"]
+    again = replay(repo, "v2_day2", 8, text=reconnected("v2_day2"))
+    assert again.report.get("new", 0) == 0 and again.files == [] and (repo / OUT).read_text() == text
+    # The answer of before the reconnect (an old snapshot replayed) is still known too.
+    assert replay(repo, "v2_day1", 7).report.get("new", 0) == 0
+    assert checks_pass(repo)
+    status = ops.run("simplefin.status", {"root": str(repo), "step": "bank"})
+    assert status["remaps"] == ["ACT-CRD-0002 -> ACT-CRD-0009"]
+    card = next(a for a in status["accounts"] if a["id"] == "ACT-CRD-0009")
+    assert card["mapped"] == "Liabilities:Card:Example" and card["last_line"] == "2026-12-07"
+    listed = ops.call("simplefin.accounts", {"root": str(repo), "step": "bank"})
+    row = next(a for a in listed["accounts"] if a["id"] == "ACT-CRD-0009")
+    assert row["mapped"] == "Liabilities:Card:Example" and row["remapped_from"] == ["ACT-CRD-0002"]
+    # Done twice: nothing to do.
+    assert "one account already" in remap(repo, "ACT-CRD-0002", "ACT-CRD-0009", dry_run=False)["message"]
+
+
+def test_a_reconnect_that_also_changes_the_line_ids_holds_the_old_lines_for_a_person(repo):
+    replay(repo, "v2_day1", 7)
+    remap(repo, "ACT-CRD-0002", "ACT-CRD-0009", dry_run=False)
+    r = replay(repo, "v2_day2", 8, text=reconnected("v2_day2", line_ids=True))
+    held = {d["id"]: d["basis"] for d in r.report["needs_decision"] if d["kind"] == "possible-duplicate"}
+    # Each card line of day 1 comes back under a new id: each is held, one to one, none is posted.
+    assert held["simplefin:ACT-CRD-0009/TRN-Z1"] == ["simplefin:ACT-CRD-0002/TRN-C1"]
+    assert sorted(b[0] for b in held.values()) == sorted(f"simplefin:ACT-CRD-0002/TRN-C{n}" for n in (1, 2, 3, 4, 5, 6, 8))
+    text = (repo / OUT).read_text()
+    assert "TRN-Z1" not in text and text.count('"TRANSIT FARE"') == 3
+    assert r.report["new"] == 1 and "simplefin:ACT-CRD-0009/TRN-Z7" in text  # The one line that is new.
+    assert checks_pass(repo)
+
+
+def test_remap_refuses_a_bad_request(repo):
+    replay(repo, "v2_day1", 7)
+    with pytest.raises(ops.OpError, match="are the same"):
+        remap(repo, "ACT-CRD-0002", "ACT-CRD-0002")
+    with pytest.raises(ops.OpError, match="not an account id"):
+        remap(repo, "ACT-CRD-0002", 'X" "Y')
+    with pytest.raises(ops.OpError, match="not mapped in step bank and no line"):
+        remap(repo, "ACT-NONE-0000", "ACT-CRD-0009")
+    with pytest.raises(ops.OpError, match="mapped to Assets:Bank:Checking"):
+        remap(repo, "ACT-CRD-0002", "ACT-CHK-0001")
+    remap(repo, "ACT-CRD-0002", "ACT-CRD-0009", dry_run=False)
+    with pytest.raises(ops.OpError, match="remapped to ACT-CRD-0009 already"):
+        remap(repo, "ACT-CRD-0002", "ACT-CRD-0010")
+    with pytest.raises(ops.OpError, match="replaced by ACT-CRD-0009"):
+        remap(repo, "ACT-CRD-0010", "ACT-CRD-0002")
+    # A chain works: 0002 -> 0009 -> 0010.
+    assert remap(repo, "ACT-CRD-0009", "ACT-CRD-0010", dry_run=False)["ok"]
+    text = (SF / "v2_day1.json").read_text().replace("ACT-CRD-0002", "ACT-CRD-0010")
+    assert replay(repo, "v2_day1", 7, text=text).report.get("new", 0) == 0 and checks_pass(repo)
+
+
+# The defaults that the owner chose.
+
+
+def test_a_connector_step_with_no_window_days_asks_for_14_days(repo):
+    sources = yaml.safe_load((repo / "sources.yaml").read_text())
+    del sources["steps"][0]["window"]
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    _, step = load_step(repo, "bank")
+    assert step.window.days == 14 and runner.connector_command(repo, step, 0)[-1] == "14"
+    sources["steps"][0]["window"] = {"margin": 3}
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    _, step = load_step(repo, "bank")
+    assert (step.window.days, step.window.margin, step.window.catch_up_max) == (14, 3, 90)
+    sources["steps"][0]["window"] = {"days": 30}
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    assert load_step(repo, "bank")[1].window.days == 30  # A step that sets it keeps it.
+    opts = SimpleFIN.Options(out="x/{year}.beancount")
+    assert (opts.chunk_days, opts.max_requests_per_day, opts.raw_keep_days, opts.pending) == (60, 6, 90, "skip")
+
+
+def test_saved_answers_are_deleted_after_90_days(repo):
+    folder = repo / ".ingest" / "raw" / "bank"
+    folder.mkdir(parents=True)
+    for name in ("20260901-063700.json", "accounts-20260901-063700.json", "20260910-063700.json", "notes.json"):
+        (folder / name).write_text("{}")
+    snap = Snapshot("simplefin", "bank", at(7).isoformat(), "2026-11-23", 14, [{"status": 200, "body": {}}])
+    path = run_module.save_snapshot(folder, snap, at(7))
+    left = sorted(p.name for p in folder.glob("*.json"))
+    assert left == sorted(["20260910-063700.json", "notes.json", path.name])  # 2026-09-01 is 97 days old.
+    assert oct(path.stat().st_mode & 0o777) == "0o600" and (folder.parent / ".gitignore").read_text() == "*\n"
+
+
+# A retry of the runner spends no request.
+
+
+def test_a_retry_after_an_error_past_the_fetch_posts_the_saved_answer_with_no_request(repo, monkeypatch):
+    """The first try fetches, saves the answer, then fails (here: `out` is not in `writes`). The retry of the runner
+    adds --reuse-since, so it posts that saved answer again: one request in all."""
+    init_git(repo)
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    requests, commands = [], []
+
+    def http(req):
+        requests.append(req)
+        return HttpResponse(200, (SF / "v2_day1.json").read_bytes())
+
+    good = (repo / "sources.yaml").read_text()
+    write_sources(repo, out="home/elsewhere/{year}.beancount")  # The first try fails after its fetch.
+    pipeline, _ = load_step(repo, "bank")
+    (repo / "sources.yaml").write_text(good)
+
+    def sh(cmd, cwd, timeout=120, **kw):
+        if "bookbot.connectors.run" not in cmd:
+            return proc.sh(cmd, cwd, timeout, **kw)
+        commands.append(cmd)
+        if len(commands) == 1:
+            write_sources(repo, out="home/elsewhere/{year}.beancount")
+        else:
+            (repo / "sources.yaml").write_text(good)
+        buf = io.StringIO()
+        with using_http(http), contextlib.redirect_stdout(buf):
+            code = run_module.main(cmd[3:])
+        return code, buf.getvalue()
+
+    report = runner.run(repo, pipeline, runner.Options(now=at(7), commit=False), sh=sh, say=lambda s: None,
+                        sleep=lambda s: None)
+    assert len(commands) == 2 and "--reuse-since" not in commands[0] and "--reuse-since" in commands[1]
+    assert len(requests) == 1, "the retry asked the server again"
+    (step,) = report.steps
+    assert step["status"] == "ok" and step["counts"]["new"] == 8 and step["counts"].get("requests", 0) == 0
+    assert (repo / OUT).exists() and len(list((repo / ".ingest" / "raw" / "bank").glob("*.json"))) == 1
+
+
+def test_a_retry_with_no_good_saved_answer_fetches(repo, monkeypatch):
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    requests = []
+    folder = repo / ".ingest" / "raw" / "bank"
+    snapshot(repo, "v2_day1", 7)
+    old = next(folder.glob("*.json"))
+    os.utime(old, (time.time() - 3600, time.time() - 3600))  # Saved before this try: not reused.
+    pipeline, step = load_step(repo, "bank")
+    with using_http(lambda req: requests.append(req) or HttpResponse(200, (SF / "v2_day1.json").read_bytes())):
+        r = run_step(repo, pipeline, step, 14, now=at(7), reuse_since=time.time() - 60)
+    assert len(requests) == 1 and not r.reused and r.report["requests"] == 1

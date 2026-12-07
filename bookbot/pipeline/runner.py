@@ -270,7 +270,9 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
         code, out = sh(cmd, root, step.timeout, group=True)
         if code not in (0, proc.TIMED_OUT):  # One retry. Not after a timeout: the step had its full time.
             sleep(cfg.retry_wait)
-            code, out = sh(cmd, root, step.timeout, group=True)
+            # A connector step that fetched before it failed posts that answer again: a retry spends no request.
+            again = [*cmd, "--reuse-since", str(int(t0))] if step.connector else cmd
+            code, out = sh(again, root, step.timeout, group=True)
         res = step_report(step, code, out, time.time() - t0)
         report.steps.append(res)
         report.alerts += [a for a in res["alerts"] if a not in report.alerts]

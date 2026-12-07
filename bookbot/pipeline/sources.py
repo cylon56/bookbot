@@ -30,6 +30,8 @@ and `options` holds the settings of the connector (each connector checks them):
       writes: ["home/sync/simplefin/*.beancount"]
       options: {out: "home/sync/simplefin/{year}.beancount", accounts: {"ACT-1": {account: "Assets:Bank:Checking"}}}
 
+A connector step with no `window.days` asks for the days of its connector (`window_days`; SimpleFIN: 14), not 30.
+
 A step is a unit of work. A source is a unit of data. A step can feed several sources, and a source can have no
 step (a person or an agent refreshes it: `how` says how).
 """
@@ -90,11 +92,14 @@ class Step(BaseModel):
         if self.options and not self.connector:
             raise ValueError(f"step {self.id}: `options` is for a connector step only")
         if self.connector:
-            from bookbot.connectors import ConnectorError, check_options
+            from bookbot.connectors import ConnectorError, check_options, load_connector
             try:
                 check_options(self.connector, self.options)
+                default_days = getattr(load_connector(self.connector), "window_days", 0)
             except ConnectorError as e:
                 raise ValueError(f"step {self.id}: {e}") from None
+            if default_days and "days" not in self.window.model_fields_set:  # The connector knows its overlap.
+                self.window = Window(**{**self.window.model_dump(exclude_unset=True), "days": default_days})
         return self
 
 

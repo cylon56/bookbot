@@ -7,6 +7,12 @@ Protocol: https://www.simplefin.org/protocol.html (version 2; version 1 still wo
      `secret` reference of the step. The claim command is for the command line only: never an MCP tool.
   2. Each run: GET <access URL>/accounts with start-date, end-date, pending and version. HTTP Basic auth with the
      user and password of the access URL. At most `chunk_days` days in one request (the server allows 90).
+     A daily run asks for the last 14 days (WINDOW_DAYS, unless the step sets `window.days`): each line is seen in
+     many runs, so a line that posts late, with an older date, still comes in.
+
+The import-id of a line is `simplefin:<account id>/<line id>`. A reconnect at the server can give an account a new
+id: `bookbot simplefin.remap` records `custom "simplefin-remap" "<old>" "<new>"` in the book, and the posting code
+then treats the two ids as one account (see bookbot.connectors.post).
 
 Safety:
 - Only https, and only a host in `allowed_hosts`, for the claim URL and the access URL. No redirect is followed: a
@@ -27,7 +33,9 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -53,6 +61,7 @@ from bookbot.generated import write_generated
 DEFAULT_HOSTS = ["beta-bridge.simplefin.org", "bridge.simplefin.org"]
 MAX_BODY = 50 * 1024 * 1024  # Bytes. A bigger answer is an error.
 STALE_DAYS = 5  # A balance date older than this is an alert: the bank connection can need a new login.
+WINDOW_DAYS = 14  # The days of a daily fetch when the step does not set window.days.
 
 
 class SimpleFINError(ConnectorError):
@@ -65,10 +74,11 @@ class Options(PostingOptions):
     max_requests_per_day: int = Field(6, ge=1, le=24)  # The server allows about 24. Keep room for the accounts list.
     chunk_days: int = Field(60, ge=1, le=90)  # Days in one request. The server allows 90.
     timeout: int = Field(60, ge=5, le=600)  # Seconds for one request.
-    raw_keep_days: int = Field(180, ge=1)  # Saved responses older than this are deleted.
+    raw_keep_days: int = Field(90, ge=1)  # Saved responses older than this are deleted when a fetch saves one.
 
 
-# HTTP. One small function, so that a test can give its own.
+# HTTP. One small function, so that a test can give its own: SimpleFIN(http=...), claim(..., http=...), or
+# `with using_http(fake):` around code that makes its own SimpleFIN (the operations, run.main).
 
 
 @dataclass(frozen=True)
@@ -109,6 +119,24 @@ def urllib_http(req: HttpRequest) -> HttpResponse:
         return HttpResponse(e.code, (e.read(64 * 1024) if e.fp else b"") or b"")
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise SimpleFINError(f"the request to {host} failed: {type(e).__name__}") from None
+
+
+_HTTP: ContextVar[Http | None] = ContextVar("bookbot_simplefin_http", default=None)
+
+
+def current_http() -> Http:
+    """The HTTP function of this context: the one of using_http(), else urllib."""
+    return _HTTP.get() or urllib_http
+
+
+@contextmanager
+def using_http(http: Http) -> Iterator[Http]:
+    """Use this HTTP function for each SimpleFIN request in the block (a test, or a proxy of a host app)."""
+    token = _HTTP.set(http)
+    try:
+        yield http
+    finally:
+        _HTTP.reset(token)
 
 
 # URLs and tokens.
@@ -157,16 +185,17 @@ def split_access_url(access_url: str, allowed_hosts: list[str]) -> tuple[str, di
     return clean, {"Authorization": f"Basic {auth}"}
 
 
-def claim(setup_token: str, allowed_hosts: list[str], http: Http = urllib_http, timeout: float = 30) -> str:
+def claim(setup_token: str, allowed_hosts: list[str], http: Http | None = None, timeout: float = 30) -> str:
     """Exchange a setup token for the access URL: one POST to the claim URL. A token works one time only."""
     url = decode_setup_token(setup_token)
     parts = check_url(url, allowed_hosts, "claim URL")
     if parts.username or parts.password:
         raise SimpleFINError("the claim URL has credentials in it. It is not a setup token of SimpleFIN")
-    resp = http(HttpRequest("POST", url, {"Content-Length": "0"}, b"", timeout))
+    resp = (http or current_http())(HttpRequest("POST", url, {"Content-Length": "0"}, b"", timeout))
     if resp.status == 403:
         raise SimpleFINError("the server refused the token (HTTP 403): it was claimed before, or it does not exist. "
-                             "If you did not claim it, someone else may have: revoke it at the server and make a new one")
+                             "If you did not claim it, someone else may have: revoke it at the server and make a "
+                             "new one")
     if resp.status != 200:
         raise SimpleFINError(f"the claim failed (HTTP {resp.status})")
     access = resp.body.decode("utf-8", "replace").strip()
@@ -248,13 +277,15 @@ class SimpleFIN:
     name = "simplefin"
     source = "simplefin"
     Options = Options
+    window_days = WINDOW_DAYS
 
-    def __init__(self, http: Http = urllib_http) -> None:
-        self.http = http
+    def __init__(self, http: Http | None = None) -> None:
+        self.http = http  # None: current_http() at each request.
 
     def get(self, base: str, headers: dict, params: dict, timeout: float) -> tuple[int, object]:
         url = f"{base}/accounts?{urllib.parse.urlencode(params)}"
-        resp = self.http(HttpRequest("GET", url, {**headers, "Accept": "application/json"}, None, timeout))
+        req = HttpRequest("GET", url, {**headers, "Accept": "application/json"}, None, timeout)
+        resp = (self.http or current_http())(req)
         if resp.status != 200:
             return resp.status, None
         try:
@@ -331,7 +362,8 @@ class SimpleFIN:
                 if isinstance(e, dict):
                     code, msg = clean_text(e.get("code"), 40), clean_text(e.get("msg"), 200)
                     conn = names.get(str(e.get("conn_id") or ""), "") or clean_text(e.get("conn_id"), 40)
-                    hint = f" Reconnect {conn or 'the bank'} at the server." if code.startswith(("con.auth", "gen.auth")) else ""
+                    auth = code.startswith(("con.auth", "gen.auth"))
+                    hint = f" Reconnect {conn or 'the bank'} at the server." if auth else ""
                     batch.alerts.append(f"SIMPLEFIN {code}: {msg}{f' ({conn})' if conn else ''}.{hint}")
             if not errlist:
                 for e in body.get("errors") or []:  # Version 1. Deprecated in version 2.
@@ -355,8 +387,9 @@ class SimpleFIN:
         return batch
 
     def _account(self, aid: str, a: dict, names: dict, opts: Options, tz, today: dt.date, batch: Batch) -> None:
-        conn = str(a.get("conn_id") or (a.get("org") or {}).get("domain") or (a.get("org") or {}).get("sfin-url") or "-")
-        bank = names.get(conn) or clean_text((a.get("org") or {}).get("name"), 80)
+        org = a.get("org") or {}
+        conn = str(a.get("conn_id") or org.get("domain") or org.get("sfin-url") or "-")
+        bank = names.get(conn) or clean_text(org.get("name"), 80)
         name = clean_text(a.get("name"), 80)
         m = opts.accounts.get(aid)
         currency = str(a.get("currency") or "")
@@ -364,7 +397,7 @@ class SimpleFIN:
         batch.accounts.append(AccountInfo(id=aid, name=name, connection=bank or conn, currency=currency,
                                           balance=str(a.get("balance", "")), balance_date=str(balance_date or ""),
                                           mapped=m.account if m else ""))
-        prefix = f"{self.source}:{conn}/{aid}/"
+        prefix = f"{self.source}:{aid}/"  # No connection id: a reconnect is an account remap, not new ids for all.
         posted = {tid for tid, t in a["txns"].items() if not _is_pending(t)}
         batch.seen |= {prefix + tid for tid in posted}
         if aid in opts.ignore_accounts:
@@ -372,7 +405,8 @@ class SimpleFIN:
         if m is None:
             batch.counts["unmapped"] = batch.counts.get("unmapped", 0) + 1
             batch.alerts.append(f"NOT MAPPED: SimpleFIN account {aid} ({' '.join(x for x in (bank, name) if x)}). "
-                                "Map it in the step options (accounts), or list it in ignore_accounts.")
+                                "Map it in the step options (accounts), or list it in ignore_accounts. If the server "
+                                "gave a mapped account this new id (a reconnect), run `bookbot simplefin.remap`.")
             return
         cur = m.currency or currency
         if not CURRENCY.match(cur):
@@ -386,7 +420,8 @@ class SimpleFIN:
         for tid in sorted(a["txns"]):
             t = a["txns"][tid]
             pending = _is_pending(t)
-            when = t.get("posted") if not pending else (t.get("transacted_at") or t.get("posted") or a.get("balance-date"))
+            when = (t.get("posted") if not pending
+                    else (t.get("transacted_at") or t.get("posted") or a.get("balance-date")))
             if not when:
                 batch.alerts.append(f"LINE WITH NO DATE: {m.account}: line {clean_text(tid, 60)} was not imported.")
                 continue

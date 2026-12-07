@@ -48,7 +48,8 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
         raise SecretError(f"cannot read the keychain ({cmd[0]}): {type(e).__name__}") from None
     value = (out.stdout or "").strip()
     if out.returncode != 0 or not value:
-        raise SecretError(f"no secret {name!r} in the keychain. Store it first (for SimpleFIN: bookbot simplefin.claim)")
+        raise SecretError(f"no secret {name!r} in the keychain. Store it first "
+                          "(for SimpleFIN: bookbot simplefin.claim)")
     return value
 
 

@@ -230,7 +230,7 @@ MAP = {"ACT-CHK-0001": {"account": "Assets:Bank:Checking"}, "ACT-CRD-0002": {"ac
 def test_normalize_makes_records_with_ids_dates_and_errlist_alerts():
     batch = SimpleFIN().normalize(snap_of(body("v2_day1")), opts(accounts=MAP))
     ids = [t.import_id for t in batch.txns]
-    assert "simplefin:CON-0002/ACT-CRD-0002/TRN-C1" in ids and len(ids) == 8
+    assert "simplefin:ACT-CRD-0002/TRN-C1" in ids and len(ids) == 8
     c1 = next(t for t in batch.txns if t.import_id.endswith("TRN-C1"))
     assert (c1.date, c1.amount, c1.payee, c1.narration, c1.transacted) == (
         dt.date(2026, 12, 1), Decimal("-42.10"), "Corner Market", "CORNER MARKET #12", dt.date(2026, 11, 30))
@@ -240,7 +240,7 @@ def test_normalize_makes_records_with_ids_dates_and_errlist_alerts():
     card = next(b for b in batch.balances if b.account_ref == "ACT-CRD-0002")
     assert (card.on, card.amount) == (dt.date(2026, 12, 7), Decimal("-8.35"))
     assert {a.id for a in batch.accounts} == {"ACT-CHK-0001", "ACT-CRD-0002", "ACT-SAV-0003", "ACT-PTS-0004"}
-    assert "simplefin:CON-0001/ACT-SAV-0003/TRN-S1" in batch.seen  # Seen, though not mapped.
+    assert "simplefin:ACT-SAV-0003/TRN-S1" in batch.seen  # Seen, though not mapped.
 
 
 def test_normalize_finds_pending_lines_and_dates_them_by_the_purchase():
@@ -252,7 +252,7 @@ def test_normalize_finds_pending_lines_and_dates_them_by_the_purchase():
 
 def test_normalize_reads_version_1_and_a_custom_currency_is_an_alert():
     batch = SimpleFIN().normalize(snap_of(body("v1_org")), opts(accounts=MAP))
-    assert batch.txns[0].import_id.startswith("simplefin:bank.example.org/ACT-CHK-0001/")
+    assert batch.txns[0].import_id.startswith("simplefin:ACT-CHK-0001/")
     assert "SIMPLEFIN: Example Bank: connection needs attention" in batch.alerts
     pts = opts(accounts={"ACT-PTS-0004": {"account": "Assets:Points"}})
     batch = SimpleFIN().normalize(snap_of(body("v2_day1")), pts)

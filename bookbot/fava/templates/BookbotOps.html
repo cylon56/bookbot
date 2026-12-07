@@ -4,6 +4,9 @@
   <p><strong>The operations did not load.</strong> Fix the file, then reload the page.</p>
   <pre id="bookbot-error" style="white-space: pre-wrap">{{ extension.load_error }}</pre>
   {% endif %}
+  {% for problem in extension.load_problems %}
+  <p><strong>Not loaded:</strong> {{ problem }}</p>
+  {% endfor %}
   <p>Each button runs one operation. The CLI (<code>bookbot</code>) and the MCP tools run the same code.</p>
   <div id="bookbot-buttons"></div>
   <pre id="bookbot-result" style="white-space: pre-wrap"></pre>

@@ -42,7 +42,7 @@ from mcp.server.request_state import RequestStateSecurity
 from mcp.types import ToolAnnotations
 
 from bookbot import __version__, ops
-from bookbot.catalog import load_operations
+from bookbot.catalog import load_operations, problems
 from bookbot.config import CONFIG_NAME, ConfigError, load_books
 from bookbot.mcp import auth
 from bookbot.mcp.confirm import QUESTION_TTL, AskPerson
@@ -279,6 +279,8 @@ def build_server(root: Path | str, caller: Caller, read_only: bool = False,
     root = Path(root)
     if registry is None:
         load_operations(root)
+        for line in problems():  # stdout is the MCP channel.
+            print(f"bookbot MCP: {line}", file=sys.stderr)
         registry = mcp_operations()
     registry = dict(registry)
     # A key of this process for request_state (the SDK default, with our ttl). It ends with the process.

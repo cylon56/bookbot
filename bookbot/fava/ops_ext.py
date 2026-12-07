@@ -30,7 +30,7 @@ from fava.ext import FavaExtensionBase, extension_endpoint
 from flask import jsonify, request
 
 from bookbot import ops
-from bookbot.catalog import load_operations
+from bookbot.catalog import load_operations, problems
 from bookbot.config import find_root, load_books
 from bookbot.fava import guard
 
@@ -46,14 +46,16 @@ class BookbotOps(FavaExtensionBase):
     has_js_module = True
 
     load_error = ""  # Why the operations did not load. Empty: they loaded.
+    load_problems: list[str] = []  # Repo modules that did not load. The other operations work.
 
     def after_load_file(self) -> None:
         try:
             load_operations(self._root())
         except Exception as e:  # noqa: BLE001  Any error here would make each page of Fava fail.
             self.load_error = f"bookbot could not load: {type(e).__name__}: {e}"
+            self.load_problems = []
         else:
-            self.load_error = ""
+            self.load_error, self.load_problems = "", problems()
 
     def _failed(self):
         return jsonify({"ok": False, "error": self.load_error}), 500
@@ -75,7 +77,7 @@ class BookbotOps(FavaExtensionBase):
         rows, writes = [r for r in ops.describe() if not r["cli_only"]], self.writes_on()
         if not writes:  # No word to read when no write can run.
             rows = [{**row, "confirm": ""} for row in rows]
-        return jsonify({"ok": True, "writes": writes, "operations": rows})
+        return jsonify({"ok": True, "writes": writes, "operations": rows, "problems": self.load_problems})
 
     @extension_endpoint(methods=["POST"])
     def run(self):

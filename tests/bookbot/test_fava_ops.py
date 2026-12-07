@@ -167,3 +167,23 @@ def test_an_operation_reads_the_repo_of_the_book_not_the_folder_of_fava(client, 
     assert r.status_code == 200, r.get_data(as_text=True)
     assert r.get_json()["ok"] is True
     assert r.get_json() == ops.run(name, {"root": str(client.repo)})
+
+
+def test_a_repo_module_that_does_not_load_leaves_the_other_operations(tmp_path):
+    """A module of books.yaml `operations` that fails to import is a note on the page; core operations still run."""
+    repo = copy_repo(FIXTURE, tmp_path / "repo")
+    with (repo / "books.yaml").open("a") as f:
+        f.write("\noperations: [bbt_fava_broken]\n")
+    (repo / "bbt_fava_broken.py").write_text("import no_such_module_xyz\n")
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text() + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n')
+    app = create_app([str(main)])
+    app.testing = True
+    c = app.test_client()
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug))
+    page = c.get(f"/{slug}/extension/BookbotOps/", headers=LOCAL)
+    assert page.status_code == 200 and b"bbt_fava_broken" in page.data
+    r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
+    assert r.status_code == 200 and "no_such_module_xyz" in r.get_json()["problems"][0]
+    r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
+    assert r.status_code == 200 and r.get_json()["ok"] is True

@@ -1,6 +1,7 @@
 """MCP tools from bookbot operations that write. A person must type the word of the operation before a real write.
 
-A read operation needs no code here: bookbot.ops.attach adds it. An operation that writes becomes an async tool:
+bookbot.ops.attach(server, confirm=..., context_type=...) uses confirming_tool for each operation that writes, and
+adds each read operation as a plain tool. An operation that writes becomes an async tool:
   dry_run true (the default)   run it. Nothing is written.
   dry_run false                run the dry run first, show its result to the person, ask for the word
                                (MCP elicitation, through the `confirm` function of the server), then run it.

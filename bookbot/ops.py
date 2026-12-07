@@ -15,7 +15,8 @@ same code. An MCP tool is only a wrapper, so no logic exists that the CLI does n
 
   run("books.show", {"book": "biz"})        -> dict (validated input, validated output)
   bookbot books.show --book biz             -> one JSON line (cli)
-  attach(server)                            -> each operation is an MCP tool (name books_show)
+  attach(server, confirm=f, context_type=C) -> each operation is an MCP tool (name books_show). A write asks a
+                                            person for its word (see attach).
   render_docs()                             -> the Markdown tool list for agent docs
 
 An operation that writes (writes=True) must have a `dry_run: bool = True` input field: a write is never the default.
@@ -255,16 +256,43 @@ def as_tool(spec: Op, registry: dict[str, Op] | None = None, fixed: dict | None 
 
 
 def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callable], Callable] | None = None,
-           read_only: bool = False, fixed: dict | None = None) -> list[str]:
-    """Add each operation to an MCP server as a tool. wrap: the server's guard (auth, audit). read_only: skip the
-    operations that write. fixed: input values that the caller cannot give (see as_tool). A server fixes `root`. If it
-    does not, the root is the repo of the server (find_root() at this call): a caller can never point an operation
-    at another folder. Returns the tool names."""
+           read_only: bool = False, fixed: dict | None = None, *, confirm: Callable | None = None,
+           context_type: type | None = None, unconfirmed_writes: bool = False) -> list[str]:
+    """Add each operation to an MCP server as a tool. Returns the tool names.
+
+    wrap: the server's guard (auth, audit). It gets each tool function; a write tool with `confirm` is async.
+    fixed: input values that the caller cannot give (see as_tool). A server fixes `root`. If it does not, the root is
+    the repo of the server (find_root() at this call): a caller can never point an operation at another folder.
+
+    An operation that writes needs a person to confirm each real write. Give one of:
+      confirm=, context_type=   Each write is a confirming tool (bookbot.mcp.tools.confirming_tool): a dry run runs
+                                at once; a real write runs the dry run, then asks the person for the word through
+                                confirm(ctx, word, message). context_type is the Context class of the MCP SDK.
+      read_only=True            Add no write.
+      unconfirmed_writes=True   Add each write as a plain tool: an agent can write with nobody asked. Do not use it
+                                for a server that an agent calls. It exists for a test or a server that confirms in
+                                its own way.
+    With none of them, a registry that has a write is an error (ValueError). It is never a silent default."""
+    writes = [s.name for s in operations(registry) if s.writes]
+    if writes and not read_only:
+        if confirm is None and not unconfirmed_writes:
+            raise ValueError(
+                f"{', '.join(writes)} {'writes' if len(writes) == 1 else 'write'}. A real write through MCP needs a "
+                "person to confirm it. Give confirm= and context_type= (each write asks for its word), or "
+                "read_only=True (no write tools). unconfirmed_writes=True adds them with no confirmation: an agent "
+                "can then write alone.")
+        if confirm is not None and context_type is None:
+            raise ValueError("confirm= needs context_type=: the Context class of the MCP SDK (the server injects it)")
     names = []
     for spec in operations(registry):
         if read_only and spec.writes:
             continue
-        fn = as_tool(spec, registry, fixed)
+        if spec.writes and confirm is not None:
+            from bookbot.mcp.tools import confirming_tool  # The kit has no MCP SDK import, so this is cheap.
+
+            fn = confirming_tool(spec, confirm, context_type, registry, fixed=fixed)
+        else:
+            fn = as_tool(spec, registry, fixed)
         server.add_tool(wrap(fn) if wrap else fn, name=spec.tool_name, description=spec.help)
         names.append(spec.tool_name)
     return names

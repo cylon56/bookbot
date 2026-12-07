@@ -162,3 +162,68 @@ def test_a_confirming_tool_forces_its_fixed_fields():
     tool = confirming_tool(registry["note.write"], confirm, object, registry=registry, fixed={"trigger": "mcp"})
     assert "trigger" not in inspect.signature(tool).parameters
     assert asyncio.run(tool(text="x", trigger="evil"))["trigger"] == "mcp"
+
+
+class _Server:
+    def __init__(self):
+        self.tools = {}
+
+    def add_tool(self, fn, name=None, description=None):
+        self.tools[name] = fn
+
+
+def test_attach_never_adds_a_write_without_a_confirmation_by_default():
+    """attach() with no options added each write as a plain tool: dry_run=false wrote with nobody asked."""
+    from bookbot import ops
+
+    registry = _write_op()
+    with pytest.raises(ValueError, match="note.write writes") as e:
+        ops.attach(_Server(), registry)
+    assert "confirm=" in str(e.value) and "read_only=True" in str(e.value)
+
+
+def test_attach_with_confirm_adds_a_confirming_tool_for_each_write():
+    import asyncio
+    import inspect
+
+    from bookbot import ops
+
+    registry, asked = _write_op(), []
+
+    async def confirm(ctx, word, message):
+        asked.append(word)
+        if ctx != "yes":
+            raise PermissionError("Not confirmed. Nothing was written.")
+
+    server = _Server()
+    assert ops.attach(server, registry, confirm=confirm, context_type=object) == ["note_write"]
+    tool = server.tools["note_write"]
+    assert inspect.iscoroutinefunction(tool) and "trigger" not in inspect.signature(tool).parameters
+    assert asyncio.run(tool(text="x"))["wrote"] is False and asked == []
+    with pytest.raises(PermissionError):
+        asyncio.run(tool(text="x", dry_run=False, ctx="no"))
+    assert asyncio.run(tool(text="x", dry_run=False, ctx="yes")) == {"ok": True, "wrote": True, "trigger": "mcp"}
+    assert asked == ["BOOK", "BOOK"]
+    with pytest.raises(ValueError, match="context_type"):
+        ops.attach(_Server(), registry, confirm=confirm)
+
+
+def test_attach_read_only_and_the_named_opt_out():
+    from bookbot import ops
+
+    registry = _write_op()
+    assert ops.attach(_Server(), registry, read_only=True) == []
+    server = _Server()
+    assert ops.attach(server, registry, unconfirmed_writes=True) == ["note_write"]  # The old way, by name only.
+    assert server.tools["note_write"](text="x", dry_run=False)["wrote"] is True
+
+
+def test_attach_with_confirm_works_with_the_real_mcp_server():
+    from mcp.server.mcpserver import Context, MCPServer
+
+    from bookbot import ops
+
+    async def confirm(ctx, word, message):
+        raise PermissionError("no")
+
+    assert ops.attach(MCPServer("test"), _write_op(), confirm=confirm, context_type=Context) == ["note_write"]

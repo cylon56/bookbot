@@ -25,7 +25,25 @@ bookbot is a tool for one person and one machine.
   and imports. A `sources.yaml` names the commands of the pipeline. Treat a change of these files as a change of
   code. Use only the files of a repo that you trust.
 - **An agent is not the owner.** An agent that calls the MCP tools can ask for a write. The server asks the person
-  to type a word before each real write. The agent cannot type it.
+  to type a word before each real write. The agent cannot type it. This needs an MCP client that sends the question
+  to the person (form elicitation), not to the agent.
+
+## The MCP tools
+
+bookbot gives a kit, not a server. A server adds the operations with `bookbot.ops.attach`:
+
+```python
+ops.attach(server, wrap=guard, confirm=ask_person, context_type=Context)  # Each write asks for its word.
+ops.attach(server, wrap=guard, read_only=True)                             # No write tools.
+```
+
+- With `confirm=`, each operation that writes is a confirming tool (`bookbot.mcp.tools.confirming_tool`). A dry run
+  runs at once. A real write runs the dry run first, then calls `confirm(ctx, word, message)`. That function must
+  ask the person, and raise unless the person typed the word.
+- With no `confirm=` and no `read_only=True`, `attach` refuses a registry that has a write (ValueError). It never adds
+  a write tool with no confirmation by default.
+- `unconfirmed_writes=True` adds each write as a plain tool: an agent can then write with nobody asked. Do not use it
+  for a server that an agent calls.
 
 Not in the model: more than one user on one server, a network between the person and Fava, and a machine account
 that an attacker controls.

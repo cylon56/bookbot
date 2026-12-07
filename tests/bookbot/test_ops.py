@@ -100,16 +100,18 @@ def test_attach_adds_each_tool_and_read_only_skips_writes(reg):
             self.tools[name] = fn
 
     server = Server()
-    assert ops.attach(server, reg) == ["math_add", "note_write"]
+    assert ops.attach(server, reg, unconfirmed_writes=True) == ["math_add", "note_write"]
     assert server.tools["math_add"](a=2) == {"ok": True, "total": 4}
     assert ops.attach(Server(), reg, read_only=True) == ["math_add"]
+    with pytest.raises(ValueError, match="note.write writes"):  # No silent write tool (test_mcp.py).
+        ops.attach(Server(), reg)
 
 
 def test_attach_works_with_the_real_mcp_server(reg):
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer("test")
-    assert ops.attach(server, reg) == ["math_add", "note_write"]
+    assert ops.attach(server, reg, read_only=True) == ["math_add"]
 
 
 def test_render_docs_lists_each_operation(reg):
@@ -158,7 +160,7 @@ def test_attach_passes_the_fixed_fields_to_each_tool(reg):
             self.tools[name] = fn
 
     server = Server()
-    ops.attach(server, reg, fixed={"b": 10})
+    ops.attach(server, reg, fixed={"b": 10}, read_only=True)
     assert "b" not in inspect.signature(server.tools["math_add"]).parameters
     assert server.tools["math_add"](a=1)["total"] == 11
 

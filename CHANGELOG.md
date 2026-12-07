@@ -64,6 +64,8 @@ Fixes:
 - `books.list` and `snapshot.check` take `root`. Before, on the Fava surface they read the `books.yaml` of the folder
   where Fava started.
 - The runner stops with a plain error for a step that has `connector` and no `run`. It was an IndexError.
+- Dashboard render check: it finds the file of each ledger through Fava (`api/source`), so it works with
+  fava-dashboards 2.1.0 (it stopped with StopIteration).
 - `schedule.render`: the crontab line and the plist call the program of the command (`uv`) by its full path, as
   found on the PATH at render time; cron and launchd have no PATH of a shell. `notes` says which path. The plist logs
   to `~/Library/Logs/<label>.log` (`log` for another file): its old log folder `.ingest/` did not exist before a

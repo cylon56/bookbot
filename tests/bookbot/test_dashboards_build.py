@@ -123,3 +123,26 @@ def test_the_render_driver_parses_a_book_argument(tmp_path):
     _, (_, other) = render.parse_book(f"{tmp_path}/biz/main.beancount={tmp_path}/x/d.tsx")
     assert other == (tmp_path / "x" / "d.tsx").resolve()
     assert sys.modules["bookbot.dashboards.render"] is render
+
+
+# The render check and the versions of fava-dashboards
+
+
+def test_the_render_check_finds_the_ledger_file_through_fava_itself(tmp_path):
+    """fava-dashboards 2.1.0 gives no account with a file name, so `ledgers()` stopped with StopIteration. It now
+    asks Fava (`api/source`), so it needs no fava-dashboards at all."""
+    pytest.importorskip("fava")
+    book = tmp_path / "biz"
+    book.mkdir()
+    main = book / "main.beancount"
+    main.write_text('option "title" "Biz"\noption "operating_currency" "USD"\n2025-01-01 open Assets:Bank USD\n')
+    try:
+        fava = render.FavaProcess([main], tmp_path / "fava.log")
+    except render.FavaUnavailable:
+        pytest.skip("fava is not installed here")
+    try:
+        assert list(fava.ledgers().values()) == [str(main.resolve())]
+        assert set(fava.slugs({"biz": main})) == {"biz"}
+    finally:
+        fava.stop()
+

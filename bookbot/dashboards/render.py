@@ -87,16 +87,19 @@ class FavaProcess:
         raise RuntimeError("Fava did not start in 90 s")
 
     def ledgers(self):
-        """Map the Fava name of each ledger (the first part of a page address) to the file of the ledger."""
+        """Map the Fava name of each ledger (the first part of a page address) to the file of the ledger.
+
+        It asks Fava itself (`api/source` with no file gives the main file of the ledger), not fava-dashboards: the
+        ledger data of fava-dashboards 2.1 has no account with a file name."""
         page = urllib.request.urlopen(self.base + "/", timeout=30).read().decode()
         found = {}
         for slug in sorted(set(re.findall(r'"/([a-z0-9_-]+)/', page)) - {"static"}):
-            url = f"{self.base}/{slug}/extension/FavaDashboards/v2_ledger"
             try:
-                accounts = json.load(urllib.request.urlopen(url, timeout=60))["data"]["ledgerData"]["accounts"]
-            except OSError:  # Not a ledger name, for example a path in the page text.
+                data = json.load(urllib.request.urlopen(f"{self.base}/{slug}/api/source", timeout=60))["data"]
+            except (OSError, ValueError, KeyError, TypeError):  # Not a ledger name, for example a path in the page.
                 continue
-            found[slug] = next(iter(accounts.values()))["meta"]["filename"]
+            if isinstance(data, dict) and isinstance(data.get("file_path"), str):
+                found[slug] = str(Path(data["file_path"]).resolve())
         return found
 
     def slugs(self, mains):

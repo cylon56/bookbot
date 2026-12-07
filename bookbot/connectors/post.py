@@ -328,7 +328,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
                           "A person must add them.")
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
     entries: list[tuple[tuple, str, ImportedTxn]] = []
-    new_lines: dict[str, list[tuple[dt.date, Decimal]]] = defaultdict(list)
+    new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)  # (account, currency)
     for t, account in fresh:
         if t.import_id in rotated:
             counts["suspect"] += 1
@@ -355,7 +355,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         text = render_txn(t, account, other, flag, rule.id if rule else why,
                           str(rule.extra.get("narration") or "") if rule else "")
         entries.append(((t.date, account, t.import_id), text, t))
-        new_lines[account].append((t.date, t.amount))
+        new_lines[(account, t.currency)].append((t.date, t.amount))
         counts["new"] += 1
         if rule is None and not hint:
             counts["unmatched"] += 1
@@ -375,8 +375,10 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         oid = f"{source}-observed:{b.account_ref}/{b.on}"
         if remaps.id(bid) in known_ids or remaps.id(oid) in known_ids or _closed(idx, b.on):
             continue
-        book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[m.account])
-        holds = book_amount.quantize(Decimal("0.01")) == b.amount.quantize(Decimal("0.01"))
+        book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[(m.account, b.currency)])
+        # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last digit.
+        places = Decimal(1).scaleb(min(-2, b.amount.as_tuple().exponent))
+        holds = book_amount.quantize(places) == b.amount.quantize(places)
         if not holds:  # Each run says it. An entry is written at most once in balance_every_days.
             counts["balances_drift"] += 1
             res.alerts.append(f"BALANCE DRIFT: {m.account}: {source} {_amount(b.amount)} {b.currency}, "

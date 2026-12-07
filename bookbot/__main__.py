@@ -12,6 +12,10 @@ from bookbot.posix import NoPosixLocks
 def main() -> int:
     """Run the command. A config problem (no books.yaml, a bad books.yaml, a books.yaml of another user) is one JSON
     line with `ok: false` and exit code 2, as an OpError is. So is a lock on a system with no POSIX locks."""
+    if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
+        from bookbot.mcp.cli import main as mcp_main
+
+        return mcp_main(sys.argv[2:])
     try:
         load_operations()
         return cli()

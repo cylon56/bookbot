@@ -45,6 +45,8 @@ class McpConfig(BaseModel):
     tokens_file: str  # In git. It holds hashes only.
     audit_db: str  # SQLite, out of git.
     config_file: str | None = None  # Server settings of the repo (for example push). Optional.
+    # False: `bookbot mcp serve` also starts with no token (stdio, one person, one machine). See docs/mcp.md.
+    require_token: bool = True
 
 
 class Check(BaseModel):

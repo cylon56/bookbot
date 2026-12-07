@@ -50,6 +50,7 @@ Changelog = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bookbot = "bookbot.__main__:main"
+bookbot-mcp = "bookbot.mcp.cli:main"
 
 [build-system]
 requires = ["hatchling"]

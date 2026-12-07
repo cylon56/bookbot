@@ -8,9 +8,22 @@ import textwrap
 import uuid
 from pathlib import Path
 
+import pytest
+
+from bookbot import ops
 from bookbot.testing import copy_repo
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo"
+
+
+@pytest.fixture(autouse=True)
+def _drop_test_operations():
+    """A test here loads repo modules (named bbt_...) into the process registry. Remove their operations after it, so
+    they do not show in other tests (for example the tool table of docs/mcp.md). Core operations stay: their modules
+    stay in sys.modules and would not register again."""
+    yield
+    for name in [n for n in ops._REGISTRY if n.startswith("bbt_")]:
+        del ops._REGISTRY[name]
 
 
 def _name() -> str:

@@ -15,8 +15,8 @@ from pathlib import Path
 from bookbot import ops
 from bookbot.config import find_root, load_books
 
-BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.periods.ops", "bookbot.pipeline.audit", "bookbot.pipeline.morning",
-           "bookbot.pipeline.ops", "bookbot.report", "bookbot.tasks")
+BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.connectors.ops", "bookbot.periods.ops", "bookbot.pipeline.audit",
+           "bookbot.pipeline.morning", "bookbot.pipeline.ops", "bookbot.report", "bookbot.tasks")
 
 ERRORS: dict[str, str] = {}  # The repo modules of the last load_operations() that did not load, with the reason.
 # Module name -> its operations that were not loaded, with the reason. Kept for the process: a module is imported one

@@ -1,0 +1,280 @@
+"""Connectors: code that fetches lines from a bank or another service, for a step of the pipeline.
+
+A connector has three parts. Only the first one uses the network.
+  fetch       Ask the service for data. The result is a Snapshot: the raw responses, saved to a file that is not in
+              git (STATE_DIR/raw/<step>/). A replay reads that file again, with no network.
+  normalize   Pure. A Snapshot in, a Batch out: neutral records (ImportedTxn, BalanceObs) and alerts.
+  posting     Shared code (bookbot.connectors.post): the Batch, the book and the rules give the ledger text.
+
+A step names its connector in sources.yaml (`connector: simplefin`) and gives its settings in `options`. The name is
+an entry point of the group `bookbot.connectors`, or a path "package.module:Class". The runner runs the step as a
+command, `python -m bookbot.connectors.run` (see run.py), so a connector step has the same contract as any other step:
+the last output line is the JSON step report.
+
+  class Example:
+      name = "example"
+      source = "example"            # The first part of each import-id: "example:<id>".
+      Options = PostingOptions      # Or a subclass with the settings of the service. extra="forbid".
+      def fetch(self, ctx: FetchContext) -> Snapshot: ...  # ctx.options holds the checked options.
+      def normalize(self, snap: Snapshot, opts) -> Batch: ...
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib
+import json
+import os
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field
+from decimal import Decimal
+from importlib import metadata
+from pathlib import Path
+from typing import Any, ClassVar, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+GROUP = "bookbot.connectors"  # The entry point group.
+BUILTIN = {"simplefin": "bookbot.connectors.simplefin:SimpleFIN"}  # Used when the package metadata is not installed.
+ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
+CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
+
+
+class ConnectorError(Exception):
+    """A connector cannot do its work. The message says what to fix. It never holds a secret."""
+
+
+# Records. They are plain data: a connector makes them, the posting code reads them.
+
+
+@dataclass(frozen=True)
+class ImportedTxn:
+    """One line of a service, before a rule or a book sees it."""
+
+    import_id: str  # "<source>:<id>". Unique in the whole ledger. Opaque.
+    account_ref: str  # The id of the account at the service. The step options map it to a book account.
+    date: dt.date  # The posted date (the bank statement date).
+    amount: Decimal  # Positive: money into the account.
+    currency: str
+    narration: str  # The description of the service, cleaned.
+    payee: str | None = None
+    pending: bool = False
+    transacted: dt.date | None = None  # The day of the purchase, when the service gives it.
+    extra: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BalanceObs:
+    """A balance that the service reported. `amount` is the balance at the start of `on` (the day after the balance
+    date): the lines of the balance day that posted after the balance time are added, because a Beancount balance
+    entry counts every line of the days before it."""
+
+    account_ref: str
+    on: dt.date
+    amount: Decimal
+    currency: str
+    reported_at: dt.datetime | None = None
+
+
+@dataclass(frozen=True)
+class AccountInfo:
+    """One account of the service, for the accounts list and the status."""
+
+    id: str
+    name: str
+    connection: str
+    currency: str
+    balance: str
+    balance_date: str
+    mapped: str = ""  # The book account, or "".
+
+
+@dataclass
+class Batch:
+    """The result of normalize."""
+
+    txns: list[ImportedTxn] = field(default_factory=list)
+    balances: list[BalanceObs] = field(default_factory=list)
+    accounts: list[AccountInfo] = field(default_factory=list)
+    alerts: list[str] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)  # Every import-id in the responses (posted lines), mapped or not.
+    window_start: dt.date | None = None  # The first day that the responses cover.
+    skipped: bool = False  # True: the fetch got no data (a refused request, a used budget).
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class Snapshot:
+    """The raw result of a fetch. Saved as JSON, mode 0600, not in git. It holds no credential."""
+
+    connector: str
+    step: str
+    fetched_at: str  # ISO time.
+    start: str  # The first day asked for, YYYY-MM-DD.
+    days: int
+    responses: list[dict] = field(default_factory=list)  # {"what", "params", "status", "body"}
+    alerts: list[str] = field(default_factory=list)
+    skipped: bool = False
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), indent=1, sort_keys=True)
+
+    @classmethod
+    def from_json(cls, text: str) -> Snapshot:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ConnectorError("the snapshot is not a JSON object")
+        try:
+            return cls(**{k: data[k] for k in ("connector", "step", "fetched_at", "start", "days")},
+                       responses=list(data.get("responses") or []), alerts=list(data.get("alerts") or []),
+                       skipped=bool(data.get("skipped")))
+        except (KeyError, TypeError) as e:
+            raise ConnectorError(f"the snapshot is not one of bookbot: {e}") from None
+
+
+@dataclass
+class FetchContext:
+    """What fetch gets. `secret` is a function, so that a replay never reads the secret."""
+
+    step: str
+    root: Path
+    days: int
+    today: dt.date
+    state_dir: Path  # STATE_DIR of the pipeline, from the repo root.
+    secret: Callable[[], str]
+    options: Any = None  # The checked Options of the connector.
+    now: dt.datetime | None = None
+
+
+# Options. Each connector has an Options model. PostingOptions has the settings of the shared posting code.
+
+
+class AccountMap(BaseModel):
+    """How one account of the service goes into the book."""
+
+    model_config = ConfigDict(extra="forbid")
+    account: str
+    invert: bool = False  # True: change the sign of each amount and balance.
+    currency: str = ""  # The currency to use when the service gives none, or a URL (a custom currency).
+    balances: bool = True  # False: never write a balance entry for this account.
+
+    @field_validator("account")
+    @classmethod
+    def _account(cls, v: str) -> str:
+        if not ACCOUNT.match(v):
+            raise ValueError(f"{v!r} is not a Beancount account name")
+        return v
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, v: str) -> str:
+        if v and not CURRENCY.match(v):
+            raise ValueError(f"{v!r} is not a Beancount currency")
+        return v
+
+
+class PostingOptions(BaseModel):
+    """The settings of the shared posting code (bookbot.connectors.post)."""
+
+    model_config = ConfigDict(extra="forbid")
+    book: str = ""  # The book. Empty: the book of the sources that the step feeds (there must be one).
+    out: str  # The generated file, from the repo root. "{year}" becomes the year of the entry.
+    pending: Literal["skip", "file"] = "skip"  # file: write pending lines as notes to pending_out.
+    pending_out: str = ""
+    balances: Literal["verify", "observe", "off"] = "verify"
+    balance_every_days: int = Field(7, ge=1)  # At most one balance entry for an account in this many days.
+    accounts: dict[str, AccountMap] = Field(default_factory=dict)  # Account id at the service -> book account.
+    ignore_accounts: list[str] = Field(default_factory=list)  # Account ids to leave out, with no alert.
+    rules: str = ""  # A rule file (YAML, section `rules`), from the repo root. Empty: no rules.
+    unmatched_out: str = "Expenses:Uncategorized"  # The other account of money out that no rule matches.
+    unmatched_in: str = "Income:Uncategorized"  # The other account of money in that no rule matches.
+    rotation_days: int = Field(3, ge=0)  # A new id with the same account, amount and text within this many days of
+    #                                      a line whose id is gone from the response: a possible duplicate.
+    timezone: str = ""  # The time zone of the dates (IANA name). Empty: the time zone of this machine.
+
+    @field_validator("unmatched_out", "unmatched_in")
+    @classmethod
+    def _account(cls, v: str) -> str:
+        if not ACCOUNT.match(v):
+            raise ValueError(f"{v!r} is not a Beancount account name")
+        return v
+
+    @field_validator("out")
+    @classmethod
+    def _out(cls, v: str) -> str:
+        if not v.endswith(".beancount") or v.startswith("/") or ".." in Path(v).parts:
+            raise ValueError("`out` is a .beancount path inside the repo")
+        return v
+
+
+class Connector(Protocol):
+    name: ClassVar[str]
+    source: ClassVar[str]
+    Options: ClassVar[type[PostingOptions]]
+
+    def fetch(self, ctx: FetchContext) -> Snapshot: ...  # ctx.options holds the checked options.
+
+    def normalize(self, snap: Snapshot, opts: Any) -> Batch: ...
+
+
+# Lookup.
+
+
+def _entry_points() -> dict[str, str]:
+    try:
+        return {ep.name: ep.value for ep in metadata.entry_points(group=GROUP)}
+    except Exception:  # Broken metadata of another package: use the built-in names.
+        return {}
+
+
+def names() -> list[str]:
+    """The names of the installed connectors."""
+    return sorted(set(BUILTIN) | set(_entry_points()))
+
+
+def load_connector(name: str) -> type:
+    """The connector class for a name (an entry point) or a path "package.module:Class"."""
+    target = _entry_points().get(name) or BUILTIN.get(name) or (name if ":" in name else "")
+    if not target:
+        raise ConnectorError(f"no connector {name!r}. Connectors: {', '.join(names())}. "
+                             "Or give a path: package.module:Class")
+    module, _, attr = target.partition(":")
+    try:
+        cls = getattr(importlib.import_module(module), attr)
+    except (ImportError, AttributeError) as e:
+        raise ConnectorError(f"connector {name!r}: cannot load {target}: {e}") from None
+    for need in ("Options", "fetch", "normalize", "source"):
+        if not hasattr(cls, need):
+            raise ConnectorError(f"connector {name!r}: {target} has no `{need}`")
+    return cls
+
+
+def check_options(name: str, options: dict) -> PostingOptions:
+    """The options of a step, checked by the Options model of its connector."""
+    cls = load_connector(name)
+    try:
+        return cls.Options.model_validate(options or {})
+    except ValidationError as e:
+        raise ConnectorError(f"connector {name}: bad options: " + "; ".join(
+            f"{'.'.join(map(str, err['loc'])) or 'options'}: {err['msg']}" for err in e.errors())) from None
+
+
+# Small shared helpers.
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def clean_text(value: object, limit: int = 200) -> str:
+    """Text of a service, safe for one Beancount string: no control characters, one space between words, at most
+    `limit` characters. The text is still untrusted: it is data for a rule, never an instruction."""
+    text = " ".join(_CONTROL.sub(" ", str(value or "")).split())
+    return text[:limit]
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a new file with mode 0600, in a folder with mode 0700. The file must not exist."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)

@@ -15,6 +15,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -92,6 +93,13 @@ def step_report(step: Step, code: int, out: str, seconds: float) -> dict:
     message = " | ".join([error, *alerts] if error else alerts)[:400]
     return {"id": step.id, "name": step.name, "status": state, "seconds": round(seconds), "counts": counts,
             "message": message, "alerts": alerts, "error": error, "needs_decision": needs}
+
+
+def connector_command(root: Path, step: Step, days: int) -> list[str]:
+    """The command of a connector step: the connector runs in its own process, as any other step. It reads its
+    options from sources.yaml and its secret itself (see bookbot.connectors.run)."""
+    return [sys.executable, "-m", "bookbot.connectors.run", "--root", str(root), "--step", step.id,
+            "--days", str(days or step.window.days)]
 
 
 def with_days(cmd: list[str], days: int) -> list[str]:
@@ -251,7 +259,10 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     for i, (step, due) in enumerate(todo):
         state.data["steps"][i]["status"] = "running"
         state.write(phase=f"step {step.id}")
-        cmd = with_days(step.run, due.fetch_days) if step.windowed and due.fetch_days else list(step.run)
+        if step.connector:
+            cmd = connector_command(root, step, due.fetch_days if step.windowed else 0)
+        else:
+            cmd = with_days(step.run, due.fetch_days) if step.windowed and due.fetch_days else list(step.run)
         if due.gap:
             report.alerts.append(f"FETCH GAP: {step.id}: lines from {due.gap[0]} to {due.gap[1]} may be missing. "
                                  "Fill them by an export.")

@@ -1,0 +1,6 @@
+# Rules for the SimpleFIN tests. All names are invented.
+rules:
+  - {id: groceries, payee: "corner market", to: Expenses:Groceries}
+  - {id: power, payee: "city power", to: Expenses:Utilities, narration: "Electricity"}
+  - {id: transit, payee: "transit fare", to: Expenses:Transit}
+  - {id: card-payment, payee: "payment thank you", to: Assets:Bank:Checking}

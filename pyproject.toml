@@ -52,6 +52,10 @@ Changelog = "https://github.com/cylon56/bookbot/blob/main/CHANGELOG.md"
 bookbot = "bookbot.__main__:main"
 bookbot-mcp = "bookbot.mcp.cli:main"
 
+# Connectors for a step of the pipeline (sources.yaml `connector:`). Another package can add its own to this group.
+[project.entry-points."bookbot.connectors"]
+simplefin = "bookbot.connectors.simplefin:SimpleFIN"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

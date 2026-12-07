@@ -26,6 +26,9 @@ TOKEN_SHAPES = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}"),  # GitHub: ghp_, gho_, ghu_, ghs_, ghr_.
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}"),  # GitHub: a fine-grained personal access token.
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),  # API keys that start with sk- (several model providers).
+    # A URL in base64 (it starts "http://" or "https://"), for example a SimpleFIN setup token: the claim URL in base64.
+    # Anyone who sees the token first can claim it.
+    re.compile(r"\baHR0c(?:HM6Ly|DovL)[A-Za-z0-9+/_-]{8,}={0,2}"),
 )
 
 

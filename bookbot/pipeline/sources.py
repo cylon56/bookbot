@@ -6,7 +6,7 @@
   steps:                     # what the runner runs, in this order
     - id: bank
       name: Bank and card sync
-      run: [uv, run, python, tools/sync.py, fetch]       # or connector: package.module (later)
+      run: [uv, run, python, tools/sync.py, fetch]       # or connector: simplefin (see bookbot.connectors)
       schedule: daily        # daily, weekly, monthly or manual
       timeout: 300
       feeds: [bank-home]     # the sources that it refreshes
@@ -20,13 +20,23 @@
       stale_days: 10
       how: "bookbot pipeline.run"
 
+A step can name a connector in place of a command. The runner then runs `python -m bookbot.connectors.run` for it,
+and `options` holds the settings of the connector (each connector checks them):
+
+    - id: bank
+      connector: simplefin
+      secret: keychain:bookbot-simplefin       # the access URL. Never the value.
+      windowed: true
+      writes: ["home/sync/simplefin/*.beancount"]
+      options: {out: "home/sync/simplefin/{year}.beancount", accounts: {"ACT-1": {account: "Assets:Bank:Checking"}}}
+
 A step is a unit of work. A source is a unit of data. A step can feed several sources, and a source can have no
 step (a person or an agent refreshes it: `how` says how).
 """
 
 import fnmatch
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -54,7 +64,8 @@ class Step(BaseModel):
     id: str
     name: str = ""
     run: list[str] = Field(default_factory=list)  # A command. Its last output line is the JSON step report.
-    connector: str = ""  # A connector class (module path). One of run and connector.
+    connector: str = ""  # A connector: a name (entry point bookbot.connectors) or "package.module:Class". One of run and connector.
+    options: dict[str, Any] = Field(default_factory=dict)  # The settings of the connector. Its Options model checks them.
     schedule: StepSchedule = "daily"
     timeout: int = 300
     needs: list[str] = Field(default_factory=list)  # Steps that run first.
@@ -76,6 +87,14 @@ class Step(BaseModel):
             raise ValueError(f"step {self.id}: give `run` or `connector` (one of them)")
         if self.secret and not self.secret.startswith(("keychain:", "env:")):
             raise ValueError(f"step {self.id}: `secret` is a reference (keychain:name or env:NAME), not a value")
+        if self.options and not self.connector:
+            raise ValueError(f"step {self.id}: `options` is for a connector step only")
+        if self.connector:
+            from bookbot.connectors import ConnectorError, check_options
+            try:
+                check_options(self.connector, self.options)
+            except ConnectorError as e:
+                raise ValueError(f"step {self.id}: {e}") from None
         return self
 
 

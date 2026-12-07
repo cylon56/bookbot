@@ -3,6 +3,34 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## Unreleased (draft)
+
+Connectors. A step can name a connector in place of a command. The first connector is SimpleFIN. See
+`docs/connectors.md`.
+
+Changes that a repo must act on:
+
+- None. A step with `connector:` stopped the run with an error in 0.4.0. It now runs
+  `python -m bookbot.connectors.run`.
+
+New:
+
+- `Step.options`: the settings of a connector. The Options model of the connector checks them when `sources.yaml`
+  loads. `options` on a step with `run` is refused.
+- `bookbot.connectors`: the records (`ImportedTxn`, `BalanceObs`, `Batch`, `Snapshot`), the entry point group
+  `bookbot.connectors`, and the shared posting code. The ledger is the state: an `import-id` that the book has is
+  never posted again.
+- `simplefin` connector: claim, fetch in windows of at most 90 days, a daily request budget, `errlist` alerts,
+  pending lines as notes (optional), balance entries only when they hold, a check for ids that change.
+- Operations: `simplefin.claim` (command line only), `simplefin.accounts`, `simplefin.replay` (a dry run by default,
+  word `REFRESH`), `simplefin.status`.
+
+Security:
+
+- `redact` masks a URL in base64 (a SimpleFIN setup token is one).
+- The claim URL and the access URL must be https on a host in `allowed_hosts`. No redirect is followed.
+- A secret reference is read in the connector process only. `keychain:` stores the value through stdin, not argv.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

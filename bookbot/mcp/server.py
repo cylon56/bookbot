@@ -68,6 +68,29 @@ INSTRUCTIONS = """These tools keep the Beancount books of one person, the owner.
 
 _confirmed: contextvars.ContextVar[str] = contextvars.ContextVar("bookbot_mcp_confirmed", default="")
 _call: contextvars.ContextVar[tuple[str, dict] | None] = contextvars.ContextVar("bookbot_mcp_call", default=None)
+# (protocol version, client name and version) of the call in progress: AuditedServer.call_tool sets it.
+_client: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar("bookbot_mcp_client", default=("", ""))
+
+
+def _audit(settings: auth.McpSettings, **row) -> None:
+    """auth.audit with the protocol version and the client (name and version) of the call in progress."""
+    protocol, client = _client.get()
+    auth.audit(settings, protocol=protocol, client=client, **row)
+
+
+def client_of(context) -> tuple[str, str]:
+    """(the negotiated protocol version, "<name> <version>" of the client) of a call. The client says who it is
+    (initialize clientInfo, or the _meta of a 2026-07-28 request): it is a claim, not a proof. Empty when unknown."""
+    try:
+        protocol = str(context.protocol_version or "")
+    except Exception:  # noqa: BLE001  (outside a request)
+        protocol = ""
+    try:
+        info = context.session.client_params.client_info
+        client = f"{info.name} {info.version}"
+    except Exception:  # noqa: BLE001  (no client info: the client did not give it)
+        client = ""
+    return redact(protocol)[:40], redact(" ".join(client.split()))[:100]
 
 
 class StartError(Exception):
@@ -173,16 +196,16 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
     name = fn.__name__
 
     def log(args: dict, ok: bool, error: str = "", word: str = "") -> None:
-        auth.audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=name, args=args, ok=ok,
-                   error=redact(error), detail=_detail(args, word))
+        _audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=name, args=args, ok=ok,
+               error=redact(error), detail=_detail(args, word))
 
     def begin(kwargs: dict) -> dict:
         args = {k: v for k, v in kwargs.items() if k not in ("ctx", *RESOLVED_ARGS)}
         try:
             caller.check()
         except auth.AuthError as e:
-            auth.audit(caller.settings, token_id="", surface=SURFACE, tool=name, args=args, ok=False,
-                       error=str(e), detail=_detail(args))
+            _audit(caller.settings, token_id="", surface=SURFACE, tool=name, args=args, ok=False,
+                   error=str(e), detail=_detail(args))
             raise ToolError(f"{e}. Nothing ran.") from None
         return args
 
@@ -231,14 +254,13 @@ def ask_person(caller: Caller) -> AskPerson:
     before the write runs (if it cannot be written, nothing is written), and the word goes into the row of the end."""
 
     def asked(tool: str, args: dict, request: str) -> None:
-        auth.audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=tool, args=args, ok=True,
-                   status="asked", detail=redact(json.dumps({"args": args, "request": request}, sort_keys=True,
-                                                            default=str)))
+        _audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=tool, args=args, ok=True,
+               status="asked", detail=redact(json.dumps({"args": args, "request": request}, sort_keys=True, default=str)))
 
     def confirmed(word: str) -> None:
         name, args = _call.get() or ("", {})
-        auth.audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=name, args=args, ok=False,
-                   status="pending", detail=_detail(args, word))
+        _audit(caller.settings, token_id=caller.token_id, surface=SURFACE, tool=name, args=args, ok=False,
+               status="pending", detail=_detail(args, word))
         _confirmed.set(word)
 
     return AskPerson(check=caller.check, confirmed=confirmed, asked=asked, hint=CLI_HINT, ttl=QUESTION_TTL)
@@ -295,6 +317,7 @@ class AuditedServer(MCPServer):
         self.caller = caller
 
     async def call_tool(self, name, arguments, context=None):
+        reset = _client.set(client_of(context) if context is not None else ("", ""))
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as e:
@@ -303,9 +326,11 @@ class AuditedServer(MCPServer):
                 fields = sorted({".".join(str(p) for p in err["loc"]) for err in cause.errors()}) if cause else []
                 error = f"bad arguments: {', '.join(fields)}" if cause else "unknown tool"
                 args = arguments if isinstance(arguments, dict) else {}
-                auth.audit(self.caller.settings, token_id=self.caller.token_id, surface=SURFACE, tool=str(name)[:100],
-                           args=args, ok=False, status="refused", error=error, detail=_detail(args))
+                _audit(self.caller.settings, token_id=self.caller.token_id, surface=SURFACE, tool=str(name)[:100],
+                       args=args, ok=False, status="refused", error=error, detail=_detail(args))
             raise
+        finally:
+            _client.reset(reset)
 
 
 def mcp_operations() -> dict[str, ops.Op]:

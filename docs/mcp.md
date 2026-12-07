@@ -221,7 +221,11 @@ A call can have more than one row. The column `status` says which step a row is:
 | `ok`, `error` | The end of a call. |
 | `refused` | The call did not reach the tool: arguments that do not fit the schema, or an unknown tool. |
 
-An audit database from an older version gets the column at the next start. Its old rows have an empty status.
+Each row of a call also has `protocol`, the MCP protocol version of the session, and `client`, the name and version
+that the client gave (`clientInfo`). The client says who it is: it is a claim, not a proof. Use it to see which client
+and protocol a write came through, for the table of tested clients below.
+
+An audit database from an older version gets these columns at the next start. Its old rows have them empty.
 
 `redact` is best effort. It masks secrets of a known form, not account names or amounts.
 

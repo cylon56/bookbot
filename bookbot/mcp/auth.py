@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS mcp_audit (
   ok          INTEGER NOT NULL,
   error       TEXT NOT NULL DEFAULT '',
   detail      TEXT NOT NULL DEFAULT '',
-  status      TEXT NOT NULL DEFAULT ''
+  status      TEXT NOT NULL DEFAULT '',
+  protocol    TEXT NOT NULL DEFAULT '',
+  client      TEXT NOT NULL DEFAULT ''
 );
 CREATE TRIGGER IF NOT EXISTS mcp_audit_no_update BEFORE UPDATE ON mcp_audit
 BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
@@ -58,7 +60,7 @@ BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
 
 # Columns that came after the first version of the table: connect() adds them to an old table (ALTER TABLE ADD
 # COLUMN is not an UPDATE: the triggers allow it). Old rows have ''.
-ADDED_COLUMNS = ("status",)
+ADDED_COLUMNS = ("status", "protocol", "client")
 STATUSES = ("ok", "error", "pending", "asked", "refused")  # pending: a write starts. asked: a question went out.
 
 FIELDS = ("id", "name", "secret_sha256", "created_at", "expires_at", "revoked_at")
@@ -316,9 +318,10 @@ def args_digest(args: dict) -> str:
 
 
 def audit(s: McpSettings, *, token_id: str, surface: str, tool: str, args: dict, ok: bool, error: str = "",
-          detail: str = "", status: str = "", path: Path | None = None) -> None:
+          detail: str = "", status: str = "", protocol: str = "", client: str = "", path: Path | None = None) -> None:
     """Add one row to mcp_audit. Arguments are stored as a sha256 only (the caller may put them in detail).
-    status: one of STATUSES; the default is ok or error, from ok. The table is insert-only, so a call that has more
+    status: one of STATUSES; the default is ok or error, from ok. protocol and client: the negotiated MCP protocol
+    version and the name and version that the client gave (a claim of the client). The table is insert-only, so a call that has more
     than one step (a question, then a write that starts, then its end) has a row for each step."""
     status = status or ("ok" if ok else "error")
     if status not in STATUSES:
@@ -327,10 +330,10 @@ def audit(s: McpSettings, *, token_id: str, surface: str, tool: str, args: dict,
     try:
         with db:
             db.execute(
-                "INSERT INTO mcp_audit (at, who, token_id, surface, tool, args_sha256, ok, error, detail, status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO mcp_audit (at, who, token_id, surface, tool, args_sha256, ok, error, detail, status, "
+                "protocol, client) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (_now().isoformat(), s.owner if token_id else "", token_id, surface, tool, args_digest(args),
-                 int(ok), error[:500], detail[:1000], status),
+                 int(ok), error[:500], detail[:1000], status, protocol[:40], client[:100]),
             )
     finally:
         db.close()

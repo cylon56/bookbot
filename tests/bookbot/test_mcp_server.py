@@ -708,3 +708,20 @@ def test_docs_mcp_lists_each_tool_of_the_server_with_its_kind(repo):
     documented = rows["read"] | rows["confirm"]
     assert served == documented, (served - documented, documented - served)
     assert all((kinds[n] == "read") == (n in rows["read"]) for n in served)
+
+
+# What the client sees and who it is
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_each_audit_row_of_a_call_has_the_protocol_and_the_client(repo, mode):
+    root, settings, _ = repo
+    run(call(server_for(repo), "task_run", WRITE, answer="RUN", mode=mode))
+    run(call(server_for(repo), "task_run", {"name": 5}, mode=mode))
+    db = sqlite3.connect(settings.audit_db)
+    rows = db.execute("SELECT status, protocol, client FROM mcp_audit WHERE tool = 'task_run' ORDER BY id").fetchall()
+    db.close()
+    assert [r[0] for r in rows] == ["asked", "pending", "ok", "refused"]
+    expected = "2026-07-28" if mode == MODERN else "2025-11-25"
+    assert {r[1] for r in rows} == {expected}
+    assert all(r[2] for r in rows), rows  # The name and the version that the client gave.

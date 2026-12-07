@@ -153,3 +153,16 @@ def test_a_bad_or_missing_books_yaml_does_not_take_fava_down(tmp_path, bad):
     assert r.status_code == 500 and r.get_json()["error"].startswith("bookbot could not load")
     r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
     assert r.status_code == 500 and r.get_json()["ok"] is False
+
+
+@pytest.mark.parametrize("name", ["books.list", "snapshot.check"])
+def test_an_operation_reads_the_repo_of_the_book_not_the_folder_of_fava(client, tmp_path, monkeypatch, name):
+    """Fava can start in any folder. Each operation must use the repo of the book (the endpoint fixes `root`)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / ".git").mkdir()  # The search for books.yaml stops here: no books.yaml in this folder.
+    monkeypatch.chdir(elsewhere)
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": name})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["ok"] is True
+    assert r.get_json() == ops.run(name, {"root": str(client.repo)})

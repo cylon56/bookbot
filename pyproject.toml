@@ -1,6 +1,6 @@
 # bookbot as a package of its own. It builds alone: its wheel holds only
 # the package `bookbot`. Core dependencies only; the MCP kit and the Fava kit are extras. No upper pins: the repo that
-# uses bookbot pins what it needs.
+# uses bookbot pins what it needs. Excluded versions are known to break a contract or a guard (see the comments).
 [project]
 name = "bookbot-ledger"  # The import name and the command are `bookbot`. The name `bookbot` on PyPI is another project.
 dynamic = ["version"]  # One source: __version__ in bookbot/__init__.py. Each version has a part in CHANGELOG.md.
@@ -10,14 +10,17 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "beancount>=3",
+    # 3.2.1 and 3.2.2 interpolate an elided posting with the finest tolerance. That changes the booked number, so the
+    # year and month lock digests change with no edit of the ledger. 3.2.3 made it an option, off by default.
+    "beancount>=3,!=3.2.1,!=3.2.2",
     "pydantic>=2",
     "pyyaml>=6",
 ]
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3"]              # bookbot.mcp: tokens, typed confirmation, tools.
-fava = ["fava>=1.30"]           # bookbot.fava (the endpoint guard and the Bookbot page), bookbot.dashboards.render.
+fava = ["fava>=1.31"]           # bookbot.fava (the endpoint guard and the Bookbot page), bookbot.dashboards.render.
+                                # 1.31 is the first Fava that checks the Host header (DNS rebinding) by itself.
 
 [project.urls]
 Repository = "https://github.com/cylon56/bookbot"

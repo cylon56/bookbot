@@ -67,7 +67,9 @@ An operation reads `books.yaml` from the repo root.
 The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and as buttons.
 
 - Each request must have a `Host` header that is exactly `127.0.0.1`, `localhost` or `[::1]`, with or without a
-  port. This stops DNS rebinding.
+  port. This stops DNS rebinding. Fava 1.31 and later (the version that bookbot needs) also checks the Host when it
+  starts from its command line. bookbot checks it again: for an app that `create_app` makes, and for
+  `--trusted-host '*'`, which turns the check of Fava off.
 - A request with a `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP` header is refused: it came
   through a proxy.
 - A POST must have a JSON body (`Content-Type: application/json`), and must be same-origin. A page of another site

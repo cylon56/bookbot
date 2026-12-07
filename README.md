@@ -21,7 +21,9 @@ uv add "bookbot-ledger @ git+https://github.com/cylon56/bookbot@v0.3.0"
 It needs Python 3.11 or later, and Linux or macOS (it uses POSIX file locks).
 
 Core dependencies: `beancount`, `pydantic`, `pyyaml`. Extras: `bookbot-ledger[mcp]` for the MCP kit, `bookbot-ledger[fava]` for the
-Fava kit and the dashboard render check. bookbot sets no upper pin: the repo that uses it pins what it needs.
+Fava kit and the dashboard render check. bookbot sets no upper pin: the repo that uses it pins what it needs. It
+excludes Beancount 3.2.1 and 3.2.2 (their interpolation changes lock digests) and needs Fava 1.31 or later (the first
+Fava with a Host check).
 
 A repo gives its facts in a `books.yaml` at its root. Then `bookbot help` lists the operations, and
 `bookbot help --json` gives them as data (with the `writes` flag of each).
@@ -34,3 +36,6 @@ part in `CHANGELOG.md`. A repo that uses bookbot pins a version (or a commit) an
 Contracts that a version must not break without a migration: the year lock digest (`tests/bookbot/test_lock_vector.py`),
 the month lock digest and the month digests of the snapshot (`tests/bookbot/test_month_lock.py`), and the text of the
 run log entries (`tests/bookbot/test_format_vectors.py`).
+
+The lock digests hash the booked numbers. A book that turns on `option "use_precise_interpolation" "TRUE"` (Beancount
+3.2.3 and later) can book an elided posting to another number. Treat that change as a relock of each closed period.

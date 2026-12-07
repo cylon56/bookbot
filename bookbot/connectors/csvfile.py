@@ -1,0 +1,409 @@
+"""CSV files: lines from a CSV export of a bank, a card or an app (Rocket Money, Mint). No network, no Python to write.
+
+The step options say which column holds what (`columns`), or name a preset. A person drops the export in a folder (the
+`files` globs), and each run reads every file that matches. A line that the book has is skipped by its import-id, so a
+file can stay in the folder, and two exports can overlap.
+
+  options:
+    files: ["data/inbox/card/*.csv"]
+    preset: ""                       # rocket-money | mint | "" (give columns)
+    columns: {date: Date, amount: Amount, description: Description}
+    date_format: "%m/%d/%Y"
+    money_out: negative              # the sign of money out in the amount column
+    accounts: {default: {account: Liabilities:Card}}
+
+The import-id is `csv:<account>/<id>`. <account> is the value of the account column, or `account_ref` (default
+"default") when the file has no account column. <id> is the id column of the file, or else `sha256:` and 16 hex
+digits of the date, the amount cells and the description. The n-th line with the same id in one file gets "-n" (n of 2
+or more): three equal charges on one day stay three, and the same three in a second export are the same three.
+
+A category column and a `categories` map suggest the other account (`extra["to"]`). A rule of the step wins over it.
+The file text is saved in the snapshot (mode 0600, not in git), so a replay needs no file.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import glob
+import hashlib
+import io
+import re
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from bookbot.connectors import (
+    ACCOUNT,
+    CURRENCY,
+    BalanceObs,
+    Batch,
+    FetchContext,
+    ImportedTxn,
+    PostingOptions,
+    Snapshot,
+    clean_text,
+)
+
+# Presets: the columns of an app export. A key of the step options wins over the preset.
+PRESETS: dict[str, dict[str, Any]] = {
+    # Rocket Money, Settings > Transactions > Export. Positive amounts are money out.
+    "rocket-money": {
+        "columns": {"date": "Date", "amount": "Amount", "description": ["Description"],
+                    "payee": ["Custom Name", "Name"], "account": ["Institution Name", "Account Name"],
+                    "category": "Category"},
+        "date_format": ["%Y-%m-%d", "%m/%d/%Y"],
+        "money_out": "positive",
+    },
+    # Mint, Transactions > Export. The amount has no sign: "Transaction Type" says debit or credit.
+    "mint": {
+        "columns": {"date": "Date", "amount": "Amount", "description": ["Original Description", "Description"],
+                    "payee": ["Description"], "account": ["Account Name"], "category": "Category",
+                    "direction": "Transaction Type"},
+        "date_format": ["%m/%d/%Y", "%Y-%m-%d"],
+        "out_values": ["debit"],
+    },
+}
+
+
+class Columns(BaseModel):
+    """The header names of the columns. A list: the first column with a value (payee, description), or all values
+    joined with " / " (account)."""
+
+    model_config = ConfigDict(extra="forbid")
+    date: str
+    amount: str = ""  # One signed amount. Or debit and credit.
+    debit: str = ""  # Money out, as a positive number.
+    credit: str = ""  # Money in, as a positive number.
+    direction: str = ""  # A column that says in or out (see out_values). The amount then has no sign.
+    description: list[str] = Field(default_factory=list)
+    payee: list[str] = Field(default_factory=list)
+    id: str = ""  # A line id of the service. Empty: a hash of the line.
+    account: list[str] = Field(default_factory=list)  # Empty: every line is of `account_ref`.
+    currency: str = ""
+    balance: str = ""  # The balance after the line.
+    category: str = ""
+    pending: str = ""  # A column whose value is one of pending_values for a pending line.
+
+    @field_validator("description", "payee", "account", mode="before")
+    @classmethod
+    def _list(cls, v):
+        return [v] if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def _amount(self):
+        if not self.amount and not (self.debit or self.credit):
+            raise ValueError("give `amount`, or `debit` and `credit`")
+        if self.amount and (self.debit or self.credit):
+            raise ValueError("give `amount` or `debit` and `credit`, not both")
+        if self.direction and not self.amount:
+            raise ValueError("`direction` needs `amount`")
+        if not self.description and not self.payee:
+            raise ValueError("give `description` (or `payee`)")
+        return self
+
+
+class Options(PostingOptions):
+    files: list[str]  # Globs, from the repo root (or absolute, or with ~).
+    preset: Literal["", "rocket-money", "mint"] = ""
+    columns: Columns
+    date_format: list[str] = Field(default_factory=lambda: ["%Y-%m-%d"])  # Tried in order.
+    money_out: Literal["negative", "positive"] = "negative"
+    out_values: list[str] = Field(default_factory=lambda: ["debit"])  # Values of the direction column for money out.
+    pending_values: list[str] = Field(default_factory=lambda: ["pending"])
+    decimal_comma: bool = False  # True: "1.234,56".
+    delimiter: str = Field(",", min_length=1, max_length=1)
+    encoding: str = "utf-8-sig"
+    skip_lines: int = Field(0, ge=0)  # Lines before the header.
+    skip_when: dict[str, list[str]] = Field(default_factory=dict)  # Column -> values that leave the line out. "*": any value.
+    currency: str = "USD"
+    account_ref: str = "default"  # The account of every line when the file has no account column.
+    categories: dict[str, str] = Field(default_factory=dict)  # Category -> book account.
+    since: dt.date | None = None  # Leave out the lines before this day (for example, before another feed starts).
+    until: dt.date | None = None  # Leave out the lines after this day.
+    max_file_mb: int = Field(20, ge=1, le=200)
+    raw_keep_days: int = Field(90, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _preset(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not data.get("preset"):
+            return data
+        preset = PRESETS.get(data["preset"])
+        if preset is None:
+            return data  # The Literal gives the error.
+        out = {**preset, **data}
+        out["columns"] = {**preset.get("columns", {}), **(data.get("columns") or {})}
+        return out
+
+    @field_validator("date_format", "out_values", "pending_values", mode="before")
+    @classmethod
+    def _list(cls, v):
+        return [v] if isinstance(v, str) else v
+
+    @field_validator("categories")
+    @classmethod
+    def _categories(cls, v: dict[str, str]) -> dict[str, str]:
+        for name, account in v.items():
+            if not ACCOUNT.match(account):
+                raise ValueError(f"category {name!r}: {account!r} is not a Beancount account name")
+        return v
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, v: str) -> str:
+        if not CURRENCY.match(v):
+            raise ValueError(f"{v!r} is not a Beancount currency")
+        return v
+
+
+# Reading the files. The OFX connector uses this too.
+
+
+def find_files(root: Path, patterns: list[str]) -> list[Path]:
+    """The files that match the globs, sorted, each one once."""
+    found: set[Path] = set()
+    for pattern in patterns:
+        base = Path(pattern).expanduser()
+        full = base if base.is_absolute() else Path(root) / base
+        found |= {Path(p) for p in glob.glob(str(full), recursive=True) if Path(p).is_file()}
+    return sorted(found)
+
+
+def read_files(ctx: FetchContext, name: str, patterns: list[str], max_mb: int, encoding: str) -> Snapshot:
+    """A snapshot with the text of each file: {"what": "file", "params": {"name", "sha256"}, "body": text}."""
+    now = ctx.now or dt.datetime.now().astimezone()
+    snap = Snapshot(connector=name, step=ctx.step, fetched_at=now.isoformat(timespec="seconds"),
+                    start=str(ctx.today - dt.timedelta(days=max(1, ctx.days))), days=ctx.days)
+    for path in find_files(ctx.root, patterns):
+        rel = _rel(path, ctx.root)
+        raw = path.read_bytes()
+        if len(raw) > max_mb * 1024 * 1024:
+            snap.alerts.append(f"FILE TOO BIG: {rel} is over {max_mb} MB. It was not read.")
+            continue
+        try:
+            text = raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            text = raw.decode("cp1252", "replace")
+        snap.responses.append({"what": "file", "params": {"name": rel, "sha256": hashlib.sha256(raw).hexdigest()},
+                               "status": 200, "body": text})
+    if not snap.responses:
+        snap.skipped = True  # Nothing to read: an empty inbox is normal.
+    return snap
+
+
+def _rel(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
+# Values.
+
+
+def parse_amount(text: str, decimal_comma: bool = False) -> Decimal | None:
+    """A number of a CSV cell: "1,234.56", "$-5.00", "(12.00)", "12.00-". None for an empty cell. Raise ValueError."""
+    s = (text or "").strip().replace("−", "-")
+    if not s:
+        return None
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg, s = True, s[1:-1]
+    s = re.sub(r"[^0-9.,+-]", "", s)
+    if s.endswith("-"):
+        neg, s = not neg, s[:-1]
+    s = s.replace(".", "").replace(",", ".") if decimal_comma else s.replace(",", "")
+    if not s or s in "+-":
+        raise ValueError("no number")
+    try:
+        n = Decimal(s)
+    except InvalidOperation:
+        raise ValueError("not a number") from None
+    return -n if neg else n
+
+
+def parse_date(text: str, formats: list[str]) -> dt.date:
+    s = (text or "").strip()
+    for f in formats:
+        try:
+            return dt.datetime.strptime(s, f).date()
+        except ValueError:
+            continue
+    raise ValueError(f"no date format matches {clean_text(s, 20)!r}")
+
+
+def canon(n: Decimal) -> str:
+    return format(n.normalize(), "f")
+
+
+# The connector.
+
+
+class CsvFile:
+    name = "csv"
+    source = "csv"
+    needs_secret = False
+    Options = Options
+
+    def fetch(self, ctx: FetchContext) -> Snapshot:
+        opts = ctx.options
+        return read_files(ctx, self.name, opts.files, opts.max_file_mb, opts.encoding)
+
+    def normalize(self, snap: Snapshot, opts: Options) -> Batch:
+        """The records of a snapshot. Pure."""
+        batch = Batch(alerts=list(snap.alerts), skipped=snap.skipped)
+        balances: dict[str, tuple[dt.date, int, Decimal, str]] = {}  # ref -> (date, order, balance, currency)
+        unmapped: set[str] = set()
+        cats = {k.casefold(): v for k, v in opts.categories.items()}
+        first_day: dt.date | None = None
+        order = 0
+        for r in snap.responses:
+            if r.get("what") != "file" or not isinstance(r.get("body"), str):
+                continue
+            name = str((r.get("params") or {}).get("name") or "?")
+            rows = self._rows(r["body"], name, opts, batch)
+            if rows is None:
+                continue
+            descending = len(rows) > 1 and rows[0][1] > rows[-1][1]
+            occurrences: dict[tuple[str, str], int] = {}
+            bad: list[int] = []
+            for line, day, row in (reversed(rows) if descending else rows):
+                order += 1
+                try:
+                    txn, balance = self._line(row, day, opts, cats, occurrences)
+                except ValueError:
+                    bad.append(line)
+                    continue
+                if txn is None:
+                    continue
+                if (opts.since and day < opts.since) or (opts.until and day > opts.until):
+                    batch.counts["outside"] = batch.counts.get("outside", 0) + 1
+                    continue
+                ref = txn.account_ref
+                if not txn.pending:
+                    batch.seen.add(txn.import_id)
+                    first_day = min(first_day or day, day)
+                if ref in opts.ignore_accounts:
+                    continue
+                m = opts.accounts.get(ref)
+                if m is None:
+                    unmapped.add(ref)
+                    continue
+                sign = Decimal(-1) if m.invert else Decimal(1)
+                cur = m.currency or txn.currency
+                batch.txns.append(ImportedTxn(
+                    import_id=txn.import_id, account_ref=ref, date=day, amount=txn.amount * sign, currency=cur,
+                    narration=txn.narration, payee=txn.payee, pending=txn.pending, extra=txn.extra))
+                if balance is not None and not txn.pending and (ref not in balances or (day, order) > balances[ref][:2]):
+                    balances[ref] = (day, order, balance * sign, cur)
+            if bad:
+                shown = ", ".join(map(str, bad[:5])) + (" ..." if len(bad) > 5 else "")
+                batch.alerts.append(f"BAD ROWS: {name}: {len(bad)} row(s) with no valid date or amount "
+                                    f"(lines {shown}). They were not imported.")
+        for ref in sorted(unmapped):
+            batch.counts["unmapped"] = batch.counts.get("unmapped", 0) + 1
+            batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}. Map it in the step options "
+                                "(accounts), or list it in ignore_accounts.")
+        for ref, (day, _, amount, cur) in sorted(balances.items()):
+            batch.balances.append(BalanceObs(account_ref=ref, on=day + dt.timedelta(days=1), amount=amount,
+                                             currency=cur))
+        batch.window_start = first_day
+        return batch
+
+    def _rows(self, text: str, name: str, opts: Options, batch: Batch) -> list[tuple[int, dt.date, dict]] | None:
+        """(line number, date, row) for each row with a date, in file order. None: the file cannot be read."""
+        lines = text.splitlines(keepends=True)[opts.skip_lines:]
+        reader = csv.DictReader(io.StringIO("".join(lines)), delimiter=opts.delimiter)
+        header = {(h or "").strip().casefold(): h for h in reader.fieldnames or []}
+        cols = opts.columns
+        need = [cols.date, *(c for c in (cols.amount, cols.debit, cols.credit, cols.direction) if c)]
+        missing = [c for c in need if c.casefold() not in header]
+        if missing:
+            batch.alerts.append(f"CSV COLUMNS: {name} has no column {', '.join(map(repr, missing))}. Check `columns` "
+                                "and `skip_lines` of the step.")
+            return None
+        out = []
+        for n, raw in enumerate(reader, start=opts.skip_lines + 2):
+            row = {k.casefold(): (raw.get(h) or "").strip() for k, h in header.items()}
+            if not any(row.values()):
+                continue
+            try:
+                day = parse_date(row.get(cols.date.casefold(), ""), opts.date_format)
+            except ValueError:
+                day = dt.date.min  # _line refuses it: a bad row.
+            out.append((n, day, row))
+        return out
+
+    def _line(self, row: dict, day: dt.date, opts: Options, cats: dict, occurrences: dict
+              ) -> tuple[ImportedTxn | None, Decimal | None]:
+        cols = opts.columns
+
+        def cell(name: str) -> str:
+            return row.get(name.casefold(), "") if name else ""
+
+        def first(names: list[str]) -> str:
+            return next((cell(c) for c in names if cell(c)), "")
+
+        if day == dt.date.min:
+            raise ValueError("date")
+        for column, values in opts.skip_when.items():
+            value = cell(column).casefold()
+            if value and ("*" in values or value in {v.casefold() for v in values}):
+                return None, None
+        if cols.amount:
+            amount = parse_amount(cell(cols.amount), opts.decimal_comma)
+            if amount is None:
+                raise ValueError("amount")
+            if cols.direction:
+                amount = -abs(amount) if cell(cols.direction).casefold() in {v.casefold() for v in opts.out_values} \
+                    else abs(amount)
+            elif opts.money_out == "positive":
+                amount = -amount
+            cells = [cell(cols.amount), cell(cols.direction)]
+        else:
+            debit = parse_amount(cell(cols.debit), opts.decimal_comma)
+            credit = parse_amount(cell(cols.credit), opts.decimal_comma)
+            if debit is None and credit is None:
+                raise ValueError("amount")
+            amount = abs(credit or Decimal(0)) - abs(debit or Decimal(0))
+            cells = [cell(cols.debit), cell(cols.credit)]
+        balance = parse_amount(cell(cols.balance), opts.decimal_comma) if cols.balance else None
+        payee = clean_text(first(cols.payee)) or None
+        description = clean_text(first(cols.description)) or payee or "(no description)"
+        ref = clean_text(" / ".join(cell(c) for c in cols.account if cell(c)), 80) if cols.account else opts.account_ref
+        ref = ref or opts.account_ref
+        currency = cell(cols.currency).upper() or opts.currency
+        if not CURRENCY.match(currency):
+            raise ValueError("currency")
+        key = cell(cols.id)
+        if not key:
+            text = " ".join(first(cols.description).casefold().split())
+            key = "sha256:" + hashlib.sha256("|".join([day.isoformat(), *_amount_keys(cells, opts), text])
+                                             .encode()).hexdigest()[:16]
+        n = occurrences.get((ref, key), 0) + 1
+        occurrences[(ref, key)] = n
+        import_id = f"{self.source}:{ref}/{key}" + (f"-{n}" if n > 1 else "")
+        extra: dict[str, str] = {}
+        category = clean_text(cell(cols.category), 80)
+        if category:
+            extra["category"] = category
+            if category.casefold() in cats:
+                extra.update(to=cats[category.casefold()], why=f"category:{category}")
+        pending = bool(cols.pending) and cell(cols.pending).casefold() in {v.casefold() for v in opts.pending_values}
+        return ImportedTxn(import_id=import_id, account_ref=ref, date=day, amount=amount, currency=currency,
+                           narration=description, payee=payee, pending=pending, extra=extra), balance
+
+
+def _amount_keys(cells: list[str], opts: Options) -> list[str]:
+    """The amount cells as numbers ("1,234.50" and "1234.5" are the same), so the hash does not change with the format."""
+    out = []
+    for c in cells:
+        try:
+            n = parse_amount(c, opts.decimal_comma)
+        except ValueError:
+            n = None
+        out.append(canon(n) if n is not None else c.casefold())
+    return out

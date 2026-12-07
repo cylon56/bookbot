@@ -1,0 +1,284 @@
+"""The CSV connector: column maps, presets, ids, balances and the shared posting. No network. Every file is written by
+the test, and all names, accounts and amounts are invented."""
+
+import datetime as dt
+import json
+import stat
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import yaml
+
+from bookbot.catalog import load_operations
+from bookbot.connectors import ConnectorError, Snapshot, check_options
+from bookbot.connectors.csvfile import CsvFile, parse_amount
+from bookbot.connectors.run import load_step, run_step
+from bookbot.testing import copy_repo
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+NOW = dt.datetime(2026, 12, 7, 6, 37, tzinfo=dt.UTC)
+OUT = "home/sync/csv/2026.beancount"
+OPENS = ["Liabilities:Card:Example USD", "Liabilities:Card:Other USD", "Expenses:Uncategorized USD",
+         "Income:Uncategorized USD", "Expenses:Coffee USD", "Expenses:Dining USD", "Income:Refunds USD"]
+RULES = """rules:
+  - {id: groceries, payee: "corner market", to: Expenses:Groceries}
+  - {id: coffee, payee: "bean cart", to: Expenses:Coffee}
+"""
+CARD = """Date,Description,Amount,Balance
+12/01/2026,CORNER MARKET #12,-42.10,-42.10
+12/02/2026,BEAN CART,-5.00,-47.10
+12/03/2026,TRANSIT FARE,-2.75,-49.85
+12/03/2026,TRANSIT FARE,-2.75,-52.60
+12/03/2026,TRANSIT FARE,-2.75,-55.35
+12/04/2026,PAYMENT THANK YOU,"1,000.00",944.65
+"""
+
+
+def write_sources(root: Path, **options) -> None:
+    base = {"files": ["data/inbox/card/*.csv"], "out": "home/sync/csv/{year}.beancount",
+            "rules": "home/rules/csv.yaml", "accounts": {"default": {"account": "Liabilities:Card:Example"}}}
+    if "preset" not in options:
+        base |= {"date_format": "%m/%d/%Y",
+                 "columns": {"date": "Date", "amount": "Amount", "description": "Description", "balance": "Balance"}}
+    step = {"id": "card", "name": "Card CSV", "connector": "csv", "feeds": ["card-home"],
+            "writes": ["home/sync/csv/*.beancount"], "options": {**base, **options}}
+    (root / "sources.yaml").write_text(yaml.safe_dump({
+        "pipeline": {"log": "log.beancount", "retry_wait": 0}, "steps": [step],
+        "sources": [{"id": "card-home", "name": "Card", "book": "home", "files": ["home/sync/csv/*.beancount"]}]}))
+
+
+@pytest.fixture
+def repo(tmp_path):
+    load_operations(tmp_path)
+    root = copy_repo(FIXTURES / "bookbot_repo", tmp_path / "repo")
+    main = root / "home" / "main.beancount"
+    main.write_text(main.read_text() + 'include "ledger/csv-accounts.beancount"\ninclude "sync/csv/*.beancount"\n')
+    (root / "home" / "ledger" / "csv-accounts.beancount").write_text("".join(f"2026-01-01 open {a}\n" for a in OPENS))
+    (root / "home" / "rules").mkdir()
+    (root / "home" / "rules" / "csv.yaml").write_text(RULES)
+    (root / ".gitignore").write_text(".ingest/\n*.picklecache\n")
+    write_sources(root)
+    return root
+
+
+def drop(root: Path, name: str, text: str, folder: str = "data/inbox/card") -> Path:
+    path = root / folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def run(root: Path, **kw):
+    pipeline, step = load_step(root, "card")
+    return run_step(root, pipeline, step, 14, now=NOW, **kw)
+
+
+EXPECTED = '''; Imported by bookbot (csv). Generated: new entries are added at the end.
+; A person may change an entry: its import-id keeps it from coming back. To keep a deleted line out, add
+; custom "import-ignore" "<import-id>" to the book.
+
+2026-12-01 * "CORNER MARKET #12"
+  import-id: "csv:default/sha256:{c1}"
+  rule: "groceries"
+  Liabilities:Card:Example                       -42.10 USD
+  Expenses:Groceries                              42.10 USD
+
+2026-12-02 * "BEAN CART"
+  import-id: "csv:default/sha256:{c2}"
+  rule: "coffee"
+  Liabilities:Card:Example                        -5.00 USD
+  Expenses:Coffee                                  5.00 USD
+
+2026-12-03 ! "TRANSIT FARE"
+  import-id: "csv:default/sha256:{c3}"
+  Liabilities:Card:Example                        -2.75 USD
+  Expenses:Uncategorized                           2.75 USD
+
+2026-12-03 ! "TRANSIT FARE"
+  import-id: "csv:default/sha256:{c3}-2"
+  Liabilities:Card:Example                        -2.75 USD
+  Expenses:Uncategorized                           2.75 USD
+
+2026-12-03 ! "TRANSIT FARE"
+  import-id: "csv:default/sha256:{c3}-3"
+  Liabilities:Card:Example                        -2.75 USD
+  Expenses:Uncategorized                           2.75 USD
+
+2026-12-04 ! "PAYMENT THANK YOU"
+  import-id: "csv:default/sha256:{c4}"
+  Liabilities:Card:Example                      1000.00 USD
+  Income:Uncategorized                         -1000.00 USD
+
+2026-12-05 balance Liabilities:Card:Example                       944.65 USD
+  import-id: "csv-balance:default/2026-12-05"
+'''
+
+
+def posting(account: str, amount: str) -> str:
+    return f"  {account:<40} {amount:>12} USD"
+
+
+def ids_of(text: str) -> list[str]:
+    return [line.split('"')[1] for line in text.splitlines() if line.strip().startswith("import-id:")]
+
+
+def test_a_bank_csv_gives_exactly_this_text(repo):
+    drop(repo, "card-2026-12.csv", CARD)
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    ids = [i.split("sha256:")[1][:16] for i in ids_of(text) if "sha256:" in i]
+    assert text == EXPECTED.format(c1=ids[0], c2=ids[1], c3=ids[2], c4=ids[5])
+    assert r.report["new"] == 6 and r.report["unmatched"] == 4 and r.report["balances_ok"] == 1
+    assert {d["kind"] for d in r.report["needs_decision"]} == {"categorize"}
+
+
+def test_the_same_file_twice_and_an_overlapping_export_give_no_duplicate(repo):
+    drop(repo, "card-a.csv", CARD)
+    run(repo)
+    before = (repo / OUT).read_text()
+    again = run(repo)
+    assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and (repo / OUT).read_text() == before
+    # A second export repeats two days (the three equal fares too) and adds one line. The amount is formatted another way.
+    drop(repo, "card-b.csv", "Date,Description,Amount,Balance\n"
+         "12/06/2026,SNACK BAR,-3.00,941.65\n12/04/2026,PAYMENT THANK YOU,1000.0,944.65\n"
+         "12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n")
+    r = run(repo)
+    assert r.report["new"] == 1 and r.report.get("suspect", 0) == 0
+    assert (repo / OUT).read_text().count('"TRANSIT FARE"') == 3
+
+
+def test_a_balance_that_does_not_hold_is_an_observation(repo):
+    drop(repo, "card.csv", CARD.replace("944.65", "900.00"))
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    assert "balance Liabilities:Card:Example" not in text
+    assert 'custom "observed-balance" Liabilities:Card:Example 900.00 USD' in text
+    assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
+
+
+def test_a_descending_file_takes_the_balance_of_its_newest_line(repo):
+    lines = CARD.strip().splitlines()
+    drop(repo, "card.csv", "\n".join([lines[0], *reversed(lines[1:])]) + "\n")
+    r = run(repo)
+    assert r.report["balances_ok"] == 1
+
+
+def test_rocket_money_preset_maps_accounts_signs_and_categories(repo):
+    write_sources(repo, files=["data/inbox/rm/*.csv"], preset="rocket-money",
+                  categories={"Coffee Shops": "Expenses:Dining", "Refunds": "Income:Refunds"},
+                  accounts={"Example Bank / Rewards Card": {"account": "Liabilities:Card:Example"}},
+                  since="2026-11-01")
+    drop(repo, "export.csv", "Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,"
+         "Custom Name,Amount,Description,Category,Note,Ignored From,Tax Deductible\n"
+         "2026-12-02,2026-12-02,Credit Card,Rewards Card,0000,Example Bank,Daily Grind,,5.00,DAILY GRIND 0042,"
+         "Coffee Shops,,,\n"
+         "2026-12-03,2026-12-03,Credit Card,Rewards Card,0000,Example Bank,Corner Market,My Market,42.10,"
+         "CORNER MARKET #12,Coffee Shops,,,\n"
+         "2026-12-04,2026-12-04,Credit Card,Rewards Card,0000,Example Bank,Shop,,-12.00,SHOP RETURN,Refunds,,,\n"
+         "2026-12-05,2026-12-05,Checking,Spending,0000,Other Bank,Grocer,,9.99,GROCER,Groceries,,,\n"
+         "2026-10-05,2026-10-05,Credit Card,Rewards Card,0000,Example Bank,Old,,1.00,OLD LINE,Groceries,,,\n",
+         folder="data/inbox/rm")
+    r = run(repo, dry_run=True)
+    text = r.added[OUT]
+    # Money out is positive in the export: a charge is negative on the card. The category picks the other account.
+    assert '2026-12-02 * "Daily Grind" "DAILY GRIND 0042"\n  import-id: "csv:Example Bank / Rewards Card/sha256:' in text
+    assert 'rule: "category:Coffee Shops"' in text and posting("Expenses:Dining", "5.00") in text
+    # A rule wins over the category. The custom name is the payee.
+    assert '* "My Market" "CORNER MARKET #12"' in text and 'rule: "groceries"' in text
+    assert posting("Liabilities:Card:Example", "12.00") + "\n" + posting("Income:Refunds", "-12.00") in text
+    assert any("NOT MAPPED: CSV account 'Other Bank / Spending'" in a for a in r.report["alerts"])
+    assert r.report["outside"] == 1 and "OLD LINE" not in text
+    assert r.report.get("unmatched", 0) == 0 and not r.report["needs_decision"]
+
+
+def test_mint_preset_reads_the_direction_column(repo):
+    write_sources(repo, files=["data/inbox/mint/*.csv"], preset="mint",
+                  accounts={"Rewards Card": {"account": "Liabilities:Card:Example"}})
+    drop(repo, "transactions.csv", 'Date,Description,Original Description,Amount,Transaction Type,Category,'
+         'Account Name,Labels,Notes\n'
+         '12/02/2026,Bean Cart,BEAN CART 0042,5.00,debit,Coffee Shops,Rewards Card,,\n'
+         '12/04/2026,Payment,PAYMENT THANK YOU,50.00,credit,Credit Card Payment,Rewards Card,,\n',
+         folder="data/inbox/mint")
+    text = run(repo, dry_run=True).added[OUT]
+    assert '"Bean Cart" "BEAN CART 0042"' in text and posting("Liabilities:Card:Example", "-5.00") in text
+    assert posting("Liabilities:Card:Example", "50.00") in text
+
+
+def test_debit_and_credit_columns_a_preamble_and_a_semicolon_file(repo):
+    write_sources(repo, files=["data/inbox/card/*.csv"], skip_lines=2, delimiter=";", decimal_comma=True,
+                  date_format="%d.%m.%Y",
+                  columns={"date": "Buchungstag", "debit": "Soll", "credit": "Haben", "description": "Text",
+                           "id": "Referenz"})
+    drop(repo, "konto.csv", "Konto;Beispiel\n\nBuchungstag;Text;Soll;Haben;Referenz\n"
+         "01.12.2026;CORNER MARKET;1.042,10;;R-1\n02.12.2026;REFUND;;3,50;R-2\n")
+    r = run(repo, dry_run=True)
+    text = r.added[OUT]
+    assert '"csv:default/R-1"' in text and posting("Liabilities:Card:Example", "-1042.10") in text
+    assert posting("Liabilities:Card:Example", "3.50") in text
+
+
+def test_bad_rows_are_an_alert_and_the_other_rows_import(repo):
+    drop(repo, "card.csv", "Date,Description,Amount\n12/01/2026,GOOD,-1.00\n13/45/2026,BAD DATE,-1.00\n"
+         "12/02/2026,BAD AMOUNT,abc\n")
+    write_sources(repo, columns={"date": "Date", "amount": "Amount", "description": "Description"})
+    r = run(repo, dry_run=True)
+    assert r.report["new"] == 1
+    assert any(a.startswith("BAD ROWS: data/inbox/card/card.csv: 2 row(s)") and "lines 3, 4" in a
+               for a in r.report["alerts"])
+
+
+def test_a_file_with_other_columns_is_an_alert_and_writes_nothing(repo):
+    drop(repo, "card.csv", "When,What,How much\n12/01/2026,X,-1.00\n")
+    r = run(repo, dry_run=True)
+    assert r.report.get("new", 0) == 0
+    assert any(a.startswith("CSV COLUMNS: data/inbox/card/card.csv has no column 'Date', 'Amount'")
+               for a in r.report["alerts"])
+
+
+def test_an_empty_inbox_is_skipped(repo):
+    r = run(repo, dry_run=True)
+    assert r.report.get("new", 0) == 0 and r.snapshot == "" and not r.report["alerts"]
+
+
+def test_the_snapshot_holds_the_file_and_a_replay_needs_no_file(repo):
+    path = drop(repo, "card.csv", CARD)
+    first = run(repo, dry_run=True)
+    snap = repo / first.snapshot
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o600
+    assert json.loads(snap.read_text())["responses"][0]["params"]["name"] == "data/inbox/card/card.csv"
+    path.unlink()
+    again = run(repo, raw=snap, dry_run=True)
+    assert again.added == first.added
+
+
+def test_the_options_are_checked_at_load():
+    good = {"files": ["x/*.csv"], "out": "x/{year}.beancount", "columns": {"date": "D", "amount": "A",
+                                                                         "description": "T"}}
+    assert check_options("csv", good).columns.description == ["T"]
+    for bad in ({**good, "colums": {}}, {**good, "columns": {"date": "D", "description": "T"}},
+                {**good, "preset": "quicken"}, {**good, "categories": {"Food": "food"}},
+                {**good, "columns": {"date": "D", "amount": "A", "debit": "X", "description": "T"}}):
+        with pytest.raises(ConnectorError):
+            check_options("csv", bad)
+    rm = check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "preset": "rocket-money"})
+    assert rm.money_out == "positive" and rm.columns.payee == ["Custom Name", "Name"]
+
+
+@pytest.mark.parametrize("text,value", [("1,234.56", "1234.56"), ("$-5.00", "-5.00"), ("(12.00)", "-12.00"),
+                                        ("12.00-", "-12.00"), ("−7.5", "-7.5"), (" ", None)])
+def test_amounts_in_the_usual_forms(text, value):
+    assert parse_amount(text) == (Decimal(value) if value else None)
+    assert parse_amount("1.234,56", decimal_comma=True) == Decimal("1234.56")
+
+
+def test_the_id_does_not_change_with_the_sign_settings_or_the_number_format():
+    def ids(text, **opts):
+        o = check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "date_format": "%m/%d/%Y",
+                                  "columns": {"date": "Date", "amount": "Amount", "description": "Description"},
+                                  "accounts": {"default": {"account": "Assets:Cash"}}, **opts})
+        snap = Snapshot("csv", "card", NOW.isoformat(), "2026-11-23", 14,
+                        [{"what": "file", "params": {"name": "a.csv"}, "status": 200, "body": text}])
+        return [t.import_id for t in CsvFile().normalize(snap, o).txns]
+    a = ids("Date,Description,Amount\n12/01/2026,X Y,-1234.5\n")
+    assert a == ids("Date,Description,Amount\n12/01/2026,x  y,\"-1,234.50\"\n", money_out="positive")

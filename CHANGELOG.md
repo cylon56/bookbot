@@ -57,6 +57,10 @@ Fixes:
 
 Other:
 
+- Release: `uv.lock` is in git, for CI and the release only (users get no upper pins). The release runs the tests
+  with the lock and no Node in one job, and builds in another job with hatchling pinned by hash
+  (`scripts/build-constraints.txt`) and `SOURCE_DATE_EPOCH` from the commit. The weekly CI run tests the newest
+  versions.
 - The privacy pre-push hook (for maintainers) no longer prints a ref name or a path that has a private word: it
   counts them. It reads binary files and files marked `-diff` (`git show --text`), splits lines at newlines only,
   NFKC-normalises the text, and reads the author and committer. A scan error stops the push.

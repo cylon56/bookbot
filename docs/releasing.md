@@ -123,11 +123,14 @@ gh repo edit cylon56/bookbot \
    uv run pytest -q
    uvx ruff@0.17.6 check .
    python3 scripts/changelog_section.py X.Y.Z     # The text of the GitHub Release.
-   rm -rf dist && uv build
+   rm -rf dist && uv build --build-constraints scripts/build-constraints.txt --require-hashes
    unzip -l dist/bookbot_ledger-X.Y.Z-py3-none-any.whl   # bookbot/ and py.typed; no tests, no private files.
    tar -tzf dist/bookbot_ledger-X.Y.Z.tar.gz
    ```
 
+   The release workflow runs the tests (with `uv.lock`, no Node) in one job, and the build in another job that runs
+   no test and installs only the hashed build backend. `SOURCE_DATE_EPOCH` is the time of the commit, so the same
+   commit gives the same files.
 4. Run the private integration tests (the repos that use bookbot) against this commit.
 5. Push the release commit to `main` and wait for CI.
 

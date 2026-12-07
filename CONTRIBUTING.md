@@ -21,6 +21,11 @@ uv sync
 
 `uv sync` installs bookbot with its extras (`fava`, `mcp`) and the `dev` group (pytest).
 
+`uv.lock` pins the versions of the dependencies for CI and the release. It is not a pin for users: the package sets
+no upper pins. Update it with `uv lock --upgrade` in a commit of its own, after the tests pass. The weekly CI run tests
+the newest versions. `scripts/build-constraints.txt` pins the build backend (hatchling) by hash. Update it with
+`printf 'hatchling\n' | uv pip compile - --universal --generate-hashes --python-version 3.11 --no-header -o scripts/build-constraints.txt`.
+
 Some tests need Node 22 or later and `npx` (they build the dashboards with esbuild). Without them, these tests
 skip.
 

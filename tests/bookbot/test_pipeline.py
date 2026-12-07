@@ -136,3 +136,24 @@ def test_a_step_with_triggers_is_due_only_for_them(pipe):
     assert rows(trigger="cloud-daily", everything=True)["holdings"][0] is False
     assert rows(trigger="cli")["holdings"][0] and rows()["holdings"][0]
     assert rows(trigger="cloud-daily", only=["holdings"])["holdings"][0]  # Asked by name: it runs.
+
+
+def test_the_routine_prompt_gives_a_command_that_parses_and_the_prefix_of_the_repo(tmp_path):
+    """The command in the prompt must run as written (`--json` with no value made argparse fail), and the result
+    line has the prefix of books.yaml `names.result_prefix`."""
+    import re
+
+    from bookbot import ops
+    from bookbot.catalog import load_operations
+
+    load_operations(tmp_path)
+    (tmp_path / "books.yaml").write_text("books: {}\nnames:\n  result_prefix: 'BOOKS DONE:'\n")
+    (tmp_path / "sources.yaml").write_text("steps:\n  - {id: bank, run: [x]}\n")
+    out = ops.run("schedule.render", {"root": str(tmp_path)})
+    prompt = out["routine_prompt"]
+    command = re.search(r"Run: `([^`]*)`", prompt).group(1).split()
+    assert command[:3] == ["uv", "run", "bookbot"] and command[3] == "pipeline.execute"
+    spec = {s.name: s for s in ops.operations()}["pipeline.execute"]
+    ops._parser(spec).parse_args(command[4:])  # Exits (SystemExit) when an argument is bad.
+    assert "BOOKS DONE:" in prompt and "REFRESH RESULT:" not in prompt
+    assert "result_line" in prompt

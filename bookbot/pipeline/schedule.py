@@ -65,13 +65,17 @@ jobs:
 """
 
 
-def routine_prompt(p: Pipeline) -> str:
-    """The prompt of a cloud routine. The routine runs the command and copies the result line. It decides nothing."""
+def routine_prompt(p: Pipeline, prefix: str = "REFRESH RESULT:") -> str:
+    """The prompt of a cloud routine. The routine runs the command and copies the result line. It decides nothing.
+    prefix: the start of the result line (books.yaml `names.result_prefix`). `bookbot pipeline.execute` prints one
+    JSON line, and the result line is its `result_line` value. A command of the repo (engine external) can print the
+    line itself."""
     s = p.pipeline
     return f"""{HEADER}
 
-1. Run: `{shlex.join(s.argv())} --json`
-2. Copy the last line that starts with `REFRESH RESULT:` to your answer, with no change.
+1. Run: `{shlex.join(s.argv())}`
+2. Copy the result line to your answer, with no change. It starts with `{prefix}`. It is the `result_line` value of
+   the JSON line that the command prints last, or else the last output line that starts with `{prefix}`.
 3. Do not edit a file, do not commit, do not send a message. The command does the checks and the commit.
 4. If the JSON report has `needs_decision` items, list their count for each source. Do not answer them.
 """

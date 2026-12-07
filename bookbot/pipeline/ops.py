@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from bookbot.config import find_root
+from bookbot.config import find_root, names_of
 from bookbot.ops import OpError, op
 from bookbot.pipeline import status
 from bookbot.pipeline.due import plan
@@ -212,4 +212,4 @@ def schedule_render(inp: ScheduleIn) -> ScheduleOut:
     return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir),
                        launchd=schedule.launchd(pipeline, inp.label, workdir, f"{workdir}/{pipeline.pipeline.state_dir}/scheduled.log"),
                        github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, utc_offset=inp.utc_offset),
-                       routine_prompt=schedule.routine_prompt(pipeline))
+                       routine_prompt=schedule.routine_prompt(pipeline, names_of(folder).result_prefix))

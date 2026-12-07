@@ -7,8 +7,11 @@ books.yaml `operations`) as tools:
 - An operation that reads is a plain tool (kind `read`).
 - An operation that writes is a confirming tool (kind `confirm`, bookbot.mcp.tools.confirming_tool). A dry run runs
   at once. A real write (dry_run false) runs the dry run, then asks the person, through MCP form elicitation, to type
-  the word of the operation (for example RUN or REFRESH). A client that cannot ask gets a refusal, and nothing is
-  written. With --read-only these tools are not there.
+  the word of the operation (for example RUN or REFRESH). The question goes the way of the protocol of the session:
+  in the middle of the call up to MCP 2025-11-25, in an InputRequiredResult from 2026-07-28. A client that cannot ask
+  gets a refusal, and nothing is written. With --read-only these tools are not there.
+- The SDK seals the request_state of a question with a key that the server makes at each start (AES-GCM, ttl
+  QUESTION_TTL). A restart ends each open question.
 - Each tool says its kind (the `bookbot/kind` key of its `_meta`). The server does not start when a tool has none.
 - The root is fixed when the server starts. A tool caller cannot give `root` or `trigger` (see ops.surface_fixed).
 
@@ -35,15 +38,15 @@ from pathlib import Path
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.server.request_state import RequestStateSecurity
 from mcp.types import ToolAnnotations
-from pydantic import Field, create_model
 
 from bookbot import __version__, ops
 from bookbot.catalog import load_operations
 from bookbot.config import CONFIG_NAME, ConfigError, load_books
 from bookbot.mcp import auth
-from bookbot.mcp.confirm import ConfirmationUnavailable, can_elicit
+from bookbot.mcp.confirm import QUESTION_TTL, AskPerson
+from bookbot.mcp.tools import RESOLVED_ARGS
 from bookbot.security import redact
 
 TOKEN_ENV = "BOOKBOT_MCP_TOKEN"
@@ -170,7 +173,7 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
                    error=redact(error), detail=_detail(args, word))
 
     def begin(kwargs: dict) -> dict:
-        args = {k: v for k, v in kwargs.items() if k != "ctx"}
+        args = {k: v for k, v in kwargs.items() if k not in ("ctx", *RESOLVED_ARGS)}
         try:
             caller.check()
         except auth.AuthError as e:
@@ -217,28 +220,10 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
 # Confirmation by the person
 
 
-async def confirm_by_person(ctx, word: str, message: str) -> None:
-    """Ask the person, through MCP form elicitation, to type the word. Raise unless they accept and type it exactly."""
-    if ctx is None or not can_elicit(ctx):
-        raise ConfirmationUnavailable(
-            f"This write needs the person to type {word} in their MCP client, and this client cannot ask (it has no "
-            f"form elicitation). Nothing was written. {CLI_HINT}")
-    schema = create_model("Confirm", confirm=(str, Field(description=f"Type {word} to confirm")))
-    try:
-        res = await ctx.elicit(f"{message}\n\nType {word} to confirm. If you did not ask for this, decline.", schema)
-    except NoBackChannelError:
-        # MCP 2026-07-28 and later carry a question in an InputRequiredResult, not in the middle of a call.
-        raise ConfirmationUnavailable(
-            f"This session cannot ask the person to type {word} during the call (MCP protocol "
-            f"{getattr(ctx, 'protocol_version', None) or 'unknown'} has no back-channel, and this server does not "
-            f"yet ask in another way). Nothing was written. {CLI_HINT}") from None
-    except (MCPError, ValueError) as e:
-        raise ConfirmationUnavailable(f"The client could not ask the person ({e}). Nothing was written.") from None
-    if res.action != "accept":
-        raise PermissionError(f"The person did not confirm ({res.action}). Nothing was written.")
-    if res.data.confirm.strip() != word:
-        raise PermissionError(f"The person did not type {word}. Nothing was written.")
-    _confirmed.set(word)
+def ask_person(caller: Caller) -> AskPerson:
+    """How the confirming tools ask the person (bookbot.mcp.tools). The token is checked before each question, and
+    the word that the person typed goes into the audit row of the call."""
+    return AskPerson(check=caller.check, confirmed=_confirmed.set, hint=CLI_HINT, ttl=QUESTION_TTL)
 
 
 # The server
@@ -296,10 +281,12 @@ def build_server(root: Path | str, caller: Caller, read_only: bool = False,
         load_operations(root)
         registry = mcp_operations()
     registry = dict(registry)
-    server = MCPServer("bookbot", instructions=INSTRUCTIONS, version=__version__)
+    # A key of this process for request_state (the SDK default, with our ttl). It ends with the process.
+    server = MCPServer("bookbot", instructions=INSTRUCTIONS, version=__version__,
+                       request_state_security=RequestStateSecurity.ephemeral(ttl=QUESTION_TTL))
     reg = Registrar(server, registry)
     ops.attach(reg, registry=registry, wrap=lambda fn: guarded(fn, caller), read_only=read_only,
-               fixed={"root": str(root)}, confirm=confirm_by_person, context_type=Context)
+               fixed={"root": str(root)}, confirm=ask_person(caller), context_type=Context)
 
     def whoami() -> dict:
         """Who this server acts for: the token name and its expiry, read-only mode, and the kind of each tool."""

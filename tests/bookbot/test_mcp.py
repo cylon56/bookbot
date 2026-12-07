@@ -227,3 +227,93 @@ def test_attach_with_confirm_works_with_the_real_mcp_server():
         raise PermissionError("no")
 
     assert ops.attach(MCPServer("test"), _write_op(), confirm=confirm, context_type=Context) == ["note_write"]
+
+
+def test_questions_are_answered_one_time_and_expire():
+    from bookbot.mcp.tools import Questions
+
+    now = [0.0]
+    q = Questions(ttl=10, most=2, clock=lambda: now[0])
+    first = q.ask(("in", "dry"))
+    assert q.ask(("in", "dry")) == first  # The same question in the next round: the same request id.
+    assert q.close(("in", "dry"), "other") is False and q.close(("in", "dry"), first) is True
+    assert q.close(("in", "dry"), first) is False  # One answer only.
+    second = q.ask(("in", "dry"))
+    assert second != first
+    now[0] = 11
+    assert q.close(("in", "dry"), second) is False  # Too old.
+    assert q.ask(("in", "dry")) != second
+    q.ask(("a", "1"))
+    q.ask(("b", "2"))
+    assert len(q.open) == 2  # The oldest goes when there are too many.
+
+
+@pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
+def test_ask_person_confirms_on_each_protocol(mode):
+    """AskPerson: the SDK asks the person (Resolve, Elicit), in the middle of the call or in an InputRequiredResult."""
+    import asyncio
+
+    from mcp import Client
+    from mcp.server.mcpserver import Context, MCPServer
+    from mcp.types import ElicitResult
+
+    from bookbot import ops
+    from bookbot.mcp.confirm import AskPerson
+
+    registry, confirmed, stop, asked = _write_op(), [], [], []
+
+    def check():
+        if stop:
+            raise PermissionError("the token is revoked")
+
+    server = MCPServer("test")
+    ops.attach(server, registry, confirm=AskPerson(check=check, confirmed=confirmed.append), context_type=Context)
+
+    async def go(args, word="BOOK"):
+        async def elicit(ctx, params):
+            asked.append(params.message)
+            return ElicitResult(action="accept", content={"confirm": word})
+
+        async with Client(server, mode=mode, elicitation_callback=elicit) as c:
+            return await c.call_tool("note_write", args)
+
+    def out(result):
+        assert not result.is_error, result.content[0].text
+        return result.structured_content or __import__("json").loads(result.content[0].text)
+
+    assert out(asyncio.run(go({"text": "x"}))) == {"ok": True, "wrote": False, "trigger": "mcp"} and asked == []
+    assert out(asyncio.run(go({"text": "x", "dry_run": False}))) == {"ok": True, "wrote": True, "trigger": "mcp"}
+    assert confirmed == ["BOOK"] and len(asked) == 1 and "Type BOOK to confirm" in asked[0]
+    wrong = asyncio.run(go({"text": "x", "dry_run": False}, word="book"))
+    assert wrong.is_error and confirmed == ["BOOK"]  # The SDK hides the message: a server guard shows it.
+    failed = out(asyncio.run(go({"text": "bad", "dry_run": False})))
+    assert failed["wrote"] is False and "nobody was asked" in failed["message_to_agent"] and len(asked) == 2
+    stop.append(1)
+    refused = asyncio.run(go({"text": "x", "dry_run": False}))
+    assert refused.is_error and len(asked) == 2
+
+
+def test_ask_person_needs_free_parameter_names():
+    from mcp.server.mcpserver import Context
+    from pydantic import BaseModel
+
+    from bookbot import ops
+    from bookbot.mcp.confirm import AskPerson
+    from bookbot.mcp.tools import confirming_tool
+
+    class In(BaseModel):
+        bookbot_plan: str = ""
+        dry_run: bool = True
+
+    class Out(BaseModel):
+        ok: bool
+
+    registry: dict = {}
+
+    @ops.op("odd.write", In, Out, writes=True, registry=registry)
+    def write(inp: In) -> Out:
+        """Write."""
+        return Out(ok=True)
+
+    with pytest.raises(ValueError, match="bookbot_plan"):
+        confirming_tool(registry["odd.write"], AskPerson(), Context, registry=registry)

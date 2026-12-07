@@ -277,8 +277,10 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
 
     An operation that writes needs a person to confirm each real write. Give one of:
       confirm=, context_type=   Each write is a confirming tool (bookbot.mcp.tools.confirming_tool): a dry run runs
-                                at once; a real write runs the dry run, then asks the person for the word through
-                                confirm(ctx, word, message). context_type is the Context class of the MCP SDK.
+                                at once; a real write runs the dry run, then asks the person for the word. confirm is
+                                a bookbot.mcp.confirm.AskPerson (it asks on each MCP protocol version), or a function
+                                confirm(ctx, word, message) (it asks in the middle of the call: MCP 2025-11-25 and
+                                before only). context_type is the Context class of the MCP SDK.
       read_only=True            Add no write.
       unconfirmed_writes=True   Add each write as a plain tool: an agent can write with nobody asked. Do not use it
                                 for a server that an agent calls. It exists for a test or a server that confirms in

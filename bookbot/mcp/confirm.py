@@ -4,9 +4,39 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+QUESTION_TTL = 600.0  # Seconds that a question stays open. The MCP SDK seals request_state for 600 s by default.
+
 
 class ConfirmationUnavailable(PermissionError):
     """The client cannot ask the person to type the word."""
+
+
+class AskPerson:
+    """confirm= for bookbot.ops.attach and confirming_tool: the person types the word, through MCP form elicitation.
+
+    The tool asks in the way of the session (bookbot.mcp.tools). Up to MCP 2025-11-25 it asks in the middle of the
+    call. From MCP 2026-07-28 it gives the question in an InputRequiredResult, and the client calls again with the
+    answer. A plain function as confirm= can ask only in the middle of a call, so only the first works there.
+      check       called before the dry run and the question. It raises to stop (for example for a revoked token).
+                  Then nobody is asked and nothing is written.
+      confirmed   called with the word when the person typed it, just before the write (for example for the audit log).
+      hint        a sentence at the end of a refusal (for example how to write without MCP).
+      ttl         seconds that a question stays open. Make it the ttl of the request_state of the server.
+    """
+
+    def __init__(self, *, check: Callable[[], None] | None = None, confirmed: Callable[[str], None] | None = None,
+                 hint: str = "", ttl: float = QUESTION_TTL):
+        self.check = check or (lambda: None)
+        self.confirmed = confirmed or (lambda word: None)
+        self.hint = hint
+        self.ttl = ttl
+
+    def refusal(self, text: str) -> str:
+        return f"{text} {self.hint}".strip()
+
+    def unavailable(self, word: str) -> str:
+        return self.refusal(f"This write needs the person to type {word} in their MCP client, and this client cannot "
+                            "ask (it has no form elicitation). Nothing was written.")
 
 
 def can_elicit(ctx) -> bool:

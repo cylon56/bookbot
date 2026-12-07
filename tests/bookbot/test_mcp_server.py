@@ -1,8 +1,10 @@
 """The MCP server (`bookbot mcp serve`), end to end through the client of the MCP SDK.
 
-Most tests connect in memory. The client asks for protocol 2025-11-25 (mode="legacy"), where the server can ask the
-person in the middle of a call. One test shows that a 2026-07-28 session, which has no such back-channel, gets a
-refusal. The tests at the end start the server as a process on stdio (marker `subprocess`).
+Most tests connect in memory. The tests of writes run with each protocol family: 2025-11-25 (mode="legacy"), where
+the server asks the person in the middle of the call, and 2026-07-28, where the question comes in an
+InputRequiredResult and the client calls again with the answer. Some tests drive those rounds by hand, to send an
+answer again, a changed dry run, or a request_state that the server did not make. The tests at the end start the
+server as a process on stdio (marker `subprocess`).
 """
 
 import asyncio
@@ -17,8 +19,10 @@ from pathlib import Path
 import pytest
 from mcp import Client, StdioServerParameters
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ElicitResult
+from mcp.shared.exceptions import MCPError
+from mcp.types import ElicitResult, InputRequiredResult
 
+from bookbot import config
 from bookbot.mcp import auth
 from bookbot.mcp.cli import main as mcp_cli
 from bookbot.mcp.server import (
@@ -33,7 +37,10 @@ from bookbot.mcp.server import (
     settings_for,
 )
 
-TOUCH = "open('touched.txt', 'w').write('x')"
+TOUCH = "open('touched.txt', 'a').write('x')"  # One x for each run: a second write shows.
+MODES = ["legacy", "2026-07-28"]  # Asks in the middle of the call / asks in an InputRequiredResult.
+MODERN = "2026-07-28"
+WRITE = {"name": "touch", "dry_run": False}
 
 
 def make_repo(folder: Path, require_token: bool = True, task: str = "touch") -> Path:
@@ -75,19 +82,42 @@ def run(coro):
     return asyncio.run(coro)
 
 
-async def call(server, tool, args=None, answer=None, mode="legacy"):
-    """Call a tool. answer: what the person types when the server asks (None: the client cannot ask)."""
+async def call(server, tool, args=None, answer=None, mode="legacy", before_answer=None):
+    """Call a tool. answer: what the person types when the server asks, or "decline" or "cancel" (None: the client
+    cannot ask). before_answer: a function that runs when the question is shown, before the answer."""
     asked = []
 
     async def elicit(ctx, params):
         asked.append(params.message)
-        if answer == "decline":
-            return ElicitResult(action="decline")
+        if before_answer:
+            before_answer()
+        if answer in ("decline", "cancel"):
+            return ElicitResult(action=answer)
         return ElicitResult(action="accept", content={"confirm": answer})
 
     async with Client(server, mode=mode, elicitation_callback=elicit if answer is not None else None) as c:
         result = await c.call_tool(tool, args or {})
     return result, asked
+
+
+def reply(question: InputRequiredResult, action: str = "accept", word: str = "RUN") -> dict:
+    """The input_responses that answer the one question of an InputRequiredResult."""
+    (key,) = question.input_requests
+    return {key: ElicitResult(action=action, content={"confirm": word} if action == "accept" else None)}
+
+
+def message(question: InputRequiredResult) -> str:
+    (request,) = question.input_requests.values()
+    return request.params.message
+
+
+async def never(ctx, params):  # The client can ask, but in these tests the test answers by hand.
+    raise AssertionError("a test that drives the rounds by hand answers by itself")
+
+
+def by_hand(server):
+    """A 2026-07-28 client whose rounds the test drives: c.session.call_tool(..., allow_input_required=True)."""
+    return Client(server, mode=MODERN, elicitation_callback=never)
 
 
 def text(result) -> str:
@@ -158,46 +188,197 @@ def test_a_server_with_a_tool_that_has_no_kind_does_not_start(repo):
 # Writes
 
 
-def test_a_dry_run_asks_nobody_and_writes_nothing(repo):
+@pytest.mark.parametrize("mode", MODES)
+def test_a_dry_run_asks_nobody_and_writes_nothing(repo, mode):
     root = repo[0]
-    result, asked = run(call(server_for(repo), "task_run", {"name": "touch"}, answer="RUN"))
+    result, asked = run(call(server_for(repo), "task_run", {"name": "touch"}, answer="RUN", mode=mode))
     assert data(result)["ran"] is False and asked == []
     assert not (root / "touched.txt").exists()
 
 
-def test_a_write_is_refused_when_the_client_cannot_ask(repo):
-    root = repo[0]
-    result, _ = run(call(server_for(repo), "task_run", {"name": "touch", "dry_run": False}))
+@pytest.mark.parametrize("mode", MODES)
+def test_a_write_is_refused_when_the_client_cannot_ask(repo, mode):
+    root, settings, _ = repo
+    result, _ = run(call(server_for(repo), "task_run", WRITE, mode=mode))
     assert result.is_error and "cannot ask" in text(result) and "Nothing was written" in text(result)
     assert not (root / "touched.txt").exists()
+    assert audit_rows(settings)[-1][3:5] == ("task_run", 0)
 
 
-def test_a_session_with_no_back_channel_is_refused(repo):
-    """MCP 2026-07-28 carries a question in an InputRequiredResult. This server does not ask that way yet."""
-    root = repo[0]
-    result, asked = run(call(server_for(repo), "task_run", {"name": "touch", "dry_run": False}, answer="RUN",
-                             mode="auto"))
-    assert result.is_error and "no back-channel" in text(result) and asked == []
-    assert not (root / "touched.txt").exists()
-
-
-@pytest.mark.parametrize("answer", ["BOOK", "run", "decline"])
-def test_a_wrong_word_or_a_decline_writes_nothing(repo, answer):
-    root = repo[0]
-    result, asked = run(call(server_for(repo), "task_run", {"name": "touch", "dry_run": False}, answer=answer))
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("answer", ["BOOK", "run", "decline", "cancel"])
+def test_a_wrong_word_a_decline_or_a_cancel_writes_nothing(repo, answer, mode):
+    root, settings, _ = repo
+    result, asked = run(call(server_for(repo), "task_run", WRITE, answer=answer, mode=mode))
     assert result.is_error and "Nothing was written" in text(result)
     assert len(asked) == 1 and "Type RUN to confirm" in asked[0] and "The dry run gave" in asked[0]
+    assert "Dry run digest" in asked[0] and "Request " in asked[0]
     assert not (root / "touched.txt").exists()
+    assert audit_rows(settings)[-1][3:5] == ("task_run", 0)
 
 
-def test_the_right_word_writes(repo):
+@pytest.mark.parametrize("mode", MODES)
+def test_the_right_word_writes_one_time(repo, mode):
     root, settings, _ = repo
-    result, asked = run(call(server_for(repo), "task_run", {"name": "touch", "dry_run": False}, answer="RUN"))
+    result, asked = run(call(server_for(repo), "task_run", WRITE, answer="RUN", mode=mode))
     assert not result.is_error and data(result)["ran"] is True and len(asked) == 1
     assert (root / "touched.txt").read_text() == "x"
     last = audit_rows(settings)[-1]
     assert last[3:5] == ("task_run", 1) and json.loads(last[6]) == {"args": {"dry_run": False, "name": "touch"},
                                                                     "confirmed": "RUN"}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_revoked_token_asks_nobody(repo, mode):
+    root, settings, token = repo
+    server = server_for(repo)
+    auth.revoke(settings, token.split("_")[1])
+    result, asked = run(call(server, "task_run", WRITE, answer="RUN", mode=mode))
+    assert result.is_error and "revoked" in text(result) and asked == []
+    assert not (root / "touched.txt").exists()
+
+
+def test_the_question_is_the_same_in_each_round(repo):
+    """2026-07-28: the server runs the dry run again in each round. The text of the question stays the same."""
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            again = await c.session.call_tool("task_run", WRITE, request_state=first.request_state,
+                                              allow_input_required=True)
+            return first, again
+
+    first, again = run(go())
+    assert isinstance(first, InputRequiredResult) and isinstance(again, InputRequiredResult)
+    assert message(first) == message(again) and "Type RUN to confirm" in message(first)
+    assert not (repo[0] / "touched.txt").exists()
+
+
+def test_an_answer_that_is_sent_again_does_not_write_again(repo):
+    """2026-07-28: the client sends the last round again (the same request_state and answer). The request id of the
+    question is closed, so the server asks again and writes nothing."""
+    root = repo[0]
+
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            answer = reply(first)
+            done = await c.session.call_tool("task_run", WRITE, input_responses=answer,
+                                             request_state=first.request_state, allow_input_required=True)
+            replay = await c.session.call_tool("task_run", WRITE, input_responses=answer,
+                                               request_state=first.request_state, allow_input_required=True)
+            return first, done, replay
+
+    first, done, replay = run(go())
+    assert not done.is_error and data(done)["ran"] is True
+    assert isinstance(replay, InputRequiredResult) and message(replay) != message(first)
+    assert (root / "touched.txt").read_text() == "x"
+
+
+def test_a_decline_closes_the_question(repo):
+    """2026-07-28: after a decline, the same request_state with the word in place of the decline writes nothing."""
+    root = repo[0]
+
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            no = await c.session.call_tool("task_run", WRITE, input_responses=reply(first, "decline"),
+                                           request_state=first.request_state, allow_input_required=True)
+            yes = await c.session.call_tool("task_run", WRITE, input_responses=reply(first),
+                                            request_state=first.request_state, allow_input_required=True)
+            return no, yes
+
+    no, yes = run(go())
+    assert no.is_error and "did not confirm (decline)" in text(no)
+    assert isinstance(yes, InputRequiredResult) and not (root / "touched.txt").exists()
+
+
+def _change_the_task(root: Path) -> None:
+    """The dry run of task_run shows the command. Change it. (bookbot reads books.yaml one time in a process.)"""
+    books = root / "books.yaml"
+    books.write_text(books.read_text().replace(json.dumps(TOUCH), json.dumps(TOUCH + "; print(1)")))
+    config._load.cache_clear()
+
+
+def test_a_changed_dry_run_between_rounds_asks_again(repo):
+    """2026-07-28: the books change after the question. The answer was for the old dry run, so the server asks
+    again with the new one. The answer to the new question writes."""
+    root = repo[0]
+
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            _change_the_task(root)
+            second = await c.session.call_tool("task_run", WRITE, input_responses=reply(first),
+                                               request_state=first.request_state, allow_input_required=True)
+            assert not (root / "touched.txt").exists()
+            third = await c.session.call_tool("task_run", WRITE, input_responses=reply(second),
+                                              request_state=second.request_state, allow_input_required=True)
+            return first, second, third
+
+    first, second, third = run(go())
+    assert isinstance(second, InputRequiredResult) and message(second) != message(first)
+    assert "print(1)" in message(second) and "print(1)" not in message(first)
+    assert data(third)["ran"] is True and (root / "touched.txt").read_text() == "x"
+
+
+def test_a_dry_run_that_changes_while_the_person_answers_writes_nothing(repo):
+    """2025-11-25: the question waits for the person in the middle of the call. The books change before the answer.
+    The server runs the dry run again before the write, sees the change, and writes nothing."""
+    root = repo[0]
+    result, asked = run(call(server_for(repo), "task_run", WRITE, answer="RUN",
+                             before_answer=lambda: _change_the_task(root)))
+    assert result.is_error and "dry run changed" in text(result) and len(asked) == 1
+    assert not (root / "touched.txt").exists()
+
+
+def test_a_request_state_that_the_server_did_not_make_is_refused(repo):
+    """2026-07-28: the client cannot make up the state that says a question was asked, nor take it from another
+    call. An answer with no state is only a new call: the server asks."""
+    root = repo[0]
+    made_up = json.dumps({"v": 3, "outcomes": {}, "asked": {}})
+
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            answer = reply(first)
+            sealed = first.request_state
+            tampered = sealed[:-2] + ("A" if sealed[-2] != "A" else "B") + sealed[-1]
+            other = {"name": "touch", "dry_run": False, "extra": 1}  # Other arguments: another call.
+            for state, args in ((made_up, WRITE), (tampered, WRITE), (sealed, other)):
+                with pytest.raises(MCPError, match="Invalid or expired requestState"):
+                    await c.session.call_tool("task_run", args, input_responses=answer, request_state=state,
+                                              allow_input_required=True)
+            return await c.session.call_tool("task_run", WRITE, input_responses=answer, allow_input_required=True)
+
+    no_state = run(go())
+    assert isinstance(no_state, InputRequiredResult)
+    assert not (root / "touched.txt").exists()
+
+
+def test_a_request_state_of_an_old_server_is_refused(repo):
+    """Each server start makes a new key for request_state. A question of an old start cannot be answered."""
+    old, new = server_for(repo), server_for(repo)
+
+    async def go():
+        async with by_hand(old) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+        async with by_hand(new) as c:
+            with pytest.raises(MCPError, match="Invalid or expired requestState"):
+                await c.session.call_tool("task_run", WRITE, input_responses=reply(first),
+                                          request_state=first.request_state, allow_input_required=True)
+
+    run(go())
+    assert not (repo[0] / "touched.txt").exists()
 
 
 def test_read_only_mode_has_no_write_tools(repo):
@@ -339,3 +520,25 @@ def test_stdio_server_refuses_a_bad_token(repo):
     done = subprocess.run([sys.executable, "-m", "bookbot.mcp.cli", "--root", str(root)], env=_env("bbt_x_y"),
                           check=False, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     assert done.returncode == 1 and done.stdout == "" and "refusing to start" in done.stderr
+
+
+@pytest.mark.subprocess
+def test_stdio_server_as_a_process_asks_and_writes(repo):
+    """Over stdio the client and the server agree on the protocol (2026-07-28 with this SDK). The person types RUN."""
+    root, settings, token = repo
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bookbot", "mcp", "serve", "--root", str(root)],
+                                   env=_env(token))
+    asked = []
+
+    async def elicit(ctx, p):
+        asked.append(p.message)
+        return ElicitResult(action="accept", content={"confirm": "RUN"})
+
+    async def go():
+        async with Client(params, elicitation_callback=elicit) as c:
+            return c.session.protocol_version, await c.call_tool("task_run", WRITE)
+
+    version, result = run(go())
+    assert version == MODERN and data(result)["ran"] is True and len(asked) == 1
+    assert (root / "touched.txt").read_text() == "x"
+    assert json.loads(audit_rows(settings)[-1][6])["confirmed"] == "RUN"

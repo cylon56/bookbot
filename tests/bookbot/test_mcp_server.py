@@ -212,7 +212,8 @@ def test_a_wrong_word_a_decline_or_a_cancel_writes_nothing(repo, answer, mode):
     result, asked = run(call(server_for(repo), "task_run", WRITE, answer=answer, mode=mode))
     assert result.is_error and "Nothing was written" in text(result)
     assert len(asked) == 1 and "Type RUN to confirm" in asked[0] and "The dry run gave" in asked[0]
-    assert "Dry run digest" in asked[0] and "Request " in asked[0]
+    assert "Digest of the arguments and the dry run" in asked[0] and "Request " in asked[0]
+    assert 'Arguments: {"name": "touch"}' in asked[0]  # Each input that is not its default, and no dry_run.
     assert not (root / "touched.txt").exists()
     assert audit_rows(settings)[-1][3:5] == ("task_run", 0)
 
@@ -542,3 +543,67 @@ def test_stdio_server_as_a_process_asks_and_writes(repo):
     assert version == MODERN and data(result)["ran"] is True and len(asked) == 1
     assert (root / "touched.txt").read_text() == "x"
     assert json.loads(audit_rows(settings)[-1][6])["confirmed"] == "RUN"
+
+
+# The question shows the arguments
+
+
+def wipe_repo(folder: Path) -> Path:
+    """The repo of the review: one manual step `wipe` (never due) that writes WIPED."""
+    make_repo(folder)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    step = [sys.executable, "-c", "open('WIPED', 'w').write('x'); print('{}')"]
+    (folder / "sources.yaml").write_text(json.dumps({
+        "pipeline": {"run_at": "06:37"},
+        "steps": [{"id": "wipe", "run": step, "schedule": "manual", "writes": ["WIPED"]}], "sources": []}))
+    return folder
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_question_names_the_arguments_that_the_dry_run_does_not_echo(tmp_path, mode):
+    """The review: an agent asked for {"only": ["wipe"], "commit": true}. The question was the same as for a plain
+    run (no step due), the person typed REFRESH, and the manual step ran and was committed. Now the question names
+    the arguments, and the dry run plans the step that will run."""
+    root = wipe_repo(tmp_path / "repo")
+    _, settings = settings_for(root)
+    _, token = auth.mint(settings, "laptop", days=5)
+    server = server_for((root, settings, token))
+    _, plain = run(call(server, "pipeline_execute", {"dry_run": False}, answer="decline", mode=mode))
+    _, hidden = run(call(server, "pipeline_execute", {"dry_run": False, "only": ["wipe"], "commit": True},
+                         answer="decline", mode=mode))
+    assert "Arguments: none (each input has its default)" in plain[0]
+    assert 'Arguments: {"commit": true, "only": ["wipe"]}' in hidden[0]
+    assert '"step": "wipe"' in hidden[0] and '"would_commit": true' in hidden[0]
+    strip = lambda q: q.split("Request")[0]  # noqa: E731
+    assert strip(plain[0]) != strip(hidden[0])
+    assert '"root"' not in hidden[0] and '"trigger"' not in hidden[0]  # Fixed by the server: not the caller's.
+    assert not (root / "WIPED").exists()
+
+
+def test_the_question_redacts_and_never_cuts_the_arguments(repo):
+    from bookbot import ops
+    from bookbot.catalog import load_operations
+    from bookbot.mcp.tools import arguments
+
+    load_operations(repo[0])
+    secret = "bbt_0123abcd_" + "A" * 43
+    spec = {o.name: o for o in ops.operations()}["task.run"]
+    shown = arguments(spec, {"name": f"touch {secret}", "dry_run": False, "root": "/r"}, fixed={"root": "/r"})
+    assert secret not in shown and "***" in shown and "/r" not in shown
+    long = "x" * 3000
+    result, asked = run(call(server_for(repo), "task_run", {**WRITE, "name": long}, answer="RUN"))
+    assert result.is_error and "too long to show the person" in text(result) and not asked
+
+
+def test_the_question_keeps_its_text_in_each_round_with_arguments(repo):
+    """2026-07-28: the arguments are part of the question, and the text stays the same across rounds."""
+    server = server_for(repo)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            again = await c.session.call_tool("task_run", WRITE, allow_input_required=True)
+            return message(first), message(again)
+
+    one, two = run(go())
+    assert one == two and 'Arguments: {"name": "touch"}' in one

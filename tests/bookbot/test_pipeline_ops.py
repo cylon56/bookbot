@@ -121,3 +121,16 @@ def test_a_second_run_is_refused_while_one_is_in_progress(repo):
     status.start(slow, repo, "cli")
     with pytest.raises(status.RunBusy):
         status.start(slow, repo, "cli")
+
+
+def test_the_dry_run_of_execute_shows_the_plan_of_its_own_inputs(repo):
+    """The dry run of pipeline.execute is what a person confirms: it gives `only`, `everything` and `trigger` to the
+    plan, and says whether the run commits. Before, it showed the plain plan whatever the inputs were."""
+    plain = ops.run("pipeline.execute", {"root": str(repo)})
+    assert {d["step"] for d in plain["plan"]["due"]} == {"bank", "prices"} and plain["would_commit"] is False
+    only = ops.run("pipeline.execute", {"root": str(repo), "only": ["prices"], "commit": True})
+    assert only["plan"]["due"] == [{"step": "prices", "reason": "asked", "fetch_days": 0}]
+    assert only["would_commit"] is True and only["status"] == "dry run: nothing ran"
+    (repo / "sources.yaml").write_text(SOURCES.replace("schedule: weekly}", "schedule: weekly, triggers: [button]}"))
+    mcp = ops.run("pipeline.execute", {"root": str(repo), "trigger": "mcp"})
+    assert [d["step"] for d in mcp["plan"]["due"]] == ["bank"]  # prices runs on the button only.

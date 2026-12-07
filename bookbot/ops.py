@@ -163,6 +163,22 @@ def call(name: str, data: dict | None = None, *, surface: str = "api", confirm: 
     return run(name, data, reg)
 
 
+def shown_inputs(spec: Op, data: dict, hidden: tuple[str, ...] | list[str] = ()) -> dict:
+    """The inputs of a real write that a person must see before confirming it: each input that is not its default,
+    as JSON data (keys sorted). `dry_run` and `hidden` (the fields that the surface fixes, such as `root` and
+    `trigger` on MCP) are left out.
+
+    A confirmation shows these next to the dry run. So an input that the dry run of an operation does not echo
+    (for example `only` of pipeline.execute) is still in front of the person. Raise OpError for a bad input."""
+    try:
+        inp = spec.input.model_validate(data)
+    except ValidationError as e:
+        raise OpError(f"{spec.name}: bad input: " + "; ".join(
+            f"{'.'.join(map(str, err['loc'])) or 'input'}: {err['msg']}" for err in e.errors())) from None
+    skip = {"dry_run", *hidden}
+    return {k: v for k, v in sorted(inp.model_dump(mode="json", exclude_defaults=True).items()) if k not in skip}
+
+
 def describe(registry: dict[str, Op] | None = None, ui_only: bool = False) -> list[dict]:
     """Each operation as data: for an API client, and for the interface to draw a button and a form."""
     return [{"name": s.name, "tool": s.tool_name, "help": s.help, "writes": s.writes, "ui": s.ui,

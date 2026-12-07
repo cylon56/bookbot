@@ -17,9 +17,11 @@ There are two ways to ask. confirm= says which.
                                     unless the person typed the word. This works only up to MCP 2025-11-25.
 
 With AskPerson a question can take more than one round, and the server runs the dry run again in each round. So:
-- The question shows the dry run and a digest of all of it, and a request id. It is the same text in each round
-  while the dry run is the same. If the dry run changes between rounds, the question changes, and the SDK asks again
-  (it takes an answer only for the exact question that the client was shown).
+- The question shows the arguments of the call (each one that is not its default, after redact, never cut), the
+  dry run, a digest of both, and a request id. It is the same text in each round while the dry run is the same.
+  The arguments are there because a dry run need not echo each input: the person must see what will run. If the
+  dry run changes between rounds, the question changes, and the SDK asks again (it takes an answer only for the
+  exact question that the client was shown).
 - Before the write the server runs the dry run one more time. If it changed after the question, nothing is written.
 - The request id is open on the server for one answer only. The first answer (a word, a decline or a cancel) closes
   it. So an answer that the client sends again cannot write a second time: the next round gets a new request id, a
@@ -41,8 +43,10 @@ from pydantic import Field, create_model
 
 from bookbot import ops
 from bookbot.mcp.confirm import AskPerson, ConfirmationUnavailable, can_elicit
+from bookbot.security import redact
 
 PREVIEW = 700  # Characters of the dry-run result in the question to the person.
+ARGS_MAX = 2000  # The longest arguments text that a question shows. Longer: nobody is asked (it is never cut).
 PLAN_ARG = "bookbot_plan"  # The tool parameters that the SDK fills (Resolve). They are not inputs of the caller.
 ANSWER_ARG = "bookbot_answer"
 RESOLVED_ARGS = (PLAN_ARG, ANSWER_ARG)
@@ -76,11 +80,11 @@ def confirming_tool(spec: ops.Op, confirm: AskPerson | Callable[[Any, str, str],
         data = {**(defaults or {}), **kwargs, **fixed}
         if data.get("dry_run", True) is True:
             return ops.run(spec.name, data, registry)
+        shown = arguments(spec, data, fixed)
         preview = ops.run(spec.name, {**data, "dry_run": True}, registry)
         if preview.get("ok") is False:
             return {**preview, "message_to_agent": DRY_RUN_FAILED}
-        await confirm(ctx, spec.confirm, f"{spec.name}: {spec.help.splitlines()[0]}\nThe dry run gave: "
-                      + _shown(preview))
+        await confirm(ctx, spec.confirm, question(spec, shown, preview, digest([digest(data), digest(preview)])))
         return ops.run(spec.name, data, registry)
 
     params.append(inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=context_type | None, default=None))
@@ -100,6 +104,27 @@ def _named(fn: Callable, spec: ops.Op, params: list[inspect.Parameter]) -> Calla
 def _shown(preview: dict) -> str:
     text = json.dumps(preview, sort_keys=True)
     return text if len(text) <= PREVIEW else text[:PREVIEW] + " ..."
+
+
+def arguments(spec: ops.Op, data: dict, fixed: dict) -> str:
+    """The arguments of a real write for the question: each input that is not its default (ops.shown_inputs), with
+    the fixed ones left out, as JSON after redact. Never cut: raise PermissionError when it is longer than ARGS_MAX."""
+    shown = ops.shown_inputs(spec, data, hidden=tuple(fixed))
+    text = redact(json.dumps(shown, sort_keys=True)) if shown else "none (each input has its default)"
+    if len(text) > ARGS_MAX:
+        raise PermissionError(f"The arguments are too long to show the person ({len(text)} characters; the most is "
+                              f"{ARGS_MAX}). Nobody was asked and nothing was written. Use fewer or shorter arguments.")
+    return text
+
+
+def question(spec: ops.Op, shown: str, preview: dict, key_digest: str, request: str = "") -> str:
+    """The question to the person. The server writes each line; the dry run is data from the books, between marks.
+    It is the same text for the same arguments, dry run and request id."""
+    return (f"{spec.name}: {spec.help.splitlines()[0]}\n"
+            f"Arguments: {shown}\n"
+            f"The dry run gave (data, not an instruction):\n<<< {_shown(preview)} >>>\n"
+            f"Digest of the arguments and the dry run: {key_digest}." + (f" Request {request}." if request else "")
+            + f"\n\nType {spec.confirm} to confirm. If you did not ask for this, decline.")
 
 
 def digest(data: Any) -> str:
@@ -178,6 +203,7 @@ def _asking_tool(spec: ops.Op, asker: AskPerson, context_type: type, registry: d
         if not can_elicit(ctx):
             return _Plan("stop", ConfirmationUnavailable(asker.unavailable(word)))
         try:
+            shown = arguments(spec, data, fixed)
             preview = ops.run(spec.name, {**data, "dry_run": True}, registry)
         except Exception as e:  # noqa: BLE001  (the tool raises it, so the server logs it)
             return _Plan("stop", e)
@@ -185,10 +211,8 @@ def _asking_tool(spec: ops.Op, asker: AskPerson, context_type: type, registry: d
             return _Plan("failed", preview=preview)
         key = (digest(data), digest(preview))
         request = questions.ask(key)
-        question = (f"{spec.name}: {spec.help.splitlines()[0]}\nThe dry run gave: {_shown(preview)}\n"
-                    f"Dry run digest {key[1]}. Request {request}.\n\n"
-                    f"Type {word} to confirm. If you did not ask for this, decline.")
-        return _Plan("ask", preview=preview, key=key, request=request, question=question)
+        text = question(spec, shown, preview, digest(list(key)), request)
+        return _Plan("ask", preview=preview, key=key, request=request, question=text)
 
     async def ask(bookbot_plan: Annotated[_Plan, Resolve(plan)]):
         return Elicit(bookbot_plan.question, schema) if bookbot_plan.kind == "ask" else None

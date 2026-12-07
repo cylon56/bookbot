@@ -29,8 +29,10 @@ A tool of kind read changes no file. Some of them run commands that books.yaml n
 A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
-2. Asks the person, through the client, to type the word of the operation. The question shows the dry run (its
-   first 700 characters), a digest of the whole dry run, and a request id.
+2. Asks the person, through the client, to type the word of the operation. The question shows the arguments of the
+   call (each one that is not its default, after `redact`, never cut), the dry run (its first 700 characters,
+   between `<<<` and `>>>`), a digest of the arguments and the whole dry run, and a request id. The server refuses
+   to ask when the arguments are longer than 2000 characters.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.
@@ -193,6 +195,9 @@ On 2026-07-28 a question can take more than one round, and the server runs the d
 - The server seals `requestState` with a key that it makes at each start (AES-GCM, in the MCP SDK). A client cannot
   make up or change the state, or use it for another call. A question is open for 10 minutes. A restart of the
   server ends each open question.
+
+The question shows the arguments because a dry run need not echo each input. An operation of your repo should
+still make its dry run show what each input changes: the person reads the dry run to see what the write does.
 
 A write whose dry run gives another result each time (a clock time, a random name) cannot be confirmed: the
 question never stays the same. The operations of bookbot do not do that. Check the operations of your repo.

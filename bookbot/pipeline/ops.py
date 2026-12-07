@@ -51,9 +51,13 @@ class PlanOut(BaseModel):
     running: bool
 
 
-def _plan(folder: Path, pipeline: Pipeline, today: dt.date) -> PlanOut:
+def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | None = None, everything: bool = False,
+          trigger: str | None = None) -> PlanOut:
+    """The plan. only, everything and trigger as in bookbot.pipeline.due.plan: a dry run of pipeline.execute gives
+    them, so that it shows the steps that the real run would run."""
     log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
-    rows = plan(pipeline, status.last_good_runs(log) if log else {}, today)
+    rows = plan(pipeline, status.last_good_runs(log) if log else {}, today, only=only, everything=everything,
+                trigger=trigger)
     old = [StaleSource(source=s.id, name=s.name, age=s.age, stale_days=s.stale_days, how=s.how)
            for s in status.source_status(pipeline, folder, today) if s.state == "old"]
     gaps = [f"{r.step}: lines from {r.gap[0]} to {r.gap[1]} may be missing. Fill them by an export."
@@ -158,12 +162,14 @@ class ExecuteOut(BaseModel):
     commit: str = ""
     result_line: str = ""
     plan: PlanOut | None = None
+    would_commit: bool = Field(False, description="a dry run: the real run commits after the checks pass")
 
 
 @op("pipeline.execute", ExecuteIn, ExecuteOut, writes=True, confirm="REFRESH")
 def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     """Run the pipeline now and wait for it: the due steps, the checks, then the commit if asked. For a scheduler
-    and the command line. A dry run shows the plan only. To start a run in the background, use pipeline.run."""
+    and the command line. A dry run shows the plan of this run (with `only`, `everything` and `trigger`) and
+    whether it would commit. To start a run in the background, use pipeline.run."""
     from bookbot.pipeline import runner
 
     folder, pipeline = _load(inp.root)
@@ -173,7 +179,9 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     if unknown:
         raise OpError(f"no step {', '.join(unknown)}. Steps: {', '.join(x.id for x in pipeline.steps)}")
     if inp.dry_run:
-        return ExecuteOut(ok=True, status="dry run: nothing ran", plan=_plan(folder, pipeline, dt.date.today()))
+        return ExecuteOut(ok=True, status="dry run: nothing ran", would_commit=inp.commit,
+                          plan=_plan(folder, pipeline, dt.date.today(), only=inp.only or None,
+                                     everything=inp.everything, trigger=inp.trigger))
     if pipeline.pipeline.engine != "bookbot":
         raise OpError("this repo runs its pipeline with its own command (sources.yaml, pipeline.command). "
                       "Use pipeline.run to start it.")

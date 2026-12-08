@@ -81,7 +81,17 @@ operation, and its word is the word of the operation.
 ## The MCP kit for the guard and the audit log of your server
 
 A repo server has a guard around each tool (a token check, an audit row, errors that the client can read). Take the
-parts it needs from `bookbot.api.host`, not from `bookbot.mcp.*`:
+parts it needs from `bookbot.api.host`, not from `bookbot.mcp.*`. The token store and the audit table are the same
+files as those of `bookbot mcp serve`, so `bookbot mcp token mint` and `bookbot doctor` work on them too:
+
+```python
+from bookbot.api import load_books
+from bookbot.api.host import AuthError, audit_row, mcp_settings, verify_token
+
+S = mcp_settings(load_books(ROOT), os.environ.get("MY_MCP_TOKENS"), os.environ.get("MY_MCP_DB"))
+token = verify_token(S, token_text)                 # AuthError: refuse, and write a refused row
+audit_row(S, token_id=token.id, surface="mcp", tool=name, args=args, ok=True)
+```
 
 | Name | What it is |
 |---|---|
@@ -95,6 +105,11 @@ parts it needs from `bookbot.api.host`, not from `bookbot.mcp.*`:
 | `client_of(context)` | (protocol version, "client name and version") of a call, after `redact` |
 | `Token`, `AuthError`, `token_fields`, `audit_schema`, `args_digest` | The token record, the refusal, the fields of the token file, the SQL of the insert-only audit table, the sha256 of the arguments of a row |
 | `redact(text)` | Mask secrets of a known form (also in `bookbot.api`) |
+| `mcp_settings(books, env_tokens=None, env_db=None, header=...)`, `McpSettings` | The settings of the token code from the `owner:` and `mcp:` sections of `books.yaml`. `env_tokens` and `env_db`, when set, replace the paths of the token store and the audit log (for example from env variables of your server). `header`: the comment at the top of the token store |
+| `mint_token(s, name, days=90, path=None, role=None)`, `verify_token(s, token, path=None, now=None)` | Make a token: `(id, token)`, only the sha256 is stored. Check a token: a `Token`, or `AuthError` (bad, ended, revoked) |
+| `list_tokens(s)`, `revoke_token(s, token_id)`, `load_tokens(s)`, `save_tokens(s, rows)` | The records with no hash; revoke one (False when unknown or revoked); the raw records and an atomic write of them |
+| `migrate_tokens(s, db)` | Copy the records of an old `mcp_tokens` table of an audit database into the token store. Returns the ids added |
+| `audit_row(s, *, token_id, surface, tool, args, ok, error="", detail="", status="", protocol="", client="")`, `connect_audit(s)` | Add one row to the insert-only audit table (the arguments as a sha256 only); open the audit database (0600, made if missing) |
 
 ## An ingestion engine of your own
 

@@ -35,6 +35,13 @@ _NAMES = {
     "AuthError": "bookbot.mcp.auth:AuthError", "token_fields": "bookbot.mcp.auth:FIELDS",
     "audit_schema": "bookbot.mcp.auth:SCHEMA", "args_digest": "bookbot.mcp.auth:args_digest",
     "redact": "bookbot.security:redact",
+    # The token store and the audit table of a repo server, with the settings of its books.yaml mcp: section.
+    "mcp_settings": "bookbot.mcp.auth:settings_from_config", "McpSettings": "bookbot.mcp.auth:McpSettings",
+    "load_tokens": "bookbot.mcp.auth:load_tokens", "save_tokens": "bookbot.mcp.auth:save_tokens",
+    "mint_token": "bookbot.mcp.auth:mint", "verify_token": "bookbot.mcp.auth:verify",
+    "list_tokens": "bookbot.mcp.auth:list_tokens", "revoke_token": "bookbot.mcp.auth:revoke",
+    "migrate_tokens": "bookbot.mcp.auth:migrate_from_db", "connect_audit": "bookbot.mcp.auth:connect",
+    "audit_row": "bookbot.mcp.auth:audit",
     # An ingestion engine of the repo (sources.yaml `engine: external`). Provisional.
     "load_pipeline": "bookbot.pipeline.sources:load_pipeline", "Pipeline": "bookbot.pipeline.sources:Pipeline",
     "Step": "bookbot.pipeline.sources:Step", "plan_steps": "bookbot.pipeline.due:plan",

@@ -132,6 +132,9 @@ New, the host kit for a repo that runs bookbot from its own code (`docs/host-kit
 - The MCP kit of a repo server: `QUESTION_TTL`, `can_elicit`, `read_tools`, `Questions`, `digest`, `PLAN_ARG`,
   `ANSWER_ARG`, `RESOLVED_ARGS`, `KIND_KEY`, `USER_INTERACTION_KEY` (now in `bookbot.mcp.table`; the server still
   has them), `client_of`, `Token`, `AuthError`, `token_fields`, `audit_schema`, `args_digest` and `redact`.
+- The token store and the audit table of a repo server: `mcp_settings` (from `books.yaml`), `McpSettings`,
+  `mint_token`, `verify_token`, `list_tokens`, `revoke_token`, `load_tokens`, `save_tokens`, `migrate_tokens`,
+  `audit_row` and `connect_audit`. A repo server no longer imports `bookbot.mcp.auth`.
 - For an ingestion engine of the repo (`engine: external`): `load_pipeline`, `Pipeline`, `Step`, `plan_steps`,
   `last_good_runs`, `log_entries`, `source_status`, `input_date`, `sh`, `stop_group`, `TIMED_OUT`, `last_json`,
   `step_report`, `name_late_lines`, `trim_log`, the alert names, `tracked_files`, `stageable_files`, `HELD_ENV`,

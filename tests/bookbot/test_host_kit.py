@@ -509,3 +509,60 @@ def test_host_code_reads_a_secret_reference_with_the_public_name():
         with pytest.raises(host.SecretError) as e:
             secrets.resolve("keychain:my-books/token", run=empty, platform="darwin", env={}, hint=hint)
         assert str(e.value).endswith(end)
+
+
+# The token store and the audit table of a repo server
+
+
+def test_a_repo_server_keeps_its_tokens_and_audit_rows_with_the_public_names(tmp_path):
+    """A repo server binds the token code to its own env variables and header, with no import of bookbot.mcp."""
+    import datetime as dt
+    import sqlite3
+
+    from bookbot.api import load_books
+
+    root = make_repo(tmp_path / "repo", settings={
+        "owner": {"name": "Pat", "email": "pat@example.com"},
+        "mcp": {"token_prefix": "mybooks", "tokens_file": "config/mcp-tokens.yaml", "audit_db": ".ingest/mcp.db"}})
+    books = load_books(root)
+    s = host.mcp_settings(books, str(tmp_path / "tokens.yaml"), None, header="# My tokens.\n")
+    assert isinstance(s, host.McpSettings) and s.tokens_path == tmp_path / "tokens.yaml"
+    assert s.audit_db == root / ".ingest/mcp.db" and s.owner == "Pat <pat@example.com>"
+    token_id, token = host.mint_token(s, "laptop", days=30)
+    assert token.startswith(f"mybooks_{token_id}_") and s.tokens_path.read_text().startswith("# My tokens.\n")
+    t = host.verify_token(s, token)
+    assert isinstance(t, host.Token) and (t.id, t.name, t.role) == (token_id, "laptop", "owner")
+    assert [r["id"] for r in host.list_tokens(s)] == [token_id]
+    assert "secret_sha256" not in host.list_tokens(s)[0] and "secret_sha256" in host.load_tokens(s)[0]
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(days=31)
+    with pytest.raises(host.AuthError, match="expired"):
+        host.verify_token(s, token, now=later)
+    host.audit_row(s, token_id=t.id, surface="mcp", tool="commit_entries", args={"text": "x"}, ok=True,
+                   status="asked", protocol="2026-07-28", client="test 1.0")
+    db = host.connect_audit(s)
+    try:
+        row = db.execute("SELECT who, tool, args_sha256, status, protocol FROM mcp_audit").fetchone()
+    finally:
+        db.close()
+    assert row == ("Pat <pat@example.com>", "commit_entries", host.args_digest({"text": "x"}), "asked", "2026-07-28")
+    assert host.revoke_token(s, token_id) and not host.revoke_token(s, token_id)
+    with pytest.raises(host.AuthError, match="revoked"):
+        host.verify_token(s, token)
+    rows = host.load_tokens(s)
+    host.save_tokens(s, [], tmp_path / "copy.yaml")
+    assert host.load_tokens(s, tmp_path / "copy.yaml") == [] and host.load_tokens(s) == rows
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.execute(f"CREATE TABLE mcp_tokens ({', '.join(host.token_fields)})")
+    old.execute("INSERT INTO mcp_tokens VALUES ('abcd1234', 'old', 'x', '2026-01-01', '2099-01-01', NULL)")
+    old.commit()
+    old.close()
+    assert host.migrate_tokens(s, tmp_path / "old.db") == ["abcd1234"]
+    assert host.migrate_tokens(s, tmp_path / "old.db") == []
+
+
+def test_the_token_names_are_the_ones_that_bookbot_uses():
+    from bookbot.mcp import auth
+
+    assert host.mcp_settings is auth.settings_from_config and host.mint_token is auth.mint
+    assert host.verify_token is auth.verify and host.revoke_token is auth.revoke and host.audit_row is auth.audit
+    assert host.connect_audit is auth.connect and host.migrate_tokens is auth.migrate_from_db

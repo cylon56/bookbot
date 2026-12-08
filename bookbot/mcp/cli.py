@@ -5,6 +5,9 @@
   bookbot mcp token mint --name NAME [--days 90]      make an owner token. Only the token goes to stdout, one time.
   bookbot mcp token mint --name NAME --keychain [REF] make one and store it in the keychain (REF, default: books.yaml
                                                       mcp.token). It prints no secret: one JSON line.
+  bookbot mcp setup --client claude-code|claude-desktop [--scope project|local] [--no-dry-run]
+                                                      write the config of an MCP client (bookbot.mcp.setup). A dry
+                                                      run by default: it shows the diff.
   bookbot mcp token list                              the tokens, never a secret (one JSON line). A token that ends
                                                       within 14 days gets a warning.
   bookbot mcp token revoke ID                         revoke a token (one JSON line)
@@ -22,7 +25,7 @@ import sys
 
 from bookbot.config import ConfigError
 
-COMMANDS = ("serve", "token")
+COMMANDS = ("serve", "setup", "token")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -35,6 +38,19 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--read-only", action="store_true", help="serve the tools that read only: no write tool")
     s.add_argument("--no-fallback", action="store_true", help="when the server cannot start, exit 1. Default: serve "
                    "one tool, setup_problem, that tells the client why")
+    from bookbot.mcp import setup  # No MCP SDK import.
+
+    u = sub.add_parser("setup", help="write the config of an MCP client for these books (a dry run by default)",
+                       description=setup.__doc__,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    u.add_argument("--client", required=True, choices=["claude-code", "claude-desktop"])
+    u.add_argument("--scope", default="project", choices=["project", "local"],
+                   help="claude-code: project (.mcp.json of the books, the default) or local (~/.claude.json)")
+    u.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
+    u.add_argument("--read-only", action="store_true", help="the server serves the tools that read only")
+    u.add_argument("--command", dest="server_command", default="", help="the full path of bookbot-mcp (default: the one of this install)")
+    u.add_argument("--no-dry-run", action="store_true", help="write the files. Default: show the diff only")
+    u.add_argument("--json", action="store_true", help="one JSON line, for an agent")
     t = sub.add_parser("token", help="make, list or revoke a token")
     tsub = t.add_subparsers(dest="token_command", required=True)
     m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
@@ -127,6 +143,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "token":
         return _token(args)
+    if args.command == "setup":
+        from bookbot.mcp.setup import main as setup
+
+        return setup(args)
     try:
         from bookbot.mcp.server import serve
     except ImportError as e:

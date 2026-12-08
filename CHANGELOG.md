@@ -279,6 +279,22 @@ New:
   tell the person what to do. See `bookbot.mcp.problem`.
 - `bookbot mcp serve --no-fallback`: exit at once, as before.
 
+`bookbot mcp setup` writes the config of the MCP client. Before, a person had to find a hidden JSON file, write full
+paths, and put the token in it or in an `export`.
+
+New:
+
+- `bookbot mcp setup --client claude-code [--scope project|local]` and `--client claude-desktop`. A dry run by
+  default: it shows each change as a diff. `--no-dry-run` writes it, after a copy of each old file
+  (`<file>.bookbot-backup-<time>`, mode 0600). `--json` for an agent.
+- Each config starts the full path of `bookbot-mcp` with `--root`, and has no token: the server reads it from
+  `books.yaml mcp.token`. Setup says when the keychain has no token yet.
+- Claude Code, project scope (the default): the server `books` in `.mcp.json`, and `enabledMcpjsonServers` in
+  `.claude/settings.local.json`, so Claude Code does not ask to approve it. Local scope: the server `bookbot` in
+  `~/.claude.json` for this folder, and the project server turned off (`disabledMcpjsonServers`).
+- Claude Desktop: the server `bookbot` in `claude_desktop_config.json` (macOS and Linux). `--read-only` for a client
+  that has not passed the check of the confirm form.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

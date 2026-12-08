@@ -240,6 +240,10 @@ New, safer ingestion:
 
 Fixes (the connector ones are from a review before the release; the `csv` merge and the `NOT OPEN` lines are above):
 
+- The demo book (`bookbot init --demo`) opens `Expenses:Uncategorized` and `Income:Uncategorized`. A first
+  connector step on the demo posts a line that no rule decides there, with the flag `!`, in place of a `NOT OPEN`
+  alert.
+- The one-sentence summary of a step with an alert no longer ends in two periods.
 - `evm`: a swap kept one token leg (each leg got the id `t0` when the explorer gave no log index), and the internal
   transfers of a Blockscout window were one line. A token leg is now `t<n>`, its number in the transaction, and the
   hash is `hash` or `transactionHash`.

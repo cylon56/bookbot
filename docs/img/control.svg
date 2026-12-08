@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="294" viewBox="0 0 880 294" role="img" aria-label="bookbot on the demo book: a test run, a line that waits for you, a closed year that stays closed">
+<title>bookbot on the demo book: a test run, a line that waits for you, a closed year that stays closed</title>
+<rect width="880" height="294" rx="10" fill="#0d1117"/>
+<rect width="880" height="28" rx="10" fill="#161b22"/><rect y="18" width="880" height="10" fill="#161b22"/>
+<circle cx="18" cy="14" r="5.5" fill="#ff5f57"/>
+<circle cx="36" cy="14" r="5.5" fill="#febc2e"/>
+<circle cx="54" cy="14" r="5.5" fill="#28c840"/>
+<text x="440.0" y="18.5" fill="#8b949e" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" text-anchor="middle">bookbot on the demo book: a test run, a line that waits for you, a closed year that stays closed</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13.2" xml:space="preserve" style="white-space:pre">
+<clipPath id="c0_0"><rect x="18" y="48" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.02290;0.09018;1" values="0;0;548.6;548.6"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.02290;0.41770" values="0;1;0"/><text x="18" y="62"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c0_0)">bookbot pipeline.execute --only card | jq -r &#x27;.previews[0].summary&#x27;</tspan></text>
+<text x="574.5" y="62" fill="#8b949e" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.09018;0.41770" values="0;1;0"/># a test run: changes nothing</text>
+</g>
+<text x="18" y="81" fill="#d8dee9" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.10735;0.41770" values="0;1;0"/>card (csv): would add 7 new lines to books/personal/imports/2025.beancount, books/personal/imports/</text>
+<text x="18" y="100" fill="#a3d977" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.11193;0.41770" values="0;1;0"/>2026.beancount; 1 line waits for your decision (flag !); the checks pass on a copy with them.</text>
+<clipPath id="c0_3"><rect x="18" y="105" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.16230;0.24865;1" values="0;0;699.6;699.6"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.16230;0.41770" values="0;1;0"/><text x="18" y="119"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c0_3)">bookbot pipeline.execute --only card | jq -r &#x27;.previews[0].new_lines&#x27; | grep -A3 HOBBY</tspan></text>
+</g>
+<text x="18" y="138" fill="#e3b341" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.26583;0.41770" values="0;1;0"/>2026-01-04 ! &quot;NEW HOBBY SHOP&quot;</text>
+<text x="18" y="157" fill="#8b949e" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.27040;0.41770" values="0;1;0"/>  import-id: &quot;csv:default/sha256:e38ad736e5d669ab&quot;</text>
+<text x="18" y="176" fill="#d8dee9" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.27498;0.41770" values="0;1;0"/>  Liabilities:US:Chase:Slate                     -38.99 USD</text>
+<text x="18" y="195" fill="#d8dee9" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.27956;0.41770" values="0;1;0"/>  Expenses:Uncategorized                          38.99 USD</text>
+<clipPath id="c1_0"><rect x="18" y="48" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.41770;0.49703;1" values="0;0;644.0;644.0"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.41770;1.00000" values="0;1;0"/><text x="18" y="62"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c1_0)">sed -i &#x27;&#x27; &#x27;14s/the rent/the rent (edited)/&#x27; books/personal/years/2024.beancount</tspan></text>
+<text x="669.9" y="62" fill="#8b949e" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.49703;1.00000" values="0;1;0"/># edit a closed year</text>
+</g>
+<clipPath id="c1_1"><rect x="18" y="67" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.51420;0.57847;1" values="0;0;524.7;524.7"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.51420;1.00000" values="0;1;0"/><text x="18" y="81"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c1_1)">bookbot check.all | jq -r &#x27;.results[] | &quot;\(.check): \(.detail)&quot;&#x27;</tspan></text>
+</g>
+<text x="18" y="100" fill="#ff7b72" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.59564;1.00000" values="0;1;0"/>load: 1 errors. Year 2024 is locked, but its entries changed. Do not change 2024 without owner</text>
+<text x="18" y="119" fill="#ff7b72" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.60022;1.00000" values="0;1;0"/>approval. Undo the change, or after owner approval run: bookbot periods.lock --book personal --peri</text>
+<text x="18" y="138" fill="#ff7b72" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.60480;1.00000" values="0;1;0"/>od 2024 -...</text>
+<text x="18" y="157" fill="#ff7b72" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.60937;1.00000" values="0;1;0"/>locks: 1 of 1 locks changed: 2024</text>
+<text x="18" y="176" fill="#ff7b72" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.61395;1.00000" values="0;1;0"/>snapshot: 2 differences. personal: 0 load errors before, 1 now; personal 2024: changed (core)</text>
+<clipPath id="c1_7"><rect x="18" y="181" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.71393;0.73502;1" values="0;0;182.8;182.8"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.71393;1.00000" values="0;1;0"/><text x="18" y="195"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c1_7)">git checkout -- books</tspan></text>
+<text x="208.8" y="195" fill="#8b949e" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.73502;1.00000" values="0;1;0"/># undo the edit</text>
+</g>
+<clipPath id="c1_8"><rect x="18" y="200" height="19" width="0"><animate attributeName="width" dur="26.21s" repeatCount="indefinite" keyTimes="0;0.75219;0.81646;1" values="0;0;524.7;524.7"/></rect></clipPath>
+<g opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.75219;1.00000" values="0;1;0"/><text x="18" y="214"><tspan fill="#79c0ff">$ </tspan><tspan fill="#e6edf3" clip-path="url(#c1_8)">bookbot check.all | jq -r &#x27;.results[] | &quot;\(.check): \(.detail)&quot;&#x27;</tspan></text>
+</g>
+<text x="18" y="233" fill="#a3d977" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.83363;1.00000" values="0;1;0"/>load: 0 errors</text>
+<text x="18" y="252" fill="#a3d977" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.83821;1.00000" values="0;1;0"/>locks: 1 locks hold</text>
+<text x="18" y="271" fill="#a3d977" opacity="0"><animate attributeName="opacity" dur="26.21s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;0.84279;1.00000" values="0;1;0"/>snapshot: closed years match</text>
+</g></svg>

@@ -330,7 +330,7 @@ def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
         text += "; the checks pass on a copy with them"
     alerts = [a for a in counts.get("alerts") or [] if not a.startswith("WOULD FAIL")]
     if alerts:
-        text += f". {_n(len(alerts), 'alert')}: {alerts[0][:200]}"
+        text += f". {_n(len(alerts), 'alert')}: {alerts[0][:200].rstrip('.')}"
     return text + "."
 
 

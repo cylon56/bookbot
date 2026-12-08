@@ -216,3 +216,13 @@ def test_init_writes_the_setup_skill_pinned_to_this_version(tmp_path):
     skill = (root / ".claude/skills/books-setup/SKILL.md").read_text()
     assert skill.startswith("---\nname: books-setup\ndescription: ")
     assert f"/cylon56/bookbot/v{bookbot.__version__}/docs/setup-with-claude.md" in skill and "{{" not in skill
+
+
+def test_the_demo_opens_the_accounts_of_the_waiting_lines():
+    """A connector posts a line that no rule decides to Expenses:Uncategorized or Income:Uncategorized (flag !). In
+    the demo, a first step of a newcomer must not stop at NOT OPEN for those."""
+    from bookbot.starter import demo_files
+
+    opens = [line.split()[2] for line in demo_files("personal")["books/personal/accounts.beancount"].splitlines()
+             if " open " in line and not line.startswith(";")]
+    assert "Expenses:Uncategorized" in opens and "Income:Uncategorized" in opens

@@ -1,0 +1,25 @@
+title: bookbot on the demo book: a test run, a line that waits for you, a closed year that stays closed
+$ bookbot pipeline.execute --only card | jq -r '.previews[0].summary'  # a test run: changes nothing
+card (csv): would add 7 new lines to books/personal/imports/2025.beancount, books/personal/imports/
+[ok]2026.beancount; 1 line waits for your decision (flag !); the checks pass on a copy with them.
+@pause 1.2
+$ bookbot pipeline.execute --only card | jq -r '.previews[0].new_lines' | grep -A3 HOBBY
+[warn]2026-01-04 ! "NEW HOBBY SHOP"
+[dim]  import-id: "csv:default/sha256:e38ad736e5d669ab"
+  Liabilities:US:Chase:Slate                     -38.99 USD
+  Expenses:Uncategorized                          38.99 USD
+@pause 3.5
+@clear
+$ sed -i '' '14s/the rent/the rent (edited)/' books/personal/years/2024.beancount  # edit a closed year
+$ bookbot check.all | jq -r '.results[] | "\(.check): \(.detail)"'
+[bad]load: 1 errors. Year 2024 is locked, but its entries changed. Do not change 2024 without owner
+[bad]approval. Undo the change, or after owner approval run: bookbot periods.lock --book personal --peri
+[bad]od 2024 -...
+[bad]locks: 1 of 1 locks changed: 2024
+[bad]snapshot: 2 differences. personal: 0 load errors before, 1 now; personal 2024: changed (core)
+@pause 2.5
+$ git checkout -- books  # undo the edit
+$ bookbot check.all | jq -r '.results[] | "\(.check): \(.detail)"'
+[ok]load: 0 errors
+[ok]locks: 1 locks hold
+[ok]snapshot: closed years match

@@ -67,6 +67,7 @@ packages = ["bookbot"]          # With bookbot/py.typed (PEP 561): the package h
 [tool.hatch.build.targets.sdist]
 # A leading "/" anchors each pattern at the root: "bookbot" alone also matched tests/bookbot/.
 include = ["/bookbot", "/docs", "/README.md", "/CHANGELOG.md", "/LICENSE", "/SECURITY.md"]
+exclude = ["/docs/img"]  # The pictures of the README: GitHub shows them; the sdist does not need them.
 
 # For the tests of the public repo (tests/ next to this file there). In a repo that holds bookbot as a workspace
 # member, the pytest settings of that repo apply.

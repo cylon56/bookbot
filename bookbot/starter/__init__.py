@@ -159,7 +159,11 @@ def demo_files(name: str, uv: bool = False) -> dict[str, str]:
             f"{DEMO['begin']} to {DEMO['end']}).\n")
     files = plan(name, year=min(years), title=DEMO_TITLE, uv=uv)
     book = f"books/{name}"
-    files[f"{book}/accounts.beancount"] = _template("accounts.beancount", name=name) + "\n" + note + "\n" + accounts
+    waiting = (f"; The accounts of the lines that wait for a decision of the owner: a connector posts a line that no rule\n"
+               f"; decides to one of them, with the flag !.\n"
+               f"{DEMO['begin']} open Expenses:Uncategorized  USD\n{DEMO['begin']} open Income:Uncategorized  USD\n")
+    files[f"{book}/accounts.beancount"] = (_template("accounts.beancount", name=name) + "\n" + note + "\n" + accounts
+                                           + "\n" + waiting)
     files[f"{book}/prices.beancount"] = _template("prices.beancount", name=name) + note + "\n" + prices
     for year, text in years.items():
         head = _template("year.beancount", name=name, year=str(year))

@@ -16,16 +16,16 @@ _NAMES = {
     # MCP.
     "attach": "bookbot.ops:attach", "as_tool": "bookbot.ops:as_tool", "surface_fixed": "bookbot.ops:surface_fixed",
     "confirming_tool": "bookbot.mcp.tools:confirming_tool",
-    # The tool table of a repo's own MCP server (API 1.1).
+    # The tool table of a repo's own MCP server.
     "mcp_operations": "bookbot.mcp.table:mcp_operations", "tool_kind": "bookbot.mcp.table:tool_kind",
-    # A confirming tool for a function that is not an operation (API 1.1).
+    # A confirming tool for a function that is not an operation.
     "asking_tool": "bookbot.mcp.tools:asking_tool", "Preview": "bookbot.mcp.tools:Preview",
     "Confirm": "bookbot.mcp.tools:Confirm", "confirm_schema": "bookbot.mcp.tools:confirm_schema",
     "arguments": "bookbot.mcp.tools:arguments", "question": "bookbot.mcp.tools:question",
     "ARGS_MAX": "bookbot.mcp.tools:ARGS_MAX", "AskPerson": "bookbot.mcp.confirm:AskPerson",
     "ConfirmationUnavailable": "bookbot.mcp.confirm:ConfirmationUnavailable",
     "confirm_word": "bookbot.mcp.confirm:confirm_word",
-    # The MCP kit that a repo server uses: its guard, its audit log, its tokens (API 1.1).
+    # The MCP kit that a repo server uses: its guard, its audit log, its tokens.
     "QUESTION_TTL": "bookbot.mcp.confirm:QUESTION_TTL", "can_elicit": "bookbot.mcp.confirm:can_elicit",
     "read_tools": "bookbot.mcp.confirm:read_tools", "Questions": "bookbot.mcp.tools:Questions",
     "digest": "bookbot.mcp.tools:digest", "PLAN_ARG": "bookbot.mcp.tools:PLAN_ARG",
@@ -35,7 +35,7 @@ _NAMES = {
     "AuthError": "bookbot.mcp.auth:AuthError", "token_fields": "bookbot.mcp.auth:FIELDS",
     "audit_schema": "bookbot.mcp.auth:SCHEMA", "args_digest": "bookbot.mcp.auth:args_digest",
     "redact": "bookbot.security:redact",
-    # An ingestion engine of the repo (sources.yaml `engine: external`). Provisional (API 1.1).
+    # An ingestion engine of the repo (sources.yaml `engine: external`). Provisional.
     "load_pipeline": "bookbot.pipeline.sources:load_pipeline", "Pipeline": "bookbot.pipeline.sources:Pipeline",
     "Step": "bookbot.pipeline.sources:Step", "plan_steps": "bookbot.pipeline.due:plan",
     "last_good_runs": "bookbot.pipeline.status:last_good_runs", "log_entries": "bookbot.pipeline.status:log_entries",
@@ -49,9 +49,9 @@ _NAMES = {
     "TIMED_OUT": "bookbot.pipeline.proc:TIMED_OUT", "tracked_files": "bookbot.pipeline.gitfiles:tracked",
     "stageable_files": "bookbot.pipeline.gitfiles:stageable", "HELD_ENV": "bookbot.write.lock:HELD_ENV",
     "names_of": "bookbot.config:names_of", "audit_commits": "bookbot.pipeline.audit:audit_commits",
-    # Fetch a connector step with no posting (API 1.1). Provisional, as the connector types of bookbot.api.
+    # Fetch a connector step with no posting. Provisional, as the connector types of bookbot.api.
     "fetch_step": "bookbot.connectors.run:fetch_step", "Fetched": "bookbot.connectors.run:Fetched",
-    # Late lines: a line dated before a balance entry of the book (API 1.1).
+    # Late lines: a line dated before a balance entry of the book.
     "NewLine": "bookbot.connectors.post:NewLine", "late_lines": "bookbot.connectors.post:late_lines_of",
     "late_line_alert": "bookbot.connectors.post:late_line_alert",
     "late_line_causes": "bookbot.connectors.post:late_line_causes",

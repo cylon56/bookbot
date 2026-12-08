@@ -52,7 +52,7 @@ from bookbot import ops
 from bookbot.config import CONFIG_NAME, PluginEntry, find_root, load_books
 
 GROUP = "bookbot.plugins"
-API_VERSION = (1, 1)  # bookbot.api: (major, minor). A plugin built for (1, n) works with (1, m) when n <= m.
+API_VERSION = (1, 0)  # bookbot.api: (major, minor). A plugin built for (1, n) works with (1, m) when n <= m.
 STRICT_ENV = "BOOKBOT_PLUGINS_STRICT"  # 1: a plugin that fails to load stops the CLI (exit 2) and the MCP server.
 NAME = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 # Words that YAML 1.1 (PyYAML) reads as a boolean when they are a key: `off:` is False, not "off".

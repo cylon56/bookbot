@@ -5,8 +5,8 @@ an MCP server with more tools than the operations, or an ingestion engine of the
 `sources.yaml`). This page is for that code. It names the parts of bookbot that such code may import.
 
 Import them from `bookbot.api.host` only. Every other module of bookbot is internal and can change in any version.
-The names follow the rules of `bookbot.api` (one `API_VERSION`, see `plugins.md`). The names on this page came in API
-1.1.
+The names follow the rules of `bookbot.api` (one `API_VERSION`, see `plugins.md`). They are part of API 1.0, the
+first version, in bookbot 0.5.
 
 ```python
 from bookbot.api.host import mcp_operations, tool_kind
@@ -160,8 +160,8 @@ secret: keychain:my-books-simplefin/access-url
 - macOS: `security find-generic-password -s my-books-simplefin -a access-url -w`. The item is used as it is; nothing
   is stored again.
 - Linux (`secret-tool`): attributes `service=my-books-simplefin account=access-url`, as `store` writes them.
-- The first `/` splits the service and the account. A name with a quote, a backslash or a control character is
-  refused. `keychain:NAME` works as before.
+- The first `/` splits the service and the account. Each is letters, digits and `. _ @ + -` (1 to 100
+  characters); another name is refused when `sources.yaml` loads. `keychain:NAME` works as before.
 
 ## Lines that an older importer booked
 

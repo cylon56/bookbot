@@ -10,6 +10,8 @@ The checks: the Python of bookbot, uv, git (and Apple's developer tools), ~/.loc
 bookbot against the newest tag (git ls-remote, 5 seconds at most; offline is fine), books.yaml, the books load (the
 built-in checks of check.all), the MCP part (the SDK, owner: and mcp:, the token in the keychain or the env, its
 expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (AirPlay on a Mac), and the plugins.
+A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
+client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
 """
 
@@ -204,7 +206,9 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
 
     settings = auth.settings_from_config(books)
     rows = []
-    raw = (environ.get("BOOKBOT_MCP_TOKEN") or "").strip()
+    own = books.mcp.server == "own"
+    # The repo's own server reads its own env variable, not BOOKBOT_MCP_TOKEN: check the reference of books.yaml.
+    raw = "" if own else (environ.get("BOOKBOT_MCP_TOKEN") or "").strip()
     ref = books.mcp.token or ""
     token = raw if raw and not raw.startswith("${") else ""
     where = "the env variable BOOKBOT_MCP_TOKEN"
@@ -215,7 +219,12 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
         except secrets.SecretError:
             token = ""
     mint = "In a terminal in the books folder: bookbot mcp token mint --name claude-code --keychain"
-    if not token:
+    if not token and own and not ref:
+        rows.append(Row("mcp token", "info", "the repo's own server finds its token in its own way, and books.yaml has "
+                        "no mcp.token, so doctor cannot check it",
+                        "Add `token: <reference>` (keychain:SERVICE/ACCOUNT or env:NAME: where your server reads it) "
+                        "to the mcp: section of books.yaml."))
+    elif not token:
         rows.append(Row("mcp token", "fail" if books.mcp.require_token else "info",
                         f"no token at {where}" if ref or raw else
                         "no token: books.yaml has no mcp.token, and BOOKBOT_MCP_TOKEN is not set",
@@ -233,15 +242,42 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
     return rows
 
 
-def client_rows(root: Path | None, home: Path | None = None, platform: str = sys.platform) -> list[Row]:
-    """Which client starts the server of these books, and with which command."""
+def _runs_bookbot(server: dict) -> bool:
+    return "bookbot-mcp" in str(server.get("command", "")) + " " + " ".join(map(str, server.get("args", [])))
+
+
+def _of_repo(server: dict, root: Path) -> bool:
+    """True when the server runs a file or a Python module of the repo (`bash scripts/mcp.sh`,
+    `python -m mybooks.mcp.server`): the repo's own server."""
+    words = [str(server.get("command", "")), *map(str, server.get("args", []))]
+    for i, word in enumerate(words):
+        module = words[i + 1] if word == "-m" and i + 1 < len(words) else ""
+        if module and ((root / module.split(".")[0]).is_dir() or (root / f"{module.split('.')[0]}.py").is_file()):
+            return True
+        if word.startswith("-") or ("/" not in word and not word.endswith((".sh", ".py"))):
+            continue
+        path = Path(word).expanduser()
+        path = path if path.is_absolute() else root / path
+        try:
+            if path.is_file() and path.resolve().is_relative_to(root):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def client_rows(root: Path | None, home: Path | None = None, platform: str = sys.platform,
+                own: bool = False) -> list[Row]:
+    """Which client starts the server of these books, and with which command. A server that runs a file or a module
+    of the repo, not bookbot-mcp, is the repo's own server. own (books.yaml `mcp.server: own`): each other server of
+    the repo's .mcp.json is the repo's own server too."""
     if root is None:
         return []
     from bookbot.mcp.setup import desktop_config
 
     home = home or Path.home()
     root = Path(root).resolve()
-    found = []
+    found = []  # (label, server, the repo's own server?)
 
     def load(path: Path) -> dict:
         try:
@@ -250,32 +286,50 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
         except (OSError, ValueError):
             return {}
 
+    def servers(doc: dict) -> dict:
+        got = doc.get("mcpServers") if isinstance(doc, dict) else None
+        return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
+
     local = load(root / ".claude" / "settings.local.json")
-    project = (load(root / ".mcp.json").get("mcpServers") or {}).get("books")
-    if project and "books" not in (local.get("disabledMcpjsonServers") or []):
-        found.append(("Claude Code (project, .mcp.json)", project))
-    mine = (((load(home / ".claude.json").get("projects") or {}).get(str(root)) or {}).get("mcpServers") or {})
-    for name, server in mine.items():
-        if "bookbot-mcp" in str(server.get("command", "")) + " ".join(map(str, server.get("args", []))):
-            found.append((f"Claude Code (local, ~/.claude.json: {name})", server))
+    off = local.get("disabledMcpjsonServers") or []
+    for name, server in servers(load(root / ".mcp.json")).items():
+        if name in off:
+            continue
+        label = "Claude Code (project, .mcp.json)" if name == "books" else f"Claude Code (project, .mcp.json: {name})"
+        if name == "books" or _runs_bookbot(server):
+            found.append((label, server, not _runs_bookbot(server) and (own or _of_repo(server, root))))
+        elif own or _of_repo(server, root):
+            found.append((label, server, True))
+    mine = (load(home / ".claude.json").get("projects") or {}).get(str(root)) or {}
+    for name, server in servers(mine).items():
+        if _runs_bookbot(server) or _of_repo(server, root):
+            found.append((f"Claude Code (local, ~/.claude.json: {name})", server, not _runs_bookbot(server)))
     try:
-        desk = (load(desktop_config(home, platform)).get("mcpServers") or {})
+        desk = servers(load(desktop_config(home, platform)))
     except Exception:  # noqa: BLE001  (no Claude Desktop on this system)
         desk = {}
     for name, server in desk.items():
         if str(root) in [str(a) for a in server.get("args", [])]:
-            found.append((f"Claude Desktop ({name})", server))
+            found.append((f"Claude Desktop ({name})", server, not _runs_bookbot(server)))
     if not found:
+        if own:
+            return [Row("client", "warn", "no MCP client starts the repo's own server (books.yaml: mcp.server: own)",
+                        "Add your server to .mcp.json of the repo (Claude Code) or to the config of your client. "
+                        "`bookbot mcp setup` writes bookbot-mcp, not your server.")]
         return [Row("client", "warn", "no MCP client starts the server of these books",
                     "Run `bookbot mcp setup --client claude-code` (a dry run), then with --no-dry-run.")]
     rows = []
-    for label, server in found:
+    for label, server, repo_own in found:
         cmd = str(server.get("command", ""))
         ok = Path(cmd).is_absolute() and Path(cmd).exists() or bool(shutil.which(cmd))
         env = server.get("env") or {}
-        rows.append(Row("client", "ok" if ok else "warn", f"{label}: {cmd} {' '.join(map(str, server.get('args', [])))}"
-                        + ("; it gives BOOKBOT_MCP_TOKEN from the environment" if env else ""),
-                        "" if ok else f"{cmd} is not found. Run `bookbot mcp setup` again: it writes the full path."))
+        who = "the repo's own server: " if repo_own else ""
+        rows.append(Row("client", "ok" if ok else "warn",
+                        f"{label}: {who}{cmd} {' '.join(map(str, server.get('args', [])))}"
+                        + ("; it gives BOOKBOT_MCP_TOKEN from the environment" if env and not repo_own else ""),
+                        "" if ok else f"{cmd} is not found. " + (
+                            "Fix the command of your server in the config of the client." if repo_own else
+                            "Run `bookbot mcp setup` again: it writes the full path.")))
     return rows
 
 
@@ -285,7 +339,8 @@ def run(root: Path | str | None = None, offline: bool = False) -> dict:
     book_rows, books = books_rows(root)
     rows += book_rows
     rows += mcp_rows(books)
-    rows += client_rows(books.root if books is not None else None)
+    own = books is not None and books.mcp is not None and books.mcp.server == "own"
+    rows += client_rows(books.root if books is not None else None, own=own)
     rows += [fava_row(), port_row()]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}

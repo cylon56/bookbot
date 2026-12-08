@@ -356,6 +356,21 @@ An audit database from an older version gets these columns at the next start. It
 A repo can run its own MCP server with tools of its own and the operations of bookbot. Build it on the host kit
 (`bookbot.api.host`, see `host-kit.md`), not on internal modules:
 
+- Tell `bookbot doctor` about it in `books.yaml`:
+
+  ```yaml
+  mcp:
+    server: own                              # the clients start the repo's server, not bookbot-mcp
+    token: keychain:my-books/MY_MCP_TOKEN    # where your server reads its token
+  ```
+
+  Then doctor reports each server of the repo's `.mcp.json` (and a server of `~/.claude.json` or Claude Desktop for
+  this folder) as "the repo's own server", and checks the token at `mcp.token`, not `BOOKBOT_MCP_TOKEN`. With no
+  `server: own`, a server that runs a file or a module of the repo (`bash scripts/mcp.sh`, `python -m
+  mybooks.mcp.server`) is also named as the repo's own server.
+- The token store and the audit log: `mcp_settings`, `verify_token`, `audit_row` and the other names of the host kit.
+  They use the files of the `mcp:` section, so `bookbot mcp token mint --keychain` makes a token for your server too.
+
 - The tool table: `mcp_operations(root, hidden=...)` gives the operations that may be tools (on the mcp surface, of
   the catalog of the repo), and `tool_kind(spec)` the kind of each. Do not filter with `not spec.cli_only`: since
   0.5, `plugins.doctor` is not cli_only and is not on mcp, and the simplefin plugin adds operations.

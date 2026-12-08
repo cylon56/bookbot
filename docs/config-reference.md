@@ -118,6 +118,7 @@ The MCP server needs `owner` and `mcp`. The audit log records `name <email>` as 
 | `audit_db` | path | - | yes | The audit log (SQLite, insert-only). Keep it out of git. `bookbot init` puts it in `.ingest/`. |
 | `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. See `mcp.md`. |
 | `token` | `str` | - | no | 0.5. Where the server finds its token when the env variable `BOOKBOT_MCP_TOKEN` is not set: a reference, never the token. `keychain:NAME` (macOS: service NAME, account `bookbot`; Linux: `secret-tool`, service `bookbot`, name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`. `bookbot init` writes `keychain:bookbot-mcp`. `bookbot mcp token mint --name X --keychain` stores a new token there and prints no secret. |
+| `server` | `bookbot` or `own` | `bookbot` | no | 0.5. `own`: the clients start a server of the repo (built on `bookbot.api.host`), not `bookbot-mcp`. Only `bookbot doctor` reads it: a client that starts another command is then fine, and the token row checks the reference in `token` (not `BOOKBOT_MCP_TOKEN`). See "A repo with its own MCP server" in `mcp.md`. |
 | `config_file` | path | none | no | Server settings of the repo. bookbot does not read it. |
 
 ### checks

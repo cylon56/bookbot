@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from bookbot import doctor
+from bookbot import config, doctor
 from bookbot.connectors import secrets
 from bookbot.mcp import auth
 from bookbot.mcp.server import settings_for
@@ -110,3 +110,68 @@ def test_the_command(tmp_path, monkeypatch):
     assert json.loads(done.stdout)["checks"][0]["check"] == "python"
     done = subprocess.run([sys.executable, "-m", "bookbot", "--version"], capture_output=True, text=True, check=True)
     assert done.stdout.startswith("bookbot ")
+
+
+# A repo with its own MCP server
+
+
+def own_server(root, *, flag=True, ref="keychain:my-books/MY_TOKEN"):
+    text = (root / "books.yaml").read_text()
+    text = text.replace("  token: keychain:bookbot-mcp", f"  token: {ref}" if ref else "")
+    if flag:
+        text = text.replace("mcp:\n", "mcp:\n  server: own\n")
+    (root / "books.yaml").write_text(text)
+    config._load.cache_clear()  # init loaded the old books.yaml.
+    (root / "scripts").mkdir()
+    (root / "scripts/mcp-books.sh").write_text("#!/bin/sh\nexec python -m mybooks.mcp.server\n")
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"my-books": {
+        "type": "stdio", "command": "bash", "args": ["scripts/mcp-books.sh"]}}}))
+
+
+def test_a_client_that_starts_a_server_of_the_repo_is_fine(books, monkeypatch):
+    """A repo server (bash scripts/mcp-books.sh) is not bookbot-mcp. doctor said "no MCP client starts the server"."""
+    root, _ = books
+    own_server(root, flag=False)
+    row = by_check(doctor.run(root, offline=True))["client"]
+    assert row["status"] == "ok", row
+    assert row["detail"] == "Claude Code (project, .mcp.json: my-books): the repo's own server: bash scripts/mcp-books.sh"
+    # A module of the repo is the repo's server too; a server of another package is not.
+    (root / "mybooks").mkdir()
+    module = {"command": "uv", "args": ["run", "python", "-m", "mybooks.mcp.server"]}
+    other = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}
+    assert doctor._of_repo(module, root) and not doctor._of_repo(other, root)
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"github": other}}))
+    row = by_check(doctor.run(root, offline=True))["client"]
+    assert row["status"] == "warn" and row["detail"] == "no MCP client starts the server of these books"
+
+
+def test_mcp_server_own_names_each_server_of_the_repo_and_its_token_reference(books, monkeypatch):
+    root, _ = books
+    own_server(root)
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"my-books": {"command": "sh", "args": ["-c", "x"]}}}))
+    _, settings = settings_for(root)
+    _, token = auth.mint(settings, "laptop", days=90)
+    asked = []
+
+    def resolve(ref, **kw):
+        asked.append(ref)
+        return token
+
+    monkeypatch.setattr(secrets, "resolve", resolve)
+    monkeypatch.setenv("BOOKBOT_MCP_TOKEN", "books_bad_token")  # Read by bookbot-mcp only, not by the repo server.
+    out = doctor.run(root, offline=True)
+    rows = by_check(out)
+    assert rows["client"]["status"] == "ok" and "the repo's own server: sh -c x" in rows["client"]["detail"]
+    assert rows["mcp token"]["status"] == "ok" and "from keychain:my-books/MY_TOKEN is good" in rows["mcp token"][
+        "detail"]
+    assert asked == ["keychain:my-books/MY_TOKEN"]
+    (root / ".mcp.json").unlink()
+    row = by_check(doctor.run(root, offline=True))["client"]
+    assert row["status"] == "warn" and "the repo's own server" in row["detail"] and "your server" in row["fix"]
+
+
+def test_a_repo_server_with_no_token_reference_is_an_info_row(books):
+    root, _ = books
+    own_server(root, ref="")
+    row = by_check(doctor.run(root, offline=True))["mcp token"]
+    assert row["status"] == "info" and "doctor cannot check it" in row["detail"] and "token:" in row["fix"]

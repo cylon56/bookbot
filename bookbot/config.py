@@ -56,6 +56,10 @@ class McpConfig(BaseModel):
     # token. keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME (bookbot.connectors.secrets).
     # `bookbot mcp token mint --name X --keychain` stores a new token there.
     token: str | None = None
+    # Which server the clients start: `bookbot` (bookbot-mcp, the default) or `own` (a server of the repo, built on
+    # bookbot.api.host). Only `bookbot doctor` reads it: then a client that starts another command is fine, and the
+    # token is the one at `token` (the own server reads its own env variable, not BOOKBOT_MCP_TOKEN).
+    server: Literal["bookbot", "own"] = "bookbot"
 
     @field_validator("token")
     @classmethod

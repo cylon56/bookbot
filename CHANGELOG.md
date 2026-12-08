@@ -181,6 +181,10 @@ Fixes:
   `REFRESH`, and it counts toward the daily budget. `docs/connectors.md`, `docs/mcp.md` and `SECURITY.md` now say so.
 - `csv` and `ofx` read a whole file before the `max_file_mb` test: a big file in the inbox came into memory. Now the
   size is checked first, and a read takes at most one byte past the limit.
+- `ofx`: an empty leaf in an OFX 1 file (`<DTUSER>` with no value) opened an aggregate, so the fields after it were
+  not read and the line was dropped. A known leaf now stays a leaf when it is empty. A file nested more than 64 deep
+  is refused with an alert ("not an OFX file (nested more than 64 deep)"), and the tree is walked with no recursion:
+  no `RecursionError`.
 
 ## 0.4.0 (2026-12-07)
 

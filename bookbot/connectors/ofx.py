@@ -45,6 +45,14 @@ from bookbot.connectors import (
 from bookbot.connectors.csvfile import read_files
 
 TAG = re.compile(r"<(/?)([A-Za-z0-9._]+)>([^<]*)")
+# The leaf elements that this connector reads, and others of a statement. A leaf with no value (`<MEMO>` and then the
+# next tag) stays a leaf: it does not open an aggregate that would hide the fields after it.
+LEAVES = frozenset("""
+    ACCTID ACCTKEY ACCTTYPE BALAMT BANKID BRANCHID CHECKNUM CODE CORRECTACTION CORRECTFITID CURDEF CURRATE CURSYM
+    DTACCTUP DTASOF DTAVAIL DTEND DTPOSTED DTSERVER DTSTART DTUSER EXTDNAME FID FITID INTU.BID INTU.USERID LANGUAGE
+    MEMO MESSAGE NAME ORG PAYEEID REFNUM SEVERITY SIC SRVRTID TRNAMT TRNTYPE TRNUID
+""".split())
+MAX_DEPTH = 64  # A real statement nests about 8 deep.
 
 
 class Options(PostingOptions):
@@ -75,18 +83,20 @@ class Node:
         return (node.value or "") if node else ""
 
     def all(self, name: str) -> list[Node]:
-        """Every node with this name under this one, in document order."""
-        out = []
-        for c in self.children:
+        """Every node with this name under this one, in document order. No recursion."""
+        out, todo = [], list(reversed(self.children))
+        while todo:
+            c = todo.pop()
             if c.name == name:
                 out.append(c)
-            out += c.all(name)
+            todo += reversed(c.children)
         return out
 
 
 def parse(text: str) -> Node:
-    """The tree of an OFX file. A tag with text is a leaf. A tag with no text opens an aggregate, which its end tag
-    closes. An end tag with no open tag (a leaf in OFX 2) is skipped."""
+    """The tree of an OFX file. A tag with text is a leaf, and so is a tag of LEAVES with no text. Another tag with no
+    text opens an aggregate, which its end tag closes. An end tag with no open tag (a leaf in OFX 2) is skipped.
+    Raise ValueError for a file with no <OFX> tag or nested deeper than MAX_DEPTH."""
     start = text.upper().find("<OFX>")
     if start < 0:
         raise ValueError("no <OFX> tag")
@@ -102,7 +112,9 @@ def parse(text: str) -> Node:
             continue
         node = Node(name, html.unescape(value) if value else None)
         stack[-1].children.append(node)
-        if not value:
+        if not value and name not in LEAVES:
+            if len(stack) > MAX_DEPTH:
+                raise ValueError(f"nested more than {MAX_DEPTH} deep")
             stack.append(node)
     return root
 
@@ -154,8 +166,9 @@ class Ofx:
             name = str((r.get("params") or {}).get("name") or "?")
             try:
                 tree = parse(r["body"])
-            except ValueError:
-                batch.alerts.append(f"OFX: {name} is not an OFX file. It was not read.")
+            except (ValueError, RecursionError) as e:
+                why = f" ({e})" if isinstance(e, ValueError) else ""
+                batch.alerts.append(f"OFX: {name} is not an OFX file{why}. It was not read.")
                 continue
             for status in tree.all("STATUS"):
                 code = status.text("CODE")

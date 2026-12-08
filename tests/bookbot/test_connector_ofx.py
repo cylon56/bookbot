@@ -10,7 +10,7 @@ import yaml
 from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, Snapshot, check_options
-from bookbot.connectors.ofx import Ofx, ofx_amount, ofx_date, parse
+from bookbot.connectors.ofx import Node, Ofx, ofx_amount, ofx_date, parse
 from bookbot.connectors.run import load_step, run_step
 from bookbot.testing import copy_repo
 
@@ -222,3 +222,42 @@ def test_an_amount_that_is_not_a_finite_number_is_refused(text):
     with pytest.raises(ValueError):
         ofx_amount(text)
     assert ofx_amount("1,50") == ofx_amount("1.50")
+
+
+def ofx_batch(body: str):
+    opts = check_options("ofx", {"files": ["x"], "out": "x/{year}.beancount",
+                                 "accounts": {"checking-6789": {"account": "Assets:Bank:Checking"}}})
+    snap = Snapshot("ofx", "ofx", NOW.isoformat(), "2026-11-23", 14,
+                    [{"what": "file", "params": {"name": "a.ofx"}, "status": 200, "body": body}])
+    return Ofx().normalize(snap, opts)
+
+
+def test_an_empty_leaf_does_not_hide_the_fields_after_it():
+    """Review 0.5, L4: an empty <DTUSER> opened an aggregate, so TRNAMT and FITID after it were not read and the line
+    was dropped."""
+    head = ("OFXHEADER:100\nDATA:OFXSGML\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM>"
+            "<ACCTID>123456789<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>")
+    tail = "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"
+    line = "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261203<DTUSER><TRNAMT>-5.00<FITID>F1<MEMO><NAME>SHOP</STMTTRN>"
+    batch = ofx_batch(head + line + line.replace("F1", "F2") + tail)
+    assert [(t.import_id, str(t.amount), t.narration) for t in batch.txns] == [
+        ("ofx:checking-6789/F1", "-5.00", "SHOP"), ("ofx:checking-6789/F2", "-5.00", "SHOP")]
+    assert not batch.alerts
+    # OFX 2 writes an empty leaf with its end tag.
+    xml = parse("<OFX><STMTTRN><MEMO></MEMO><TRNAMT>-1.00</TRNAMT><FITID>X</FITID></STMTTRN></OFX>")
+    assert xml.all("STMTTRN")[0].text("FITID") == "X"
+
+
+def test_deep_nesting_is_refused_with_a_clear_alert():
+    """Review 0.5, L4: about 1000 nested empty tags raised RecursionError, which the step did not catch."""
+    with pytest.raises(ValueError, match="nested more than"):
+        parse("<OFX>" + "<A>" * 5000)
+    batch = ofx_batch("<OFX>" + "<A>" * 5000)
+    assert batch.alerts == ["OFX: a.ofx is not an OFX file (nested more than 64 deep). It was not read."]
+    # A tree deeper than the stack of Python is walked with no recursion.
+    root = node = Node("ROOT")
+    for _ in range(5000):
+        node.children.append(Node("A"))
+        node = node.children[0]
+    node.children.append(Node("STMTTRN"))
+    assert len(root.all("STMTTRN")) == 1

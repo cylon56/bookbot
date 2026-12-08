@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "books": {
+      "type": "stdio",
+      "command": "bookbot-mcp",
+      "args": ["--root", "."]
+    }
+  }
+}

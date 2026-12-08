@@ -9,6 +9,9 @@ Then each `checks:` command of books.yaml runs from the repo root. Exit code 0 m
 line is the detail; when it is a JSON object, the result also has it as `data`.
 
 The result has the time of each check (`seconds`), the end time (`at`, UTC) and the bookbot version.
+
+check_changes runs the built-in checks of a book as it would be after a write, on a temporary copy of the repo: a dry
+run uses it to say that the real run would fail.
 """
 
 import datetime as dt
@@ -19,6 +22,7 @@ from pathlib import Path
 
 from beancount import loader
 from beancount.core import data
+from beancount.core.interpolate import BalanceError
 from pydantic import BaseModel, Field
 
 import bookbot
@@ -27,6 +31,7 @@ from bookbot.config import Book, load_books
 from bookbot.ops import OpError, op
 from bookbot.periods import month_lock
 from bookbot.periods.year_lock import digest, digest_of, fingerprints, parse_options
+from bookbot.write.overlay import overlay
 
 TIMEOUT = 300  # Seconds for each command check.
 DETAIL = 200  # Characters in a detail.
@@ -53,6 +58,46 @@ class CheckOut(BaseModel):
     at: str = ""  # When the checks ended, in UTC (YYYY-MM-DDTHH:MM:SSZ).
     seconds: float = 0.0  # The time of all checks.
     bookbot_version: str = ""
+    warnings: list[str] = Field(default_factory=list)  # Not a failure: something for the owner to look at.
+
+
+AGENT_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
+ANSWER_HOOKS = ("Elicitation", "ElicitationResult")  # Claude Code hooks that can answer an MCP question.
+
+
+def agent_settings_warnings(root) -> list[str]:
+    """Warnings for the Claude Code settings of the repo: a hook that can answer the question of the MCP server in
+    place of the person (Elicitation, ElicitationResult). A repo's settings can come with a clone or a pull."""
+    out = []
+    for rel in AGENT_SETTINGS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            hooks = (json.loads(path.read_text()) or {}).get("hooks") or {}
+        except (OSError, ValueError, AttributeError) as e:
+            out.append(f"{rel}: cannot read it ({type(e).__name__}). Check that it has no Elicitation hook.")
+            continue
+        found = [h for h in ANSWER_HOOKS if isinstance(hooks, dict) and h in hooks]
+        if found:
+            out.append(f"{rel} has a hook {', '.join(found)}: it can answer the question of the MCP server in place "
+                       "of the person, and a write needs the person's word. Remove it unless you wrote it and know "
+                       "what it does (SECURITY.md).")
+    return out
+
+
+def mcp_token_warnings(books) -> list[str]:
+    """A warning for each MCP token that ends within 14 days, and when every token has ended (bookbot.mcp.auth)."""
+    if books.mcp is None or books.owner is None:
+        return []
+    import yaml
+
+    from bookbot.mcp import auth  # No MCP SDK import.
+
+    try:
+        return auth.expiry_warnings(auth.settings_from_config(books))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        return [f"cannot read the MCP token store: {e}"]
 
 
 def _seconds(start: float) -> float:
@@ -82,14 +127,38 @@ def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
     return digest(entries, lock.date)[0] == expected
 
 
-def check_book(book: Book, snapshot_file: Path) -> list[CheckResult]:
-    """The built-in checks of one book."""
+def balance_failures(errors) -> list[dict]:
+    """The balance entries that fail, as {"account", "date"}: for a caller that names the cause."""
+    out = []
+    for e in errors:
+        entry = getattr(e, "entry", None)
+        if (isinstance(e, BalanceError) and isinstance(entry, data.Balance)
+                and str(e.message).startswith("Balance failed")):
+            out.append({"account": entry.account, "date": str(entry.date)})
+    return out
+
+
+def load_uncached(path: str):
+    """Load a book with no pickle cache: (entries, errors, options). A temporary copy must not read or write the cache
+    of the real book: with BEANCOUNT_LOAD_CACHE_FILENAME the cache can be one file for both. Public as
+    bookbot.api.host.load_uncached."""
+    load = getattr(loader, "_uncached_load_file", None)
+    try:
+        return load(path, None, None, None) if load else loader.load_file(path)
+    except TypeError:  # Another version of Beancount: its own function.
+        return loader.load_file(path)
+
+
+def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[CheckResult]:
+    """The built-in checks of one book. load: the function that loads the main file. The load row has `data`
+    {"balance_failed": [{"account", "date"}, ...]} when a balance entry fails."""
     start = time.perf_counter()
-    entries, errors, options = loader.load_file(str(book.main_path))
+    entries, errors, options = load(str(book.main_path))
+    failed = balance_failures(errors)
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
-        detail="0 errors" if not errors else _short(f"{len(errors)} errors. " + " | ".join(
-            str(e.message) for e in errors[:3])))]
+        detail="0 errors" if not errors else _short(f"{len(errors)} error{'s' if len(errors) != 1 else ''}. " + " | ".join(
+            str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
     config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)
@@ -121,6 +190,20 @@ def check_book(book: Book, snapshot_file: Path) -> list[CheckResult]:
     return results
 
 
+def check_changes(book: Book, root: Path, changes: dict[Path, str], snapshot_file: str,
+                  skip: list[str] | tuple[str, ...] = ()) -> list[CheckResult]:
+    """The built-in checks of a book as it would be after the changes (path -> new text). They run on a temporary
+    copy of the repo (bookbot.write.overlay): the real files do not change. skip: folders to leave out of the copy
+    (the state folder). A path of the copy in a detail is given as the path of the repo."""
+    root = Path(root)
+    with overlay(root, changes, skip) as tmp:
+        results = check_book(book.model_copy(update={"root": tmp}), tmp / snapshot_file, load=load_uncached)
+    real = str(root.resolve())
+    for r in results:
+        r.detail = r.detail.replace(str(tmp), real).replace(str(tmp.resolve()), real)
+    return results
+
+
 def run_command(check_id: str, run: list[str], root: Path, book: str) -> CheckResult:
     """Run one command check from the repo root. It passes when the exit code is 0."""
     start = time.perf_counter()
@@ -134,6 +217,21 @@ def run_command(check_id: str, run: list[str], root: Path, book: str) -> CheckRe
     last = lines[-1] if lines else ""
     return CheckResult(book=book, check=check_id, ok=done.returncode == 0, seconds=_seconds(start),
                        detail=_short(last or f"exit {done.returncode}"), data=_json_object(last))
+
+
+def plugin_check(books) -> list[CheckResult]:
+    """One `plugins` row when the repo has plugins or `operations` modules: not ok when one of them did not load or
+    lost an operation (the CLI still works; this row makes CI and the pre-commit hook see it). No row otherwise."""
+    from bookbot import plugins
+
+    cat = plugins.current(books.root)
+    if not (books.plugins or books.operations or cat.failed or cat.problems):
+        return []
+    failed = cat.lines()
+    loaded = [s.name for s in cat.states.values() if s.status == "ok" and (s.name in books.plugins or s.name == "repo")]
+    detail = "; ".join(failed) if failed else f"loaded: {', '.join(loaded) or 'none'}"
+    return [CheckResult(book="all", check="plugins", ok=not failed, detail=_short(detail),
+                        data={"failed": [s.name for s in cat.failed], "problems": cat.problems})]
 
 
 @op("check.all", CheckIn, CheckOut, ui="Run all checks")
@@ -154,5 +252,7 @@ def check_all(inp: CheckIn) -> CheckOut:
             if check.books and not wanted & set(check.books):
                 continue
             results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
+    results += plugin_check(books)
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
-                    at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__)
+                    at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
+                    warnings=agent_settings_warnings(books.root) + mcp_token_warnings(books))

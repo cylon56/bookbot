@@ -31,7 +31,7 @@ def test_the_core_needs_no_extra():
 
     import bookbot
     extra = {"fava": ("fava", "flask"), "mcp": ("mcp",)}
-    allowed = {"fava": ("fava/ops_ext.py",), "mcp": ()}
+    allowed = {"fava": ("fava/ops_ext.py",), "mcp": ("mcp/server.py",)}
     root = Path(bookbot.__file__).parent
     for path in sorted(root.rglob("*.py")):
         tree = ast.parse(path.read_text())

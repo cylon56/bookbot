@@ -1,0 +1,38 @@
+# Run state of bookbot: the ledger lock, the refresh status and log, raw bank answers, the MCP audit log.
+.ingest/
+# Bank exports and statements. They hold account numbers and personal lines. The ledger is the record. Put each
+# export in inbox/<source>/. A file that you want in git anyway: git add -f FILE.
+inbox/
+raw/
+data/
+exports/
+downloads/
+*.ofx
+*.OFX
+*.qfx
+*.QFX
+*.qbo
+*.QBO
+# The proposals of an agent while it sets up the books with you (docs/setup-with-claude.md of bookbot).
+setup/
+# Your own Claude Code settings for this folder (bookbot mcp setup writes it).
+.claude/settings.local.json
+# The OpenCode config of this machine (bookbot mcp setup --client opencode writes the full path of bookbot-mcp).
+opencode.json
+# The copies of the old files that `bookbot mcp setup` keeps.
+*.bookbot-backup-*
+# The load cache of Beancount.
+*.picklecache
+# Python and tools.
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# Secrets: never in git. Keep them in the keychain or in environment variables.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets/

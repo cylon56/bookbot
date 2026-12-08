@@ -1,0 +1,107 @@
+{
+ "accounts": [
+  {
+   "available-balance": "1234.56",
+   "balance": "1234.56",
+   "balance-date": 1796666400,
+   "conn_id": "CON-0001",
+   "currency": "USD",
+   "extra": {},
+   "id": "ACT-CHK-0001",
+   "name": "Everyday Checking",
+   "transactions": [
+    {
+     "amount": "-60.00",
+     "description": "CITY POWER BILL",
+     "id": "TRN-K1",
+     "posted": 1796472000
+    },
+    {
+     "amount": "-12.00",
+     "description": "BOOK SHOP",
+     "id": "TRN-K2",
+     "pending": true,
+     "posted": 0,
+     "transacted_at": 1796634000
+    }
+   ]
+  },
+  {
+   "available-balance": "-18.34",
+   "balance": "-18.34",
+   "balance-date": 1796666400,
+   "conn_id": "CON-0002",
+   "currency": "USD",
+   "extra": {},
+   "id": "ACT-CRD-0002",
+   "name": "Rewards Card",
+   "transactions": [
+    {
+     "amount": "-42.10",
+     "description": "CORNER MARKET #12",
+     "id": "TRN-C1",
+     "payee": "Corner Market",
+     "posted": 1796126400,
+     "transacted_at": 1796029200
+    },
+    {
+     "amount": "-2.75",
+     "description": "TRANSIT FARE",
+     "id": "TRN-C3",
+     "posted": 1796299200
+    },
+    {
+     "amount": "-2.75",
+     "description": "TRANSIT FARE",
+     "id": "TRN-C4",
+     "posted": 1796299200
+    },
+    {
+     "amount": "-2.75",
+     "description": "TRANSIT FARE",
+     "id": "TRN-C5",
+     "posted": 1796299200
+    },
+    {
+     "amount": "50.00",
+     "description": "PAYMENT THANK YOU",
+     "id": "TRN-C6",
+     "posted": 1796385600
+    },
+    {
+     "amount": "-3.00",
+     "description": "SNACK BAR",
+     "id": "TRN-C8",
+     "posted": 1796587200
+    },
+    {
+     "amount": "-5.00",
+     "description": "COFFEE CART",
+     "id": "TRN-C2X",
+     "posted": 1796212800
+    },
+    {
+     "amount": "-9.99",
+     "description": "STREAMING CO",
+     "id": "TRN-C7",
+     "posted": 1796644800
+    }
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "conn_id": "CON-0001",
+   "name": "Example Bank",
+   "org_id": "ORG-1",
+   "sfin_url": "https://bridge.example.org/simplefin"
+  },
+  {
+   "conn_id": "CON-0002",
+   "name": "Sample Card Co",
+   "org_id": "ORG-2",
+   "sfin_url": "https://bridge.example.org/simplefin"
+  }
+ ],
+ "errlist": []
+}

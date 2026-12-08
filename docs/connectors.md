@@ -1,0 +1,366 @@
+# Connectors
+
+A connector fetches lines for a step of the pipeline: from a bank feed, from files that a person drops in a folder, or
+from a public API. bookbot has four connectors. Each one is in a plugin that bookbot ships (see `docs/plugins.md`):
+
+| Connector | What it reads | Secret | On by default | Page |
+|---|---|---|---|---|
+| `simplefin` | Banks and cards, through a SimpleFIN server (SimpleFIN Bridge). | the access URL | yes | this page |
+| `csv` | CSV exports of a bank, a card or an app. Presets `rocket-money`, `mint`. | none | yes | [csv](connectors/csv.md) |
+| `ofx` | OFX and QFX statement files of a bank or a card. | none | yes | [ofx](connectors/ofx.md) |
+| `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | no | [evm](connectors/evm.md) |
+
+A plugin that is on by default needs no line in `books.yaml`; `plugins: {csv: {enabled: false}}` turns one off. These
+plugins have all the surfaces of their manifests, so the operations of `simplefin` are MCP tools and Fava endpoints
+too; `plugins: {simplefin: {surfaces: [cli]}}` narrows them. (A plugin of another package gets only `[cli]` by
+default: see `plugins.md`.) `evm` is experimental, so it is off until `books.yaml` lists it:
+
+```yaml
+plugins:
+  evm: {}
+```
+
+A step that names a connector whose plugin is off fails when `sources.yaml` loads, with a message that says what to
+add. All four use only the Python standard library. This page tells how a connector step runs, how to set up
+`simplefin`, and what ships where.
+
+## How a connector step runs
+
+A step names a connector in place of a command:
+
+```yaml
+steps:
+  - id: bank
+    name: Banks and cards (SimpleFIN)
+    connector: simplefin
+    secret: keychain:bookbot-simplefin       # The access URL. Never the value.
+    windowed: true
+    window: {days: 14, margin: 7, catch_up_max: 90}   # days: 14 is the default of a simplefin step
+    timeout: 180
+    feeds: [bank-home]
+    profile: auto-post                       # or staged: every line gets the flag "!"
+    writes: ["home/sync/simplefin/*.beancount"]
+    options:
+      out: "home/sync/simplefin/{year}.beancount"
+      rules: "home/rules/simplefin.yaml"
+      accounts:
+        "ACT-0001": {account: "Assets:Bank:Checking"}
+        "ACT-0002": {account: "Liabilities:Card:Example"}
+      ignore_accounts: ["ACT-0003"]
+sources:
+  - id: bank-home
+    name: Banks and cards
+    book: home
+    files: ["home/sync/simplefin/*.beancount"]
+    schedule: daily
+    stale_days: 4
+```
+
+The runner runs the step as a command: `python -m bookbot.connectors.run --root ROOT --step bank --days N`. So a
+connector step has the same contract as any other step: one retry, the timeout, the checks, the undo and the commit.
+The connector process reads the secret itself. The secret is never in argv, in the output or in a file of the repo.
+
+The days: a daily run asks for the last `window.days` days. A `simplefin` step that does not set `window.days` asks
+for **14 days**. Each line is then in about 14 answers, so a line that the bank posts late, with an older date, still
+comes in, and the ledger keeps each one once (by its `import-id`). After an outage the runner asks for the days since
+the last good run plus `margin`, at most `catch_up_max` (90). The connector splits a long window into requests of at
+most `chunk_days` (45) days. The SimpleFIN Bridge refuses a request over 45 days (since December 2026; it was 90), so
+45 is also the most that `chunk_days` can be. The last request has no end date and reaches to now, so it counts too:
+it starts less than 45 days ago. A 90-day catch-up is three requests.
+
+The retry: when the connector command fails, the runner runs it once more with `--reuse-since`. If the first try
+fetched and saved a good answer before it failed (for example on a `writes` glob or a book that does not load), the
+retry posts that saved answer again and asks the server nothing. So a retry never spends the request budget twice.
+
+A file connector (`csv`, `ofx`) needs no `secret`. It reads the files that match its `files` globs. It makes no
+request.
+
+Each run:
+
+1. Fetch. The raw answers (or the text of the files) are saved in `.ingest/raw/<step>/` (mode 0600, not in git). They
+   hold no credential. Saved answers older than `raw_keep_days` (90) are deleted.
+2. Normalize. Each line becomes a neutral record with an `import-id`: `<connector>:<account>/<line id>`, for example
+   `simplefin:<account id>/<line id>`.
+3. Post. A line whose `import-id` is in the book is skipped. A new line gets the account of the first rule that
+   matches it. A line that no rule matches goes to `unmatched_out` or `unmatched_in` with the flag `!`, and the step
+   report lists it in `needs_decision`.
+4. Write. New entries go to the end of the file of their year. The step writes only files that match its `writes`,
+   and only files that the book loads.
+
+The ledger is the state. There is no side database. A run on another machine gives no duplicate.
+
+## A dry run checks what it would write
+
+A dry run (`python -m bookbot.connectors.run ... --dry-run`, `simplefin.replay`, `simplefin.remap`) writes nothing.
+It still checks the new text: it makes a temporary copy of the repo with the new entries and runs the built-in checks
+of the book there (load and `bean-check` errors, the locks, the snapshot). The command checks of `books.yaml` do not
+run.
+
+- The step report has `would_fail`: `false` when the checks pass, `true` when they fail. Then it also has
+  `check_errors` and a `WOULD FAIL` alert: a real run would fail `check.all` and be undone.
+- `python -m bookbot.connectors.run --dry-run` exits 1 when the checks would fail. `simplefin.replay` and
+  `simplefin.remap` give `ok: false`, `would_fail: true` and `check_errors`.
+- The copy is a folder in the temporary folder of the system. It has a link to each file of the repo, and a real
+  file for each file that the step would change. `.git`, the state folder (`.ingest`) and Beancount's pickle caches
+  stay out. The folder is removed at the end, also after an error. A real file is never opened for writing.
+- A real run is not checked twice: the runner (or the operation) runs `check.all` after the write and undoes the
+  files if a check fails, as before.
+
+A dry run of the pipeline shows the lines. `bookbot pipeline.execute --only <step>` (a dry run by default; the MCP tool
+`pipeline_execute` with `dry_run: true`) runs this dry run for each due step whose connector reads local files (`csv`,
+`ofx`). It keeps no snapshot. The result has:
+
+- `summary`: what a real run would do, in plain words. For example: "Dry run: nothing changed. A real run would run
+  rocket-money, then the checks, then commit if they pass. rocket-money (csv): would add 19 new lines to
+  books/personal/imports/2026.beancount; 2 lines wait for your decision (flag !); the checks pass on a copy with
+  them."
+- `previews`: for each of those steps, `new`, `files`, `new_lines` (the start of the text, at most 6000 characters),
+  `waits`, `alerts`, `would_fail` and `check_errors`. `ok` is false when a step would fail.
+- A step that fetches from the network (SimpleFIN, evm) or runs a command is not run in a dry run: the summary says
+  so.
+
+The step report of a connector has `summary` too, and a dry run has `new_lines`.
+
+## Balances
+
+Each connector gives the balance that the service or the file reports. The step asserts it at the **start of the
+balance day**: the balance less the lines of that day that it holds. Beancount checks a `balance` entry at the start of
+its day, so a line of that day that comes in a later run (a bank that posts late, a CSV exported at noon) does not make
+the entry wrong.
+
+- A `balance` entry is written only when the book already agrees, to the last digit of the reported amount.
+- Otherwise the step writes an `observed-balance` entry and a `BALANCE DRIFT` alert. The checks still pass.
+- The book balance is per account and currency. An account with two currencies gets two checks. As in Beancount,
+  it counts the sub-accounts of the account, and both legs of each new line (a rule can book a line to another
+  account of the step).
+- An account with a pending line gets no balance entry that run.
+- At most one entry for an account in `balance_every_days` (7).
+
+### A late line
+
+A feed can bring a line late, dated before a `balance` entry that the book has already, for example a balance from a
+statement or a crypto snapshot. Posting the line changes that balance, and `check.all` fails on it.
+
+- Before it writes, the step checks each new line and its other account. A line dated before a `balance` entry of the
+  book on one of its two accounts (or a parent account), in the same currency, gives a `LATE LINE` alert: the account,
+  the date, the text and the amount of the line, and the date of the balance entry. The step report lists it in
+  `late_lines`. A `pad` between the balance entry before and that one takes the change: no alert.
+- If `check.all` then fails on that balance (the runner, `simplefin.replay`, or the check of a dry run), a `LIKELY
+  CAUSE` alert of the step names the line and says what to do: a rule that books the line to another account (when
+  the balance is on its other account); a decision on the line (post it by hand, or add `custom "import-ignore"
+  "<import-id>"`); or a check of the source of the balance. The run is undone as before.
+- bookbot does not change the book to make the balance hold. A person decides.
+
+## The book
+
+The main file of the book must include the generated files and open the accounts:
+
+```beancount
+include "sync/simplefin/*.beancount"
+
+2026-01-01 open Liabilities:Card:Example USD
+2026-01-01 open Expenses:Uncategorized USD
+2026-01-01 open Income:Uncategorized USD
+```
+
+A mapped account that is not open is an alert, and its lines wait. A line dated before the `open` of one of its
+two accounts (or after its `close`) waits too, with a `NOT OPEN` alert that names the date. The other lines are
+posted.
+
+## Set up SimpleFIN
+
+1. Connect the banks at the SimpleFIN server (for example SimpleFIN Bridge). Make a setup token for bookbot.
+2. Claim the token. Paste it at the prompt. Do not put it in an argument: argv is in the shell history.
+
+   ```sh
+   bookbot simplefin.claim --step bank            # A dry run: it checks the token and sends nothing.
+   bookbot simplefin.claim --step bank --no-dry-run
+   ```
+
+   The access URL goes to the keychain at the `secret` of the step. A token works one time only. If the server
+   refuses the token (HTTP 403), someone may have claimed it first: revoke it at the server. An access URL that
+   another tool stored already can stay where it is: `secret: keychain:SERVICE/ACCOUNT` (on macOS the service and
+   the account of the item). Skip the claim then.
+3. List the accounts and copy their ids to `options.accounts`:
+
+   ```sh
+   bookbot simplefin.fetch_accounts --step bank   # One request (no lines). Command line only.
+   bookbot simplefin.accounts --step bank         # The last saved answer. No request.
+   ```
+
+   `simplefin.accounts` never asks the server: it lists the newest saved answer (of a run of the step, or of
+   `fetch_accounts`) and says how old it is (`as_of`, `age_hours`). It is the one an agent can call through MCP.
+   `simplefin.fetch_accounts` makes a request, so it is for the command line only, like `simplefin.claim`.
+
+4. Run the step: `bookbot pipeline.run` (or `pipeline.execute --only bank --no-dry-run`).
+
+`simplefin.claim` and `simplefin.fetch_accounts` are for the command line only. They are never MCP tools and never
+run on the Fava page. A real run of the pipeline does send a request: `pipeline.run` and `pipeline.execute` (the MCP
+tools `pipeline_run` and `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`) run the
+simplefin step after the person types the word `REFRESH`. That request counts toward the daily budget. Their dry run
+shows the plan only and sends nothing.
+
+## Options of the simplefin connector
+
+| Option | Default | What it does |
+|---|---|---|
+| `out` | (required) | The generated file. `{year}` becomes the year of the entry. |
+| `book` | the book of the sources that the step feeds | The book to read and write. |
+| `accounts` | `{}` | Account id at the server -> `{account, invert, currency, balances}`. |
+| `ignore_accounts` | `[]` | Account ids to leave out with no alert. |
+| `rules` | `""` | A rule file: `rules:` with `id`, `payee` (a regex), `to`, and optional `accounts`, `amount`, `since`, `until`, `narration`. |
+| `unmatched_out`, `unmatched_in` | `Expenses:Uncategorized`, `Income:Uncategorized` | The other account of a line that no rule matches. |
+| `pending` | `skip` | `file`: write pending lines as notes to `pending_out`. Each run writes that file again. A note changes no balance. |
+| `balances` | `verify` | `verify`: a `balance` entry only when it holds. Else an `observed-balance` entry and a BALANCE DRIFT alert. `observe`: only observations. `off`: none. |
+| `balance_every_days` | `7` | At most one balance entry for an account in this many days. |
+| `rotation_days` | `3` | See "Ids that change". |
+| `known_ids` | `[]` | Ids that an older importer wrote. See "Lines that an older importer booked". |
+| `allowed_hosts` | the two SimpleFIN Bridge hosts | The hosts that the claim URL and the access URL may use. Add another server only if you trust it. |
+| `max_requests_per_day` | `6` | The local request budget (at most 24, the limit of the server). |
+| `chunk_days` | `45` | Days in one request. At most 45, the limit of the SimpleFIN Bridge: a bigger value is refused when `sources.yaml` loads. If a run shows the alert "range exceeds", the server's limit is lower now: lower this. |
+| `timezone` | this machine | The time zone of the dates (IANA name). |
+| `raw_keep_days` | `90` | Saved answers older than this are deleted each time a fetch saves one. |
+
+Unknown options are refused when `sources.yaml` loads. The days of a daily fetch are `window.days` of the step (default
+14 for `simplefin`), not an option.
+
+## What it writes
+
+```beancount
+2026-12-01 * "Corner Market" "CORNER MARKET #12"
+  import-id: "simplefin:ACT-0002/TRN-C1"
+  rule: "groceries"
+  transacted: 2026-11-30
+  Liabilities:Card:Example                       -42.10 USD
+  Expenses:Groceries                              42.10 USD
+
+2026-12-06 balance Liabilities:Card:Example                        -5.35 USD
+  import-id: "simplefin-balance:ACT-0002/2026-12-06"
+```
+
+The balance entry is at the start of the day of the SimpleFIN `balance-date`. Its amount is the balance less the lines
+of that day posted at or before that time.
+
+A person may change an entry. Its `import-id` keeps it from coming back. To keep a deleted line out, add
+`custom "import-ignore" "<import-id>"` to the book.
+
+## Ids that change
+
+Some servers give old lines new ids, for example after a reconnect. A new line with the same account, amount and text
+as a booked line, within `rotation_days`, whose old id is gone from the answer, is not posted. The step report has a
+`possible-duplicate` item for it. Three equal charges with three ids stay three entries.
+
+## Lines that an older importer booked
+
+A book that an older tool filled has the lines of the bank already, with that tool's ids in metadata, not an
+`import-id`. Without help the first run posts each of them again. Tell the step where the old ids are:
+
+```yaml
+options:
+  known_ids:
+    - {meta: simplefin_id, form: "sfin:{line}"}       # simplefin_id: "sfin:TRN-1" is the line TRN-1 of any account
+    - {meta: bank_ref, form: "{account}/{line}"}      # bank_ref: "ACT-2/TRN-1" is the line TRN-1 of account ACT-2
+```
+
+- An entry of the book with that metadata, whose value has the form, counts as a booked line: a new line
+  `simplefin:<account>/<line>` with the same line id (and the same account, when the form has `{account}`) is a
+  duplicate, not a new entry. Account ids go through the remaps.
+- `form` has `{line}` one time and `{account}` at most one time. The rest must be the same text.
+- Nothing in the book is changed. New entries get an `import-id` as always.
+- Use it for a move from another tool. Test it first with a dry run (`simplefin.replay`) on a saved answer: `dupes`
+  should count the lines that the old tool booked.
+
+## A reconnect: remap the account
+
+After a reconnect at the server an account can have a new id. The step then says `NOT MAPPED: SimpleFIN account
+<new id>` and posts nothing for it. Tell bookbot that the new id is the old account:
+
+```sh
+bookbot simplefin.status --step bank                       # The old id stops getting lines; the new one is not mapped.
+bookbot simplefin.remap --step bank --old ACT-0002 --new ACT-0009              # A dry run: shows the entry.
+bookbot simplefin.remap --step bank --old ACT-0002 --new ACT-0009 --no-dry-run
+```
+
+It adds one entry to the generated file of this year, then runs `check.all` (and puts the file back if it fails):
+
+```beancount
+2026-12-08 custom "simplefin-remap" "ACT-0002" "ACT-0009"
+```
+
+From then on the two ids are one account:
+
+- A line booked as `simplefin:ACT-0002/TRN-C1` is known as `simplefin:ACT-0009/TRN-C1`: no duplicate.
+- The new id gets the mapping of the old one (`options.accounts`). Nothing changes in `sources.yaml`.
+- New lines are written with the new id. Old entries keep theirs: nothing is rewritten.
+- If the server gave the lines new ids too, the check of "Ids that change" holds them as `possible-duplicate`.
+- A chain works (`A` to `B`, then `B` to `C`). A remap that would make a loop is refused.
+
+On the api and ui surfaces a real remap needs the word `REMAP`.
+
+Why an entry in the book and not a setting in `sources.yaml`: the book is the dedup state. The `import-id` entries and
+`import-ignore` are in the book, so the remap is too. A copy of the book, a run on another machine, or a replay of an
+old answer gives the same result, the remap has a date, and it is in the same commit history as the entries it
+affects. The mapping of the old id is still the one place that says which book account the lines go to.
+
+## Errors and alerts
+
+- `errlist` of the server becomes alerts (`SIMPLEFIN con.auth: ...`). The server asks each app to show them.
+- HTTP 402: the subscription has lapsed. HTTP 403: the access is refused. Run `simplefin.claim` with a new token.
+  Both end the step as skipped.
+- `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
+  say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
+  would write". `BAD AMOUNT`: an amount that is not a plain number (NaN, Infinity, more than 15 digits before the
+  point); that line is skipped, the others are posted. `NOT READ` (`csv`, `ofx`): a file in the folder that no glob
+  of `files` reads, for example `Statement.CSV` for `*.csv`.
+- `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
+  mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
+  only.
+
+## Replay
+
+`bookbot simplefin.replay --step bank` posts the newest saved answer again, with no network: after a rule change, for
+a test, or to fix a run. It is a dry run by default, checked on a temporary copy (see "A dry run checks what it would
+write"). A real run (`--no-dry-run`, or the word `REFRESH` on the api and
+ui surfaces) writes, runs `check.all`, and puts every file back if a check fails.
+
+## What ships where
+
+Connectors come in four tiers.
+
+- **Core** (in `bookbot`, standard library only, each in a plugin of bookbot): `simplefin`, `csv` (with the presets
+  `rocket-money` and `mint`), `ofx`, and `evm` (experimental, off until `books.yaml` lists it). If `evm` leaves the
+  core, it moves to `bookbot-crypto`: it uses only the public connector protocol, but its steps then name
+  `crypto.evm` (a connector of a plugin is `<plugin>.<name>`).
+- **Extras** (planned; optional dependencies of `bookbot-ledger`): `[import]`, a bridge that runs your beangulp
+  importers; `[prices]`, a step that writes `price` entries with `beanprice`; `[xlsx]`, so `csv` can read `.xlsx`.
+- **Examples** (planned; in the docs, no code in the package): prices with `bean-price` as a `run:` step, a QuickBooks
+  migration with `csv`, statement PDFs that an agent turns into the fixed CSV format, a card CSV beside SimpleFIN
+  (`since` and `until`), and exchange and wallet-app CSV maps.
+- **Separate packages** (planned; own releases, a plugin manifest in `bookbot.plugins`): `bookbot-facts` (email
+  facts and receipts), `bookbot-crypto` (BTC, Solana, Safe, tax-tool CSV), `bookbot-ibkr` (IBKR Flex),
+  `bookbot-statements` (statement reconcile), and EU banks and brokerages. Plaid, Teller, exchanges with keys and
+  per-bank APIs are for third parties.
+
+Do not run two feeds on the same days for one account. A CSV line and a SimpleFIN line for the same charge have
+different ids, so both would post. Use `since` and `until` of the `csv` step.
+
+## Write a connector
+
+A connector is a class with `name`, `source` (the first part of each `import-id`), an `Options` model (a subclass of
+`bookbot.connectors.PostingOptions`), `fetch(ctx) -> Snapshot` and `normalize(snapshot, options) -> Batch`, and
+optionally `window_days` (the days of a daily fetch). Only `fetch` may use the network.
+
+- An `import-id` is `<source>:<account ref>/<line id>`. Then `custom "<source>-remap" "<old ref>" "<new ref>"` works
+  for it too.
+- A connector that needs no secret (a file connector) sets `needs_secret = False`.
+- A line may suggest its other account in `extra["to"]`, and say why in `extra["why"]` (the `rule` metadata). A rule of
+  the step wins over it. `csv` uses it for its `categories` map, `evm` for `transfer_account`.
+- Give a balance at the start of its day, less the lines of that day (see "Balances").
+- A network connector takes its HTTP function from `bookbot.connectors.simplefin.current_http()`. A test then wraps
+  the step in `with using_http(fake):` and makes no request.
+
+Put it in a plugin (`docs/plugins.md`): `connectors={"stripe": "bookbot_invoicing.stripe:Stripe"}` in the manifest,
+and `connector: invoicing.stripe` in `sources.yaml`, while `books.yaml` turns `invoicing` on. A connector of the repo
+itself is a path, `connector: package.module:Class` (`sources.yaml` must then belong to you). The older entry point
+group `bookbot.connectors` still works for a bare name; `plugins.doctor` says to publish a manifest in its place. See
+`bookbot/connectors/__init__.py`.

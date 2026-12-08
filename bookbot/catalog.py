@@ -1,30 +1,45 @@
-"""Load every operation: the ones of bookbot, then the ones of the repo (books.yaml `operations`).
+"""Load every operation: the ones of bookbot, the plugins of bookbot (simplefin), the ones of the repo (books.yaml
+`operations`), then the plugins that books.yaml turns on (books.yaml `plugins`). See bookbot.plugins.
 
-The CLI, the Fava extension and the MCP server all call load_operations(), so each surface has the same list.
+The CLI, the Fava extension and the MCP server each use the catalog of their repo (bookbot.plugins.current(root)):
+its `registry` holds the operations of that repo only. load_operations() is the older door: it loads the same catalog
+and also puts its operations in the global registry (bookbot.ops), for code that calls ops.run() with no registry.
+
+A repo module or a plugin that fails to load does not stop the others or the bookbot operations. Each surface shows
+why (problems()): the CLI on stderr, the MCP server on stderr, Fava on the Bookbot page, check.all in a `plugins` row.
 """
 
-import importlib
-import sys
 from pathlib import Path
 
-from bookbot.config import find_root, load_books
+BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.periods.ops", "bookbot.pipeline.audit", "bookbot.pipeline.morning",
+           "bookbot.pipeline.ops", "bookbot.pluginops", "bookbot.report", "bookbot.tasks")
 
-BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.pipeline.audit", "bookbot.pipeline.morning", "bookbot.pipeline.ops",
-           "bookbot.report", "bookbot.tasks")
+ERRORS: dict[str, str] = {}  # The repo modules of the last load_operations() that did not load, with the reason.
+_LAST: list[str] = []  # The lines of the last load_operations().
+_COPIED: set[str] = set()  # The names that load_operations() put in the global registry.
+
+
+def problems() -> list[str]:
+    """One line for each repo module or plugin of the last load that did not load, or that lost an operation."""
+    return list(_LAST)
 
 
 def load_operations(root: Path | str | None = None) -> list[str]:
-    """Import the operation modules. Return the names of the repo modules that were loaded. A repo with no
-    books.yaml has the bookbot operations only."""
-    for name in BUILTIN:
-        importlib.import_module(name)
-    try:
-        folder = find_root(Path(root) if root else None)
-    except FileNotFoundError:
-        return []
-    modules = load_books(folder).operations
-    if modules and str(folder) not in sys.path:
-        sys.path.insert(0, str(folder))  # The repo modules are not installed: they are files of the repo.
-    for name in modules:
-        importlib.import_module(name)
-    return list(modules)
+    """Load the catalog of the repo (a repo with no books.yaml has the bookbot operations only), and put its
+    operations in the global registry. Return the names of the repo modules that loaded."""
+    from bookbot import ops, plugins
+
+    cat = plugins.current(root, reload=True)
+    for name in _COPIED - set(cat.registry):
+        if ops._REGISTRY.get(name) is not None and ops._REGISTRY[name].plugin != "core":
+            del ops._REGISTRY[name]
+    _COPIED.clear()
+    for name, spec in cat.registry.items():
+        if spec.plugin != "core":
+            ops._REGISTRY[name] = spec
+            _COPIED.add(name)
+    ERRORS.clear()
+    ERRORS.update(cat.repo_errors)
+    _LAST[:] = cat.lines()
+    repo = cat.states.get("repo")
+    return [m for m in (repo.modules if repo else []) if m not in cat.repo_errors]

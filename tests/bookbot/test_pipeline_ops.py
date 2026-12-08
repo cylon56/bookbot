@@ -2,6 +2,8 @@
 
 import datetime as dt
 import json
+import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.pipeline import status
 from bookbot.pipeline.sources import load_pipeline
-from bookbot.testing import copy_repo
+from bookbot.testing import copy_repo, no_gpg_env
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"  # The shared fixtures of the tests.
 FIXTURE = FIXTURES / "bookbot_repo"
@@ -88,15 +90,82 @@ def test_plan_names_the_due_steps_the_window_and_the_old_sources(repo):
 
 
 def test_status_reads_the_status_file(repo):
-    assert ops.run("pipeline.status", {"root": str(repo)}) == {
-        "ok": True, "running": False, "run": "", "trigger": "", "started": "", "phase": "", "status": "", "commit": "",
-        "steps": {}, "failed": [], "alerts": []}
     (repo / ".ingest").mkdir()
     (repo / ".ingest" / "status.json").write_text(json.dumps({
         "run": "r9", "running": False, "status": "checks failed", "phase": "done",
         "steps": [{"id": "bank", "status": "ok"}, {"id": "prices", "status": "failed"}], "alerts": ["A"]}))
     out = ops.run("pipeline.status", {"root": str(repo)})
     assert (out["ok"], out["steps"], out["failed"], out["alerts"]) == (False, {"ok": 1, "failed": 1}, ["prices"], ["A"])
+    assert out["source"] == "state" and out["note"] == ""
+
+
+def test_with_no_status_file_the_status_is_the_newest_run_of_the_run_log(repo):
+    """A new clone or a cloud session has no status file. The status said ok: true with every field empty."""
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["source"], out["run"], out["status"], out["started"]) == (
+        False, "run log", "r2", "checks failed", "2026-11-25")
+    assert out["steps"] == {"ok": 1} and out["note"] == ("no status file on this machine; the last run in the run log "
+                                                          "(log.beancount): r2 at 2026-11-25, checks failed")
+    (repo / "log.beancount").write_text(LOG + """
+2026-11-27 custom "ingest-run" "r4"
+  kind: "ingest-run"
+  run: "r4"
+  started: "2026-11-27T06:00:00+00:00"
+  trigger: "cloud-daily"
+  status: "ok"
+  committed: "abc123"
+  summary: "1 step. ALERTS: BALANCE OLD: Assets:Bank. bank: new 2"
+2026-11-27 custom "ingest-step" "r4 bank"
+  kind: "ingest-step"
+  run: "r4"
+  step: "bank"
+  status: "failed"
+""")
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["run"], out["trigger"], out["commit"], out["failed"]) == (
+        True, "r4", "cloud-daily", "abc123", ["bank"])
+    assert out["alerts"] == ["BALANCE OLD: Assets:Bank"] and "r4 at 2026-11-27T06:00:00+00:00, ok" in out["note"]
+    (repo / "log.beancount").unlink()
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["source"], out["run"]) == (False, "", "")
+    assert out["note"] == "no run recorded: no status file on this machine, and no run in the run log (log.beancount)"
+
+
+R5 = """
+2026-11-28 custom "ingest-run" "r5"
+  kind: "ingest-run"
+  run: "r5"
+  status: "ok"
+  committed: "this commit"
+"""
+
+
+def test_this_commit_in_the_run_log_becomes_the_commit_that_added_the_run(repo):
+    """The runner writes the log before its commit, so the entry says "this commit". The status names that commit."""
+    env = {**os.environ, **no_gpg_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    (repo / "log.beancount").write_text(LOG + R5)
+    out = ops.run("pipeline.status", {"root": str(repo)})  # Not committed yet: git does not know it.
+    assert out["run"] == "r5" and out["commit"] == "" and out["note"].endswith(
+        "r5 at 2026-11-28, ok; its commit is not known here (a shallow clone, or not committed)")
+    git("commit", "-q", "-am", "the run")
+    sha = git("rev-parse", "--short", "HEAD")
+    (repo / "log.beancount").write_text(LOG + R5 + "; a later change of the log\n")
+    git("commit", "-q", "-am", "later")
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert out["commit"] == sha and out["note"].endswith("r5 at 2026-11-28, ok")
+    shallow = repo.parent / "shallow"  # A cloud checkout: one commit, which seems to add the whole log.
+    git("clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
+    out = ops.run("pipeline.status", {"root": str(shallow)})
+    assert out["run"] == "r5" and out["commit"] == "" and "its commit is not known here" in out["note"]
 
 
 def test_run_is_a_dry_run_by_default_and_a_real_run_starts_the_command(repo):
@@ -121,3 +190,52 @@ def test_a_second_run_is_refused_while_one_is_in_progress(repo):
     status.start(slow, repo, "cli")
     with pytest.raises(status.RunBusy):
         status.start(slow, repo, "cli")
+
+
+def test_the_dry_run_of_execute_shows_the_plan_of_its_own_inputs(repo):
+    """The dry run of pipeline.execute is what a person confirms: it gives `only`, `everything` and `trigger` to the
+    plan, and says whether the run commits. Before, it showed the plain plan whatever the inputs were."""
+    plain = ops.run("pipeline.execute", {"root": str(repo)})
+    assert {d["step"] for d in plain["plan"]["due"]} == {"bank", "prices"} and plain["would_commit"] is False
+    only = ops.run("pipeline.execute", {"root": str(repo), "only": ["prices"], "commit": True})
+    assert only["plan"]["due"] == [{"step": "prices", "reason": "asked", "fetch_days": 0}]
+    assert only["would_commit"] is True and only["status"] == "dry run: nothing ran"
+    (repo / "sources.yaml").write_text(SOURCES.replace("schedule: weekly}", "schedule: weekly, triggers: [button]}"))
+    mcp = ops.run("pipeline.execute", {"root": str(repo), "trigger": "mcp"})
+    assert [d["step"] for d in mcp["plan"]["due"]] == ["bank"]  # prices runs on the button only.
+
+
+def test_schedule_render_gives_the_full_path_of_the_program_and_a_log_folder_that_exists(repo, tmp_path, monkeypatch):
+    """cron and launchd have no PATH of a shell, and launchd does not make the folder of its log."""
+    import plistlib
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sh = bin_dir / "sh"
+    sh.write_text("#!/bin/sh\n")
+    sh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    out = ops.run("schedule.render", {"root": str(repo), "label": "books.test"})
+    assert f"&& {sh} -c " in out["crontab"]
+    plist = plistlib.loads(out["launchd"].encode())
+    assert plist["ProgramArguments"][0] == str(sh)
+    assert plist["StandardOutPath"] == str(Path.home() / "Library/Logs/books.test.log")
+    assert "run: sh -c " in out["github_actions"] and str(sh) not in out["github_actions"]  # PATH of the runner.
+    assert any(str(sh) in n for n in out["notes"])
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    out = ops.run("schedule.render", {"root": str(repo), "log": "/var/log/books.log"})
+    assert "&& sh -c " in out["crontab"] and "not on the PATH here" in out["notes"][0]
+    assert plistlib.loads(out["launchd"].encode())["StandardOutPath"] == "/var/log/books.log"
+
+
+def test_the_plan_lists_a_step_fed_elsewhere_as_not_due_and_its_source_still_goes_old(repo):
+    sources = repo / "sources.yaml"
+    sources.write_text(SOURCES.replace("  - {id: prices, run: [x], schedule: weekly}\n",
+                                       "  - {id: prices, run: [x], schedule: weekly}\n"
+                                       "  - {id: mail, run: [x], fed_by: an agent that reads the mailbox, feeds: [note]}\n"))
+    out = ops.run("pipeline.plan", {"root": str(repo), "today": "2026-11-30"})
+    assert [d["step"] for d in out["due"]] == ["bank", "prices"] and out["not_due"] == 1
+    assert out["not_due_steps"] == [{"step": "mail", "reason": "fed by an agent that reads the mailbox", "fetch_days": 0}]
+    assert "note" in [s["source"] for s in out["stale"]]
+    dry = ops.run("pipeline.execute", {"root": str(repo)})
+    assert "mail" not in [d["step"] for d in dry["plan"]["due"]]

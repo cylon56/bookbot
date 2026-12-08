@@ -120,3 +120,35 @@ def test_a_change_in_one_year_leaves_the_other_year_alone():
     changed = LEDGER.replace("Next year", "Changed")
     assert _digest(changed, 2024)[0] == CORE_2024
     assert _digest(changed, 2025)[0] != CORE_2025
+
+
+# The lock digest hashes the booked number of an elided posting. Beancount 3.2.1 and 3.2.2 interpolated with the
+# finest tolerance of the transaction; 3.2.3 made that an option (`use_precise_interpolation`, off by default). So
+# pyproject.toml excludes 3.2.1 and 3.2.2, and turning the option on in a book changes its locks (relock).
+
+MIXED = '''
+2024-01-01 open Assets:Bank
+2024-01-01 open Expenses:Food
+2024-03-01 * "Lunch"
+  Expenses:Food  4.8 EUR
+  Expenses:Food  2.97 EUR
+  Assets:Bank
+'''
+
+
+def test_an_elided_posting_books_with_the_default_interpolation():
+    entries, errors, _ = loader.load_string(MIXED)
+    assert not errors
+    txn = [e for e in entries if hasattr(e, "postings")][0]
+    assert str(txn.postings[-1].units) == "-7.8 EUR"  # 3.2.1 and 3.2.2 give -7.77 EUR: every lock of it breaks.
+
+
+def test_pyproject_excludes_the_beancount_versions_that_change_interpolation_and_the_fava_without_a_host_check():
+    import tomllib
+    from pathlib import Path
+
+    meta = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]
+    beancount = next(d for d in meta["dependencies"] if d.startswith("beancount"))
+    assert {"!=3.2.1", "!=3.2.2", ">=3"} <= set(beancount.removeprefix("beancount").replace(" ", "").split(","))
+    # fava-dashboards 2.0.3: the first that gives query rows as objects with Fava 1.31 (the starter dashboards).
+    assert meta["optional-dependencies"]["fava"] == ["fava>=1.31", "fava-dashboards>=2.0.3"]

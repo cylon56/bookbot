@@ -126,3 +126,95 @@ def test_the_operation_is_a_read_operation_with_no_button():
     load_operations()
     spec = {o.name: o for o in ops.operations()}["pipeline.morning"]
     assert not spec.writes and spec.ui == "" and spec.tool_name == "pipeline_morning"
+
+
+def test_a_log_of_the_bookbot_runner_does_not_claim_that_every_step_was_due():
+    """bookbot's own runner logs no `not_due` (the run log text is a contract, so it stays as it is). The summary must
+    not say "Steps not due: none" for such a log: it does not know."""
+    from bookbot.pipeline import runner
+
+    rec = {"id": "r1", "started": "2026-12-02T06:30:00-05:00", "trigger": "cli", "status": "ok", "summary": ""}
+    text = runner.log_entries(rec, [{"id": "bank", "name": "Bank", "status": "ok", "counts": {}}])
+    s = morning.summarize(parse(text), TODAY)
+    assert s.not_due_logged is False and s.not_due.count == 0
+    lines = morning.render(s, morning.OldSources()).splitlines()
+    assert "Steps not due: not in the run log" in lines and "Steps not due: none" not in lines
+    logged = morning.summarize(parse(run("r1", "2026-12-02", "09:00:00", "cli", not_due="")), TODAY)
+    assert logged.not_due_logged is True
+    assert "Steps not due: none" in morning.render(logged, morning.OldSources())
+
+
+def test_a_step_fed_elsewhere_is_not_reported_as_skipped_or_not_due(repo):
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok"), ("mail", "skipped")],
+              alerts="", not_due="prices,mail")
+    s = morning.summarize(parse(log), TODAY, fed={"mail": "the mail agent"})
+    assert s.skipped.count == 0 and s.not_due.items == ["prices"]
+    assert s.fed_elsewhere.items == ["mail fed by the mail agent"]
+    text = morning.render(s, morning.OldSources())
+    assert "Skipped steps: none" in text and "Fed elsewhere, never due: mail fed by the mail agent" in text
+    # The operation reads fed_by from sources.yaml; the source of the step still goes old.
+    (repo / "sources.yaml").write_text(SOURCES.replace("  - {id: mail, run: [x]}",
+                                                       "  - {id: mail, run: [x], fed_by: the mail agent, feeds: [bank-biz]}"))
+    (repo / "log.beancount").write_text(log)
+    out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
+    assert out["skipped"]["count"] == 0 and out["fed_elsewhere"]["items"] == ["mail fed by the mail agent"]
+    assert [x["source"] for x in out["old_sources"]["items"]] == ["bank-biz"]
+
+
+def test_the_morning_and_the_plan_give_one_due_state_for_one_trigger(repo):
+    """The live test: the plan (no trigger) said onchain was due, and the morning (a cloud run, which does not run
+    onchain) said it was not. The morning now gives the steps due now for the trigger of the newest run, from the
+    same plan as pipeline.plan, and pipeline.plan takes the trigger."""
+    (repo / "sources.yaml").write_text(SOURCES.replace("steps:\n",
+                                                       "steps:\n  - {id: onchain, run: [x], triggers: [cli, button]}\n"))
+    (repo / "log.beancount").write_text(LOG + run("r6", "2026-12-03", "06:30:00", "cloud-daily",
+                                                  steps=[("bank", "ok")], not_due="onchain,prices"))
+    today = {"root": str(repo), "today": str(TODAY)}
+    out = ops.run("pipeline.morning", today)
+    assert out["newest"]["trigger"] == "cloud-daily" and out["not_due"]["items"] == ["onchain", "prices"]
+    cloud = ops.run("pipeline.plan", {**today, "trigger": "cloud-daily"})
+    assert cloud["trigger"] == "cloud-daily"
+    assert out["due_now"] == {"trigger": "cloud-daily", "steps": {
+        "count": len(cloud["due"]), "items": [d["step"] for d in cloud["due"]], "more": 0}}
+    assert "onchain" not in out["due_now"]["steps"]["items"]
+    assert {"step": "onchain", "reason": "not on trigger cloud-daily", "fetch_days": 0} in cloud["not_due_steps"]
+    for trigger in ("cli", None):  # No trigger: cli, the person who runs the command.
+        plan = ops.run("pipeline.plan", {**today, **({"trigger": trigger} if trigger else {})})
+        assert plan["trigger"] == "cli" and "onchain" in [d["step"] for d in plan["due"]]
+    anyone = ops.run("pipeline.plan", {**today, "trigger": ""})  # Empty: any trigger.
+    assert anyone["trigger"] == "" and "onchain" in [d["step"] for d in anyone["due"]]
+    line = next(x for x in out["text"].splitlines() if x.startswith("Due now for "))
+    assert line == "Due now for cloud-daily (as pipeline.plan --trigger cloud-daily): " + (
+        ", ".join(out["due_now"]["steps"]["items"]) or "none")
+
+
+def test_with_no_run_the_morning_and_the_plan_both_plan_for_cli(repo):
+    """The live test: with no trigger, pipeline.plan planned for any trigger. Now both default to cli."""
+    (repo / "sources.yaml").write_text(SOURCES.replace("steps:\n", "steps:\n  - {id: onchain, run: [x], triggers: [button]}\n"))
+    (repo / "log.beancount").write_text("")
+    today = {"root": str(repo), "today": str(TODAY)}
+    out, plan = ops.run("pipeline.morning", today), ops.run("pipeline.plan", today)
+    assert out["due_now"]["trigger"] == plan["trigger"] == "cli"
+    assert out["due_now"]["steps"]["items"] == [d["step"] for d in plan["due"]] and "onchain" not in out["due_now"]["steps"]["items"]
+    assert {"step": "onchain", "reason": "not on trigger cli", "fetch_days": 0} in plan["not_due_steps"]
+
+
+def test_who_feeds_a_step_can_have_brackets_and_none_are_nested():
+    """The live test: "mail-receipts (fed by an agent (docs/mail.md step 2))"."""
+    s = morning.summarize([], TODAY, fed={"mail-receipts": "an agent (docs/mail.md step 2)",
+                                          "mail": "the mail agent"})
+    assert s.fed_elsewhere.items == ["mail-receipts fed by an agent (docs/mail.md step 2)",
+                                     "mail fed by the mail agent"]
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], not_due="")
+    text = morning.render(morning.summarize(parse(log), TODAY, fed={"mail-receipts": "an agent (docs/x.md step 2)",
+                                                                    "mail": "the mail agent"}), morning.OldSources())
+    assert ("Fed elsewhere, never due: mail-receipts fed by an agent (docs/x.md step 2); mail fed by the mail agent"
+            in text.splitlines())
+
+
+def test_a_long_alert_is_cut_at_the_end_of_a_word():
+    long = "BALANCE DRIFT: " + " ".join(["Assets:Bank:Checking-Example"] * 20)
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], alerts=joined(long))
+    (row,) = morning.summarize(parse(log), TODAY).new.items
+    assert len(row.text) <= 300 and row.text.endswith("Assets:Bank:Checking-Example…")
+    assert long.startswith(row.text[:-1])

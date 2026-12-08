@@ -68,7 +68,8 @@ def test_the_report_operation_on_a_repo(tmp_path):
         ops.run("report.determinism", {"root": str(repo), "books": ["zz"]})
 
 
-def test_schedule_render_gives_each_scheduler_file(tmp_path):
+def test_schedule_render_gives_each_scheduler_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))  # No uv on the PATH: the command stays as it is.
     load_operations(tmp_path)
     repo = copy_repo(FIXTURE, tmp_path / "repo")
     (repo / "sources.yaml").write_text("pipeline: {run_at: '07:15'}\nsteps:\n  - {id: a, run: [x]}\n")

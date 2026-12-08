@@ -3,16 +3,47 @@
 import json
 import sys
 
-from bookbot.catalog import load_operations
-from bookbot.config import UntrustedRoot
+from bookbot import plugins
+from bookbot.catalog import load_operations, problems
+from bookbot.config import ConfigError, UntrustedRoot
 from bookbot.ops import cli
+from bookbot.posix import NoPosixLocks
 
 
 def main() -> int:
+    """Run the command. A config problem (no books.yaml, a bad books.yaml, a books.yaml of another user) is one JSON
+    line with `ok: false` and exit code 2, as an OpError is. So is a lock on a system with no POSIX locks.
+    A plugin (or a module of books.yaml `operations`) that does not load is one line on stderr; the other operations
+    work. With BOOKBOT_PLUGINS_STRICT=1 it is an error: one JSON line, exit 2 (for CI and the pre-commit hook).
+    `bookbot init DIR` makes a new repo (bookbot.starter), and `bookbot doctor` checks the setup (bookbot.doctor):
+    they need no books.yaml. `bookbot --version` prints the version."""
+    if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
+        from bookbot.mcp.cli import main as mcp_main
+
+        return mcp_main(sys.argv[2:])
+    if sys.argv[1:2] == ["init"]:
+        from bookbot.starter import main as init
+
+        return init(sys.argv[2:])
+    if sys.argv[1:2] == ["doctor"]:  # `bookbot doctor`: it needs no books.yaml (bookbot.doctor).
+        from bookbot.doctor import main as doctor
+
+        return doctor(sys.argv[2:])
+    if sys.argv[1:2] in (["--version"], ["version"]):
+        from bookbot import __version__
+
+        print(f"bookbot {__version__}")
+        return 0
     try:
         load_operations()
-        return cli()
-    except UntrustedRoot as e:
+        for line in problems():  # stderr: stdout stays one JSON line.
+            print(f"bookbot: {line}", file=sys.stderr)
+        if problems() and plugins.strict():
+            print(json.dumps({"ok": False, "error": f"a plugin did not load ({plugins.STRICT_ENV}=1). Run `bookbot "
+                              "plugins.doctor` to see why."}))
+            return 2
+        return cli(registry=plugins.current().registry)
+    except (UntrustedRoot, ConfigError, FileNotFoundError, NoPosixLocks) as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
 

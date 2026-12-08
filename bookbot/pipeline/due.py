@@ -20,6 +20,8 @@ class Due:
 
 
 def is_due(step: Step, last_good: dt.date | None, today: dt.date, weekly_on: str = "mon") -> tuple[bool, str]:
+    if step.fed_by:  # Its data comes from outside the pipeline: a run has nothing to do for it.
+        return False, f"fed by {step.fed_by}"
     if step.schedule == "manual":
         return False, "manual"
     if last_good is None:
@@ -57,7 +59,8 @@ def plan(pipeline: Pipeline, last_good: dict[str, dt.date], today: dt.date, only
          everything: bool = False, trigger: str | None = None) -> list[Due]:
     """The run plan, in run order. only: these steps (and nothing else). everything: each scheduled step, due or
     not. A step that is due pulls in the steps that it needs, when they did not run today. trigger: a step whose
-    `triggers` list does not name it is not due (only: the step runs all the same)."""
+    `triggers` list does not name it is not due (only: the step runs all the same). A step with `fed_by` is never
+    due, not with everything and not as a need: only when asked."""
     rows: dict[str, Due] = {}
 
     def window_of(s: Step) -> tuple[int, tuple[dt.date, dt.date] | None]:
@@ -70,7 +73,7 @@ def plan(pipeline: Pipeline, last_good: dict[str, dt.date], today: dt.date, only
         due, reason = is_due(s, last_good.get(s.id), today, pipeline.pipeline.weekly_on)
         if only is not None:
             due, reason = (s.id in only), ("asked" if s.id in only else "not asked")
-        elif everything and s.schedule != "manual":
+        elif everything and s.schedule != "manual" and not s.fed_by:
             due, reason = True, "all"
         if only is None and not s.runs_on(trigger):
             due, reason = False, f"not on trigger {trigger}"
@@ -80,7 +83,8 @@ def plan(pipeline: Pipeline, last_good: dict[str, dt.date], today: dt.date, only
         for s in reversed(pipeline.ordered()):
             if rows[s.id].due:
                 for need in s.needs:
-                    if not rows[need].due and last_good.get(need) != today and pipeline.step(need).runs_on(trigger):
+                    step = pipeline.step(need)
+                    if not rows[need].due and last_good.get(need) != today and step.runs_on(trigger) and not step.fed_by:
                         days, gap = window_of(pipeline.step(need))
                         rows[need] = Due(need, True, f"needed by {s.id}", days, gap)
     return [rows[s.id] for s in pipeline.ordered()]

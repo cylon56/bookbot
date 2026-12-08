@@ -67,6 +67,12 @@ def test_a_write_is_a_dry_run_by_default(reg, capsys):
     assert json.loads(capsys.readouterr().out)["total"] == 1
 
 
+def test_a_cli_write_needs_no_word(reg, capsys):
+    """The command line is the surface of the person: --no-dry-run writes, with no terminal and no word."""
+    assert ops.cli(["note.write", "--text", "x", "--no-dry-run"], reg) == 0
+    assert json.loads(capsys.readouterr().out)["total"] == 1
+
+
 def test_a_writing_operation_needs_a_dry_run_field():
     with pytest.raises(ValueError, match="dry_run"):
         @ops.op("bad.write", AddIn, AddOut, writes=True, registry={})
@@ -81,6 +87,38 @@ def test_an_operation_needs_a_docstring_and_a_unique_name(reg):
         @ops.op("math.add", AddIn, AddOut, registry=reg)
         def again(inp):
             """Again."""
+
+
+def test_two_operations_never_share_one_mcp_tool_name():
+    """`a.b_c` and `a_b.c` are both the tool `a_b_c`. The second one is refused when it registers."""
+    registry: dict = {}
+
+    @ops.op("a.b_c", AddIn, AddOut, registry=registry)
+    def first(inp):
+        """First."""
+
+    with pytest.raises(ValueError, match="MCP tool name 'a_b_c'.*'a.b_c'"):
+        @ops.op("a_b.c", AddIn, AddOut, registry=registry)
+        def second(inp):
+            """Second."""
+    with pytest.raises(ValueError, match="MCP tool name 'a_b_c'"):
+        @ops.op("a-b.c", AddIn, AddOut, registry=registry)
+        def third(inp):
+            """Third."""
+    assert list(registry) == ["a.b_c"]
+
+
+def test_attach_refuses_two_tools_with_one_name(reg):
+    """A registry made by hand (not by op()) can still have two: attach() refuses it."""
+    spec = reg["math.add"]
+    hand = {"math.add": spec, "math_add": ops.Op("math_add", spec.fn, AddIn, AddOut, False, "Add.")}
+
+    class Server:
+        def add_tool(self, fn, name=None, description=None):
+            pass
+
+    with pytest.raises(ValueError, match="MCP tool name 'math_add'"):
+        ops.attach(Server(), hand, read_only=True)
 
 
 def test_as_tool_has_the_signature_of_the_input_model(reg):
@@ -100,16 +138,18 @@ def test_attach_adds_each_tool_and_read_only_skips_writes(reg):
             self.tools[name] = fn
 
     server = Server()
-    assert ops.attach(server, reg) == ["math_add", "note_write"]
+    assert ops.attach(server, reg, unconfirmed_writes=True) == ["math_add", "note_write"]
     assert server.tools["math_add"](a=2) == {"ok": True, "total": 4}
     assert ops.attach(Server(), reg, read_only=True) == ["math_add"]
+    with pytest.raises(ValueError, match="note.write writes"):  # No silent write tool (test_mcp.py).
+        ops.attach(Server(), reg)
 
 
 def test_attach_works_with_the_real_mcp_server(reg):
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer("test")
-    assert ops.attach(server, reg) == ["math_add", "note_write"]
+    assert ops.attach(server, reg, read_only=True) == ["math_add"]
 
 
 def test_render_docs_lists_each_operation(reg):
@@ -158,7 +198,7 @@ def test_attach_passes_the_fixed_fields_to_each_tool(reg):
             self.tools[name] = fn
 
     server = Server()
-    ops.attach(server, reg, fixed={"b": 10})
+    ops.attach(server, reg, fixed={"b": 10}, read_only=True)
     assert "b" not in inspect.signature(server.tools["math_add"]).parameters
     assert server.tools["math_add"](a=1)["total"] == 11
 
@@ -188,3 +228,55 @@ def test_out_writes_the_same_line_to_a_file_in_one_step(reg, capsys, tmp_path):
     assert "bad input" in json.loads(target.read_text())["error"]
     assert [p.name for p in target.parent.iterdir()] == ["result.json"]
     assert "out" not in AddIn.model_fields and ops.OUT_DEST not in AddIn.model_fields
+
+
+@pytest.mark.parametrize("surfaces,ui,expected", [
+    (None, "", {"cli": True, "mcp": True, "api": True, "ui": False}),
+    (None, "Add", {"cli": True, "mcp": True, "api": True, "ui": True}),
+    (("cli",), "", {"cli": True, "mcp": False, "api": False, "ui": False}),
+    (("cli", "api"), "", {"cli": True, "mcp": False, "api": True, "ui": False}),
+    (("mcp",), "", {"cli": False, "mcp": True, "api": False, "ui": False}),
+])
+def test_each_surface_asks_on(surfaces, ui, expected, capsys):
+    """One question for every surface: spec.on(surface). cli(), call() and attach() all ask it."""
+    reg: dict = {}
+
+    @ops.op("math.add", AddIn, AddOut, surfaces=surfaces, ui=ui, registry=reg)
+    def add(inp):
+        """Add."""
+        return AddOut(ok=True, total=0)
+
+    spec = reg["math.add"]
+    assert {s: spec.on(s) for s in ops.SURFACES} == expected
+    assert spec.cli_only is (surfaces == ("cli",))
+    assert (ops.cli(["math.add", "--a", "1"], reg) == 0) is expected["cli"]
+    capsys.readouterr()
+    for surface in ("api", "ui"):
+        if expected[surface]:
+            assert ops.call("math.add", {"a": 1}, surface=surface, registry=reg)["ok"]
+        else:
+            with pytest.raises(ops.OpError):
+                ops.call("math.add", {"a": 1}, surface=surface, registry=reg)
+
+    class Server:
+        def add_tool(self, fn, name=None, description=None):
+            pass
+
+    assert (ops.attach(Server(), reg, read_only=True) == ["math_add"]) is expected["mcp"]
+
+
+def test_cli_only_is_short_for_the_cli_surface():
+    reg: dict = {}
+
+    @ops.op("x.y", AddIn, AddOut, cli_only=True, registry=reg)
+    def fn(inp):
+        """Do x."""
+
+    assert reg["x.y"].surfaces == {"cli"} and reg["x.y"].cli_only
+    assert ops.describe(reg)[0]["cli_only"] is True and ops.describe(reg)[0]["surfaces"] == ["cli"]
+    with pytest.raises(ValueError, match="surfaces must be some of"):
+        ops.op("x.z", AddIn, AddOut, surfaces=("cli", "fax"), registry=reg)
+    with pytest.raises(ValueError, match="need ui"):
+        @ops.op("x.w", AddIn, AddOut, surfaces=("cli", "api"), ui="W", registry=reg)
+        def w(inp):
+            """W."""

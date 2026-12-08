@@ -12,11 +12,13 @@ All paths are from the repo root. Code reads them here, so a move of a book is a
 """
 
 import os
+import re
 from functools import cache
 from pathlib import Path
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CONFIG_NAME = "books.yaml"
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
@@ -26,10 +28,18 @@ class UntrustedRoot(PermissionError):
     """The books.yaml that the search found, or its folder, belongs to another user."""
 
 
+class ConfigError(ValueError):
+    """books.yaml cannot be used: bad YAML, an unknown key, or a value of the wrong type. The message names the file
+    and each problem."""
+
+
 class Owner(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
     email: str
+
+
+TOKEN_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}")
 
 
 class McpConfig(BaseModel):
@@ -40,6 +50,38 @@ class McpConfig(BaseModel):
     tokens_file: str  # In git. It holds hashes only.
     audit_db: str  # SQLite, out of git.
     config_file: str | None = None  # Server settings of the repo (for example push). Optional.
+    # False: `bookbot mcp serve` also starts with no token (stdio, one person, one machine). See docs/mcp.md.
+    require_token: bool = True
+    # Where the server finds its token when the env variable BOOKBOT_MCP_TOKEN is not set: a reference, never the
+    # token. keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME (bookbot.connectors.secrets).
+    # `bookbot mcp token mint --name X --keychain` stores a new token there.
+    token: str | None = None
+    # Which server the clients start: `bookbot` (bookbot-mcp, the default) or `own` (a server of the repo, built on
+    # bookbot.api.host). Only `bookbot doctor` reads it: then a client that starts another command is fine, and the
+    # token is the one at `token` (the own server reads its own env variable, not BOOKBOT_MCP_TOKEN).
+    server: Literal["bookbot", "own"] = "bookbot"
+
+    @field_validator("token")
+    @classmethod
+    def _token_ref(cls, value: str | None) -> str | None:
+        from bookbot.connectors.secrets import SecretError, check_ref
+
+        if value is None:
+            return None
+        try:
+            return check_ref(value)
+        except SecretError as e:
+            raise ValueError(f"{e}. Never put the token itself in books.yaml") from None
+
+    @field_validator("token_prefix")
+    @classmethod
+    def _prefix(cls, value: str) -> str:
+        """A letter, then up to 31 letters and digits. A `_` would split the token in the wrong place, so no token
+        would ever be valid. The redact filter knows this shape (bookbot.security.TOKEN_SHAPES)."""
+        if not TOKEN_PREFIX.fullmatch(value):
+            raise ValueError(f"token_prefix is a letter, then up to 31 letters or digits (no '_', '-' or space), "
+                             f"not {value!r}")
+        return value
 
 
 class Check(BaseModel):
@@ -94,6 +136,33 @@ class FavaConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     writes: bool = False  # True: the Fava extension may run an operation that writes (with its word). Default: dry runs only.
+
+
+Surface = Literal["cli", "mcp", "api", "ui"]
+
+
+def _secret_ref(value: str) -> str:
+    if not value.startswith(("keychain:", "env:")) or len(value.split(":", 1)[1].strip()) == 0:
+        raise ValueError("a secret is a reference (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME), never the value itself")
+    return value
+
+
+# A config field that holds a secret takes only a reference to it. A plugin uses it in its config model, so a pasted
+# secret in books.yaml is an error at load. bookbot.connectors.secrets resolves a reference.
+SecretRef = Annotated[str, AfterValidator(_secret_ref)]
+
+
+class PluginEntry(BaseModel):
+    """One plugin that this repo turns on (books.yaml `plugins: {<name>: {...}}`). An installed plugin that is not
+    listed is never imported. `config` is checked by the plugin's own model when the plugin loads (bookbot.plugins)."""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = True  # False: listed, but never imported.
+    version: str = ""  # A version range of the package, for example ">=0.3,<0.4". Empty: any.
+    # The surfaces that this repo grants. Not given: the command line only (a plugin bookbot ships: all that its
+    # manifest allows). An agent (mcp) or a page (api, ui) gets an operation of a plugin only when it is listed here.
+    surfaces: list[Surface] | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class Book(BaseModel):
@@ -171,6 +240,7 @@ class BookSet(BaseModel):
     mcp: McpConfig | None = None
     checks: list[Check] = Field(default_factory=list)
     operations: list[str] = Field(default_factory=list)  # Modules of the repo that register operations.
+    plugins: dict[str, PluginEntry] = Field(default_factory=dict)  # Installed plugins that this repo turns on.
     tasks: list[Task] = Field(default_factory=list)
     names: Names = Field(default_factory=Names)
     fava: FavaConfig = Field(default_factory=FavaConfig)
@@ -199,6 +269,16 @@ def _home() -> Path | None:
         return Path.home().resolve()
     except (OSError, RuntimeError):
         return None
+
+
+def check_owner_file(path: Path) -> None:
+    """Raise UntrustedRoot when the file at path belongs to another user (as check_owner does for books.yaml). For a
+    file that names code to import, for example a `connector: package.module:Class` of sources.yaml."""
+    if os.environ.get(TRUST_ENV) == "1" or not hasattr(os, "geteuid"):
+        return
+    if path.stat().st_uid != os.geteuid():
+        raise UntrustedRoot(f"{path} belongs to another user, so bookbot does not import the code that it names. If "
+                            f"you trust it, set {TRUST_ENV}=1.")
 
 
 def check_owner(folder: Path) -> None:
@@ -241,16 +321,45 @@ def load_books(root: Path | str | None = None) -> BookSet:
     return _load(str(find_root(Path(root) if root else None)))
 
 
+def _problems(error: ValidationError, where: str = "") -> str:
+    return "; ".join(f"{'.'.join(filter(None, (where, *map(str, e['loc'])))) or 'top level'}: {e['msg']}"
+                     for e in error.errors())
+
+
 @cache
 def _load(root: str) -> BookSet:
-    raw = yaml.safe_load((Path(root) / CONFIG_NAME).read_text()) or {}
+    path = Path(root) / CONFIG_NAME
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
+    if not isinstance(raw, dict) or not isinstance(raw.get("books") or {}, dict):
+        raise ConfigError(f"{path}: the file must be a mapping, and `books` a mapping of book ids")
     books = {}
     for book_id, spec in (raw.get("books") or {}).items():
+        if not isinstance(spec or {}, dict):
+            raise ConfigError(f"{path}: books.{book_id}: a book must be a mapping")
         spec = dict(spec or {})
+        fixed = sorted(k for k in ("id", "root") if k in spec)
+        if fixed:
+            raise ConfigError(f"{path}: books.{book_id}: {', '.join(fixed)}: not a key of a book (the id of a book is "
+                              "its key under `books`, and its root is the folder of books.yaml)")
         spec.setdefault("entity", book_id)
-        books[book_id] = Book(id=book_id, root=Path(root), **spec)
-    return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
-                   tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+        try:
+            books[book_id] = Book(id=book_id, root=Path(root), **spec)
+        except ValidationError as e:
+            raise ConfigError(f"{path}: {_problems(e, f'books.{book_id}')}") from None
+    plugins = raw.get("plugins") or {}
+    if isinstance(plugins, dict):
+        # YAML 1.1 reads a key like `off:` or `yes:` as a boolean. Keep it as "false"/"true", so the file still loads;
+        # plugins.doctor says to quote the name.
+        plugins = {(k if isinstance(k, str) else str(k).lower()): v for k, v in plugins.items()}
+    try:
+        return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
+                       plugins=plugins,
+                       tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+    except ValidationError as e:
+        raise ConfigError(f"{path}: {_problems(e)}") from None
 
 
 def names_of(root: Path | str) -> Names:

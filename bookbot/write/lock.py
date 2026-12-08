@@ -14,13 +14,13 @@ into the file, so a writer that finds the lock busy can say who holds it.
 """
 
 import contextlib
-import fcntl
 import os
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+from bookbot import posix
 from bookbot.config import names_of
 from bookbot.generated import write_generated
 
@@ -85,6 +85,7 @@ def ledger_lock(root: Path, wait: float = 0, purpose: str = ""):
         ignore = path.parent / ".gitignore"
         if not ignore.exists():  # The folder holds run state only. Keep it out of git in every copy of the repo.
             write_generated(ignore, "*\n")
+        fcntl = posix.fcntl("the ledger lock")
         f = open(path, "a+")
         while True:
             try:

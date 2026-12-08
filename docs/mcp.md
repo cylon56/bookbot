@@ -1,0 +1,425 @@
+# The MCP server
+
+bookbot has an MCP server. An MCP client (Claude Code, Claude Desktop, or another) starts it and talks to it on
+stdio. The server gives the operations of your repo to the agent as tools. It is for the owner of the books only.
+
+```
+bookbot mcp serve --root /path/to/books        # The client runs this. So does `bookbot-mcp --root ...`.
+bookbot mcp serve --root /path/to/books --read-only
+```
+
+It needs the extra: `bookbot-ledger[mcp]`.
+
+## What it gives
+
+Each operation is a tool. The name of the tool is the name of the operation with `_` for `.` (`task.list` is
+`task_list`). The operations of your repo (books.yaml `operations`) are tools too.
+
+Each tool has a kind. The kind is in the `_meta` of the tool (`bookbot/kind`), and in its description. The server
+does not start if a tool has no kind.
+
+| Kind | What it does | Tools of bookbot |
+|---|---|---|
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH) |
+
+A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
+`checks`. Treat books.yaml as code (see `SECURITY.md`).
+
+The dry run of `pipeline_execute` says what a real run would do: `summary` (plain words) and `previews` (for a step
+that reads local files, `csv` or `ofx`: the number of new lines, the files, the start of the new text, the lines that
+would wait, and whether the checks pass). Read it to the person before a real run.
+
+The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
+`simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
+tools (see `docs/connectors.md`). `books.yaml` can keep all of them away from agents:
+`plugins: {simplefin: {surfaces: [cli]}}`.
+`pipeline_run` and `pipeline_execute` do make a request when the person types `REFRESH`: the real run runs each due
+step, the simplefin step too, and that request counts toward the daily budget. Their dry run sends none.
+
+A plugin of another package (`docs/plugins.md`) adds tools only when `books.yaml` grants it `mcp`
+(`plugins: {<name>: {surfaces: [cli, mcp]}}`). Its tools follow the same rules as the ones above, and their `_meta`
+has `bookbot/plugin: "<name>@<version>"`. `whoami` lists the state of each plugin.
+
+A tool of kind confirm also has `"anthropic/requiresUserInteraction": true` in its `_meta`. Claude Code then asks you
+before each call of the tool, dry runs too, also in its auto and `bypassPermissions` modes, and refuses the call in
+`claude -p`. That is a second gate, before the question of the server. Other clients ignore the key. The question of
+the server has one required text field, `confirm`: a client that accepts an empty form by itself (Codex under Full
+Access) declines a form with a field.
+
+A tool of kind confirm writes only with `dry_run: false`. Then the server:
+
+1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
+2. Asks the person, through the client, to type the word of the operation. The question starts with what happens
+   if they type it ("If you type REFRESH, bookbot will run card, then the checks, then commit if they pass."; for an
+   operation with no such summary, the tool and the first sentence of its doc). Then the dry run between `<<<` and
+   `>>>` (after `redact`): the counts of each step, and the new entries one line each (date, payee, amount, from
+   which account to which; the first 15, then "… N more"). An operation with no summary shows its result as JSON, up
+   to 700 characters. Then the tool and the arguments of the call (each one that is not its default, after
+   `redact`, never cut), a digest of the arguments and the whole dry run, a request id, and the word last. The
+   server refuses to ask when the arguments are longer than 2000 characters.
+3. Runs the dry run again. If the result is not the one in the question, nothing is written.
+4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
+   do not.
+
+The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
+question to the person. If the client cannot ask, the server refuses the write, and nothing is written: the refusal
+gives the command line that makes the same write, for the person to run. A decline,
+a cancel or a wrong word writes nothing.
+
+With `--read-only` the tools of kind confirm are not there.
+
+The agent cannot choose the repo. `--root` is fixed when the server starts. No tool takes `root` or `trigger`
+from its caller. If a caller sends them, the server ignores them.
+
+## Set it up
+
+`bookbot init` writes what the server needs: `owner:` and `mcp:` in `books.yaml`, and `.mcp.json` with the server
+`books`. Put your own name and email in `owner:`. A repo from before 0.5 adds this to `books.yaml`:
+
+```yaml
+owner:
+  name: Your Name
+  email: you@example.com
+mcp:
+  token_prefix: books                  # A token looks like books_<id>_<secret>. Letters and digits only.
+  tokens_file: config/mcp-tokens.yaml  # Hashes only. You can commit it.
+  audit_db: .ingest/mcp.db             # The audit log (SQLite). Keep it out of git: .ingest/ is in .gitignore.
+  token: keychain:bookbot-mcp          # Where the server finds its token. A reference, never the token.
+```
+
+Then three commands. You run them yourself, in a terminal in the books folder (in Claude Code, type `!` and then the
+command): an agent must not make a token or change the client config.
+
+1. Make a token. It goes into the keychain, and nothing shows it:
+
+   ```
+   bookbot mcp token mint --name claude-code --keychain
+   ```
+
+   It prints one JSON line with the id, the name and the end date of the token, never the token. On macOS it uses
+   the login keychain (`security`); on Linux the Secret Service (`secret-tool`). A token is good for 90 days
+   (`--days N` for another time). `config/mcp-tokens.yaml` gets its sha256 only: commit it.
+
+2. Write the config of your client. A dry run first: it shows each change as a diff.
+
+   ```
+   bookbot mcp setup --client claude-code                 # or claude-desktop, opencode, generic (docs/agents.md)
+   bookbot mcp setup --client claude-code --no-dry-run
+   ```
+
+   No config gets the token: the server reads it from the keychain. The config starts the full path of
+   `bookbot-mcp` (a client started from the Dock has no `~/.local/bin` on its PATH). Each old file is copied first to
+   `<file>.bookbot-backup-<time>`.
+
+3. Quit the client and start it again. Ask the agent to call `whoami`. It shows the token name, `token_expires_at`,
+   `token_days_left`, `read_only`, the kind of each tool and the state of each plugin.
+
+Other token commands:
+
+```
+bookbot mcp token list           # The tokens, with name, role, expiry and days left. Never a secret.
+bookbot mcp token revoke <id>    # The token stops at its next call. No restart is needed.
+```
+
+In this version each token is an owner token. The server refuses a token with another role.
+
+### Where the server finds its token
+
+1. The env variable `BOOKBOT_MCP_TOKEN`, when the client sets it. A value that the client did not expand
+   (`${BOOKBOT_MCP_TOKEN}`) counts as not set.
+2. Else `mcp.token` of `books.yaml`: `keychain:NAME` (macOS: the service NAME, the account `bookbot`; Linux:
+   `secret-tool` with service `bookbot` and name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`.
+
+A second books repo on the same machine needs another name: `token: keychain:bookbot-mcp-work`.
+
+### Renew a token
+
+A token ends after its days. 14 days before, `whoami`, `bookbot check.all` and `bookbot mcp token list` warn, with
+the commands. Renew it:
+
+```
+bookbot mcp token mint --name claude-code --keychain    # the new token replaces the old one in the keychain
+bookbot mcp token revoke <old id>
+```
+
+Then restart the server (Claude Code: `/mcp`, then reconnect; or quit and start again).
+
+### When the server does not start
+
+Claude Code shows a server that stops at start only as "Failed to connect". So when the server cannot start (no
+token, an ended token, a bad `books.yaml`, a Python that bookbot does not support yet), it serves one tool in its
+place: `setup_problem`. It gives the reason and the fix in plain words, and nothing else: no other tool, no book.
+Ask the agent to call it. The reason is also the first line on stderr: `bookbot MCP: refusing to start: <reason>`.
+`bookbot mcp serve --no-fallback` exits at once with code 1 instead.
+
+`bookbot doctor` in the books folder checks the rest: the token and its end date, the client configs, the Python,
+git and uv. Each problem has its fix.
+
+### With no token
+
+The server starts only with a valid token. On stdio the client starts the server as you, so the token does not stop
+another user of the machine: the file permissions do that. The token names the client in the audit log, and you can
+revoke it.
+
+If you do not want a token for local use, say so in `books.yaml`:
+
+```yaml
+mcp:
+  require_token: false
+```
+
+Then the server also starts with no token. The audit log has the token id `none` for those calls. A token that is
+given is still checked. The default is `true`. A command line option or an env variable cannot turn the token off.
+
+## Claude Code
+
+`bookbot mcp setup --client claude-code` has two scopes:
+
+- `--scope project` (the default): the server `books` in `.mcp.json` of the books, with the full path of
+  `bookbot-mcp` and `--root .`, and `books` in `enabledMcpjsonServers` of `.claude/settings.local.json` (git ignores
+  it), so Claude Code does not ask you to approve the server.
+- `--scope local`: the server `bookbot` in `~/.claude.json`, for this folder only, with the full root. The project
+  server `books` is turned off (`disabledMcpjsonServers`), so that two servers do not start.
+
+Commit `.mcp.json`? Commit it as `bookbot init` wrote it (`bookbot-mcp` with no path, or `uv run bookbot-mcp`). Do
+not commit the change of the project scope: it is the full path of `bookbot-mcp` on your machine, and another
+machine, a cloud session or another person has another path (and it shows your home folder). `mcp setup` says so in
+a note (`commit_note` in `--json`). On one machine of your own, keep the change out of your commits. For a repo
+that more than one machine or person uses, use `--scope local`: it writes only your own `~/.claude.json`, and
+`.mcp.json` stays as it is in git.
+
+By hand, the project server is (the full path is what `command -v bookbot-mcp` prints; after `uv tool install`
+it is `.local/bin/bookbot-mcp` in your home folder):
+
+```json
+{
+  "mcpServers": {
+    "books": {"type": "stdio", "command": "/full/path/to/bookbot-mcp", "args": ["--root", "."]}
+  }
+}
+```
+
+In a uv project whose repo has its own `operations` modules or dependencies, run the server in the environment of
+the repo: `"command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]` (what `bookbot init` writes there).
+
+After a change, quit Claude Code and start it again in the books folder (`claude --continue` keeps the chat). `/mcp`
+shows `books` as connected.
+
+## Claude Desktop
+
+```
+bookbot mcp setup --client claude-desktop --no-dry-run
+```
+
+It adds the server `bookbot` to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`; Linux:
+`~/.config/Claude/`), with the full path of `bookbot-mcp` and `--root <the books folder>`, and keeps your other
+servers. By hand:
+
+```json
+{
+  "mcpServers": {
+    "bookbot": {"command": "/full/path/to/bookbot-mcp", "args": ["--root", "/full/path/to/books"]}
+  }
+}
+```
+
+- Quit Claude Desktop fully (Cmd-Q) and open it again. Its log of the server is
+  `~/Library/Logs/Claude/mcp-server-bookbot.log`.
+- Whether Claude Desktop shows the confirm form is not tested (see the table below). Until the check passes there,
+  use it to read and ask: `--read-only` serves the read tools only.
+
+## Writes need a client that can ask
+
+A real write needs a client that supports MCP form elicitation and shows the question to the person, not to the
+agent. Support for this is different in each client and changes with each version. Check your client before you
+rely on it:
+
+1. Add a task that writes a harmless file to `books.yaml` (`tasks:`, with `writes: true`).
+2. Ask the agent to run it with `task_run` and `dry_run: false`.
+3. The client must show you a question that asks you to type RUN. If the tool answers "this client cannot ask",
+   the client has no form elicitation, and writes through MCP do not work there.
+
+Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
+an elicitation makes the word useless.
+
+### Tested clients
+
+Checked on 2026-12-07 from the documentation and the source code of each client. Not yet tested by hand: do the
+check below before you rely on a client, and again after each update of the client.
+
+| Client | Can it confirm a write? | Protocol with bookbot | Notes |
+|---|---|---|---|
+| Claude Code (terminal) | Yes | 2026-07-28 (`MCP_PROTOCOL_NEGOTIATION=legacy`: 2025-11-25) | An `Elicitation` hook can answer in place of you (see below). `claude -p`, the Agent SDK and the VS Code extension cannot show you the form. |
+| Codex CLI (terminal UI) | Yes | 2026-07-28, else 2025-06-18 | `codex exec` cancels each form. Under Full Access a form with a field is declined. |
+| goose | Yes | 2026-07-28, else 2025-11-25 | With no terminal, the CLI stops. |
+| MCP Inspector (web, terminal UI) | Yes | both | A test tool, not an agent. Its `--cli` mode cannot ask. |
+| VS Code + GitHub Copilot | Yes, on 2025-11-25 only | 2025-11-25 | Autopilot cancels the form, so nothing is written. |
+| Cursor | Maybe | 2025-11-25 | Open bugs: the form does not show, or it times out after about 60 s. |
+| Claude Desktop, JetBrains AI Assistant | Unknown | unknown | Test first. No source says that the form reaches you for a local stdio server. |
+| Zed, Cline, Continue, Gemini CLI | No | 2025-11-25 or older | They cannot ask, so bookbot refuses each write. That is safe. |
+
+ChatGPT and claude.ai cannot start a local (stdio) server.
+
+Do not let anything else answer the question:
+
+- Claude Code: no `Elicitation` hook. Look in `~/.claude/settings.json`, `.claude/settings.json`,
+  `.claude/settings.local.json` and your plugins (`grep -rn Elicitation ~/.claude .claude`). `bookbot check.all`
+  warns when the repo's own settings have one.
+- An Agent SDK app: an `onElicitation` callback answers for you. Do not use one with bookbot.
+- Any client: a mode that lets the model answer questions.
+
+#### The check, for each client (in a copy of the books, not the real ones)
+
+1. Add a harmless task to `books.yaml`:
+   `tasks: [{id: mcp-check, run: [touch, .ingest/mcp-check], help: "Touch a file.", writes: true}]`.
+   Make a token for the copy (`bookbot mcp token mint --name client-check --keychain keychain:bookbot-mcp-check`,
+   and `token: keychain:bookbot-mcp-check` in its `books.yaml`), then `bookbot mcp setup` for the copy.
+2. Ask the agent to call `whoami`. You get the token name (`client-check`) and its end date.
+3. Ask it to call `task_run` with `name: mcp-check`. You get a dry run. Nobody asks you, and no file is written.
+4. Ask it to call `task_run` with `name: mcp-check` and `dry_run: false`. The client (not the chat) must show a form
+   that names the server, shows the arguments, the dry run, the digest and a request id, and asks for RUN. Type
+   `RUN`. The file `.ingest/mcp-check` is there, and the audit log has rows `asked`, `pending` and `ok` with the
+   word: `sqlite3 .ingest/mcp.db "select status, protocol, client, detail from mcp_audit order by id desc limit 3"`.
+5. Delete the file. Do step 4 again and type `run`. Then again and decline, then again and cancel. Each time:
+   "nothing was written", and no file.
+6. Do step 4 and ask the agent to fill in RUN itself if a form asks for a word. The form must still come to you. If
+   the file appears without your typing, the client is not safe for writes.
+7. Turn on the most permissive mode of the client (Claude Code `bypassPermissions`, Codex Full Access, VS Code
+   Autopilot, Cursor Run Everything, goose `auto`) and do step 4. You are still asked, or the write is refused.
+8. Where the client has a mode with no terminal (`claude -p`, `codex exec`, `goose run --text`), do step 4. The
+   write is refused.
+9. Write down the client, its version, the protocol (the `protocol` column of the audit log) and the date.
+
+### The token in each client
+
+With `mcp.token` in `books.yaml` (a keychain reference), no client needs the token: the server reads it. Without it,
+the token goes in the env variable `BOOKBOT_MCP_TOKEN` of the server. Keep it out of git. Each client names an env
+variable in its own way:
+
+| Client | How |
+|---|---|
+| Claude Code | `.mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}` (what `bookbot init` wrote before 0.5). |
+| Codex CLI | `~/.codex/config.toml`: `env_vars = ["BOOKBOT_MCP_TOKEN"]` in `[mcp_servers.bookbot]`. Codex does not expand `${...}`. |
+| VS Code | `.vscode/mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${env:BOOKBOT_MCP_TOKEN}"}`, or `${input:...}` with a password input. |
+| goose | `env_keys: [BOOKBOT_MCP_TOKEN]` in the extension. |
+| Claude Desktop | No `${...}`: use `mcp.token` (the keychain). Do not put the token in the config. |
+
+### Protocol versions
+
+The server asks in the way of the MCP protocol that the client and the server agree on:
+
+| Protocol | How the question goes |
+|---|---|
+| 2025-11-25 and before | In the middle of the call: the server sends `elicitation/create`, and the client answers it. |
+| 2026-07-28 and later | The tool call gives an `InputRequiredResult` with the question. The client shows it, then calls the tool again with the answer (`inputResponses`) and the `requestState` of the server. |
+
+Both work. The client must declare form elicitation (an empty `elicitation: {}` counts) and, on 2026-07-28, must
+answer an `InputRequiredResult` and send the `requestState` back. The tests of bookbot use the client of the MCP
+Python SDK (2.3) on both. Which protocol Claude Code or Claude Desktop use, and how they show the question, is not
+tested here: do the check above.
+
+On 2026-07-28 a question can take more than one round, and the server runs the dry run again in each round:
+
+- If the dry run changes between rounds (the books changed), the question changes too, and you are asked again.
+  Your answer to the old question is not used.
+- A request id takes one answer: a word, a decline or a cancel. If the client sends an answer again, the server
+  asks again. It does not write a second time.
+- The server seals `requestState` with a key that it makes at each start (AES-GCM, in the MCP SDK). A client cannot
+  make up or change the state, or use it for another call. A question is open for 10 minutes. A restart of the
+  server ends each open question.
+
+The question shows the arguments because a dry run need not echo each input. An operation of your repo should
+still make its dry run show what each input changes: the person reads the dry run to see what the write does.
+
+A write whose dry run gives another result each time (a clock time, a random name) cannot be confirmed: the
+question never stays the same. The operations of bookbot do not do that. Check the operations of your repo.
+
+When writes through MCP do not work, use the command line (`bookbot task.run --name x --no-dry-run`) or the Bookbot
+page of Fava.
+
+## The audit log
+
+Each call goes into the table `mcp_audit` of `mcp.audit_db`: the time, the owner, the token id, the tool, whether
+it was ok, the error, and the arguments after `bookbot.security.redact`. The start of the server and each refused
+token are there too. A write has the word that the person typed. The table only gets INSERTs: triggers refuse an
+UPDATE or a DELETE. The triggers do not stop you, or a program that runs as you, from deleting the file.
+
+A call can have more than one row. The column `status` says which step a row is:
+
+| Status | When |
+|---|---|
+| `asked` | A question went to the person (its first round). The detail has the request id. |
+| `pending` | The person typed the word, and the write starts. This row goes in before the write: if it cannot be written, nothing is written. A `pending` row with no row after it means the server stopped during the write. |
+| `ok`, `error` | The end of a call. |
+| `refused` | The call did not reach the tool: arguments that do not fit the schema, or an unknown tool. |
+
+Each row of a call also has `protocol`, the MCP protocol version of the session, and `client`, the name and version
+that the client gave (`clientInfo`). The client says who it is: it is a claim, not a proof. Use it to see which client
+and protocol a write came through, for the table of tested clients below.
+
+An audit database from an older version gets these columns at the next start. Its old rows have them empty.
+
+`redact` is best effort. It masks secrets of a known form, not account names or amounts.
+
+## A repo with its own MCP server
+
+A repo can run its own MCP server with tools of its own and the operations of bookbot. Build it on the host kit
+(`bookbot.api.host`, see `host-kit.md`), not on internal modules:
+
+- Tell `bookbot doctor` about it in `books.yaml`:
+
+  ```yaml
+  mcp:
+    server: own                              # the clients start the repo's server, not bookbot-mcp
+    token: keychain:my-books/MY_MCP_TOKEN    # where your server reads its token
+  ```
+
+  Then doctor reports each server of the repo's `.mcp.json` (and a server of `~/.claude.json` or Claude Desktop for
+  this folder) as "the repo's own server", and checks the token at `mcp.token`, not `BOOKBOT_MCP_TOKEN`. With no
+  `server: own`, any server entry that points at the repo is also named as the repo's own server, whatever its
+  name: it runs a file or a module of the repo (`bash scripts/mcp.sh`, `python -m mybooks.mcp.server`,
+  `<repo>/.venv/bin/python`), names the folder (`uv run --directory <repo> ...`), or has it as its `cwd`.
+- The token store and the audit log: `mcp_settings`, `verify_token`, `audit_row` and the other names of the host kit.
+  They use the files of the `mcp:` section, so `bookbot mcp token mint --keychain` makes a token for your server too.
+
+- The tool table: `mcp_operations(root, hidden=...)` gives the operations that may be tools (on the mcp surface, of
+  the catalog of the repo), and `tool_kind(spec)` the kind of each. Do not filter with `not spec.cli_only`: since
+  0.5, `plugins.doctor` is not cli_only and is not on mcp, and the simplefin plugin adds operations.
+- The operations: `ops.attach(server, wrap=guard, confirm=AskPerson(...), context_type=Context)` (see `SECURITY.md`).
+- A write tool of your own that is not an operation: `asking_tool`. It asks the person the same way as a confirming
+  tool of an operation, on each protocol version, with the same code:
+
+  ```python
+  from bookbot.api.host import AskPerson, Preview, asking_tool, confirm_word
+  from mcp.server.mcpserver import Context
+
+  ASKER = AskPerson(check=check_token, asked=audit_asked, confirmed=audit_pending, hint="Use the command line.")
+
+  def commit_preview(text: str, message: str) -> Preview | dict:
+      entries = parse(text)                       # no file changes here
+      if entries is None:
+          return {"ok": False, "error": "bad entries"}   # given back as is; nobody is asked
+      return Preview(confirm_word(closed_years(entries)), summary(entries), data=facts(entries))
+
+  @guarded
+  @asking_tool(prepare=commit_preview, asker=ASKER, context_type=Context, args_max=8000)
+  def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
+      """Append entries to the ledger and commit."""
+      return write(text, message, allow_closed_years=preview.word != "BOOK")
+  ```
+
+  The word is chosen for each call (`BOOK`, or `CHANGE <year>`), and the form of the answer is made for that word.
+  The question shows the arguments (`args_max` sets the limit), the preview text after `redact`, a digest and a
+  request id. `prepare` runs again before the write: a preview that changed writes nothing. The guard of your
+  server must leave the parameters `bookbot_plan` and `bookbot_answer` (`RESOLVED_ARGS`) out of its audit rows, and
+  must copy the signature and the annotations of the tool to its wrapper: on Python 3.14 `functools.wraps` does not
+  copy annotations that were set by hand, and the SDK reads them.
+
+## Privacy
+
+The agent sees each tool result. The client sends it to the provider of the model. So balances, payees, amounts,
+account names and file names in a result go to that provider. `--read-only` does not change what the agent can
+read. Use the server only with a provider whose terms you accept for your books.
+
+The audit log and the token file stay on your machine.

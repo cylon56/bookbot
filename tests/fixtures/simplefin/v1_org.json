@@ -1,0 +1,34 @@
+{
+ "accounts": [
+  {
+   "available-balance": "1234.56",
+   "balance": "1234.56",
+   "balance-date": 1796580000,
+   "currency": "USD",
+   "id": "ACT-CHK-0001",
+   "name": "Everyday Checking",
+   "org": {
+    "domain": "bank.example.org",
+    "name": "Example Bank",
+    "sfin-url": "https://bridge.example.org/simplefin"
+   },
+   "transactions": [
+    {
+     "amount": "-60.00",
+     "description": "CITY POWER BILL",
+     "id": "TRN-V1",
+     "posted": 1796472000
+    },
+    {
+     "amount": "-1.00",
+     "description": "OLD LINE",
+     "id": "TRN-OLD",
+     "posted": 1717243200
+    }
+   ]
+  }
+ ],
+ "errors": [
+  "Example Bank: connection needs attention"
+ ]
+}

@@ -6,8 +6,11 @@ Fava listens on 127.0.0.1 only. These checks stop a web page from another site f
   becomes same-origin.
   Every request: no header of a reverse proxy (PROXY_HEADERS). Behind a proxy each request comes from 127.0.0.1, so
   these checks cannot tell a local person from a remote one. Fava must not be behind a proxy.
-  A POST also: a custom header (a page from another site cannot send it: the browser asks first and Fava does not
-  allow it), Sec-Fetch-Site absent or same-origin, and Origin, when present, is http with the same host.
+  A POST also: the body type `application/json`, Sec-Fetch-Site absent or same-origin, and Origin, when present, is
+  http with the same host. A page from another site cannot send a JSON body without a preflight request (the browser
+  asks first), and Fava answers no preflight, so the browser does not send it. A form or a `text/plain` POST needs no
+  preflight: that is why the type is checked. The script of an extension sends JSON through Fava's ctx.api.
+  A caller can also ask for a custom header (header, value): the same reason, a stricter check.
 """
 
 import re
@@ -16,6 +19,7 @@ from urllib.parse import urlsplit
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 LOCAL_HOST = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.I)  # The whole Host value.
 PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP")
+JSON_TYPE = "application/json"
 
 
 def hostname(host: str) -> str:
@@ -23,6 +27,11 @@ def hostname(host: str) -> str:
     if host.startswith("["):
         return host.split("]", 1)[0] + "]"
     return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+def _mimetype(value: str | None) -> str:
+    """The media type of a Content-Type value, without parameters, in lower case."""
+    return (value or "").split(";", 1)[0].strip().lower()
 
 
 def check(req, post: bool, header: str = "", value: str = "") -> str | None:
@@ -34,7 +43,9 @@ def check(req, post: bool, header: str = "", value: str = "") -> str | None:
         return "request through a proxy"
     if not post:
         return None
-    if req.headers.get(header) != value:
+    if _mimetype(req.headers.get("Content-Type")) != JSON_TYPE:
+        return "the body must be JSON (Content-Type: application/json)"
+    if header and req.headers.get(header) != value:
         return "missing header"
     if req.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
         return "cross-site request"

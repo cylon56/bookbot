@@ -6,7 +6,7 @@
   steps:                     # what the runner runs, in this order
     - id: bank
       name: Bank and card sync
-      run: [uv, run, python, tools/sync.py, fetch]       # or connector: package.module (later)
+      run: [uv, run, python, tools/sync.py, fetch]       # or connector: simplefin (see bookbot.connectors)
       schedule: daily        # daily, weekly, monthly or manual
       timeout: 300
       feeds: [bank-home]     # the sources that it refreshes
@@ -20,16 +20,39 @@
       stale_days: 10
       how: "bookbot pipeline.run"
 
+A step can name a connector in place of a command. The runner then runs `python -m bookbot.connectors.run` for it,
+and `options` holds the settings of the connector (each connector checks them):
+
+    - id: bank
+      connector: simplefin
+      secret: keychain:bookbot-simplefin       # the access URL. Never the value.
+      windowed: true
+      writes: ["home/sync/simplefin/*.beancount"]
+      options: {out: "home/sync/simplefin/{year}.beancount", accounts: {"ACT-1": {account: "Assets:Bank:Checking"}}}
+
+A connector step with no `window.days` asks for the days of its connector (`window_days`; SimpleFIN: 14), not 30.
+
 A step is a unit of work. A source is a unit of data. A step can feed several sources, and a source can have no
 step (a person or an agent refreshes it: `how` says how).
+
+A step whose data is gathered outside the pipeline (an agent that reads a mailbox, a person) says who in `fed_by`.
+It is never due: a run does not run it, and the plan says "fed by <who>". It runs only when asked by name (`only`).
+The sources that it feeds still go old after their `stale_days`:
+
+    - id: mail
+      run: [uv, run, python, tools/mail.py, record]
+      fed_by: "the mail agent"
+      feeds: [mail-home]
 """
 
 import fnmatch
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, model_validator
+
+from bookbot.config import ConfigError
 
 StepSchedule = Literal["daily", "weekly", "monthly", "manual"]
 SourceSchedule = Literal["daily", "weekly", "monthly", "manual", "closed"]
@@ -52,7 +75,8 @@ class Step(BaseModel):
     id: str
     name: str = ""
     run: list[str] = Field(default_factory=list)  # A command. Its last output line is the JSON step report.
-    connector: str = ""  # A connector class (module path). One of run and connector.
+    connector: str = ""  # A connector: a name (entry point bookbot.connectors) or "package.module:Class". One of run and connector.
+    options: dict[str, Any] = Field(default_factory=dict)  # The settings of the connector. Its Options model checks them.
     schedule: StepSchedule = "daily"
     timeout: int = 300
     needs: list[str] = Field(default_factory=list)  # Steps that run first.
@@ -63,17 +87,32 @@ class Step(BaseModel):
     secret: str = ""  # A reference (keychain:name or env:NAME). Never the value.
     profile: Literal["auto-post", "staged", ""] = ""
     triggers: list[str] = Field(default_factory=list)  # The triggers that may run it (for example the local ones). Empty: all.
+    # Who gathers the data of the step outside the pipeline (an agent, a person). Set: the step is never due, and a
+    # run does not run it; it runs only when asked by name. Its sources still go old after their stale_days.
+    fed_by: str = ""
 
     def runs_on(self, trigger: str | None) -> bool:
         """True when a run with this trigger may run the step. No trigger, or no list: yes."""
         return not trigger or not self.triggers or trigger in self.triggers
 
     @model_validator(mode="after")
-    def _one_way_to_run(self):
+    def _one_way_to_run(self, info: ValidationInfo):
         if bool(self.run) == bool(self.connector):
             raise ValueError(f"step {self.id}: give `run` or `connector` (one of them)")
         if self.secret and not self.secret.startswith(("keychain:", "env:")):
             raise ValueError(f"step {self.id}: `secret` is a reference (keychain:name or env:NAME), not a value")
+        if self.options and not self.connector:
+            raise ValueError(f"step {self.id}: `options` is for a connector step only")
+        if self.connector:
+            from bookbot.connectors import ConnectorError, check_options, load_connector
+            root = (info.context or {}).get("root")  # load_pipeline gives it: the repo of sources.yaml.
+            try:
+                check_options(self.connector, self.options, root)
+                default_days = getattr(load_connector(self.connector, root), "window_days", 0)
+            except ConnectorError as e:
+                raise ValueError(f"step {self.id}: {e}") from None
+            if default_days and "days" not in self.window.model_fields_set:  # The connector knows its overlap.
+                self.window = Window(**{**self.window.model_dump(exclude_unset=True), "days": default_days})
         return self
 
 
@@ -203,4 +242,18 @@ class Pipeline(BaseModel):
 
 
 def load_pipeline(path: Path | str) -> Pipeline:
-    return Pipeline.model_validate(yaml.safe_load(Path(path).read_text()) or {})
+    """The pipeline of a sources file. Raise ConfigError (a ValueError) that names the file and each problem, as
+    books.yaml does: the command line prints it as one JSON line. A connector of a step is looked up for the repo of
+    the file (its books.yaml plugins)."""
+    path = Path(path)
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: the file must be a mapping (pipeline, steps, sources)")
+    try:
+        return Pipeline.model_validate(raw, context={"root": path.resolve().parent})
+    except ValidationError as e:
+        problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'top level'}: {err['msg']}" for err in e.errors())
+        raise ConfigError(f"{path}: {problems}") from None

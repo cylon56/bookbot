@@ -10,8 +10,9 @@ error text of Fava. DASHBOARDS.tsx defaults to the dashboards.tsx next to the le
 
 Needs: Node 18 or newer (global fetch) and npx (a pinned esbuild runs with `npx --yes`, network access once; or set
 BOOKBOT_ESBUILD to the path of a local esbuild program, and nothing is downloaded), and the
-`fava` command next to the Python of this process (or on PATH). The files of the harness are in `node/` next to this
-module. It imports nothing of a book repo. Each failure line names the book, the dashboard, the panel and the fault.
+`fava` command next to the Python of this process (or on PATH). With Fava 1.31, fava-dashboards 2.0.3 or newer (2.0.2
+gives query rows as arrays; the check names that fault). Checked with fava-dashboards 2.0.3 and 2.1.0. The files of
+the harness are in `node/` next to this module. It imports nothing of a book repo. Each failure line names the book, the dashboard, the panel and the fault.
 """
 
 import argparse
@@ -87,16 +88,19 @@ class FavaProcess:
         raise RuntimeError("Fava did not start in 90 s")
 
     def ledgers(self):
-        """Map the Fava name of each ledger (the first part of a page address) to the file of the ledger."""
+        """Map the Fava name of each ledger (the first part of a page address) to the file of the ledger.
+
+        It asks Fava itself (`api/source` with no file gives the main file of the ledger), not fava-dashboards: the
+        ledger data of fava-dashboards 2.1 has no account with a file name."""
         page = urllib.request.urlopen(self.base + "/", timeout=30).read().decode()
         found = {}
         for slug in sorted(set(re.findall(r'"/([a-z0-9_-]+)/', page)) - {"static"}):
-            url = f"{self.base}/{slug}/extension/FavaDashboards/v2_ledger"
             try:
-                accounts = json.load(urllib.request.urlopen(url, timeout=60))["data"]["ledgerData"]["accounts"]
-            except OSError:  # Not a ledger name, for example a path in the page text.
+                data = json.load(urllib.request.urlopen(f"{self.base}/{slug}/api/source", timeout=60))["data"]
+            except (OSError, ValueError, KeyError, TypeError):  # Not a ledger name, for example a path in the page.
                 continue
-            found[slug] = next(iter(accounts.values()))["meta"]["filename"]
+            if isinstance(data, dict) and isinstance(data.get("file_path"), str):
+                found[slug] = str(Path(data["file_path"]).resolve())
         return found
 
     def slugs(self, mains):

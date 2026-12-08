@@ -123,3 +123,76 @@ def test_the_render_driver_parses_a_book_argument(tmp_path):
     _, (_, other) = render.parse_book(f"{tmp_path}/biz/main.beancount={tmp_path}/x/d.tsx")
     assert other == (tmp_path / "x" / "d.tsx").resolve()
     assert sys.modules["bookbot.dashboards.render"] is render
+
+
+# The render check and the versions of fava-dashboards
+
+
+def test_the_render_check_finds_the_ledger_file_through_fava_itself(tmp_path):
+    """fava-dashboards 2.1.0 gives no account with a file name, so `ledgers()` stopped with StopIteration. It now
+    asks Fava (`api/source`), so it needs no fava-dashboards at all."""
+    pytest.importorskip("fava")
+    book = tmp_path / "biz"
+    book.mkdir()
+    main = book / "main.beancount"
+    main.write_text('option "title" "Biz"\noption "operating_currency" "USD"\n2025-01-01 open Assets:Bank USD\n')
+    try:
+        fava = render.FavaProcess([main], tmp_path / "fava.log")
+    except render.FavaUnavailable:
+        pytest.skip("fava is not installed here")
+    try:
+        assert list(fava.ledgers().values()) == [str(main.resolve())]
+        assert set(fava.slugs({"biz": main})) == {"biz"}
+    finally:
+        fava.stop()
+
+
+BUNDLE = """export default { dashboards: [{ name: "T", panels: [{ title: "A", kind: "html",
+  spec: async ({ ledger }) => (await ledger.query("SELECT account")).map((r) => `<p>${r.account}</p>`).join("") }] }] };
+"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("rows, arrays", [([["Assets:Bank"]], True), ([{"account": "Assets:Bank"}], False)])
+def test_the_render_check_names_query_rows_that_are_arrays(tmp_path, rows, arrays):
+    """With Fava 1.31 and fava-dashboards 2.0.2 each query row reaches the page as an array. The check says what to
+    do (fava-dashboards 2.0.3 or newer), not only that a panel shows "undefined"."""
+    import http.server
+    import json
+    import shutil
+    import threading
+
+    node = shutil.which("node")
+    if node is None or os.environ.get("BOOKBOT_NO_NODE"):
+        pytest.skip("node is not available here")
+
+    class Fava(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "/v2_ledger" in self.path:
+                data = {"ledgerData": {"ccy": "USD", "operatingCurrencies": ["USD"], "accounts": {}}}
+            else:
+                data = {"result": rows}
+            body = json.dumps({"success": True, "data": data}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fava)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        bundle = tmp_path / "bundle.mjs"
+        bundle.write_text(BUNDLE)
+        done = subprocess.run([node, str(render.NODE_DIR / "render_run.mjs"), str(bundle),
+                               f"http://127.0.0.1:{server.server_port}/biz"], capture_output=True, text=True,
+                              timeout=60, check=False)
+    finally:
+        server.shutdown()
+    assert done.returncode == 0, done.stderr
+    problems = json.loads(done.stdout)["dashboards"][0]["panels"][0]["problems"]
+    assert any(p["cls"] == "query rows are arrays" and "fava-dashboards 2.0.3" in p["snippet"]
+               for p in problems) is arrays
+    assert (problems == []) is not arrays

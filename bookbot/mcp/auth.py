@@ -23,7 +23,6 @@ import base64
 import contextlib
 import dataclasses
 import datetime as dt
-import fcntl
 import hashlib
 import hmac
 import json
@@ -34,6 +33,8 @@ import tempfile
 from pathlib import Path
 
 import yaml
+
+from bookbot import posix
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mcp_audit (
@@ -46,13 +47,21 @@ CREATE TABLE IF NOT EXISTS mcp_audit (
   args_sha256 TEXT NOT NULL,
   ok          INTEGER NOT NULL,
   error       TEXT NOT NULL DEFAULT '',
-  detail      TEXT NOT NULL DEFAULT ''
+  detail      TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT '',
+  protocol    TEXT NOT NULL DEFAULT '',
+  client      TEXT NOT NULL DEFAULT ''
 );
 CREATE TRIGGER IF NOT EXISTS mcp_audit_no_update BEFORE UPDATE ON mcp_audit
 BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
 CREATE TRIGGER IF NOT EXISTS mcp_audit_no_delete BEFORE DELETE ON mcp_audit
 BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
 """
+
+# Columns that came after the first version of the table: connect() adds them to an old table (ALTER TABLE ADD
+# COLUMN is not an UPDATE: the triggers allow it). Old rows have ''.
+ADDED_COLUMNS = ("status", "protocol", "client")
+STATUSES = ("ok", "error", "pending", "asked", "refused")  # pending: a write starts. asked: a question went out.
 
 FIELDS = ("id", "name", "secret_sha256", "created_at", "expires_at", "revoked_at")
 OPTIONAL_FIELDS = ("role",)  # Written and read only when a record has them.
@@ -172,6 +181,7 @@ def save_tokens(s: McpSettings, rows: list[dict], path: Path | None = None) -> N
 def store_lock(s: McpSettings, path: Path | None = None):
     """Hold an exclusive lock for a read-change-write of the token store, so that two writers do not lose a record.
     The lock is a flock on the folder of the store: no extra file, and it holds across the replace of the store."""
+    fcntl = posix.fcntl("the lock of the token store")
     folder = Path(path or s.tokens_path).parent
     folder.mkdir(parents=True, exist_ok=True)
     fd = os.open(folder, os.O_RDONLY)
@@ -183,12 +193,21 @@ def store_lock(s: McpSettings, path: Path | None = None):
 
 
 def connect(s: McpSettings, path: Path | None = None) -> sqlite3.Connection:
-    """Open the audit database. The folder and the table are made if they are missing."""
+    """Open the audit database. The folder and the table are made if they are missing. A new folder is 0700 and a
+    new database 0600 (SQLite gives its -wal and -shm files the mode of the database): the log holds the arguments of
+    each call."""
     path = Path(path or s.audit_db)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not path.exists():
+        with contextlib.suppress(FileExistsError):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     db = sqlite3.connect(path, timeout=30)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
+    have = {row[1] for row in db.execute("PRAGMA table_info(mcp_audit)")}
+    for column in ADDED_COLUMNS:
+        if column not in have:
+            db.execute(f"ALTER TABLE mcp_audit ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
     return db
 
 
@@ -255,6 +274,50 @@ def list_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
     return [{k: v for k, v in r.items() if k != "secret_sha256"} for r in load_tokens(s, path)]
 
 
+EXPIRY_WARN_DAYS = 14  # A token that ends in fewer days than this gets a warning.
+RENEW = ("Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder), "
+         "then revoke the old one: `bookbot mcp token revoke {id}`.")
+
+
+def days_left(expires_at: str | None, now: dt.datetime | None = None) -> int | None:
+    """Days until a token ends, by the calendar (UTC): a token of 90 days has 90 left just after it was made, and the
+    day that it ends has 0. Negative: it ended (-1 also when it ended earlier today). None: no valid expiry."""
+    try:
+        end = dt.datetime.fromisoformat(expires_at or "")
+    except ValueError:
+        return None
+    end = (end if end.tzinfo else end.replace(tzinfo=dt.UTC)).astimezone(dt.UTC)
+    now = (now or _now()).astimezone(dt.UTC)
+    days = (end.date() - now.date()).days
+    return min(days, -1) if end <= now else days
+
+
+def expiry_warning(row: dict, now: dt.datetime | None = None) -> str:
+    """A warning for an active token that ends within EXPIRY_WARN_DAYS. Empty: no warning."""
+    if row.get("revoked_at"):
+        return ""
+    left = days_left(row.get("expires_at"), now)
+    if left is None or left < 0 or left >= EXPIRY_WARN_DAYS:
+        return ""
+    when = "today" if left == 0 else "tomorrow" if left == 1 else f"in {left} days"
+    return (f"The MCP token {row.get('id')} ({row.get('name')}) ends {when} ({str(row.get('expires_at'))[:10]}). "
+            + RENEW.format(name=row.get("name") or "laptop", id=row.get("id")))
+
+
+def expiry_warnings(s: McpSettings, path: Path | None = None, now: dt.datetime | None = None) -> list[str]:
+    """The warnings of the token store: each active token that ends soon, and one line when every token has ended
+    (the server then refuses each token). No tokens: no warning."""
+    now = now or _now()
+    rows = load_tokens(s, path)
+    out = [w for w in (expiry_warning(r, now) for r in rows) if w]
+    alive = [r for r in rows if not r["revoked_at"] and (days_left(r["expires_at"], now) or 0) >= 0
+             and days_left(r["expires_at"], now) is not None]
+    if rows and not alive:
+        out.append("Every MCP token has ended or is revoked, so the MCP server refuses to start. "
+                   + RENEW.format(name="laptop", id="<id>").split(", then")[0] + ".")
+    return out
+
+
 def revoke(s: McpSettings, token_id: str, path: Path | None = None) -> bool:
     """Revoke a token. Return False when the id is unknown or already revoked."""
     with store_lock(s, path):
@@ -299,16 +362,22 @@ def args_digest(args: dict) -> str:
 
 
 def audit(s: McpSettings, *, token_id: str, surface: str, tool: str, args: dict, ok: bool, error: str = "",
-          detail: str = "", path: Path | None = None) -> None:
-    """Add one row to mcp_audit. Arguments are stored as a sha256 only."""
+          detail: str = "", status: str = "", protocol: str = "", client: str = "", path: Path | None = None) -> None:
+    """Add one row to mcp_audit. Arguments are stored as a sha256 only (the caller may put them in detail).
+    status: one of STATUSES; the default is ok or error, from ok. protocol and client: the negotiated MCP protocol
+    version and the name and version that the client gave (a claim of the client). The table is insert-only, so a call that has more
+    than one step (a question, then a write that starts, then its end) has a row for each step."""
+    status = status or ("ok" if ok else "error")
+    if status not in STATUSES:
+        raise ValueError(f"unknown audit status {status!r}")
     db = connect(s, path)
     try:
         with db:
             db.execute(
-                "INSERT INTO mcp_audit (at, who, token_id, surface, tool, args_sha256, ok, error, detail) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO mcp_audit (at, who, token_id, surface, tool, args_sha256, ok, error, detail, status, "
+                "protocol, client) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (_now().isoformat(), s.owner if token_id else "", token_id, surface, tool, args_digest(args),
-                 int(ok), error[:500], detail[:1000]),
+                 int(ok), error[:500], detail[:1000], status, protocol[:40], client[:100]),
             )
     finally:
         db.close()

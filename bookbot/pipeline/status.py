@@ -4,7 +4,6 @@ All of it is read from files (the run log, the ledger files of the sources, the 
 """
 
 import datetime as dt
-import fcntl
 import glob
 import json
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 import yaml
 from beancount.parser import parser
 
+from bookbot import posix
 from bookbot.pipeline.sources import Pipeline
 
 
@@ -80,6 +80,24 @@ def input_date(spec: dict, today: dt.date, root: Path) -> str | None:
         if any(line.strip() and not line.startswith("R100") for line in changes.splitlines()):
             return date.strip()
     return date.strip() if date else None  # Only moves in the 20 newest commits of the file: the oldest of them.
+
+
+THIS_COMMIT = "this commit"  # The run log is written before its commit, so an entry names that commit so.
+
+
+def log_commit(path: Path | str, run: str) -> str:
+    """The short sha of the commit that added the entry of `run` to the run log file `path`, or "" when git does not
+    know it: no commit holds it, it is not a git repo, or a shallow clone does not have that commit (its oldest
+    commit has no parent, and it seems to add each line)."""
+    path = Path(path)
+    try:
+        r = subprocess.run(["git", "-C", str(path.parent), "log", "-n", "1", "--format=%h %p", "-S",
+                            f'custom "ingest-run" "{run}"', "--", path.name], capture_output=True, text=True,
+                           timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    sha, _, parents = r.stdout.strip().partition(" ")
+    return sha if r.returncode == 0 and sha and parents.strip() else ""
 
 
 @dataclass(frozen=True)
@@ -162,6 +180,7 @@ def start(pipeline: Pipeline, root: Path, trigger: str) -> int:
     run lock until it ends. The run takes the ledger lock itself. Raise RunBusy when a run is in progress."""
     folder = state_dir(pipeline, root)
     folder.mkdir(exist_ok=True)
+    fcntl = posix.fcntl("a background run")
     with (folder / "run.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

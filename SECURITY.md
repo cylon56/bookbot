@@ -25,7 +25,97 @@ bookbot is a tool for one person and one machine.
   and imports. A `sources.yaml` names the commands of the pipeline. Treat a change of these files as a change of
   code. Use only the files of a repo that you trust.
 - **An agent is not the owner.** An agent that calls the MCP tools can ask for a write. The server asks the person
-  to type a word before each real write. The agent cannot type it.
+  to type a word before each real write. The agent cannot type it. This needs an MCP client that sends the question
+  to the person (form elicitation), not to the agent.
+
+## The MCP server
+
+`bookbot mcp serve` (or `bookbot-mcp`) is the MCP server of bookbot. See `docs/mcp.md` for the setup.
+
+- stdio only. The client starts the server as you. There is no HTTP surface.
+- The root is fixed at start (`--root`, or the repo of the current folder). No tool takes `root` or `trigger`.
+- The server needs `owner:` and `mcp:` in `books.yaml`, and a valid token: in `BOOKBOT_MCP_TOKEN` when the client
+  sets it, else at the reference `mcp.token` of `books.yaml` (the keychain). It does not serve the books with a bad,
+  expired or revoked token, or with no token. It checks the token again at a call when the token file changed, so a
+  revoke works with no restart.
+- A server that cannot start serves one read tool in place of the others, `setup_problem`: the reason and the fix,
+  after `redact`. No other tool, no book, no prompt, no resource. `--no-fallback` exits at once instead.
+- Each token must be an owner token. A token with another role (`reader`, `bookkeeper`) is refused: roles are not
+  enforced yet, so such a token must not get the rights of the owner.
+- `mcp: {require_token: false}` lets the server start with no token. On stdio a token does not stop another user
+  (the file permissions do that), so this is a choice for one person on one machine. Only `books.yaml` can make it.
+- Each operation that writes is a confirming tool: a real write needs the person to type its word, through MCP form
+  elicitation. A client that cannot ask gets a refusal. `--read-only` serves no write tool.
+- The question works on each MCP protocol version: in the middle of the call up to 2025-11-25, and in an
+  `InputRequiredResult` from 2026-07-28 (the client calls again with the answer). The question says first, in one
+  sentence, what happens if the person types the word, then shows the dry run (after `redact`: the counts and the
+  new entries, one line each), the arguments of the call (each one that is not its default, after `redact`, never
+  cut), and a digest of the arguments and the whole dry run. A dry run need not echo its inputs, so the arguments
+  are always shown. An operation that writes should still make its dry run show what each input does. The server runs the dry run again before the write; if it
+  changed, nothing is written.
+- On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
+  makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a
+  state that says the person answered. Each question also has a request id on the server that takes one answer, so
+  an answer that is sent again does not write again.
+- The word proves what the client sent, not who typed it. A client that lets the model answer an elicitation makes
+  the word useless. Check your client (`docs/mcp.md`, "Tested clients").
+- Something other than the person can answer the question, with no change to bookbot: a Claude Code `Elicitation`
+  (or `ElicitationResult`) hook, and the `onElicitation` callback of an Agent SDK app. A hook can come with the
+  repo: a committed `.claude/settings.json` is code. Review a change of it like a change of `books.yaml`, and look at
+  your own settings and plugins too. `bookbot check.all` warns when the repo's `.claude/settings.json` or
+  `.claude/settings.local.json` has such a hook. The `.claude/settings.json` of `bookbot init` has no hook.
+- Each tool has a kind (`read`, `dry-run`, `confirm`) in its `_meta`. The server does not start if a tool has none.
+- Each call, refusals and the start too, goes into the insert-only audit log, with the arguments after `redact`:
+  calls with bad arguments, the first round of a question (`asked`), and a row before each confirmed write
+  (`pending`; if it cannot be written, nothing is written). The triggers stop an UPDATE or a DELETE through SQLite,
+  not a program that runs as you and deletes the file.
+- An error goes to the client as its message, after `redact`.
+- The agent sees each tool result, and the client sends it to the provider of the model. Ledger data in a result
+  leaves the machine.
+
+## The command line
+
+The command line is the surface of the person. A real write needs `--no-dry-run`, and it asks for no word. So an
+agent with a shell can write. Two things slow it down, and neither is a wall:
+
+- **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code: `--no-dry-run`,
+  `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`, `mcp token`, and edits of the locks,
+  `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file, `.mcp.json`, `.pre-commit-config.yaml` and
+  the settings file itself. A Bash deny rule matches the text of a command, so `sh -c` or a script gets around it.
+  It is a speed bump. Keep Claude Code's permission prompt on for shell commands; do not allow
+  `Bash(bookbot:*)`.
+- **`AGENTS.md`** tells the agent to never run a real write itself: it runs the dry run and gives you the command.
+
+An agent with a shell runs as you. It can import bookbot in Python and call the operation, or edit the ledger files.
+That is the threat model: bookbot does not protect the books from a program that runs as you. Use the MCP server for
+an agent: there a write needs the word that only you can type.
+
+## The MCP tools
+
+A repo can also write a server of its own. It adds the operations with `bookbot.ops.attach`:
+
+```python
+ops.attach(server, wrap=guard, confirm=AskPerson(), context_type=Context)  # Each write asks for its word.
+ops.attach(server, wrap=guard, read_only=True)                             # No write tools.
+```
+
+- Build the list of operations with `bookbot.api.host.mcp_operations(root)`: only the operations on the mcp
+  surface. A filter on `not spec.cli_only` lets through an operation that is not for MCP (`plugins.doctor`).
+- With `confirm=`, each operation that writes is a confirming tool (`bookbot.mcp.tools.confirming_tool`). A dry run
+  runs at once. A real write runs the dry run first, then asks the person.
+- `confirm=AskPerson(...)` (`bookbot.mcp.confirm`) asks through the resolvers of the MCP SDK, so it works on each
+  protocol version, with the checks above. `server` must be an `MCPServer`: it seals `requestState`. If you give it
+  `request_state_security`, use the same ttl as `AskPerson(ttl=...)`.
+- `confirm=` can also be a function `confirm(ctx, word, message)`. The tool calls it in the middle of the call, so
+  it works up to MCP 2025-11-25 only. It must ask the person, and raise unless the person typed the word.
+- With no `confirm=` and no `read_only=True`, `attach` refuses a registry that has a write (ValueError). It never adds
+  a write tool with no confirmation by default.
+- A write tool of the repo that is not an operation can ask the same way: `bookbot.api.host.asking_tool(write,
+  prepare=..., asker=AskPerson(...), context_type=Context)`. `prepare` gives the preview and the word for each call;
+  the question, the request id, the check that the preview did not change, and the refusals are the code of the
+  confirming tools of operations (one implementation). See `docs/host-kit.md`.
+- `unconfirmed_writes=True` adds each write as a plain tool: an agent can then write with nobody asked. Do not use it
+  for a server that an agent calls.
 
 Not in the model: more than one user on one server, a network between the person and Fava, and a machine account
 that an attacker controls.
@@ -49,10 +139,14 @@ An operation reads `books.yaml` from the repo root.
 The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and as buttons.
 
 - Each request must have a `Host` header that is exactly `127.0.0.1`, `localhost` or `[::1]`, with or without a
-  port. This stops DNS rebinding.
+  port. This stops DNS rebinding. Fava 1.31 and later (the version that bookbot needs) also checks the Host when it
+  starts from its command line. bookbot checks it again: for an app that `create_app` makes, and for
+  `--trusted-host '*'`, which turns the check of Fava off.
 - A request with a `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP` header is refused: it came
   through a proxy.
-- A POST must have the header `X-Bookbot: run`, and must be same-origin. A page of another site cannot send it.
+- A POST must have a JSON body (`Content-Type: application/json`), and must be same-origin. A page of another site
+  cannot send it: the browser must ask first (a preflight request), and Fava does not allow it. Fava itself has no
+  such check for the endpoints of an extension. The page script sends its requests through Fava's `ctx.api`.
 - A request cannot set `root` or `trigger`.
 - **Writes are off by default.** The confirmation word of an operation is not a secret on this surface: the page
   must show it, so each process that reaches the port can read it and send it. To let the buttons write, set this
@@ -74,6 +168,11 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
 - A record with a key that bookbot does not know (for example `Role` or `roles`) makes the store unreadable, and
   each token is refused until the record is corrected. A wrong spelling must not make an owner.
 - `mint`, `revoke` and `migrate_from_db` hold a lock on the folder of the store, so two writers do not lose a record.
+- `mint --keychain` stores the new token in the keychain (macOS `security`, through stdin; Linux `secret-tool`) and
+  prints no secret. If the keychain refuses it, the token is revoked at once. No client config needs the token then:
+  `bookbot mcp setup` writes none.
+- A token ends after its days (90 by default). From 14 days before, `whoami`, `check.all` and `mcp token list`
+  warn.
 
 ## The commit audit
 
@@ -111,7 +210,97 @@ after a word such as `token` or `password`, and tokens of a known shape (a bookb
 - The status file (`<state_dir>/status.json`) holds the `needs_decision` items of a step with no filter. It is not
   in git.
 
+## Connectors and SimpleFIN
+
+A connector step (`docs/connectors.md`) reads a bank feed. The SimpleFIN access URL is a password: anyone who has it
+can read the balances and lines of each connected account until it is revoked at the server.
+
+- **The secret flow.** `bookbot simplefin.claim --step bank` reads the setup token from the terminal (not shown) or
+  from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
+  claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`, Linux
+  `secret-tool`; the value goes on stdin), then reads it back to check it. `sources.yaml` holds only the reference
+  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. A keychain name (NAME, or SERVICE
+  and ACCOUNT) is letters, digits, `.`, `_`, `@`, `+` and `-` only, so it cannot change the command that stores the
+  secret. The connector process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the
+  environment or the argv of the runner, and a replay never reads it.
+- **A setup token works one time.** If the claim gets HTTP 403, someone may have claimed the token first. Revoke it at
+  the server and make a new one. A setup token in output is masked by `redact` (a URL in base64), and an access URL
+  by the user-and-password filter.
+- **The host allowlist.** The claim URL and the access URL must be `https`, on port 443, on a host in the
+  `allowed_hosts` of the step (default: the two SimpleFIN Bridge hosts). The match is exact (no suffix match). A
+  redirect is never followed, so the credentials go only to the host that was checked. The host is checked before a
+  request counts toward the budget. Add another host only if you trust that server with your bank data.
+- **The request budget.** The server allows about 24 requests a day and can turn off an access that asks for more.
+  bookbot keeps its own count (`max_requests_per_day`, default 6, at most 24) in `<state_dir>/simplefin/`. A retry
+  of the runner posts the answer that the failed try saved and asks the server nothing.
+- **Which surfaces make a request.** The step (through the runner) and the command-line operations
+  `simplefin.claim` and `simplefin.fetch_accounts`. Those two are `cli_only`: never an MCP tool, never on the Fava
+  page, refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer and says how old
+  it is. The step itself also runs from `pipeline.run` and `pipeline.execute`: the MCP tools `pipeline_run` and
+  `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`. Each sends a request only after the
+  person types `REFRESH`, and the request counts toward the budget. Their dry run sends none.
+  `simplefin.replay` and `simplefin.remap` write to the book, so through MCP they are confirming tools (words
+  `REFRESH` and `REMAP`).
+- **Raw snapshots.** Each fetch saves the raw answers in `<state_dir>/raw/<step>/` (by default `.ingest/raw/`): mode
+  0600 in a folder of mode 0700, with a `.gitignore` of `*` so that no copy of the repo commits them. They hold
+  account names, balances and lines, but no credential: a snapshot with a user and password in a URL is not saved.
+  They are deleted after `raw_keep_days` (default 90) each time a fetch saves one. Delete the folder to remove them
+  all; a replay then has nothing to read.
+- **Text of the server is data.** Names, payees and descriptions are cleaned (no control characters, a length cap)
+  and quoted on one line. They go to the rules as text and never become an instruction or a directive. Each
+  generated text passes the write guard (`parse_proposed`), which allows only the custom types that bookbot writes.
+
+### The csv, ofx and evm connectors
+
+- **File connectors** (`csv`, `ofx`) read only the files that match the `files` globs of the step. They make no
+  request and read no secret. The text of each file goes into the raw snapshot, with the same rules as above (0600,
+  not in git, `raw_keep_days`). A file over `max_file_mb` is not read.
+- **OFX account numbers.** The account key is the type and the last 4 characters of the number (`account_digits`).
+  The full number is not written to `sources.yaml`, the ledger or the step report. The raw snapshot holds the file
+  as it is.
+- **`evm`** (experimental) needs public addresses only, never a private key or a seed. An Etherscan key at the
+  `secret` of the step goes only in the query of each request to `base_url`: `https`, no user, no query of its own,
+  no redirect followed. The key is not in the snapshot (the saved query has no `apikey`), the output or the step
+  report. `api: blockscout` sends no key and reads no secret. `base_url` is not an allowlist: name only an explorer
+  that you trust with your addresses. The request budget is `max_requests` per run (default 60), and a retry of the
+  runner asks the explorer nothing.
+- Only the tokens in `tokens` are read. A token that is not in the list and a transfer of zero (address poisoning)
+  are counted, not posted. Text from the chain is data, like text of the bank.
+
+## Plugins
+
+A plugin (`docs/plugins.md`) is code of another package that runs in the bookbot process, with your rights. bookbot
+cannot sandbox it. What bookbot controls is exposure:
+
+- **Off until listed.** An installed plugin is never imported until `books.yaml plugins:` lists it. Installing a
+  package, also as a dependency of another one, changes nothing.
+- **Surfaces are granted.** The default grant of a plugin of another package is `[cli]` (the plugins of bookbot have
+  the surfaces of their manifests: see below). A plugin's operations become MCP tools only with `mcp` in
+  its `surfaces`, and Fava buttons only with `api` and `ui`. The manifest can allow fewer surfaces; never more. On
+  the command line a write of a plugin is like each write: `--no-dry-run` writes (see "The command line").
+- **Writes are declared.** An operation that writes needs `capabilities.writes` in the manifest, and it goes through
+  the same guards as bookbot's own: a dry run by default, the word in the request on api and ui, and on MCP a
+  confirming tool that shows the arguments in its question and has `anthropic/requiresUserInteraction`. A `cli_only`
+  operation of a plugin is never a tool, whatever the grant.
+- **Names are kept.** A plugin cannot take a namespace of bookbot, the name of an operation that exists, or its MCP
+  tool name (`a.b_c` and `a_b.c` are both `a_b_c`); such an operation is refused, alone, with a message that names
+  both owners.
+- **The plugins of bookbot.** `simplefin`, `csv` and `ofx` ship with bookbot and are on in each repo, with the
+  surfaces of their manifests; `enabled: false` turns one off, and `surfaces:` narrows it. `evm` is experimental and
+  off until `books.yaml` lists it (`plugins: {evm: {}}`): it sends wallet addresses to an explorer.
+- **Code from a file.** `connector: package.module:Class` in `sources.yaml` is imported only when `sources.yaml`
+  belongs to the current user (as `books.yaml`).
+- **What it does not cover.** Malicious code in a package you install. Pin the versions (`version:` in `books.yaml`,
+  hash-pinned installs), read the `capabilities` that `plugins.list` shows, and run `bookbot plugins.doctor --deep`,
+  which imports each module in a new process and reports files written, network and programs at import.
+
 ## Files that bookbot writes
+
+The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.
+The token store is written with mode 600 (it holds hashes only). The files of `bookbot init` hold no secret and
+follow your umask. The log of a background run is mode 600. The saved answers of a connector are mode 600 in a
+folder of mode 700. `bookbot mcp setup` keeps a copy of each client config that it changes, with mode 600
+(`*.bookbot-backup-*`, in the starter `.gitignore`). `bookbot doctor` writes nothing and never shows a secret.
 
 A whole-file write goes to a temp file with a random name in the same folder, then replaces the file in one step.
 A reader never sees half a file, and a symlink at the path is replaced, not followed. Files that are appended to or

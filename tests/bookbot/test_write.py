@@ -186,3 +186,41 @@ def test_the_guard_checks_come_before_a_validator():
     with pytest.raises(WriteRejected, match="include directive"):
         parse_proposed('include "x.beancount"\n' + GOOD, validators=[seen.append])
     assert seen == []
+
+
+# The overlay: a temporary copy of a repo with some files changed, for the check of a dry run.
+
+
+def test_an_overlay_changes_files_in_a_temporary_copy_only_and_is_removed(tmp_path):
+    from bookbot.write.overlay import overlay
+
+    root = tmp_path / "repo"
+    (root / "book" / "ledger").mkdir(parents=True)
+    (root / "book" / "main.beancount").write_text('include "ledger/*.beancount"\n')
+    (root / "book" / "ledger" / "2026.beancount").write_text("; old\n")
+    (root / "book" / ".main.beancount.picklecache").write_text("cache")
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref")
+    (root / ".ingest").mkdir()
+    (root / ".ingest" / "raw.json").write_text("{}")
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "a.beancount").write_text("; shared\n")
+    (root / "linked").symlink_to(tmp_path / "shared", target_is_directory=True)
+    changes = {root / "book" / "ledger" / "2026.beancount": "; new\n", root / "book" / "ledger" / "2027.beancount": "; next\n",
+               root / "linked" / "a.beancount": "; changed\n"}
+    with overlay(root, changes, skip=[".ingest"]) as tmp:
+        assert (tmp / "book" / "ledger" / "2026.beancount").read_text() == "; new\n"
+        assert not (tmp / "book" / "ledger" / "2026.beancount").is_symlink()
+        assert (tmp / "book" / "ledger" / "2027.beancount").read_text() == "; next\n"
+        assert (tmp / "book" / "main.beancount").is_symlink()
+        assert (tmp / "linked" / "a.beancount").read_text() == "; changed\n" and not (tmp / "linked").is_symlink()
+        assert not (tmp / ".git").exists() and not (tmp / ".ingest").exists()
+        assert not (tmp / "book" / ".main.beancount.picklecache").exists()
+        kept = tmp
+    assert not kept.exists()
+    assert (root / "book" / "ledger" / "2026.beancount").read_text() == "; old\n"
+    assert not (root / "book" / "ledger" / "2027.beancount").exists()
+    assert (tmp_path / "shared" / "a.beancount").read_text() == "; shared\n"
+    with pytest.raises(ValueError), overlay(root, {tmp_path / "outside.beancount": "x"}) as tmp:
+        pass
+    assert not list(tmp_path.glob("bookbot-check-*"))

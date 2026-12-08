@@ -75,14 +75,25 @@ def test_attach_closes_the_root_of_each_tool(reg, repo, tmp_path, monkeypatch):
             self.tools[name] = fn
 
     server = Server()
-    ops.attach(server, reg)
+    ops.attach(server, reg, unconfirmed_writes=True)  # Plain tools, to call each one here. Root is closed either way.
     monkeypatch.chdir(tmp_path)  # The root was read at attach time. A later change of folder does not move it.
     for fn in server.tools.values():
         assert "root" not in inspect.signature(fn).parameters and "trigger" not in inspect.signature(fn).parameters
         assert fn(root=str(tmp_path))["root"] == str(repo)
     fixed = Server()
-    ops.attach(fixed, reg, fixed={"root": "/srv/books"})
+    ops.attach(fixed, reg, fixed={"root": "/srv/books"}, read_only=True)
     assert fixed.tools["where_read"]()["root"] == "/srv/books"
+
+    async def confirm(ctx, word, message):
+        return None
+
+    monkeypatch.chdir(repo)
+    confirming = Server()
+    ops.attach(confirming, reg, confirm=confirm, context_type=object)
+    write = confirming.tools["where_write"]
+    assert "root" not in inspect.signature(write).parameters and "trigger" not in inspect.signature(write).parameters
+    assert asyncio.run(write(dry_run=False, root=str(tmp_path), trigger="cli")) == {
+        "ok": True, "root": str(repo), "trigger": "mcp"}
 
 
 def test_a_confirming_tool_closes_root_and_trigger(reg, repo):

@@ -13,7 +13,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"  # The shared fixtur
 FIXTURE = FIXTURES / "bookbot_repo"
 BASE = "/biz/extension/BookbotOps"
 LOCAL = {"Host": "127.0.0.1:5000"}
-POST = {**LOCAL, "X-Bookbot": "run"}
+POST = LOCAL  # The page sends JSON through ctx.api: `json=` sets Content-Type: application/json.
 
 
 @pytest.fixture
@@ -61,7 +61,11 @@ def test_run_from_the_interface_surface(client):
 def test_requests_from_another_site_are_refused(client):
     assert client.get(f"{client.base}/operations", headers={"Host": "evil.example"}).status_code == 403
     body = {"name": "check.all", "input": {"commands": False}}
-    assert client.post(f"{client.base}/run", headers=LOCAL, json=body).status_code == 403  # No X-Bookbot header.
+    # A form or text/plain POST needs no preflight, so a page of another site can send it. It is refused.
+    plain = client.post(f"{client.base}/run", headers={**LOCAL, "Content-Type": "text/plain"}, data='{"name": "check.all"}')
+    assert plain.status_code == 403 and "JSON" in plain.get_json()["error"]
+    form = client.post(f"{client.base}/run", headers={**LOCAL, "X-Bookbot": "run"}, data={"name": "check.all"})
+    assert form.status_code == 403
     cross = {**POST, "Origin": "http://evil.example"}
     assert client.post(f"{client.base}/run", headers=cross, json=body).status_code == 403
 
@@ -96,3 +100,90 @@ def test_a_write_operation_needs_the_word_over_the_api(client):
             break
         time.sleep(0.1)
     assert (client.repo / "ran.txt").read_text().strip() == "button"
+
+
+def test_the_endpoints_work_under_a_url_prefix(client):
+    """`fava --prefix /books` mounts the app under /books (the CLI sets SCRIPT_NAME with a dispatcher, as here). The
+    page script uses ctx.api, which knows the prefix (test_fava_page_js.py). Here: the endpoints answer under it."""
+    app, inner = client.application, client.application.wsgi_app
+
+    def prefixed(environ, start_response):
+        path = environ["PATH_INFO"]
+        if not path.startswith("/books/"):
+            start_response("404 NOT FOUND", [("Content-Type", "text/plain")])
+            return [b"not found"]
+        environ["SCRIPT_NAME"], environ["PATH_INFO"] = "/books", path[len("/books"):]
+        return inner(environ, start_response)
+
+    app.wsgi_app = prefixed
+    c = app.test_client()
+    assert c.get(f"{client.base}/operations", headers=LOCAL).status_code == 404  # Not under the prefix.
+    r = c.get(f"/books{client.base}/operations", headers=LOCAL)
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+    r = c.post(f"/books{client.base}/run", headers=LOCAL, json={"name": "check.all", "input": {"commands": False}})
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+
+
+def test_a_body_that_is_not_a_json_object_is_a_400(client):
+    r = client.post(f"{client.base}/run", headers=LOCAL, data="[1, 2]", content_type="application/json")
+    assert r.status_code == 400 and "JSON object" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("bad", ["    unknown_key: 1\n", "books: [\n", None])
+def test_a_bad_or_missing_books_yaml_does_not_take_fava_down(tmp_path, bad):
+    """An error in the after_load_file hook of an extension makes each page of Fava fail (HTTP 500). The extension
+    keeps the error and shows it on the Bookbot page and in the endpoints. The other pages of Fava work."""
+    repo = copy_repo(FIXTURE, tmp_path / "repo")
+    if bad is None:
+        (repo / "books.yaml").unlink()
+        (repo / ".git").mkdir(exist_ok=True)  # The search for books.yaml stops here.
+    else:
+        with (repo / "books.yaml").open("a") as f:
+            f.write(bad)
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text() + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n')
+    app = create_app([str(main)])
+    app.testing = True
+    c = app.test_client()
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug))
+    assert c.get(f"/{slug}/income_statement/", headers=LOCAL).status_code == 200
+    page = c.get(f"/{slug}/extension/BookbotOps/", headers=LOCAL)
+    assert page.status_code == 200 and b"bookbot could not load" in page.data
+    r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
+    assert r.status_code == 500 and r.get_json()["error"].startswith("bookbot could not load")
+    assert "books.yaml" in r.get_json()["error"]  # The error names the file (ConfigError, or no books.yaml).
+    r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
+    assert r.status_code == 500 and r.get_json()["ok"] is False
+
+
+@pytest.mark.parametrize("name", ["books.list", "snapshot.check"])
+def test_an_operation_reads_the_repo_of_the_book_not_the_folder_of_fava(client, tmp_path, monkeypatch, name):
+    """Fava can start in any folder. Each operation must use the repo of the book (the endpoint fixes `root`)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / ".git").mkdir()  # The search for books.yaml stops here: no books.yaml in this folder.
+    monkeypatch.chdir(elsewhere)
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": name})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["ok"] is True
+    assert r.get_json() == ops.run(name, {"root": str(client.repo)})
+
+
+def test_a_repo_module_that_does_not_load_leaves_the_other_operations(tmp_path):
+    """A module of books.yaml `operations` that fails to import is a note on the page; core operations still run."""
+    repo = copy_repo(FIXTURE, tmp_path / "repo")
+    with (repo / "books.yaml").open("a") as f:
+        f.write("\noperations: [bbt_fava_broken]\n")
+    (repo / "bbt_fava_broken.py").write_text("import no_such_module_xyz\n")
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text() + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n')
+    app = create_app([str(main)])
+    app.testing = True
+    c = app.test_client()
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug))
+    page = c.get(f"/{slug}/extension/BookbotOps/", headers=LOCAL)
+    assert page.status_code == 200 and b"bbt_fava_broken" in page.data
+    r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
+    assert r.status_code == 200 and "no_such_module_xyz" in r.get_json()["problems"][0]
+    r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
+    assert r.status_code == 200 and r.get_json()["ok"] is True

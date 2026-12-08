@@ -17,3 +17,8 @@ def no_commit_signing(monkeypatch):
 def no_held_ledger_lock(monkeypatch):
     """A run that holds the ledger lock can start the tests. Tests must not inherit that."""
     monkeypatch.delenv(HELD_ENV, raising=False)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "subprocess: a test that starts bookbot as a process (for example the MCP "
+                                       "server on stdio). Deselect with -m 'not subprocess'.")

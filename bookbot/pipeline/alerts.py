@@ -26,6 +26,18 @@ _UNITS = (r"days?|hours?|minutes?|seconds?|weeks?|months?|years?|wallets?|accoun
 _COUNT = re.compile(rf"(?<![\w.-])\d+(?:%|(?=\s(?:{_UNITS})\b))|(?<=\bof\s)\d+\b")
 
 
+def shorten(text: str, limit: int) -> str:
+    """The text, at most `limit` characters. A longer one is cut at the end of a word and ends with "…". One word
+    longer than the limit is cut inside it. For display only: the key of an alert is made from its whole text."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    if not head[-1:].isspace() and not text[limit - 1].isspace():  # The cut is inside a word: go to its start.
+        start = head.rfind(" ")
+        head = head[:start] if start > 0 else head
+    return head.rstrip(" ,;:") + "…"
+
+
 def alert_key(text: str, patterns: Iterable[str | re.Pattern] = ()) -> str:
     """A key for an alert that stays the same while its numbers move.
 

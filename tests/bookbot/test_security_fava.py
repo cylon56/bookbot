@@ -14,7 +14,7 @@ from bookbot.testing import copy_repo
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo"
 LOCAL = {"Host": "127.0.0.1:5000"}
-POST = {**LOCAL, "X-Bookbot": "run"}
+POST = LOCAL  # `json=` sets Content-Type: application/json, as the page script does.
 SOURCES = "pipeline:\n  command: [sh, -c, 'echo {trigger} > ran.txt']\nsteps:\n  - {id: a, run: [x]}\n"
 
 

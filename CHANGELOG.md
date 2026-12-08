@@ -3,6 +3,444 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.5.0 (2026-12-08)
+
+Connectors, plugins, and a setup path for a person who is new to all of this. A step of the pipeline can now name a
+connector (SimpleFIN, CSV, OFX, EVM) in place of an importer of your own. A package can add operations and
+connectors as a plugin. A repo that runs bookbot from its own code gets public names in `bookbot.api.host`. And
+`bookbot doctor`, `bookbot mcp setup` and a token in the keychain make the first setup a guided one. Read "Changes
+that a repo must act on" before you move. The lock digests, the month digests of the snapshot and the run log text
+did not change.
+
+Changes that a repo must act on:
+
+- A repo MCP server with its own table of tools: after `load_operations()` the registry has new operations,
+  `plugins.list`, `plugins.doctor` and those of the simplefin plugin (`simplefin.accounts`, `simplefin.status`,
+  `simplefin.remap`, `simplefin.replay`). Build the table with `bookbot.api.host.mcp_operations(root)`, or filter
+  with `spec.on("mcp")`, and give each new tool a kind. A filter on `not spec.cli_only` is wrong: `plugins.doctor`
+  is not `cli_only` and is still not a tool. A server with an exhaustive table does not start until you do this
+  ("tools and TOOL_KINDS differ"). Hide a tool with `hidden=`, or narrow the plugin in `books.yaml`
+  (`plugins: {simplefin: {surfaces: [cli]}}`).
+- The plugins of bookbot are on by default: `simplefin`, `csv` and `ofx`, with all the surfaces of their manifests.
+  So the read and write operations of `simplefin` are MCP tools and endpoints of the Fava page (no button), with the
+  same words and checks as each write. `plugins: {<name>: {enabled: false}}` turns one off, and `surfaces: [cli]`
+  narrows it. `evm` is experimental and off: `connector: evm` needs `plugins: {evm: {}}` in `books.yaml`.
+- Names that bookbot keeps. A repo operation (`books.yaml operations:`) whose name bookbot has is refused alone, and
+  `check.all` now has a failed `plugins` row for it. `plugins.doctor` warns when a repo operation is in a namespace
+  that bookbot keeps (`review`, `rules`, `check`, ...): rename it before a version of bookbot takes the name. The
+  names of the plugins of bookbot are kept too: `csv`, `ofx`, `evm` and `simplefin`.
+- Code that makes an `ops.Op` by hand gives `surfaces=frozenset({"cli"})` in place of `cli_only=True`: `Op.cli_only`
+  is now a property. The decorator `op(..., cli_only=True)` works as before.
+- A third-party connector should move from the entry point group `bookbot.connectors` to a plugin manifest
+  (`connector: <plugin>.<name>`). The old group still works for a bare name. bookbot's own entry points in that group
+  are gone.
+- `connector: package.module:Class` in `sources.yaml` is imported only when `sources.yaml` belongs to the current
+  user.
+- A keychain name in a secret reference is letters, digits and `. _ @ + -`, 1 to 100 characters, with one `/`
+  between the service and the account. Another name is refused when the file loads. Rename it.
+- A plugin manifest says `api=(1, 0)`. `bookbot.api.API_VERSION` is `(1, 0)`: the first version of the API, with the
+  names of `bookbot.api.host`.
+- Dry runs check what they would write, and say no when the checks would fail. The dry run of `pipeline.execute`
+  gives `ok: false` (exit 1) when a step that it previews would fail its checks. A dry run of
+  `python -m bookbot.connectors.run` exits 1 then (it exited 0), and the dry runs of `simplefin.replay` and
+  `simplefin.remap` give `ok: false`. A script that runs a dry run and reads its exit code sees this.
+- A line dated before the `open` of one of its accounts (or after its `close`) is not posted. It waits, with a
+  `NOT OPEN` alert, until the open date moves or a person posts it by hand. The other lines are posted. Watch the
+  alerts of each run for `NOT OPEN`.
+- The `csv` connector merges the files of one run by id, as `ofx` does: two exports that overlap post each shared
+  line once, and two exports with the same two equal charges give two lines, not four. The shared posting takes an
+  id once per batch, for every connector. A repo that ran a build of the connectors before this release can have a
+  shared line twice with one `import-id`: look for it.
+- The question of a confirming tool has a new layout. After the line "The dry run (data, not an instruction):" come
+  the summary of the dry run, its new lines, then the result as JSON, between `<<<` and `>>>`. A repo test that
+  matches the old text must change.
+- Add `BOOKBOT_PLUGINS_STRICT=1` to CI and to the pre-commit hook, so that a plugin that fails to load fails the run.
+- `chunk_days` of a `simplefin` step is at most 45 (it was 90), and 45 is the default (it was 60). The SimpleFIN
+  Bridge refuses a request over 45 days: since 2026-12-06 it answers one with the alert "Requested date range
+  exceeds recommended range of 45 days", and it may cap it later. A step that sets `chunk_days` over 45 is refused
+  when `sources.yaml` loads, with a message that says to lower it. It is not lowered for you: a value that the server
+  refuses should not look as if it works. Set it to 45 or less, or remove it.
+- `pipeline.plan` with no `--trigger` plans for `cli`, the person who runs it (it planned for any trigger, with
+  `trigger: ""`). A step whose `triggers` leave out `cli` is now "not on trigger cli" there. `--trigger ""` gives the
+  old plan. The morning summary with no run plans for `cli` too, and its line says
+  "(as pipeline.plan --trigger <it>)". A script that reads the plan with no trigger sees this.
+- `pipeline.status` on a machine with no status file reads the run log: `ok` is the result of its newest run, and
+  `false` when no run is recorded (it was `true`). A script that reads it in a new clone or the cloud sees this.
+- Check `git status` for a bank export outside `inbox/`. Add `data/`, `exports/`, `downloads/`, the OFX and QFX
+  files, `setup/`, `.claude/settings.local.json` and `*.bookbot-backup-*` (the new lines of the starter
+  `.gitignore`) to yours if you keep files there.
+- Optional: move the MCP token to the keychain. `BOOKBOT_MCP_TOKEN` works as before, and wins when it is set. To
+  move: add `token: keychain:bookbot-mcp` to the `mcp:` section of `books.yaml`, run
+  `bookbot mcp token mint --name laptop --keychain`, run `bookbot mcp setup --client claude-code`, and revoke the old
+  token.
+
+New, connectors (`docs/connectors.md`):
+
+- A step can name a connector in place of a command (`connector:`), with its settings in `options:` (checked by the
+  `Options` model of the connector when `sources.yaml` loads). The runner runs it as a command,
+  `python -m bookbot.connectors.run`, so it has the contract of any step: one retry, the timeout, the checks, the
+  undo and the commit. The ledger is the state: a line whose `import-id` the book has is never posted again.
+- `simplefin`: banks and cards through SimpleFIN Bridge. Claim a setup token, fetch in windows of at most
+  `chunk_days` (45, the most the Bridge takes), a daily request budget (`max_requests_per_day`, 6, at most 24),
+  `errlist` alerts, pending lines skipped (or notes in a file), ids that change, and a remap after a reconnect
+  (`custom "simplefin-remap" "<old>" "<new>"` in the book). A step with no `window.days` asks for 14 days, so a line
+  that posts late still comes in. The retry of a failed step posts the answer that the first try saved, so it spends
+  no second request. No request is over 45 days, the last one (with no end date) too, and a DST change does not make
+  one longer. An `errlist` alert with "range exceeds" says to lower `chunk_days`.
+- Operations of the simplefin plugin: `simplefin.claim` and `simplefin.fetch_accounts` (command line only: they make
+  a request), `simplefin.accounts` (the last saved answer and its age, no request), `simplefin.status`,
+  `simplefin.remap` (word `REMAP`) and `simplefin.replay` (word `REFRESH`). The writes are dry runs by default.
+- `csv`: a column map or a preset (`rocket-money`, `mint`), the files that match the `files` globs of the step,
+  `since` and `until`, a `categories` map, and a balance at the start of the newest day. See `docs/connectors/csv.md`.
+- `ofx`: OFX 1 (SGML) and 2 (XML) and QFX files. The account key is the type and the last digits of the number. See
+  `docs/connectors/ofx.md`.
+- `evm` (experimental, off until listed): the coin, internal and token transfers and the fees of public addresses on
+  one EVM chain, through Etherscan V2 (a key) or a Blockscout explorer, with a request budget per run. Checked
+  against the documented shapes of the explorers only. See `docs/connectors/evm.md`.
+- Balances: a connector asserts the reported balance at the start of its day, per currency, at its own precision. A
+  `balance` entry is written only when Beancount holds it (the sub-accounts and both legs of each new line count).
+  Else the step writes an `observed-balance` entry and a `BALANCE DRIFT` alert.
+- Option `known_ids: [{meta, form}]`: an entry of the book whose metadata `meta` has the form (`"sfin:{line}"`,
+  `"{account}/{line}"`) counts as a booked line. So a move from an older importer does not post its lines again.
+- Saved answers (`.ingest/raw/<step>/`, mode 0600, not in git) are deleted after `raw_keep_days` (90).
+- `bookbot.connectors`: the records (`ImportedTxn`, `BalanceObs`, `Batch`, `Snapshot`), the lookup of a connector,
+  and the shared posting code. `bookbot.connectors.amount_of` parses an amount once. A connector class can say
+  `offline = True` (it reads local files only).
+
+New, plugins (`docs/plugins.md`):
+
+- A package adds operations and connectors through one manifest in the entry point group `bookbot.plugins`. It does
+  nothing until `books.yaml plugins: {<name>: {enabled, version, surfaces, config}}` turns it on. The default grant
+  of a plugin of another package is `[cli]`. The plugins of bookbot have the surfaces of their manifests (all four
+  for the read and write operations of `simplefin`) unless `surfaces:` narrows them. The config is checked by the
+  plugin's model; an error marks that plugin only. A YAML boolean key
+  (`off:`) loads as `false`, and `plugins.doctor` says to quote it.
+- `Op.surfaces` and `op(..., surfaces=...)`: some of `cli`, `mcp`, `api`, `ui`. Each surface asks `spec.on(surface)`.
+  `cli_only=True` is short for `surfaces=("cli",)`. `describe()` and `help --json` have two more fields per
+  operation: `surfaces` and `plugin`.
+- Plugin operations are `<plugin>.<op>`. A plugin cannot take a namespace of bookbot. An operation that writes needs
+  `capabilities.writes`. Two operations never share an MCP tool name. The rules of 0.4.0 hold for each operation of
+  a plugin: a `cli_only` operation is never an MCP tool or a Fava button, and on MCP a write is a confirming tool that
+  shows its arguments and has `anthropic/requiresUserInteraction`.
+- A plugin (or an `operations:` module) that fails to load never stops bookbot: one line on stderr, a `plugins` row
+  in `check.all`, a note on the Fava page, a row of the MCP `whoami`. With `BOOKBOT_PLUGINS_STRICT=1` the command
+  line exits 2 and the MCP server does not start.
+- `bookbot plugins.list` and `bookbot plugins.doctor [--deep]`.
+- The MCP server and the Fava page use the catalog of their own repo: two ledgers in one Fava process no longer share
+  operations. A tool of a plugin has `bookbot/plugin` in its `_meta`.
+- `bookbot.api`: the public API for plugins, `API_VERSION = (1, 0)`, names loaded on first use. A test freezes each
+  name, the parameters of each function and the fields of each model. `config.SecretRef`: a config field that takes
+  `keychain:` and `env:` references only.
+- `bookbot.testing`: `make_repo`, `fake_dist`, `install_source`, `OpHarness`, `assert_import_clean`.
+- `examples/bookbot-hello`: a complete example plugin, loaded by the tests.
+- Dependency: `packaging>=22` (the version ranges of plugins).
+
+New, the host kit for a repo that runs bookbot from its own code (`docs/host-kit.md`, `bookbot.api.host`):
+
+- `mcp_operations(root, *, hidden=(), read_only=False)` and `tool_kind(spec)`: the tool table of a repo's own MCP
+  server. bookbot's own server uses them.
+- `asking_tool(write, prepare=, asker=, context_type=, args_max=)`: an MCP tool for a write function that is not an
+  operation, with `Preview`, `Confirm`, `confirm_schema(word)`, `arguments()`, `question()`, `ARGS_MAX`, `AskPerson`,
+  `ConfirmationUnavailable` and `confirm_word`. The same rules and the same code as a confirming tool of an
+  operation, on each protocol version.
+- The MCP kit of a repo server: `QUESTION_TTL`, `can_elicit`, `read_tools`, `Questions`, `digest`, `PLAN_ARG`,
+  `ANSWER_ARG`, `RESOLVED_ARGS`, `KIND_KEY`, `USER_INTERACTION_KEY` (now in `bookbot.mcp.table`; the server still
+  has them), `client_of`, `Token`, `AuthError`, `token_fields`, `audit_schema`, `args_digest` and `redact`.
+- The token store and the audit table of a repo server: `mcp_settings` (from `books.yaml`), `McpSettings`,
+  `mint_token`, `verify_token`, `list_tokens`, `revoke_token`, `load_tokens`, `save_tokens`, `migrate_tokens`,
+  `audit_row` and `connect_audit`. A repo server no longer imports `bookbot.mcp.auth`.
+- For an ingestion engine of the repo (`engine: external`): `load_pipeline`, `Pipeline`, `Step`, `plan_steps`,
+  `last_good_runs`, `log_entries`, `source_status`, `input_date`, `sh`, `stop_group`, `TIMED_OUT`, `last_json`,
+  `step_report`, `name_late_lines`, `trim_log`, the alert names, `tracked_files`, `stageable_files`, `HELD_ENV`,
+  `names_of` and `audit_commits`. They are in `bookbot.api.host.PROVISIONAL`: they may change in a minor version
+  until 1.0.
+- `fetch_step(root, step_id, *, days=None, now=None, raw=None)`: the fetch of a connector step (its secret, budget,
+  allowed hosts and saved answer) and its records, with no posting. `raw=` takes a saved answer (no network), for a
+  shadow run against an older tool. Provisional.
+- `keychain:SERVICE/ACCOUNT`: a secret reference for an item that another tool stored (macOS
+  `security -s SERVICE -a ACCOUNT`; Linux attributes `service=SERVICE account=ACCOUNT`). `keychain:NAME` works as
+  before.
+- `late_lines(entries, lines)` with `NewLine`, `late_line_alert`, `late_line_causes` and `balance_failures`: the late
+  line check of a connector step, for a sync of the repo that books lines itself.
+- `overlay(root, changes, skip=())`, `check_changes(book, root, changes, snapshot_file, skip=())` and
+  `load_uncached(path)`: the dry run of a sync of the repo, on a temporary copy with the new text, as a connector
+  step checks its own (`checks._load_uncached` is now `checks.load_uncached`).
+- `resolve_secret(ref, *, hint="", env=None)` and `SecretError`: read a `keychain:` or `env:` reference (for
+  example `books.yaml mcp.token`) from code of the repo.
+
+New, the setup:
+
+- `bookbot doctor [--root DIR] [--online] [--json]`: one line per check (ok, WARN, FAIL, info), with the fix of
+  each problem. The Python, uv, git (and Apple's developer tools), `~/.local/bin` on the PATH, the version (against
+  the newest release tag with `--online` only: by default doctor makes no network call; an unreleased version is
+  "not released yet", and no tag is "could not check"), `books.yaml`, the checks of the books, the plugins, the MCP
+  token and its expiry, the clients that start the server, Fava, and port 5000 (what listens on it: a Fava of these
+  books is fine, AirPlay Receiver is named only when it is AirPlay). It reads only, and never shows a secret. It
+  works outside a books folder too. Exit 1 when a check fails. Also `bookbot --version`.
+- `books.yaml mcp.server: own` says that the clients start a server of the repo, not `bookbot-mcp`. `bookbot doctor`
+  then names each server of the repo's `.mcp.json` as "the repo's own server" (ok), and checks the token at
+  `mcp.token` only. Any server entry (of `.mcp.json`, `~/.claude.json` or Claude Desktop, whatever its name) that
+  points at the repo is the repo's own server also with no key: it runs a file, a module or the venv Python of the
+  repo, names its folder, or has it as its `cwd`.
+  Before, doctor warned "no MCP client starts the server of these books" for such a repo.
+- `books.yaml mcp.token`: where the server finds its token when `BOOKBOT_MCP_TOKEN` is not set. A reference
+  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT`, `env:NAME`), never a token. An unexpanded `${BOOKBOT_MCP_TOKEN}`
+  counts as not set.
+- `bookbot mcp token mint --name X --keychain [REF]`: stores the new token in the keychain (macOS `security`,
+  through stdin; Linux `secret-tool`) and prints one JSON line with no secret. If the keychain refuses it, the token
+  is revoked at once. On macOS `BOOKBOT_KEYCHAIN_FILE` names another keychain file (for a test or a sandbox).
+- A token that ends within 14 days gets a warning, with the commands that renew it: in `whoami` (`warnings`,
+  `token_days_left`), in the `warnings` of `check.all`, and in `bookbot mcp token list` (`days_left`).
+- `bookbot mcp setup --client claude-code [--scope project|local]` and `--client claude-desktop [--read-only]`:
+  writes the config of the client, with the full path of `bookbot-mcp`, `--root` and no token. A dry run by default
+  (a diff); `--no-dry-run` writes, after a copy of each old file (`<file>.bookbot-backup-<time>`, mode 0600).
+  `--json` for an agent. The project scope also approves the server in `.claude/settings.local.json`. It puts the
+  path of this machine in `.mcp.json`, so it adds a note (`commit_note`): do not commit that change, and use
+  `--scope local` for a repo that more than one machine or person uses.
+- A server that cannot start says why. In place of its tools it serves one read tool, `setup_problem`, with the
+  reason and the fix in plain words: no other tool, book, prompt or resource. Claude Code showed only "Failed to
+  connect" before. `bookbot mcp serve --no-fallback` exits at once, as before.
+- `bookbot init`: `token: keychain:bookbot-mcp` in `books.yaml`, and `.mcp.json` with no `env`. The folder `inbox/`,
+  an empty `books/<name>/imports/<year>.beancount` and its include in `main.beancount`, so the first import needs no
+  edit. More lines in `.gitignore` (bank exports, `setup/`, `.claude/settings.local.json`, the backups of
+  `mcp setup`). A `csv` step with the `rocket-money` preset as the example of the starter `sources.yaml`. And
+  `.claude/skills/books-setup/SKILL.md`: a Claude Code skill for later setup tasks, which names the guide of its
+  version.
+- Starter dashboards in Fava (`docs/dashboards.md`). `bookbot init` (blank and `--demo`) writes
+  `books/<name>/dashboards.tsx` and turns it on in `main.beancount` (one `fava-extension` line for
+  `fava_dashboards`). Six pages: Overview, Net worth, Spending, Income and expenses, Cash and cards, and Review (the
+  lines that wait for a decision, with a link to each in Fava's journal). They use no account name: only the four
+  roots and the operating currency. The `fava` extra now installs `fava-dashboards>=2.0.3`. The user needs no Node:
+  the bundle comes built, and `python -m bookbot.starter.build_dashboards` rebuilds it from its sources.
+- Python 3.15. The tests run on 3.11, 3.13, 3.14 and 3.15 in CI, and `bookbot-mcp` starts on 3.14 and 3.15. No
+  install line needs `--python 3.13` any more.
+
+New, safer ingestion:
+
+- A dry run of a connector checks what it would write: the built-in checks (load and `bean-check` errors, locks,
+  snapshot) on a temporary copy of the repo with the new text. The step report has `would_fail`, and when it is true
+  `check_errors` and a `WOULD FAIL` alert. `bookbot.checks.check_changes(book, root, changes, snapshot_file)` does
+  this; a real file is never opened for writing.
+- The dry run of `pipeline.execute` says what it would write, in plain words: `summary`, and `previews` for each due
+  step whose connector reads local files (`csv`, `ofx`: `new`, `files`, `new_lines`, `waits`, `alerts`,
+  `would_fail`, `check_errors`). It writes nothing and keeps no snapshot. A step that fetches or runs a command is
+  not run; the summary says so. The question of a confirming tool shows the summary and the new lines first, so the
+  person reads what a real run would write.
+- A late line is named. A new line dated before a `balance` entry of the book on one of its accounts gives a
+  `LATE LINE` alert, and the step report lists it in `late_lines`. When `check.all` then fails on that balance, the
+  runner, `simplefin.replay` and a dry run add a `LIKELY CAUSE` alert: the line, and what to do. bookbot does not
+  change the book to make the balance hold. The `load` row of `check.all` has `balance_failed`.
+- A file that a step does not read is named. A `csv` or `ofx` step gives a `NOT READ` alert for a file in the folder
+  of a glob that no glob reads. A name in another case (`Statement.CSV` for `*.csv`) is always named, with the glob to
+  add.
+- A step can be fed elsewhere: `steps[].fed_by: "<who>"`. The step is never due (also not with `everything` or as a
+  `needs`), and runs when asked by name. Its sources still go old. `pipeline.plan` has `not_due_steps` with the
+  reason, and `pipeline.morning` lists the step under "Fed elsewhere, never due".
+- One due computation for the plan and the morning summary. `pipeline.plan` takes `trigger` (default `cli`; it says
+  it in its result): a step whose `triggers` do not name it is not due, "not on trigger <trigger>".
+  `pipeline.morning` has `due_now` and a line "Due now for <trigger> (as pipeline.plan --trigger <trigger>)": the
+  same plan, for the trigger of the newest run. Before, the plan (any trigger) could call a step due that the
+  morning, from a cloud run, called not due.
+- One bad amount from a feed skips its line, not the step: a `BAD AMOUNT` alert for a non-number, NaN, Infinity or
+  more than 15 digits before the point. An amount is always written in plain digits (never `1E-7`).
+
+Fixes (the connector ones are from a review before the release; the `csv` merge and the `NOT OPEN` lines are above):
+
+- A write over MCP from a client with no form is refused as before, and the refusal now gives the exact command
+  line for the same write (`bookbot <operation> --json '...' --no-dry-run`). A word typed in lower case is refused
+  with "The word is in capital letters." The summary of a connector step says how many lines were outside its
+  `since` and `until`. A new repo ignores `opencode.json` (it holds the path of this machine). The setup guide
+  shows the Dashboards page, and says that a new book shows an error there until the first import.
+- bookbot is not tied to Claude: `bookbot mcp setup --client opencode` writes `opencode.json` (the form of
+  `opencode mcp add`), and `--client generic` writes nothing and gives the server entry for any MCP client.
+  `bookbot doctor` finds the server in `opencode.json`. The messages of `doctor`, `setup_problem` and `mcp setup`
+  name no client where any would do (`mint --name laptop`). New: docs/agents.md, for any agent, a local model
+  (Ollama), or none, and a short path for Windows with WSL (not tested).
+- The demo book (`bookbot init --demo`) opens `Expenses:Uncategorized` and `Income:Uncategorized`. A first
+  connector step on the demo posts a line that no rule decides there, with the flag `!`, in place of a `NOT OPEN`
+  alert.
+- The one-sentence summary of a step with an alert no longer ends in two periods.
+- `evm`: a swap kept one token leg (each leg got the id `t0` when the explorer gave no log index), and the internal
+  transfers of a Blockscout window were one line. A token leg is now `t<n>`, its number in the transaction, and the
+  hash is `hash` or `transactionHash`.
+- A `balance` entry was written that Beancount does not hold (sub-accounts and the other leg of a new line were left
+  out), so each run was undone.
+- One bad amount (`12,34`, `NaN`, `1E-7`) stopped the whole step, and the retry failed the same way. Now it gives
+  `BAD AMOUNT` (above).
+- `ofx`: an empty leaf in an OFX 1 file (`<DTUSER>` with no value) hid the fields after it, and the line was dropped.
+- The sdist holds only the package, the docs and the top files. A pattern of its list also took `tests/bookbot/`.
+- `pipeline.status` with no status file on the machine (a new clone, a cloud session) gave `ok: true` with every
+  field empty. It now gives the newest run of the run log (`source: "run log"` and a `note`: "no status file on this
+  machine; the last run in the run log ..."), or `ok: false` with "no run recorded". With a status file, `source` is
+  `state`.
+- `pipeline.status` from the run log showed `commit: "this commit"`, the word that the log is written with before its
+  commit. It now gives the short sha of the commit that added the run to the log. When git does not know it (a
+  shallow clone, or not committed), `commit` is empty and the note says so.
+- `pipeline.morning` cut a long alert inside a word, and a `fed_by` with brackets gave nested brackets
+  ("mail (fed by an agent (docs/x.md))"). A long alert is now cut at the end of a word and ends with "…" (the alerts of
+  `pipeline.status` too). A step fed elsewhere is "<step> fed by <who>", and the line joins them with "; ".
+- The confirm form of a write over MCP was hard to read: its first line was cut mid-sentence, it said "Dry run:
+  nothing changed" in the box that makes the change, and the word came after raw Beancount with `import-id` lines
+  and a JSON dump. It now starts with what happens if the person types the word ("If you type REFRESH, bookbot will
+  run rocket-money, then the checks, then commit if they pass."), then the counts, the new entries one line each
+  (date, payee, amount, from which account to which; the first 15, then "… N more"), the tool and its arguments, the
+  digest and the request id, and the word. The digest still covers the whole dry run.
+- A line that waits (`!`) kept no trace of the app's category when the category map did not have it, so deciding it
+  meant opening the bank file again. A `csv` preset (`rocket-money`, `mint`) now writes it on the line as
+  `category: "<name>"`, and the decision's `basis` says `app category: <name>`. The import id does not change.
+- The dry-run summary of a step cut its first alert inside a word (`add "in.`). It is now cut at the end of a word.
+- `bookbot doctor` said to open a new Terminal window when `~/.local/bin` is not on the PATH. With uv from Homebrew no
+  installer added it, so it now says `uv tool update-shell`.
+- `whoami` and `mcp token list` said 89 days for a new 90-day token. The days left now count by the calendar (UTC).
+- `docs/setup-with-claude.md` and the `books-setup` skill: uv found elsewhere (Homebrew) is used where it is, with no
+  hard-coded `~/.local/bin/uv`; the person chooses the git name and email before the first commit (git no longer
+  guesses the Mac's user and computer name); a command that needs a folder says it (`cd <dir> && ...` or `--root`);
+  `csv-peek` reads a Windows-1252 bank file; commits add files by name, never `git add -A`, so the changed
+  `.mcp.json` stays out; full paths for `bookbot` and `fava`; how to list the `!` lines with their category;
+  SimpleFIN costs about $15 a year; step 0 fits the README's one-line start. `AGENTS.md` says to commit by name.
+
+Security:
+
+- The SimpleFIN access URL is a secret. `simplefin.claim` reads the setup token from the terminal or stdin, never
+  from argv, and stores the access URL in the keychain through stdin. The connector process reads the secret itself.
+  `redact` masks a URL in base64 (a setup token is one).
+- The claim URL and the access URL must be https, on port 443, on a host in `allowed_hosts`. No redirect is
+  followed.
+- Which surfaces make a request to SimpleFIN: the step, and the command-line operations `simplefin.claim` and
+  `simplefin.fetch_accounts` (`cli_only`). A real run of `pipeline.run` or `pipeline.execute` (the MCP tools, or the
+  Fava Refresh button with `fava: {writes: true}`) runs the step after the person types `REFRESH`, and that request
+  counts toward the daily budget. No dry run sends a request.
+- A keychain name goes into the command that stores the secret, so it is checked: letters, digits and `. _ @ + -`.
+- `csv` and `ofx` check the size of a file before they read it (`max_file_mb`). `ofx` refuses a file nested more than
+  64 deep, with no recursion.
+- Plugins of other packages: off until `books.yaml` lists them, the command line only by default, writes declared,
+  names kept (the plugins of bookbot are on, with the surfaces of their manifests: see above). A
+  plugin runs with your rights: bookbot controls its exposure, not its code. `plugins.doctor --deep` imports each
+  module in a new process and reports files written, network and programs. See "Plugins" in `SECURITY.md`.
+- The question of a confirming tool shows the dry run after `redact` (before, only the arguments were redacted). A
+  direct Python call of a confirming tool (no MCP SDK) is refused with a clear message, not a TypeError.
+- The MCP token can live in the keychain, so no client config and no `export` holds it. The copies that
+  `bookbot mcp setup` keeps are mode 0600 and out of git. `bookbot doctor` never shows a secret.
+
+Docs:
+
+- README: "Set up with Claude (no experience needed)": one prompt to paste into Claude Code, the time it takes, what
+  happens, the typed word, and the words that the person will see. The quickstart installs `@v0.5.0`, runs
+  `bookbot doctor`, starts Fava on port 5077 (AirPlay takes 5000 on a Mac), and connects Claude Code with
+  `mcp token mint --keychain` and `mcp setup`.
+- `docs/setup-with-claude.md`: the guide that the agent follows, step by step, with checkpoints, the rules that it
+  never breaks (no secret in the chat, no real write, no typed word, no edit of the config files), a shape-only CSV
+  summary, and a table of failures and fixes.
+- `docs/connectors.md` and a page for `csv`, `ofx` and `evm`; `docs/plugins.md`; `docs/host-kit.md`.
+- `docs/personal-finance-guide.md` imports with the connectors (a bank CSV, the Rocket Money preset, OFX, SimpleFIN)
+  in place of an importer of its own, and connects Claude with the keychain token.
+- `docs/mcp.md`: the setup with `mcp token mint --keychain` and `mcp setup`, where the server finds its token, how to
+  renew it, `setup_problem`, `bookbot doctor`, whether to commit `.mcp.json` (the version of `bookbot init`, not the
+  full path of `mcp setup`), and a repo with its own server. Fixed: the audit log of a repo of
+  `bookbot init` is `.ingest/mcp.db`, and `whoami` shows the token name and its expiry.
+- `docs/config-reference.md`: `plugins`, `mcp.token`, `connector`, `options`, `fed_by`, the step report fields, and
+  `BOOKBOT_PLUGINS_STRICT`. The starter `categorize.yaml` says that a connector step reads it.
+
+## 0.4.0 (2026-12-07)
+
+Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you
+move to this version. The lock digests, the month digests of the snapshot and the run log text did not change.
+
+Changes that a repo must act on:
+
+- New operations: `periods.list` (reads), and `periods.lock` and `snapshot.write` (writes, `cli_only`). They are in
+  `ops.operations()`. A repo server that builds its own tool table must skip `cli_only` operations and give
+  `periods_list` a kind. `confirming_tool()` and `ops.as_tool()` now refuse a `cli_only` operation (ValueError), as
+  `ops.attach()` skips it.
+- MCP: `ops.attach(server)` refuses a registry that has an operation that writes. Give `confirm=` and
+  `context_type=` (each write asks the person for its word), or `read_only=True`. The old way, a plain tool for each
+  write with no confirmation, needs `unconfirmed_writes=True`. See "The MCP tools" in `SECURITY.md`.
+- Fava: a POST to an endpoint needs `Content-Type: application/json`. The header `X-Bookbot: run` is not needed. A
+  script that sent the header with a JSON body works as before. A body that is not one JSON object is a 400.
+- Fava: the JSON rule is in the shared guard, `bookbot.fava.guard.check(req, post=True, ...)`. So it holds for each
+  caller, a repo's own Fava extension too, also one that passes its own `header=` and `value=`: a POST without
+  `Content-Type: application/json` is a 403. To move: send that type and a JSON body (`"{}"` when there is no
+  input), for example through Fava's `ctx.api`.
+- Dependencies: `beancount>=3,!=3.2.1,!=3.2.2` and, for the extra, `fava>=1.31`. Beancount 3.2.1 and 3.2.2 book an
+  elided posting to another number, and that breaks lock digests. Fava 1.31 is the first Fava with a Host check.
+- fava-dashboards: with Fava 1.31 a repo needs fava-dashboards 2.0.3 or later. With 2.0.2 each query row reaches
+  the page as an array (Fava 1.31 writes a namedtuple as an array), so each panel that reads a field by name breaks.
+- `snapshot.write` refuses when there is no snapshot file and the books have a closed year or month: a deleted file
+  let any change of a closed period through. Give `--first` for the first snapshot of books that are locked already.
+- `mcp.token_prefix` is a letter, then up to 31 letters or digits. Another prefix is a config error. A prefix with
+  `_` made each token invalid; one with `-` worked, but `redact` did not mask its tokens. Change the prefix and mint
+  new tokens.
+- `option "use_precise_interpolation" "TRUE"` in a book can change the booked numbers: relock each closed period.
+- `bookbot init` writes `.claude/settings.json` with Claude Code deny rules for real writes, locks, the snapshot,
+  token commands and the config files. `AGENTS.md` tells the agent to give the owner the command of a real write,
+  not to run it. Copy both into an older repo by hand.
+
+Fixes:
+
+- MCP: the question of a real write shows the arguments of the call, not only the dry run. Before, a dry run that
+  did not echo an argument hid it from the person: `pipeline_execute` with `only` and `commit` asked the same
+  question as a plain run. The digest in the question covers the arguments and the dry run.
+- MCP audit log: a call with bad arguments or an unknown tool has a row (`refused`), the first round of a question
+  has a row (`asked`), and a confirmed write has a row before it runs (`pending`). If that row cannot be written,
+  nothing is written. The new column `status` says which step a row is; an old database gets it at the next start.
+- `check.all` has `warnings`: it warns when the repo's `.claude/settings.json` or `.claude/settings.local.json` has
+  a Claude Code `Elicitation` or `ElicitationResult` hook, which can answer the MCP question in place of the person.
+  A warning does not fail the checks.
+- MCP: each tool of kind confirm has `"anthropic/requiresUserInteraction": true` in its `_meta`. Claude Code then
+  asks the person before each call, also in bypass mode, and refuses it in `claude -p`.
+- MCP audit log: each row of a call has the protocol version of the session (`protocol`) and the name and version
+  that the client gave (`client`).
+- MCP: a new audit database is made with mode 600 (a new folder 700). Before, it followed the umask (often 644).
+- `pipeline.execute`: the dry run plans with `only`, `everything` and `trigger`, and says whether the run commits
+  (`would_commit`).
+- Fava: the page script calls the endpoints through Fava's `ctx.api`. Under `fava --prefix` the old URLs were wrong.
+- Fava: a missing or bad `books.yaml` made each page of Fava fail (HTTP 500). The Bookbot page now shows the error,
+  the endpoints answer it, and the other pages work.
+- `books.list` and `snapshot.check` take `root`. Before, on the Fava surface they read the `books.yaml` of the folder
+  where Fava started.
+- The runner stops with a plain error for a step that has `connector` and no `run`. It was an IndexError.
+- Dashboard render check: it finds the file of each ledger through Fava (`api/source`), so it works with
+  fava-dashboards 2.1.0 (it stopped with StopIteration). A query row that is an array is a fault that says to use
+  fava-dashboards 2.0.3 or newer.
+- `schedule.render`: the crontab line and the plist call the program of the command (`uv`) by its full path, as
+  found on the PATH at render time; cron and launchd have no PATH of a shell. `notes` says which path. The plist logs
+  to `~/Library/Logs/<label>.log` (`log` for another file): its old log folder `.ingest/` did not exist before a
+  first run, and launchd does not make it.
+- `schedule.render`: the routine prompt gives a command that runs (no `--json` with no value), and it uses
+  `names.result_prefix`.
+- The command line prints one JSON line with `ok: false` and exits with 2 for a missing or bad `books.yaml`. A bad
+  file is a `ConfigError` that names the file and each key. Before, it was a Python traceback.
+- The same for a bad `sources.yaml` (`load_pipeline` raises `ConfigError`), and for a book in `books.yaml` with an
+  `id:` or `root:` key. Both were a Python traceback.
+- `bookbot init --uv` writes `.mcp.json` and `.pre-commit-config.yaml` that run bookbot with `uv run`. It is the
+  default in a folder with a `uv.lock` or a `pyproject.toml`; `--no-uv` turns it off. Before, both needed a hand edit.
+- `fcntl` is imported only when a lock is taken. On a system without it, the read commands work and a lock says that
+  it needs POSIX. Windows is still not supported (use WSL).
+- `pipeline.morning`: with a run log of bookbot's own runner, the text says "Steps not due: not in the run log", not
+  "none". The new field `not_due_logged` says whether the log has them.
+
+Operations of a repo:
+
+- An `operations:` module that fails to import is one line on stderr, not a traceback for every command.
+- A repo operation named like a core one is refused alone; the rest of its module loads.
+- Two operations with one MCP tool name (`a.b_c` and `a_b.c`) are refused at registration.
+- The repo root is searched after the standard library and the installed packages: a repo file such as `csv.py` no
+  longer replaces the module of the standard library.
+
+Other:
+
+- `docs/mcp.md`: "Tested clients" (which MCP clients can confirm a write, from their docs and source, checked
+  2026-12-07, not yet by hand), the check to do by hand for each client, and the env variable form of the token in
+  each client.
+- Release: `uv.lock` is in git, for CI and the release only (users get no upper pins). The release runs the tests
+  with the lock and no Node in one job, and builds in another job with hatchling pinned by hash
+  (`scripts/build-constraints.txt`) and `SOURCE_DATE_EPOCH` from the commit. The weekly CI run tests the newest
+  versions.
+- The privacy pre-push hook (for maintainers) no longer prints a ref name or a path that has a private word: it
+  counts them. It reads binary files and files marked `-diff` (`git show --text`), splits lines at newlines only,
+  NFKC-normalises the text, and reads the author and committer. A scan error stops the push.
+- README: how to skip the Beancount load cache after an upgrade (it does not see a change of plugin code).
+
 ## 0.3.0 (2026-12-04)
 
 The first public version. A security review came before it. Some defaults are stricter: read "Changes that a repo

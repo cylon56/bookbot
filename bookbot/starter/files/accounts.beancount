@@ -1,0 +1,9 @@
+; The accounts of the {{name}} book: open and close entries, and commodities. Add an account here before its first
+; entry. Examples (remove the "; " to use them; the date is the day of the first entry or earlier):
+;
+; 2020-01-01 open Assets:Bank:Checking            USD
+; 2020-01-01 open Liabilities:Card:Rewards        USD
+; 2020-01-01 open Expenses:Groceries              USD
+; 2020-01-01 open Expenses:Uncategorized          USD   ; lines that wait for a decision of the owner
+; 2020-01-01 open Income:Salary                   USD
+; 2020-01-01 open Equity:Opening-Balances         USD

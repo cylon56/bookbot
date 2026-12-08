@@ -5,7 +5,8 @@
   3. Run each step that is due, in order. A failed step is logged and the next steps still run. One retry, but
      not after a timeout. A step that prints {"skipped": true} in its last JSON line did not do its work.
   4. Data checks: check.all (each book loads, the locks hold, the closed years match), then the check commands.
-     If one fails, every file that the run made is put back, and only the log stays.
+     If one fails, every file that the run made is put back, and only the log stays. When a balance entry fails and
+     a step posted a late line before it (`late_lines` in its report), a LIKELY CAUSE alert of that step names it.
   5. Log the run (ingest-run and ingest-step entries).
   6. With commit: stage only the files on the allowlist, run the pre-commit command, commit, and push if set.
   7. Return a report, and one fixed result line for a scheduler or a routine to copy.
@@ -15,6 +16,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -81,8 +83,9 @@ def summary_line(out: str) -> str:
 
 def step_report(step: Step, code: int, out: str, seconds: float) -> dict:
     """The result of one step. Pure. The step contract: the last JSON line of the output can have counts,
-    `skipped` (true: the step did not do its work), `alerts` (a list of texts) and `needs_decision` (a list of
-    {kind, text} or {id, kind, draft, basis} items for a person or an agent)."""
+    `skipped` (true: the step did not do its work), `alerts` (a list of texts), `needs_decision` (a list of
+    {kind, text} or {id, kind, draft, basis} items for a person or an agent) and `late_lines` (a connector step: the
+    new lines dated before a balance entry of the book)."""
     data = last_json(out)
     state = "failed" if code != 0 else "skipped" if data.get("skipped") else "ok"
     alerts = sorted({redact(str(a)) for a in data.get("alerts") or []})
@@ -90,8 +93,32 @@ def step_report(step: Step, code: int, out: str, seconds: float) -> dict:
     counts = {k: v for k, v in data.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     error = summary_line(out) if code != 0 else ""
     message = " | ".join([error, *alerts] if error else alerts)[:400]
+    late = [d for d in data.get("late_lines") or [] if isinstance(d, dict)]
     return {"id": step.id, "name": step.name, "status": state, "seconds": round(seconds), "counts": counts,
-            "message": message, "alerts": alerts, "error": error, "needs_decision": needs}
+            "message": message, "alerts": alerts, "error": error, "needs_decision": needs, "late_lines": late}
+
+
+def name_late_lines(steps: list[dict], results: list[dict]) -> list[str]:
+    """After check.all failed: a LIKELY CAUSE alert for each failed balance entry and a late line of a step before
+    it. The alert goes to the step too: its alerts, and the start of its message. results: the rows of check.all."""
+    from bookbot.connectors.post import late_line_causes
+
+    failed = [b for r in results if not r.get("ok") for b in (r.get("data") or {}).get("balance_failed", [])]
+    out: list[str] = []
+    for s in steps:
+        causes = [redact(c) for c in late_line_causes(s.get("late_lines") or [], failed, s["id"])]
+        if causes:  # First in the message: it is cut at 400 characters.
+            s["message"] = " | ".join(x for x in (s["error"], *causes, *s["alerts"]) if x)[:400]
+            s["alerts"] = [*s["alerts"], *causes]
+            out += causes
+    return out
+
+
+def connector_command(root: Path, step: Step, days: int) -> list[str]:
+    """The command of a connector step: the connector runs in its own process, as any other step. It reads its
+    options from sources.yaml and its secret itself (see bookbot.connectors.run)."""
+    return [sys.executable, "-m", "bookbot.connectors.run", "--root", str(root), "--step", step.id,
+            "--days", str(days or step.window.days)]
 
 
 def with_days(cmd: list[str], days: int) -> list[str]:
@@ -251,7 +278,10 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     for i, (step, due) in enumerate(todo):
         state.data["steps"][i]["status"] = "running"
         state.write(phase=f"step {step.id}")
-        cmd = with_days(step.run, due.fetch_days) if step.windowed and due.fetch_days else list(step.run)
+        if step.connector:
+            cmd = connector_command(root, step, due.fetch_days if step.windowed else 0)
+        else:
+            cmd = with_days(step.run, due.fetch_days) if step.windowed and due.fetch_days else list(step.run)
         if due.gap:
             report.alerts.append(f"FETCH GAP: {step.id}: lines from {due.gap[0]} to {due.gap[1]} may be missing. "
                                  "Fill them by an export.")
@@ -259,7 +289,9 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
         code, out = sh(cmd, root, step.timeout, group=True)
         if code not in (0, proc.TIMED_OUT):  # One retry. Not after a timeout: the step had its full time.
             sleep(cfg.retry_wait)
-            code, out = sh(cmd, root, step.timeout, group=True)
+            # A connector step that fetched before it failed posts that answer again: a retry spends no request.
+            again = [*cmd, "--reuse-since", str(int(t0))] if step.connector else cmd
+            code, out = sh(again, root, step.timeout, group=True)
         res = step_report(step, code, out, time.time() - t0)
         report.steps.append(res)
         report.alerts += [a for a in res["alerts"] if a not in report.alerts]
@@ -277,6 +309,7 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
         say(f"{'ok' if out['ok'] else 'FAILED':<7} check.all  {'; '.join(bad)[:300]}")
         if not out["ok"]:
             problem = "checks failed: " + ", ".join(sorted({f"{r['book']} {r['check']}" for r in out["results"] if not r["ok"]}))
+            report.alerts += [a for a in name_late_lines(report.steps, out["results"]) if a not in report.alerts]
         for check in [] if problem else cfg.checks:
             code, text = sh(check.run, root, check.timeout, group=True)
             report.checks.append({"name": check.id, "ok": code == 0, "message": summary_line(text)})

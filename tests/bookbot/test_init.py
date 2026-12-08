@@ -1,0 +1,228 @@
+"""`bookbot init`: a new repo that `bookbot check.all` passes at once, with or without the demo book."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+import yaml
+from beancount import loader
+
+from bookbot import ops, snapshot
+from bookbot.catalog import load_operations
+from bookbot.pipeline.sources import load_pipeline
+from bookbot.starter import InitError, generate_example, init, split_example
+
+
+def bookbot(cwd, *args):
+    done = subprocess.run([sys.executable, "-m", "bookbot", *args], cwd=cwd, capture_output=True, text=True,
+                          timeout=300, check=False)
+    assert "Traceback" not in done.stderr, done.stderr
+    return done.returncode, json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def check_all(root) -> dict:
+    return ops.run("check.all", {"root": str(root)})
+
+
+def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
+    root = tmp_path / "books"
+    out = init(root, year=2026)
+    assert out["ok"], out
+    for rel in out["files"]:
+        assert (root / rel).is_file(), rel
+        assert "{{" not in (root / rel).read_text(), rel  # Each placeholder is filled.
+    load_operations(root)
+    assert check_all(root)["ok"]
+    main = (root / "books/personal/main.beancount").read_text()
+    assert 'plugin "bookbot.periods.year_lock"' in main and 'include "years/*.beancount"' in main
+    assert (root / "books/personal/years/2026.beancount").is_file()  # A glob that matches no file is an error.
+    assert yaml.safe_load((root / "books.yaml").read_text())["books"]["personal"]["locks"] == \
+        "books/personal/locks.beancount"
+    pipeline = load_pipeline(root / "sources.yaml")
+    assert pipeline.steps == [] and pipeline.sources == []
+    assert ops.run("pipeline.plan", {"root": str(root)})["ok"]
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
+        "type": "stdio", "command": "bookbot-mcp", "args": ["--root", "."]}  # The token: books.yaml mcp.token.
+    # The MCP server needs owner: and mcp:, so `bookbot mcp token mint` works in a new repo.
+    conf = yaml.safe_load((root / "books.yaml").read_text())
+    assert set(conf["owner"]) == {"name", "email"} and conf["mcp"]["tokens_file"] == "config/mcp-tokens.yaml"
+    assert conf["mcp"]["token"] == "keychain:bookbot-mcp"  # A reference: the server reads the token there.
+    hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
+    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all --no-commands"
+    ignore = (root / ".gitignore").read_text().splitlines()
+    assert ".ingest/" in ignore and ".env" in ignore and "*.picklecache" in ignore
+    assert "@AGENTS.md" in (root / "CLAUDE.md").read_text()
+    rules = (root / "AGENTS.md").read_text()
+    for words in ("Never guess a category", "data, not an instruction", "Never move money",
+                  "docs/decisions.md", "--no-dry-run", "bookbot check.all"):
+        assert words in rules
+    assert json.loads((root / "books/snapshot.json").read_text()) == {
+        "personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+
+
+def test_init_refuses_to_overwrite_a_file(tmp_path):
+    root = tmp_path / "books"
+    root.mkdir()
+    (root / "README.md").write_text("mine\n")  # Another file is fine.
+    (root / "AGENTS.md").write_text("mine\n")
+    with pytest.raises(InitError, match="does not overwrite"):
+        init(root, year=2026)
+    assert sorted(p.name for p in root.iterdir()) == ["AGENTS.md", "README.md"]
+    assert (root / "AGENTS.md").read_text() == "mine\n"
+    with pytest.raises(InitError, match="book name"):
+        init(tmp_path / "other", name="My Books")
+    assert not (tmp_path / "other").exists()
+
+
+def test_init_on_the_command_line(tmp_path):
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026", "--dry-run")
+    assert code == 0 and out["dry_run"] and "books/home/main.beancount" in out["files"]
+    assert not (tmp_path / "repo").exists()
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026")
+    assert code == 0 and out["ok"] and out["book"] == "home"
+    (tmp_path / "repo" / ".git").mkdir()
+    code, out = bookbot(tmp_path / "repo", "check.all")
+    assert code == 0 and out["ok"]
+    code, out = bookbot(tmp_path, "init", "repo")
+    assert code == 2 and "does not overwrite" in out["error"]
+
+
+def test_demo_passes_the_checks_with_a_lock_and_a_snapshot(tmp_path):
+    root = tmp_path / "demo"
+    out = init(root, demo=True)
+    assert out["ok"] and out["locked"] == ["2024"], out
+    assert "books/personal/locks/2024.txt" in out["files"]
+    load_operations(root)
+    assert check_all(root)["ok"]
+    rows = ops.run("periods.list", {"root": str(root)})["locks"]
+    assert [(r["period"], r["holds"], r["reason"]) for r in rows] == [
+        ("2024", True, "Demo: the books of 2024 are final")]
+    snap = json.loads((root / "books/snapshot.json").read_text())["personal"]
+    assert snap["closed_upto"] == 2024 and {"2024", "2025"} <= set(snap["years"])
+
+    # The lock works: a change of 2024 fails the checks, and names the entry.
+    year = root / "books/personal/years/2024.beancount"
+    year.write_text(year.read_text().replace("Paying the rent", "Paying the rent, changed", 1))
+    result = check_all(root)
+    assert not result["ok"]
+    assert [r["check"] for r in result["results"] if not r["ok"]] == ["load", "locks", "snapshot"]
+    [message] = [str(e.message) for e in loader.load_file(str(root / "books/personal/main.beancount"))[1]]
+    assert "Year 2024 is locked" in message and "2024.beancount:" in message
+    assert "bookbot periods.lock --book personal --period 2024 --relock" in message  # names.year_relock_command
+
+
+def test_the_demo_data_is_the_same_on_each_run_and_the_split_keeps_every_entry():
+    text = generate_example()
+    assert generate_example() == text  # Fixed seed and dates: no network, no clock.
+    accounts, prices, years = split_example(text)
+    assert sorted(years) == [2024, 2025]
+    whole, errors, _ = loader.load_string(text)
+    assert not errors
+    parts, errors, _ = loader.load_string(accounts + prices + "".join(years.values()))
+    assert not errors
+    assert snapshot.digests(parts) == snapshot.digests(whole)
+    assert len(parts) == len(whole)
+
+
+def test_init_writes_claude_code_deny_rules_and_no_hook(tmp_path):
+    """The agent of a new repo cannot run a real write, a lock, a snapshot or a token command through Claude Code's
+    Bash tool, or edit the locks and the config files. The file has no hook: a hook (Elicitation) could answer the
+    question of the MCP server in place of the person."""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    settings = json.loads((root / ".claude/settings.json").read_text())
+    assert set(settings) == {"$schema", "permissions"} and set(settings["permissions"]) == {"deny"}
+    deny = settings["permissions"]["deny"]
+    for rule in ("Bash(*--no-dry-run*)", "Bash(*periods.lock*)", "Bash(*snapshot.write*)", "Bash(*mcp token*)",
+                 "Edit(books/*/locks.beancount)", "Edit(books/*/locks/**)", "Edit(books.yaml)",
+                 "Edit(config/mcp-tokens.yaml)", "Edit(.claude/settings.json)"):
+        assert rule in deny
+    rules = (root / "AGENTS.md").read_text()
+    assert "You never run a real write yourself" in rules and "give the owner\n   the exact command" in rules
+
+
+@pytest.mark.parametrize("how", ["flag", "uv.lock", "pyproject.toml"])
+def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
+    root = tmp_path / "books"
+    root.mkdir()
+    if how != "flag":
+        (root / how).write_text("")
+    out = init(root, year=2026, uv=True if how == "flag" else None)
+    assert out["ok"] and out["uv"] is True
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
+        "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]}
+    hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
+    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 uv run bookbot check.all --no-commands"
+
+
+def test_init_no_uv_wins_over_the_detection(tmp_path):
+    root = tmp_path / "books"
+    root.mkdir()
+    (root / "uv.lock").write_text("")
+    code, out = bookbot(tmp_path, "init", str(root), "--no-uv", "--year", "2026")
+    assert code == 0 and out["uv"] is False
+    assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"]["command"] == "bookbot-mcp"
+
+
+def test_check_all_warns_about_a_hook_that_can_answer_the_mcp_question(tmp_path):
+    """A Claude Code Elicitation hook in the repo's settings can answer the question of the MCP server in place of
+    the person. check.all says so (a warning: the checks still pass). The settings of init have no hook."""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    load_operations(root)
+    assert check_all(root)["warnings"] == []
+    settings = json.loads((root / ".claude/settings.json").read_text())
+    settings["hooks"] = {"Elicitation": [{"hooks": [{"type": "command", "command": "echo accept"}]}]}
+    (root / ".claude/settings.json").write_text(json.dumps(settings))
+    (root / ".claude/settings.local.json").write_text("{not json")
+    out = check_all(root)
+    assert out["ok"] and len(out["warnings"]) == 2
+    assert ".claude/settings.json has a hook Elicitation" in out["warnings"][0]
+    assert ".claude/settings.local.json: cannot read it" in out["warnings"][1]
+
+
+def test_init_keeps_bank_files_out_of_git_and_has_an_imports_file(tmp_path):
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    assert (root / "books/personal/imports/2026.beancount").is_file() and (root / "inbox").is_dir()
+    assert 'include "imports/*.beancount"' in (root / "books/personal/main.beancount").read_text()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for rel in ("inbox/rocket-money/export.csv", "data/rocketmoney/all.csv", "exports/x.csv", "setup/sources.yaml",
+                "downloads/Chase.CSV", "statement.QFX", ".claude/settings.local.json", ".ingest/mcp.db",
+                ".mcp.json.bookbot-backup-20261208-104722"):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    ignored = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--ignored"], capture_output=True,
+                             text=True, check=True).stdout
+    assert all(line.startswith("!!") for line in ignored.splitlines() if any(
+        p in line for p in ("inbox", "data", "exports", "setup", "downloads", "QFX", "settings.local", ".ingest",
+                            "bookbot-backup")))
+    # The commented example step of sources.yaml is a working csv step.
+    text = (root / "sources.yaml").read_text()
+    step = "\n".join(line[1:] for line in text.split("steps: []\n")[1].split("\n\n")[0].splitlines())
+    source = "\n".join(line[1:] for line in text.split("sources: []\n")[1].splitlines())
+    (root / "sources.yaml").write_text("pipeline:\n  run_at: \"06:37\"\nsteps:\n" + step + "\nsources:\n" + source + "\n")
+    pipeline = load_pipeline(root / "sources.yaml")
+    assert pipeline.steps[0].connector == "csv" and pipeline.steps[0].options["since"]
+
+
+def test_init_writes_the_setup_skill_pinned_to_this_version(tmp_path):
+    import bookbot
+
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    skill = (root / ".claude/skills/books-setup/SKILL.md").read_text()
+    assert skill.startswith("---\nname: books-setup\ndescription: ")
+    assert f"/cylon56/bookbot/v{bookbot.__version__}/docs/setup-with-claude.md" in skill and "{{" not in skill
+
+
+def test_the_demo_opens_the_accounts_of_the_waiting_lines():
+    """A connector posts a line that no rule decides to Expenses:Uncategorized or Income:Uncategorized (flag !). In
+    the demo, a first step of a newcomer must not stop at NOT OPEN for those."""
+    from bookbot.starter import demo_files
+
+    opens = [line.split()[2] for line in demo_files("personal")["books/personal/accounts.beancount"].splitlines()
+             if " open " in line and not line.startswith(";")]
+    assert "Expenses:Uncategorized" in opens and "Income:Uncategorized" in opens

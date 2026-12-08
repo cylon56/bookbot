@@ -9,6 +9,8 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
      its new ref one account: each id is compared in its newest form (Remaps.id).
   2. For each posted line with a new id (a line whose id is twice in the batch is taken once):
      - in a closed year or a closed month: not posted, an alert;
+     - dated before the `open` of one of its two accounts, or after its `close`: not posted, a NOT OPEN alert with
+       the date. The other lines are posted. (The book would not load, and the run would be undone.)
      - the same account, amount and text as an entry whose id is gone from the response, within `rotation_days`:
        a possible duplicate (a service can change the ids of lines that it sent before). Not posted. A person decides;
      - else the rules give the other account. No rule: the unmatched account, flag "!", and a needs_decision item.
@@ -77,6 +79,8 @@ class Index:
     ids: set[str] = field(default_factory=set)
     ignored: set[str] = field(default_factory=set)
     opened: set[str] = field(default_factory=set)
+    open_dates: dict[str, dt.date] = field(default_factory=dict)
+    close_dates: dict[str, dt.date] = field(default_factory=dict)
     last_balance: dict[str, dt.date] = field(default_factory=dict)
     known: dict[str, list[Known]] = field(default_factory=lambda: defaultdict(list))  # book account -> imported lines
     entries: list = field(default_factory=list)
@@ -172,6 +176,9 @@ def _index_entries(idx: Index, entries) -> None:
             idx.remaps.append((e.date, e.type, str(e.values[0].value), str(e.values[1].value)))
         elif isinstance(e, data.Open):
             idx.opened.add(e.account)
+            idx.open_dates[e.account] = e.date
+        elif isinstance(e, data.Close):
+            idx.close_dates[e.account] = e.date
         elif isinstance(e, data.Balance) or (isinstance(e, data.Custom) and e.type == OBSERVED_TYPE and e.values):
             account = e.account if isinstance(e, data.Balance) else str(e.values[0].value)
             if e.date > idx.last_balance.get(account, dt.date.min):
@@ -233,6 +240,17 @@ def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: lis
 
 def _amount(n: Decimal) -> str:
     return str(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n)
+
+
+def inactive(idx: Index, account: str, day: dt.date) -> str:
+    """Why an entry of `day` cannot use the account, as Beancount sees it: "" when it can. An `open` comes before the
+    entries of its day, and a `close` after them."""
+    opens, closes = idx.open_dates.get(account), idx.close_dates.get(account)
+    if opens is not None and day < opens:
+        return f"{account} opens on {opens}"
+    if closes is not None and day > closes:
+        return f"{account} was closed on {closes}"
+    return ""
 
 
 def _closed(idx: Index, day: dt.date) -> bool:
@@ -399,6 +417,10 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             counts["dupes"] += 1
         elif _closed(idx, t.date):
             counts["closed"] += 1
+        elif off := inactive(idx, m.account, t.date):
+            counts["not_open"] += 1
+            res.alerts.append(f"NOT OPEN: {off}. Line {t.date} {t.import_id} is dated outside it and is not "
+                              "imported. Change the open date, or post the line by hand.")
         else:
             fresh.append((t, m.account))
     if counts["closed"]:
@@ -430,6 +452,11 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if other not in idx.opened:
             res.alerts.append(f"NOT OPEN: {other} is not open in book {book.id}. Line {t.import_id} is not imported.")
             continue
+        if off := inactive(idx, other, t.date):
+            counts["not_open"] += 1
+            res.alerts.append(f"NOT OPEN: {off}. Line {t.date} {t.import_id} is dated outside it and is not "
+                              "imported. Change the open date, or post the line by hand.")
+            continue
         flag = "*" if (rule or hint) and profile != "staged" else "!"
         text = render_txn(t, account, other, flag, rule.id if rule else why,
                           str(rule.extra.get("narration") or "") if rule else "")
@@ -458,6 +485,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         oid = f"{source}-observed:{b.account_ref}/{b.on}"
         if remaps.id(bid) in known_ids or remaps.id(oid) in known_ids or _closed(idx, b.on):
             continue
+        if inactive(idx, m.account, b.on):
+            continue  # Beancount refuses a balance entry outside the open dates of its account.
         book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[(m.account, b.currency)])
         # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last
         # digit.
@@ -499,8 +528,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         notes = []
         for t in sorted((t for t in batch.txns if t.pending), key=lambda t: (t.date, t.import_id)):
             m = opts.accounts.get(t.account_ref)
-            if m is None or m.account not in idx.opened:
-                continue
+            if m is None or m.account not in idx.opened or t.date < idx.open_dates.get(m.account, t.date):
+                continue  # A note may follow a close, not come before the open.
             what = clean_text(" ".join(x for x in (t.payee, t.narration) if x), 120)
             note = quote(f"Pending: {what} {_amount(t.amount)} {t.currency}", oneline=True)
             notes.append(f"{t.date} note {m.account} {note}\n"

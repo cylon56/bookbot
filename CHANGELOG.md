@@ -162,6 +162,10 @@ Fixes:
   transaction (sorted by contract, from, to and value), and the hash is `hash` or `transactionHash`. A row with no
   hash, and two different transfers with one id, give an alert. The fake explorer of the tests gives the documented
   shapes. `evm` stays experimental: check one real answer of your explorer first.
+- A line dated before the `open` of one of its accounts (or after its `close`) was posted. The book then did not
+  load, and each run was undone with all its lines. Now that line waits, with a `NOT OPEN` alert that names the
+  date, and the other lines are posted (`not_open` in the report). A balance entry or a pending note outside the
+  open dates is not written.
 
 ## 0.4.0 (2026-12-07)
 

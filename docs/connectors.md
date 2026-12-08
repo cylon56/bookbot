@@ -142,7 +142,9 @@ include "sync/simplefin/*.beancount"
 2026-01-01 open Income:Uncategorized USD
 ```
 
-A mapped account that is not open is an alert, and its lines wait.
+A mapped account that is not open is an alert, and its lines wait. A line dated before the `open` of one of its
+two accounts (or after its `close`) waits too, with a `NOT OPEN` alert that names the date. The other lines are
+posted.
 
 ## Set up SimpleFIN
 

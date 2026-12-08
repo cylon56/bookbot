@@ -188,6 +188,45 @@ def test_a_batch_with_one_id_twice_posts_it_once(repo, monkeypatch):
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
+def opens(repo: Path, **dates: str) -> None:
+    """The accounts of the test, each opened on 2026-01-01 unless `dates` gives another line for it."""
+    lines = [dates.get(a.split()[0].replace(":", "_"), f"2026-01-01 open {a}") for a in OPENS]
+    (repo / "home/ledger/csv-accounts.beancount").write_text("\n".join(lines) + "\n")
+
+
+def test_a_line_dated_before_the_open_of_its_account_waits_and_the_rest_is_posted(repo):
+    """Review 0.5, M1: the line was posted, the book did not load, and the run was undone with all its lines."""
+    opens(repo, Liabilities_Card_Example="2026-12-02 open Liabilities:Card:Example USD")
+    drop(repo, "card.csv", "Date,Description,Amount\n12/01/2026,OLD LINE,-1.00\n12/03/2026,NEW A,-2.00\n"
+                           "12/04/2026,NEW B,-3.00\n")
+    dry = run(repo, dry_run=True)
+    assert dry.would_fail is False
+    r = run(repo)
+    alerts = [a for a in r.report["alerts"] if a.startswith("NOT OPEN")]
+    assert len(alerts) == 1 and "Liabilities:Card:Example opens on 2026-12-02" in alerts[0] and "2026-12-01" in alerts[0]
+    assert r.report["new"] == 2 and r.report["not_open"] == 1
+    assert "OLD LINE" not in (repo / OUT).read_text()
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+    # It waits: the next run says it again, and posts it once the open date is earlier.
+    assert run(repo).report["not_open"] == 1
+    opens(repo)
+    assert run(repo).report["new"] == 1 and ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
+def test_a_line_whose_other_account_opens_later_or_is_closed_waits(repo):
+    opens(repo, Expenses_Coffee="2026-12-05 open Expenses:Coffee USD",
+          Liabilities_Card_Other="2026-01-01 open Liabilities:Card:Other USD\n2026-12-02 close Liabilities:Card:Other")
+    (repo / "home/rules/csv.yaml").write_text(RULES + '  - {id: other, payee: "to other", to: Liabilities:Card:Other}\n')
+    drop(repo, "card.csv", "Date,Description,Amount\n12/02/2026,BEAN CART,-5.00\n12/02/2026,TO OTHER,-1.00\n"
+                           "12/03/2026,TO OTHER,-2.00\n12/06/2026,BEAN CART,-6.00\n")
+    r = run(repo)
+    alerts = [a for a in r.report["alerts"] if a.startswith("NOT OPEN")]
+    assert r.report["new"] == 2 and r.report["not_open"] == 2
+    assert any("Expenses:Coffee opens on 2026-12-05" in a for a in alerts)
+    assert any("Liabilities:Card:Other was closed on 2026-12-02" in a for a in alerts)
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
 def test_a_balance_that_does_not_hold_is_an_observation(repo):
     drop(repo, "card.csv", CARD.replace("944.65", "900.00"))
     r = run(repo)

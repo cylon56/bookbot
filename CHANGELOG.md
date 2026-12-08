@@ -55,6 +55,8 @@ Changes that a repo must act on:
   the summary of the dry run, its new lines, then the result as JSON, between `<<<` and `>>>`. A repo test that
   matches the old text must change.
 - Add `BOOKBOT_PLUGINS_STRICT=1` to CI and to the pre-commit hook, so that a plugin that fails to load fails the run.
+- `pipeline.status` on a machine with no status file reads the run log: `ok` is the result of its newest run, and
+  `false` when no run is recorded (it was `true`). A script that reads it in a new clone or the cloud sees this.
 - Check `git status` for a bank export outside `inbox/`. Add `data/`, `exports/`, `downloads/`, the OFX and QFX
   files, `setup/`, `.claude/settings.local.json` and `*.bookbot-backup-*` (the new lines of the starter
   `.gitignore`) to yours if you keep files there.
@@ -232,6 +234,10 @@ Fixes (the connector ones are from a review before the release; the `csv` merge 
   `BAD AMOUNT` (above).
 - `ofx`: an empty leaf in an OFX 1 file (`<DTUSER>` with no value) hid the fields after it, and the line was dropped.
 - The sdist holds only the package, the docs and the top files. A pattern of its list also took `tests/bookbot/`.
+- `pipeline.status` with no status file on the machine (a new clone, a cloud session) gave `ok: true` with every
+  field empty. It now gives the newest run of the run log (`source: "run log"` and a `note`: "no status file on this
+  machine; the last run in the run log ..."), or `ok: false` with "no run recorded". With a status file, `source` is
+  `state`.
 
 Security:
 

@@ -88,15 +88,45 @@ def test_plan_names_the_due_steps_the_window_and_the_old_sources(repo):
 
 
 def test_status_reads_the_status_file(repo):
-    assert ops.run("pipeline.status", {"root": str(repo)}) == {
-        "ok": True, "running": False, "run": "", "trigger": "", "started": "", "phase": "", "status": "", "commit": "",
-        "steps": {}, "failed": [], "alerts": []}
     (repo / ".ingest").mkdir()
     (repo / ".ingest" / "status.json").write_text(json.dumps({
         "run": "r9", "running": False, "status": "checks failed", "phase": "done",
         "steps": [{"id": "bank", "status": "ok"}, {"id": "prices", "status": "failed"}], "alerts": ["A"]}))
     out = ops.run("pipeline.status", {"root": str(repo)})
     assert (out["ok"], out["steps"], out["failed"], out["alerts"]) == (False, {"ok": 1, "failed": 1}, ["prices"], ["A"])
+    assert out["source"] == "state" and out["note"] == ""
+
+
+def test_with_no_status_file_the_status_is_the_newest_run_of_the_run_log(repo):
+    """A new clone or a cloud session has no status file. The status said ok: true with every field empty."""
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["source"], out["run"], out["status"], out["started"]) == (
+        False, "run log", "r2", "checks failed", "2026-11-25")
+    assert out["steps"] == {"ok": 1} and out["note"] == ("no status file on this machine; the last run in the run log "
+                                                          "(log.beancount): r2 at 2026-11-25, checks failed")
+    (repo / "log.beancount").write_text(LOG + """
+2026-11-27 custom "ingest-run" "r4"
+  kind: "ingest-run"
+  run: "r4"
+  started: "2026-11-27T06:00:00+00:00"
+  trigger: "cloud-daily"
+  status: "ok"
+  committed: "abc123"
+  summary: "1 step. ALERTS: BALANCE OLD: Assets:Bank. bank: new 2"
+2026-11-27 custom "ingest-step" "r4 bank"
+  kind: "ingest-step"
+  run: "r4"
+  step: "bank"
+  status: "failed"
+""")
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["run"], out["trigger"], out["commit"], out["failed"]) == (
+        True, "r4", "cloud-daily", "abc123", ["bank"])
+    assert out["alerts"] == ["BALANCE OLD: Assets:Bank"] and "r4 at 2026-11-27T06:00:00+00:00, ok" in out["note"]
+    (repo / "log.beancount").unlink()
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert (out["ok"], out["source"], out["run"]) == (False, "", "")
+    assert out["note"] == "no run recorded: no status file on this machine, and no run in the run log (log.beancount)"
 
 
 def test_run_is_a_dry_run_by_default_and_a_real_run_starts_the_command(repo):

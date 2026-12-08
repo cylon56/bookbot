@@ -95,13 +95,45 @@ class StatusOut(BaseModel):
     steps: dict[str, int] = Field(default_factory=dict, description="the number of steps for each status")
     failed: list[str] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
+    source: str = Field("", description="where the result comes from: `state` (the status file of this machine), "
+                        "`run log` (no status file here: the newest run of the run log in git), or `` (no run)")
+    note: str = Field("", description="a plain line when there is no status file on this machine")
+
+
+def _from_log(folder: Path, pipeline: Pipeline) -> StatusOut:
+    """No status file on this machine (a new clone, a cloud session): the newest run of the run log in git."""
+    from bookbot.pipeline import alerts
+
+    log = pipeline.pipeline.log
+    entries = status.log_entries(folder / log) if log else []
+    runs = alerts.sorted_runs(entries)
+    runs = [e for e in runs if e.meta.get("partial") != "record"] or runs
+    if not runs:
+        return StatusOut(ok=False, running=False, source="", note="no run recorded: no status file on this machine, "
+                         f"and no run in the run log{f' ({log})' if log else ''}")
+    meta = runs[-1].meta
+    run, result = str(meta.get("run", "")), str(meta.get("status", ""))
+    started = str(meta.get("started", "")) or str(runs[-1].date)
+    steps = [e.meta for e in entries if e.meta.get("kind") == "ingest-step" and str(e.meta.get("run", "")) == run]
+    counts: dict[str, int] = {}
+    for s in steps:
+        counts[str(s.get("status", ""))] = counts.get(str(s.get("status", "")), 0) + 1
+    return StatusOut(ok=result.startswith("ok"), running=False, run=run, trigger=str(meta.get("trigger", "")),
+                     started=started, phase="done", status=result, commit=str(meta.get("committed", "")),
+                     steps=counts, failed=[str(s.get("step")) for s in steps if s.get("status") == "failed"],
+                     alerts=[a[:200] for a in (alerts.run_alerts(meta) or [])][:10], source="run log",
+                     note=f"no status file on this machine; the last run in the run log ({log}): {run} at {started}, "
+                     f"{result or 'no status'}")
 
 
 @op("pipeline.status", StatusIn, StatusOut, ui="Refresh status")
 def pipeline_status(inp: StatusIn) -> StatusOut:
-    """Show the refresh in progress, or the result of the last one."""
+    """Show the refresh in progress, or the result of the last one: from the status file of this machine, else from
+    the newest run of the run log. With neither, ok is false and the note says that no run is recorded."""
     folder, pipeline = _load(inp.root)
     state = status.read_state(pipeline, folder)
+    if not state:
+        return _from_log(folder, pipeline)
     live = status.running(state)
     counts: dict[str, int] = {}
     for s in state.get("steps", []):
@@ -111,7 +143,7 @@ def pipeline_status(inp: StatusIn) -> StatusOut:
                      trigger=str(state.get("trigger", "")), started=str(state.get("started", "")),
                      phase=str(state.get("phase", "")), status=result, commit=str(state.get("commit", "")),
                      steps=counts, failed=[s["id"] for s in state.get("steps", []) if s.get("status") == "failed"],
-                     alerts=[str(a)[:200] for a in state.get("alerts", [])][:10])
+                     alerts=[str(a)[:200] for a in state.get("alerts", [])][:10], source="state")
 
 
 class RunIn(BaseModel):

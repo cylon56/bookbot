@@ -180,3 +180,27 @@ def test_check_all_warns_about_a_hook_that_can_answer_the_mcp_question(tmp_path)
     assert out["ok"] and len(out["warnings"]) == 2
     assert ".claude/settings.json has a hook Elicitation" in out["warnings"][0]
     assert ".claude/settings.local.json: cannot read it" in out["warnings"][1]
+
+
+def test_init_keeps_bank_files_out_of_git_and_has_an_imports_file(tmp_path):
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    assert (root / "books/personal/imports/2026.beancount").is_file() and (root / "inbox").is_dir()
+    assert 'include "imports/*.beancount"' in (root / "books/personal/main.beancount").read_text()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for rel in ("inbox/rocket-money/export.csv", "data/rocketmoney/all.csv", "exports/x.csv", "setup/sources.yaml",
+                "downloads/Chase.CSV", "statement.QFX", ".claude/settings.local.json", ".ingest/mcp.db"):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    ignored = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--ignored"], capture_output=True,
+                             text=True, check=True).stdout
+    assert all(line.startswith("!!") for line in ignored.splitlines() if any(
+        p in line for p in ("inbox", "data", "exports", "setup", "downloads", "QFX", "settings.local", ".ingest")))
+    # The commented example step of sources.yaml is a working csv step.
+    text = (root / "sources.yaml").read_text()
+    step = "\n".join(line[1:] for line in text.split("steps: []\n")[1].split("\n\n")[0].splitlines())
+    source = "\n".join(line[1:] for line in text.split("sources: []\n")[1].splitlines())
+    (root / "sources.yaml").write_text("pipeline:\n  run_at: \"06:37\"\nsteps:\n" + step + "\nsources:\n" + source + "\n")
+    pipeline = load_pipeline(root / "sources.yaml")
+    assert pipeline.steps[0].connector == "csv" and pipeline.steps[0].options["since"]

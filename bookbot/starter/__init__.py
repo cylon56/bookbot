@@ -14,6 +14,7 @@ It writes these files. It refuses when one of them exists, and then it writes no
   books/<name>/prices.beancount       prices
   books/<name>/locks.beancount        the year and month locks (bookbot periods.lock writes them)
   books/<name>/years/<year>.beancount one file for each year, included by a glob
+  books/<name>/imports/<year>.beancount the lines that a connector imports (empty), included by a glob
   books/<name>/rules/categorize.yaml  a rules stub
   books/snapshot.json                 the digests of the closed periods (bookbot snapshot.write)
   docs/decisions.md                   the owner decisions, one dated row each
@@ -93,6 +94,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         f"{book}/prices.beancount": _template("prices.beancount", **v),
         f"{book}/locks.beancount": HEADER,
         f"{book}/years/{year}.beancount": _template("year.beancount", **v),
+        f"{book}/imports/{year}.beancount": _template("imports.beancount", **v),
         f"{book}/rules/categorize.yaml": _template("categorize.yaml", **v),
         "docs/decisions.md": _template("decisions.md", **v),
         "AGENTS.md": _template("AGENTS.md.tmpl", **v),
@@ -188,6 +190,7 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x") as f:  # "x": never over a file that came between the check and the write.
             f.write(text)
+    (target / "inbox").mkdir(exist_ok=True)  # Where the exports of banks and apps go. Not in git (.gitignore).
     return {**out, **_finish(target.resolve(), name, demo, out["files"])}
 
 

@@ -20,7 +20,7 @@ steps:
     feeds: [card-home]
     writes: ["home/sync/csv/*.beancount"]
     options:
-      files: ["data/inbox/card/*.csv"]          # from the repo root; keep data/ out of git
+      files: ["inbox/card/*.csv", "inbox/card/*.CSV"]   # from the repo root. Both cases: banks use both
       out: "home/sync/csv/{year}.beancount"
       rules: "home/rules/card.yaml"
       date_format: "%m/%d/%Y"                   # or a list, tried in order
@@ -38,6 +38,12 @@ The book must load the output files (`include "sync/csv/*.beancount"`) and open 
 
 Each run reads every file that matches `files`. A line that the book has is skipped, so you can leave old files in the
 folder, and two exports can overlap.
+
+Keep the exports out of git: they hold account numbers and every line. `bookbot init` puts `inbox/` (and `data/`,
+`exports/`, `downloads/`, `*.ofx`, `*.qfx`) in `.gitignore`. Check `git status` before a commit.
+
+A glob is exact about case: `*.csv` does not read `Statement.CSV`. A file in the folder of a glob that no glob reads
+gets a `NOT READ` alert that names it, so a step never says "0 new" in silence.
 
 ## Columns
 
@@ -76,7 +82,7 @@ that the two do not overlap.
 ```yaml
     options:
       preset: rocket-money
-      files: ["data/rocketmoney/*.csv"]
+      files: ["inbox/rocket-money/*.csv", "inbox/rocket-money/*.CSV"]
       out: "home/history/{year}.beancount"
       until: 2026-10-15
       categories:                               # the category of the app -> a book account
@@ -121,5 +127,7 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
 - `BAD ROWS`: rows with no valid date or amount, with their line numbers. The other rows are imported.
 - `NOT MAPPED`: an account key that is not in `accounts` or `ignore_accounts`.
 - `FILE TOO BIG`: a file over `max_file_mb`.
+- `NOT READ`: a file in the folder of a glob that no glob reads. A name in another case (`Statement.CSV` for `*.csv`)
+  is always named, with the glob to add. Any other file is named only when the step read no file.
 
 The text of each file is saved in the snapshot (`.ingest/raw/<step>/`, mode 0600, not in git). A replay needs no file.

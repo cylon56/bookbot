@@ -454,3 +454,27 @@ def test_the_file_connectors_are_plugins_of_bookbot_and_run_as_a_command_with_no
     assert out.returncode == 0, out.stdout + out.stderr
     report = json.loads(out.stdout.strip().splitlines()[-1])
     assert report["new"] == 6 and "Would write home/sync/csv/2026.beancount." in out.stdout
+
+
+def test_a_file_in_another_case_is_named_not_silent(repo):
+    drop(repo, "Statement.CSV", CARD)
+    drop(repo, "notes.txt", "my notes")
+    drop(repo, ".DS_Store", "x")
+    out = run(repo, dry_run=True)
+    assert out.report.get("new", 0) == 0 and out.snapshot == ""
+    (alert,) = [a for a in out.report["alerts"] if a.startswith("NOT READ")]
+    assert "data/inbox/card/ has 2 file(s) that `files` does not match (data/inbox/card/*.csv)" in alert
+    assert 'Statement.CSV (the case of its name differs from *.csv: add "data/inbox/card/*.CSV" to files)' in alert
+    assert "notes.txt" in alert and ".DS_Store" not in alert
+    # With both globs the file is read, and the other file of the folder stays quiet (another step may own it).
+    write_sources(repo, files=["data/inbox/card/*.csv", "data/inbox/card/*.CSV"])
+    out = run(repo, dry_run=True)
+    assert out.report["new"] == 6 and not [a for a in out.report["alerts"] if a.startswith("NOT READ")]
+
+
+def test_a_found_file_and_a_file_in_another_case(repo):
+    drop(repo, "a.csv", CARD)
+    drop(repo, "B.CSV", CARD.replace("CORNER", "OTHER"))
+    drop(repo, "notes.txt", "my notes")
+    alerts = [a for a in run(repo, dry_run=True).report["alerts"] if a.startswith("NOT READ")]
+    assert len(alerts) == 1 and "B.CSV" in alerts[0] and "notes.txt" not in alerts[0]

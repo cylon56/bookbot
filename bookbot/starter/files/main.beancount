@@ -16,3 +16,6 @@ include "prices.beancount"
 include "locks.beancount"
 ; One file for each year. A new year needs no edit here. A glob that matches no file is an error: keep one file.
 include "years/*.beancount"
+; The lines that a connector imports (bookbot pipeline.execute): one file for each year. bookbot init makes the first
+; one, empty, so that the glob matches a file.
+include "imports/*.beancount"

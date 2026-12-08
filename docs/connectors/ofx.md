@@ -20,7 +20,7 @@ steps:
     feeds: [ofx-home]
     writes: ["home/sync/ofx/*.beancount"]
     options:
-      files: ["data/inbox/ofx/*.ofx", "data/inbox/ofx/*.qfx"]
+      files: ["inbox/ofx/*.ofx", "inbox/ofx/*.qfx", "inbox/ofx/*.OFX", "inbox/ofx/*.QFX"]
       out: "home/sync/ofx/{year}.beancount"
       rules: "home/rules/bank.yaml"
       accounts:

@@ -8,21 +8,30 @@
 pipeline:
   run_at: "06:37"  # not on the hour: bank services ask clients to spread their requests
 
-# No step yet. An example: remove `steps: []`, then the comment marks of the step.
+# No step yet. An example: a CSV export of Rocket Money (or Mint, or a bank) in inbox/rocket-money/. Remove
+# `steps: []` and `sources: []`, then the comment marks. See docs/connectors/csv.md of bookbot. Run
+# `bookbot pipeline.execute --only rocket-money` first: a dry run that shows the new lines and writes nothing.
 steps: []
-#  - id: bank-csv
-#    name: Bank CSV files in the inbox
-#    run: [python, -m, my_importer]  # your importer. It reads inbox/ and writes the imports file of a year.
-#    schedule: daily
-#    timeout: 120
-#    feeds: [bank]
+#  - id: rocket-money
+#    name: Rocket Money export
+#    connector: csv
+#    schedule: manual
+#    feeds: [history]
 #    writes: ["books/{{name}}/imports/*.beancount"]
+#    options:
+#      preset: rocket-money          # or mint. A bank CSV: give columns, date_format and money_out instead.
+#      files: ["inbox/rocket-money/*.csv", "inbox/rocket-money/*.CSV"]
+#      out: "books/{{name}}/imports/{year}.beancount"
+#      rules: "books/{{name}}/rules/categorize.yaml"
+#      since: {{year}}-01-01          # the day the accounts open: older lines stay out
+#      categories: {Groceries: Expenses:Food:Groceries}
+#      accounts: {"Example Bank - Checking": {account: Assets:Bank:Checking}}
 
 sources: []
-#  - id: bank
-#    name: Bank and card exports
+#  - id: history
+#    name: Rocket Money history
 #    book: {{name}}
 #    files: ["books/{{name}}/imports/*.beancount"]
 #    schedule: manual
 #    stale_days: 35
-#    how: "Put a CSV export of the bank in inbox/, then run bookbot pipeline.execute --no-dry-run"
+#    how: "Export from Rocket Money to inbox/rocket-money/, then ask for an import"

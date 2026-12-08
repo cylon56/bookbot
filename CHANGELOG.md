@@ -309,6 +309,27 @@ New:
   then it checks the machine. Exit 1 when a check fails.
 - `bookbot --version` (and `bookbot version`).
 
+A file that a step does not read is named, and bank files stay out of git. A bank download named `Statement.CSV` and a
+glob `*.csv` gave "0 new" with no alert. The example of `docs/connectors/csv.md` read `data/`, which the starter
+`.gitignore` did not list, so `git add -A` committed the whole export.
+
+Changes that a repo must act on:
+
+- Check `git status` for a bank export outside `inbox/`. Add `data/`, `exports/`, `setup/` and the other new lines of
+  the starter `.gitignore` to yours if you keep files there.
+
+New:
+
+- `csv` and `ofx` steps: a `NOT READ` alert names each file in the folder of a glob that no glob reads. A name in
+  another case (`Statement.CSV` for `*.csv`) is always named, with the glob to add. Any other file is named only when
+  the step read no file (a folder that two steps share stays quiet).
+- `bookbot init`: `.gitignore` adds `data/`, `exports/`, `downloads/`, `*.ofx`, `*.qfx`, `*.qbo` (both cases),
+  `setup/` (the proposals of an agent during setup) and `.claude/settings.local.json`. It makes `inbox/` and an empty
+  `books/<name>/imports/<year>.beancount`, and `main.beancount` includes `imports/*.beancount`. So the first import
+  needs no edit of `main.beancount`, and the include never matches no file.
+- The commented example step of the starter `sources.yaml` is a `csv` step with the `rocket-money` preset.
+- `docs/connectors/csv.md` and `ofx.md` read from `inbox/`, with both cases of the extension.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

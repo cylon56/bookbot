@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import fnmatch
 import glob
 import hashlib
 import io
@@ -199,7 +200,51 @@ def read_files(ctx: FetchContext, name: str, patterns: list[str], max_mb: int, e
                                "status": 200, "body": text})
     if not snap.responses:
         snap.skipped = True  # Nothing to read: an empty inbox is normal.
+    snap.alerts += unread_files(ctx.root, patterns, read_nothing=not snap.responses)
     return snap
+
+
+MAGIC = re.compile(r"[*?[]")
+SHOWN = 10  # Names in one NOT READ alert.
+
+
+def unread_files(root: Path, patterns: list[str], read_nothing: bool = False) -> list[str]:
+    """A NOT READ alert for each folder of a glob that has a file that no glob matches. A file whose name matches a
+    glob in another case (STATEMENT.CSV for *.csv) is always named: that is a mistake, not another file. Any other
+    file is named only when the step read nothing (read_nothing), so that "0 new" is never silent; a folder that
+    other steps share stays quiet when this step found its files. Dot files are left out. Only globs whose last part
+    is the only part with a wildcard are looked at (not `**`)."""
+    folders: dict[Path, list[str]] = {}
+    for pattern in patterns:
+        base = Path(pattern).expanduser()
+        full = base if base.is_absolute() else Path(root) / base
+        if MAGIC.search(str(full.parent)) or not MAGIC.search(full.name):
+            continue
+        folders.setdefault(full.parent, []).append(full.name)
+    alerts = []
+    for folder, names in sorted(folders.items()):
+        if not folder.is_dir():
+            continue
+        found = []
+        for path in sorted(folder.iterdir()):
+            if path.name.startswith(".") or not path.is_file():
+                continue
+            if any(fnmatch.fnmatchcase(path.name, n) for n in names):
+                continue
+            case = next((n for n in names if fnmatch.fnmatchcase(path.name.casefold(), n.casefold())), None)
+            if case is not None:
+                stem, dot, ext = case.rpartition(".")
+                same_ext = dot and path.suffix[1:].casefold() == ext.casefold() and not MAGIC.search(ext)
+                glob_ = _rel(folder, root) + "/" + (f"{stem}.{path.suffix[1:]}" if same_ext else path.name)
+                found.append(f"{path.name} (the case of its name differs from {case}: add \"{glob_}\" to files)")
+            elif read_nothing:
+                found.append(path.name)
+        if found:
+            rel = _rel(folder, root)
+            shown = ", ".join(found[:SHOWN]) + (f", and {len(found) - SHOWN} more" if len(found) > SHOWN else "")
+            alerts.append(f"NOT READ: {rel}/ has {len(found)} file(s) that `files` does not match "
+                          f"({', '.join(rel + '/' + n for n in names)}), so they were not read: {shown}.")
+    return alerts
 
 
 def _rel(path: Path, root: Path) -> str:

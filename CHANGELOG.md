@@ -60,6 +60,10 @@ Changes that a repo must act on:
   exceeds recommended range of 45 days", and it may cap it later. A step that sets `chunk_days` over 45 is refused
   when `sources.yaml` loads, with a message that says to lower it. It is not lowered for you: a value that the server
   refuses should not look as if it works. Set it to 45 or less, or remove it.
+- `pipeline.plan` with no `--trigger` plans for `cli`, the person who runs it (it planned for any trigger, with
+  `trigger: ""`). A step whose `triggers` leave out `cli` is now "not on trigger cli" there. `--trigger ""` gives the
+  old plan. The morning summary with no run plans for `cli` too, and its line says
+  "(as pipeline.plan --trigger <it>)". A script that reads the plan with no trigger sees this.
 - `pipeline.status` on a machine with no status file reads the run log: `ok` is the result of its newest run, and
   `false` when no run is recorded (it was `true`). A script that reads it in a new clone or the cloud sees this.
 - Check `git status` for a bank export outside `inbox/`. Add `data/`, `exports/`, `downloads/`, the OFX and QFX
@@ -226,10 +230,11 @@ New, safer ingestion:
 - A step can be fed elsewhere: `steps[].fed_by: "<who>"`. The step is never due (also not with `everything` or as a
   `needs`), and runs when asked by name. Its sources still go old. `pipeline.plan` has `not_due_steps` with the
   reason, and `pipeline.morning` lists the step under "Fed elsewhere, never due".
-- One due computation for the plan and the morning summary. `pipeline.plan` takes `trigger` (and says it in its
-  result): a step whose `triggers` do not name it is not due, "not on trigger <trigger>". `pipeline.morning` has
-  `due_now` and a line "Due now for <trigger>": the same plan, for the trigger of the newest run. Before, the plan
-  (any trigger) could call a step due that the morning, from a cloud run, called not due.
+- One due computation for the plan and the morning summary. `pipeline.plan` takes `trigger` (default `cli`; it says
+  it in its result): a step whose `triggers` do not name it is not due, "not on trigger <trigger>".
+  `pipeline.morning` has `due_now` and a line "Due now for <trigger> (as pipeline.plan --trigger <trigger>)": the
+  same plan, for the trigger of the newest run. Before, the plan (any trigger) could call a step due that the
+  morning, from a cloud run, called not due.
 - One bad amount from a feed skips its line, not the step: a `BAD AMOUNT` alert for a non-number, NaN, Infinity or
   more than 15 digits before the point. An amount is always written in plain digits (never `1E-7`).
 

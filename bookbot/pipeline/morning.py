@@ -4,8 +4,8 @@
   the alerts that are new, that stay, and that are cleared (bookbot.pipeline.alerts)
   the steps that failed, were skipped or were not due in the newest run
   the steps that are fed elsewhere (`fed_by`): they are never due, so they are not in the lists above
-  the steps that are due now for the trigger of the newest run: the plan of `pipeline.plan` with that trigger (the
-  same computation), so the summary and the plan agree
+  the steps that are due now for the trigger of the newest run (cli when there is no run): the plan of
+  `pipeline.plan --trigger <it>` (the same computation), so the summary and the plan agree. The line names the trigger.
   the sources with old data (a source of a step that is fed elsewhere too)
 
 Some values come only from a run log that another runner wrote (`engine: external`): the steps that were not due
@@ -94,7 +94,8 @@ class Summary(BaseModel):
 
 
 class DueNow(BaseModel):
-    trigger: str = Field("", description="the trigger of the newest run (empty: no run, so any trigger)")
+    trigger: str = Field("", description="the trigger of the newest run (cli when there is no run, as the default "
+                         "of pipeline.plan)")
     steps: Names = Field(default_factory=Names, description="the steps that pipeline.plan with this trigger gives as "
                          "due today")
 
@@ -184,7 +185,8 @@ def render(s: Summary, old: OldSources, due: DueNow | None = None) -> str:
         lines.append("Fed elsewhere, never due: " + ", ".join(s.fed_elsewhere.items)
                      + (f" and {s.fed_elsewhere.more} more" if s.fed_elsewhere.more else ""))
     if due is not None:
-        lines.append(f"Due now for {due.trigger or 'any trigger'} (as pipeline.plan): " + (
+        lines.append(f"Due now for {due.trigger or 'any trigger'} (as pipeline.plan --trigger "
+                     f"{due.trigger or chr(34) * 2}): " + (
             ", ".join(due.steps.items) + (f" and {due.steps.more} more" if due.steps.more else "")
             if due.steps.count else "none"))
     lines += _listed("Old sources", old, lambda x: f"{x.name} (last {x.last}, {x.age} days, limit {x.stale_days})")
@@ -217,7 +219,7 @@ def pipeline_morning(inp: MorningIn) -> MorningOut:
     rows = [OldSource(source=s.id, name=s.name, last=s.last, age=s.age or 0, stale_days=s.stale_days or 0)
             for s in status.source_status(pipeline, folder, today) if s.state == "old"]
     old = OldSources(count=len(rows), items=rows[:MAX_ITEMS], more=max(0, len(rows) - MAX_ITEMS))
-    trigger = summary.newest.trigger if summary.newest else ""
+    trigger = (summary.newest.trigger if summary.newest else "") or "cli"  # No run: as pipeline.plan, cli.
     plan = _plan(folder, pipeline, today, trigger=trigger or None)
     due = DueNow(trigger=trigger, steps=_names(d.step for d in plan.due))
     return MorningOut(ok=True, old_sources=old, due_now=due, text=render(summary, old, due), **summary.model_dump())

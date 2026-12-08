@@ -40,9 +40,10 @@ class StaleSource(BaseModel):
 class PlanIn(BaseModel):
     root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
     today: str | None = Field(None, description="the day to plan for, YYYY-MM-DD (default: today)")
-    trigger: str | None = Field(None, description="plan for a run of this trigger (cli, button, mcp, api, or the "
-                                "trigger of another runner such as cloud-daily): a step whose `triggers` do not name "
-                                "it is not due. Default: none, as if each step's trigger ran it")
+    trigger: str = Field("cli", description="plan for a run of this trigger (cli, button, mcp, api, or the trigger "
+                         "of another runner such as cloud-daily): a step whose `triggers` do not name it is not due. "
+                         "Default: cli, the person who runs the command (a tool plans for mcp, a button for button). "
+                         "Empty: any trigger")
 
 
 class PlanOut(BaseModel):
@@ -81,7 +82,7 @@ def pipeline_plan(inp: PlanIn) -> PlanOut:
     """Show the steps that are due and the sources with old data. It reads files only: no fetch, no write."""
     folder, pipeline = _load(inp.root)
     return _plan(folder, pipeline, dt.date.fromisoformat(inp.today) if inp.today else dt.date.today(),
-                 trigger=inp.trigger or None)
+                 trigger=inp.trigger or None)  # "": any trigger.
 
 
 class StatusIn(BaseModel):

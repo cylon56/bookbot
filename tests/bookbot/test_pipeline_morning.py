@@ -178,9 +178,22 @@ def test_the_morning_and_the_plan_give_one_due_state_for_one_trigger(repo):
         "count": len(cloud["due"]), "items": [d["step"] for d in cloud["due"]], "more": 0}}
     assert "onchain" not in out["due_now"]["steps"]["items"]
     assert {"step": "onchain", "reason": "not on trigger cloud-daily", "fetch_days": 0} in cloud["not_due_steps"]
-    for trigger in ("cli", None):
+    for trigger in ("cli", None):  # No trigger: cli, the person who runs the command.
         plan = ops.run("pipeline.plan", {**today, **({"trigger": trigger} if trigger else {})})
-        assert plan["trigger"] == (trigger or "") and "onchain" in [d["step"] for d in plan["due"]]
+        assert plan["trigger"] == "cli" and "onchain" in [d["step"] for d in plan["due"]]
+    anyone = ops.run("pipeline.plan", {**today, "trigger": ""})  # Empty: any trigger.
+    assert anyone["trigger"] == "" and "onchain" in [d["step"] for d in anyone["due"]]
     line = next(x for x in out["text"].splitlines() if x.startswith("Due now for "))
-    assert line == "Due now for cloud-daily (as pipeline.plan): " + (", ".join(out["due_now"]["steps"]["items"])
-                                                                     or "none")
+    assert line == "Due now for cloud-daily (as pipeline.plan --trigger cloud-daily): " + (
+        ", ".join(out["due_now"]["steps"]["items"]) or "none")
+
+
+def test_with_no_run_the_morning_and_the_plan_both_plan_for_cli(repo):
+    """The live test: with no trigger, pipeline.plan planned for any trigger. Now both default to cli."""
+    (repo / "sources.yaml").write_text(SOURCES.replace("steps:\n", "steps:\n  - {id: onchain, run: [x], triggers: [button]}\n"))
+    (repo / "log.beancount").write_text("")
+    today = {"root": str(repo), "today": str(TODAY)}
+    out, plan = ops.run("pipeline.morning", today), ops.run("pipeline.plan", today)
+    assert out["due_now"]["trigger"] == plan["trigger"] == "cli"
+    assert out["due_now"]["steps"]["items"] == [d["step"] for d in plan["due"]] and "onchain" not in out["due_now"]["steps"]["items"]
+    assert {"step": "onchain", "reason": "not on trigger cli", "fetch_days": 0} in plan["not_due_steps"]

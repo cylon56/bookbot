@@ -381,6 +381,23 @@ def test_a_file_with_other_columns_is_an_alert_and_writes_nothing(repo):
                for a in r.report["alerts"])
 
 
+def test_a_file_over_the_size_limit_is_not_read_into_memory(repo, monkeypatch):
+    """Review 0.5, L3: the file was read whole before the max_file_mb test."""
+    big = repo / "data/inbox/card/big.csv"
+    big.parent.mkdir(parents=True, exist_ok=True)
+    with big.open("wb") as f:
+        f.truncate(21 * 1024 * 1024)  # A sparse file: no disk is used.
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"{self} was read whole"))
+    real_open = Path.open
+
+    def no_read(self, *args, **kw):
+        assert self.name != "big.csv", "the big file was opened"
+        return real_open(self, *args, **kw)
+    monkeypatch.setattr(Path, "open", no_read)
+    r = run(repo, dry_run=True)
+    assert any(a.startswith("FILE TOO BIG: data/inbox/card/big.csv") for a in r.report["alerts"])
+
+
 def test_an_empty_inbox_is_skipped(repo):
     r = run(repo, dry_run=True)
     assert r.report.get("new", 0) == 0 and r.snapshot == "" and not r.report["alerts"]

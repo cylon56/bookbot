@@ -179,6 +179,8 @@ Fixes:
 - The docs said that no MCP tool and no Fava button sends a request to SimpleFIN. A real run of `pipeline.run` or
   `pipeline.execute` (the MCP tools, or the Fava Refresh button with `fava: {writes: true}`) does, after the word
   `REFRESH`, and it counts toward the daily budget. `docs/connectors.md`, `docs/mcp.md` and `SECURITY.md` now say so.
+- `csv` and `ofx` read a whole file before the `max_file_mb` test: a big file in the inbox came into memory. Now the
+  size is checked first, and a read takes at most one byte past the limit.
 
 ## 0.4.0 (2026-12-07)
 

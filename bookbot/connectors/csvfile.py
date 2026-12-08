@@ -182,8 +182,13 @@ def read_files(ctx: FetchContext, name: str, patterns: list[str], max_mb: int, e
                     start=str(ctx.today - dt.timedelta(days=max(1, ctx.days))), days=ctx.days)
     for path in find_files(ctx.root, patterns):
         rel = _rel(path, ctx.root)
-        raw = path.read_bytes()
-        if len(raw) > max_mb * 1024 * 1024:
+        limit = max_mb * 1024 * 1024
+        if path.stat().st_size > limit:  # Before the read: a huge file never comes into memory.
+            snap.alerts.append(f"FILE TOO BIG: {rel} is over {max_mb} MB. It was not read.")
+            continue
+        with path.open("rb") as f:
+            raw = f.read(limit + 1)  # At most one byte more: a file that grew after the stat.
+        if len(raw) > limit:
             snap.alerts.append(f"FILE TOO BIG: {rel} is over {max_mb} MB. It was not read.")
             continue
         try:

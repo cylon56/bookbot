@@ -17,8 +17,16 @@ Written for bookbot 0.5 on macOS. On Linux, skip the developer tools step; the k
 - **Plain words.** Use the glossary at the end. Say "a test run that changes nothing" the first time you say "dry
   run". Say "the record of your money (the books)" the first time you say "ledger".
 - **Use full paths.** A tool that you install during the session is not on the PATH of your shell until the
-  session restarts. Call `~/.local/bin/uv` and `~/.local/bin/bookbot`, or start a command with
-  `export PATH="$HOME/.local/bin:$PATH";`.
+  session restarts, and a shell variable does not last from one command to the next. This page calls
+  `~/.local/bin/uv`, `~/.local/bin/bookbot` and `~/.local/bin/fava`: where the uv installer and `uv tool install`
+  put them. When step 1 finds uv in another place (Homebrew: `/opt/homebrew/bin/uv`), use that path for uv in each
+  command. When `uv tool dir --bin` (step 2) prints another folder than `~/.local/bin`, use that folder for
+  `bookbot`, `fava` and `bean-query`.
+- **Say the folder in the same command.** Claude Code goes back to the folder where it started (`~/books`) when a
+  command leaves it. So write `cd ~/bookbot-demo && ...` as one command, or give bookbot `--root <folder>`.
+- **Commit by name.** Add the files that you changed by name (`git add books/personal/accounts.beancount`), never
+  `git add -A` or `git add .` in the books. After step 8, `.mcp.json` stays changed on purpose: it has a path of this
+  Mac, and it must never go in a commit. Run `git status` before each commit.
 - **Keep a short list** of what is done, in the chat, at each checkpoint. The person may stop and come back.
   `claude --continue` in the books folder resumes the chat.
 - **When you are not sure what is wrong,** run `~/.local/bin/bookbot doctor` (in the books folder, once it exists).
@@ -49,6 +57,11 @@ Written for bookbot 0.5 on macOS. On Linux, skip the developer tools step; the k
 
 ## Step 0. Say hello and set expectations
 
+The person may have started you with the one-line command of bookbot's README. Then Claude Code runs in `~/books`
+(the command made it, empty), they have said that they are new to the terminal, and they have given two rules: never
+ask for a password, a bank login or a token, and never make a real change without their approval. Those rules are
+part of "What you never do": keep all of it. Do not ask again what they want: start here.
+
 Tell the person, in your own words:
 
 - What bookbot is: their money records, as plain text files on their Mac, in a folder that keeps a history of each
@@ -68,7 +81,7 @@ Tell the person, in your own words:
 ```sh
 sw_vers -productVersion; uname -m
 xcode-select -p 2>/dev/null || echo "NO DEVELOPER TOOLS"
-command -v git; ls ~/.local/bin/uv 2>/dev/null || command -v uv || echo "NO UV"
+ls ~/.local/bin/uv 2>/dev/null || command -v uv || echo "NO UV"
 ```
 
 - macOS 13 or later is fine. They do not need Homebrew. They do not need Python: uv brings its own.
@@ -82,22 +95,48 @@ command -v git; ls ~/.local/bin/uv 2>/dev/null || command -v uv || echo "NO UV"
   ```
 
   It adds `~/.local/bin` to the PATH of new Terminal windows. In this session, use full paths.
+- **uv found, but not at `~/.local/bin/uv`** (for example `/opt/homebrew/bin/uv`, from Homebrew): fine, do not
+  install it again. Use that path wherever this page says `~/.local/bin/uv`. bookbot still goes to `~/.local/bin`.
+- **The name on the saved versions.** Once the developer tools are there (not before: without them, git opens the
+  install window), run:
 
-**Checkpoint:** `~/.local/bin/uv --version` and `git --version` both print a version.
+  ```sh
+  git --version; git config --global user.email || echo "NO GIT NAME"
+  ```
+
+  If it prints `NO GIT NAME`, ask the person now, before the first commit (step 3), which name and email to put on
+  their saved versions. Say: "This only labels the saved versions on this Mac. They stay on the Mac unless you send
+  them somewhere. An email that is not public is fine." Then, with their answer:
+
+  ```sh
+  git config --global user.name "<their name>" && git config --global user.email "<their email>"
+  ```
+
+  Never let git guess: it would write the name of the Mac's user and the name of the computer into each commit.
+
+**Checkpoint:** uv (the path that step 1 found) prints a version with `--version`, `git --version` prints a version,
+and `git config --global user.email` prints the email that the person chose.
 
 ## Step 2. Install bookbot
 
 ```sh
 ~/.local/bin/uv tool install --with-executables-from beancount,beanquery,fava \
   "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+~/.local/bin/uv tool dir --bin
 ~/.local/bin/bookbot --version
 ~/.local/bin/bookbot doctor
 ```
 
+- With uv from another place (step 1), put its path in place of `~/.local/bin/uv`.
+- `uv tool dir --bin` prints the folder of `bookbot`, `fava` and `bean-query`: `~/.local/bin`, unless the person set
+  another. If it is another folder, use it in place of `~/.local/bin` for these three from now on.
 - bookbot is not on PyPI yet. Never run `pip install bookbot`: that name is another project.
-- It takes under a minute on a good connection.
+- It takes under a minute on a good connection. uv may warn that `~/.local/bin` is not on the PATH: see doctor.
 - `doctor` checks the machine (outside a books folder it checks only the machine). Read each WARN or FAIL line and
   its fix to the person.
+- If doctor warns that `~/.local/bin` is not on the PATH (often so when uv came from Homebrew), ask the person, then
+  run `~/.local/bin/uv tool update-shell` (with the uv path of step 1). It adds one line to `~/.zshrc`, so that new
+  Terminal windows find `bookbot` by name. In this session, keep the full paths.
 
 **Checkpoint:** `bookbot --version` prints `bookbot 0.5.0` (or later), and `doctor` has no FAIL line.
 
@@ -108,20 +147,18 @@ Say: "First a demo with invented data, so that you see what the books look like.
 ```sh
 ~/.local/bin/bookbot init ~/bookbot-demo --demo
 cd ~/bookbot-demo && git init -q && git add -A && git commit -qm "bookbot demo"
-~/.local/bin/bookbot check.all
+~/.local/bin/bookbot check.all --root ~/bookbot-demo
 ```
 
-- If git says it guessed the name and email, ask the person which name and email to put on their commits, and ask
-  before you run `git config --global user.name "..."` and `git config --global user.email "..."`. An email that is
-  not public is fine. These commits stay on the Mac unless they push.
+- Before the commit: `git config --global user.email` must print the email that the person chose (step 1). If it
+  does not, go back to step 1. `git add -A` is fine here and in step 5: the folder is new.
 - Say what `check.all` found: "the books load, the year 2024 is locked and has not changed."
 
-Show the books in Fava (a web page on their Mac only). Port 5000 is often taken by AirPlay on a Mac, so use 5077:
+Show the books in Fava (a web page on their Mac only). Port 5000 is often taken by AirPlay on a Mac, so use 5077.
+One command, in the background:
 
 ```sh
-cd ~/bookbot-demo
-echo '2024-01-01 custom "fava-extension" "bookbot.fava.ops_ext"' >> books/personal/accounts.beancount
-~/.local/bin/fava --host 127.0.0.1 -p 5077 books/personal/main.beancount     # in the background
+cd ~/bookbot-demo && echo '2024-01-01 custom "fava-extension" "bookbot.fava.ops_ext"' >> books/personal/accounts.beancount && ~/.local/bin/fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
 Tell them to open <http://127.0.0.1:5077>: Balance Sheet, Income Statement, and "Bookbot" in the sidebar. Stop Fava
@@ -143,7 +180,7 @@ Ask these in plain words, a few at a time. Write the answers in a short list in 
    or January 1 of this year.
 5. **Balances on the start date?** From a statement. A card balance is what they owe. It is fine to say "skip": the
    lines still import, and the totals are off by the starting amount until they add it.
-6. **SimpleFIN?** Explain: "SimpleFIN Bridge is a paid service (a few dollars a month) that connects to your bank and
+6. **SimpleFIN?** Explain: "SimpleFIN Bridge is a paid service (about $15 a year) that connects to your bank and
    lets bookbot fetch new lines each day. You sign up on their site. bookbot never sees your bank password." Ask:
    yes, no, or later. Later is a fine answer. Start with files.
 
@@ -170,10 +207,16 @@ mkdir -p ~/books/setup
 
 Read `~/books/AGENTS.md` now and follow it.
 
-If the person gave a name and email, write the proposal of `owner:` to `setup/` and give them the edit to make in
-`books.yaml` (or skip it: it is only for the audit log).
+If the person gave a name and email, write the whole new `books.yaml` to `setup/books.yaml` (only the `owner:` lines
+change), show the change, and give them the copy command (or skip it: it is only for the audit log):
 
-**Checkpoint:** `bookbot check.all` says ok.
+```sh
+! cp setup/books.yaml books.yaml
+```
+
+Then commit it: `cd ~/books && git add books.yaml && git commit -m "The owner"`.
+
+**Checkpoint:** `cd ~/books && ~/.local/bin/bookbot check.all` says ok.
 
 ## Step 6. The account tree
 
@@ -205,7 +248,7 @@ Then edit `books/personal/accounts.beancount` (open them on the start date):
     Equity:Opening-Balances
   ```
 
-Run `~/.local/bin/bookbot check.all`, then commit ("Accounts").
+Run `cd ~/books && ~/.local/bin/bookbot check.all`, then commit the files that you changed, by name ("Accounts").
 
 **Checkpoint:** check.all is ok, and the person has seen the account list.
 
@@ -218,10 +261,18 @@ Run `~/.local/bin/bookbot check.all`, then commit ("Accounts").
    the first and the last row, the sign of the amounts, and the account and category names; no amounts, no payees:
 
    ```python
-   import collections, csv, sys
+   import collections, csv, io, sys
    for path in sys.argv[1:]:
-       with open(path, newline="", encoding="utf-8-sig") as f:
-           rows = list(csv.DictReader(f))
+       try:
+           raw = open(path, "rb").read()
+           try:
+               text = raw.decode("utf-8-sig")
+           except UnicodeDecodeError:  # Many US banks write Windows-1252.
+               text = raw.decode("cp1252", "replace")
+           rows = list(csv.DictReader(io.StringIO(text, newline="")))
+       except Exception as e:
+           print(f"{path}: not read ({type(e).__name__})")
+           continue
        print(f"{path}: {len(rows)} rows")
        if not rows:
            continue
@@ -317,6 +368,7 @@ Run `~/.local/bin/bookbot check.all`, then commit ("Accounts").
    | `BALANCE DRIFT` | The file's balance and the book differ: a missing opening balance, or two sources for one account. |
    | `LATE LINE` | A new line is dated before a balance entry of the book. Ask the person. |
    | `nothing new` and no alert | The folder is empty, or every line is in the book already. |
+   | `no matches found` (zsh, from csv-peek) | The folder is empty: ask the person to put the file there. |
    | `CSV COLUMNS`, `BAD ROWS` | The header or the date format does not fit. Run `csv-peek` again. |
 
 **Checkpoint:** the summary says the checks pass, and the person agrees with the numbers.
@@ -339,7 +391,8 @@ password of its own, a token. You make it, and it goes straight into your Mac's 
 
    If Claude Code refuses the `!` command, they paste it (without the `!`) into a Terminal window in `~/books`. It
    prints one line with the id and the end date of the token.
-   Then commit `config/mcp-tokens.yaml` (it holds a hash, not the token). The token is good for 90 days.
+   Then commit `config/mcp-tokens.yaml` (it holds a hash, not the token): `git add config/mcp-tokens.yaml`, by
+   name. The token is good for 90 days.
 2. Show what the client config would be (a dry run, it changes nothing):
 
    ```sh
@@ -353,6 +406,9 @@ password of its own, a token. You make it, and it goes straight into your Mac's 
    ```sh
    ! ~/.local/bin/bookbot mcp setup --client claude-code --no-dry-run
    ```
+
+   From now on `git status` shows `.mcp.json` as changed. That is on purpose: leave it out of each commit (add the
+   files by name).
 
 3. Restart: the person types `/exit`, then `claude --continue` in the same window (in `~/books`). Then `/mcp` shows
    `books` as connected. Call the tool `whoami` and say what it shows: the token name and the days left.
@@ -371,8 +427,9 @@ Explain the typed word before you call anything:
 
 - "Every change goes in two steps. First a dry run: bookbot shows what it would do and changes nothing. Then, if you
   want it, bookbot asks **you** to type a word, like REFRESH. Claude Code shows that question in a box of its own,
-  with the name `books`, the arguments, the dry run and a request id. I cannot type in that box. If you type
-  another word, or press decline, nothing changes."
+  from `books`. It says first what happens if you type the word, then what the dry run found and the new lines,
+  one on each line. The word to type is at the end. I cannot type in that box. If you type another word, or press
+  decline, nothing changes."
 - "Two things show up: first Claude Code asks whether I may use the tool. Then the bookbot box asks for the word. The
   word goes only in the bookbot box. If I ever ask you to type the word in the chat, say no: that is not how it
   works."
@@ -385,8 +442,8 @@ Then:
    in step 7.
 2. Call `pipeline_execute` with `only: ["rocket-money"]`, `commit: true`, `dry_run: false`. The person reads the box
    and types `REFRESH`.
-3. Say the result in words (the commit, the lines that wait). Show them in Fava (`fava --host 127.0.0.1 -p 5077
-   books/personal/main.beancount`).
+3. Say the result in words (the commit, the lines that wait). Show them in Fava, in the background:
+   `cd ~/books && ~/.local/bin/fava --host 127.0.0.1 -p 5077 books/personal/main.beancount`.
 
 If the tool says "this client cannot ask", the client has no form. Give the person the command line instead:
 `! ~/.local/bin/bookbot pipeline.execute --only rocket-money --no-dry-run --commit`.
@@ -395,14 +452,22 @@ If the tool says "this client cannot ask", the client has no form. Give the pers
 
 ## Step 10. The lines that wait, and the end
 
-1. Find the lines with the flag `!`. Show one table: date, payee, amount, your proposal, why. Unknown is fine. Wait.
-   Change only the lines that the person approved: `!` to `*`, the account, and `decided: "<today>"`. Add a row to
-   `docs/decisions.md`. `check.all`, commit.
+1. Find the lines with the flag `!`:
+
+   ```sh
+   cd ~/books && ~/.local/bin/bean-query books/personal/main.beancount "SELECT date, payee, narration, position, entry_meta('category') AS category WHERE flag = '!' AND account ~ 'Uncategorized'"
+   ```
+
+   `category` is the category of the app (Rocket Money, Mint) that the category map did not have: use it as a hint,
+   with no need to open the bank file again. Show one table: date, payee, amount, your proposal, why. Unknown is
+   fine. Wait. Change only the lines that the person approved: `!` to `*`, the account, and `decided: "<today>"`.
+   Add a row to `docs/decisions.md`. `check.all`, then commit the files that you changed, by name (never
+   `git add -A`: `.mcp.json` stays out).
 2. If a decision repeats, propose a rule for `books/personal/rules/categorize.yaml`.
 3. If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it later.
 4. Sum up: where the books are, the monthly routine (export, put it in `inbox/`, ask Claude to import, decide the
    waiting lines), how to start (`cd ~/books && claude`), and that the token ends in 90 days (bookbot warns 14 days
-   before; `bookbot mcp token list`).
+   before; `~/.local/bin/bookbot mcp token list`).
 5. Offer a backup: a **private** git remote. Do not set one up unless they ask.
 
 ## SimpleFIN
@@ -418,33 +483,35 @@ Only when the person asked for it, after step 9.
 
    ```sh
    cd ~/books
-   bookbot simplefin.claim --step bank                  # a check: it sends nothing
-   bookbot simplefin.claim --step bank --no-dry-run     # claims it: once only
+   ~/.local/bin/bookbot simplefin.claim --step bank                  # a check: it sends nothing
+   ~/.local/bin/bookbot simplefin.claim --step bank --no-dry-run     # claims it: once only
    ```
 
    Tell them first: "It asks for the token. Paste it and press Return. Nothing shows while you paste: that is on
    purpose. Never put the token after the command." The good answer says `the token is good` (the check) and then
    `claimed`.
-4. The person runs `bookbot simplefin.fetch_accounts --step bank` (one request to the bank service). Then you call
+4. The person runs `~/.local/bin/bookbot simplefin.fetch_accounts --step bank` (one request to the bank service). Then you call
    `simplefin_accounts` and propose the account map in a table.
 
 ## When something fails
 
 | You see | What it means | Do |
 |---|---|---|
-| `command not found: bookbot` (or uv) | The PATH of this shell does not have `~/.local/bin`. | Use the full path, or open a new Terminal window. |
+| `command not found: bookbot` (or uv, fava) | The PATH of this shell does not have `~/.local/bin`. | Use the full path. For new Terminal windows: `uv tool update-shell` (ask first), then open a new window. |
+| `~/.local/bin/uv: no such file or directory` | uv is in another place (Homebrew). | Use the path that step 1 printed. |
+| `no books.yaml in ... or above it` | The command ran in another folder. | `cd <folder> && ...` in the same command, or `--root <folder>`. |
 | `xcode-select: note: No developer tools were found` | git needs Apple's tools. | Step 1. |
 | `couldn't find remote ref refs/tags/v...` | That version does not exist. | Use the version of the release notes. |
-| `/mcp`: books `Failed to connect` | The client could not start the server at all. | `bookbot doctor` in `~/books`. Often: run `bookbot mcp setup` again (the path of `bookbot-mcp` changed). |
+| `/mcp`: books `Failed to connect` | The client could not start the server at all. | `cd ~/books && ~/.local/bin/bookbot doctor`. Often: run `~/.local/bin/bookbot mcp setup` again (the path of `bookbot-mcp` changed). |
 | The server has one tool, `setup_problem` | The server could not start. The tool says why. | Call it, and do the fix with the person. |
 | `no token` | The keychain has no token yet, or the person minted it for another folder. | Step 8.1. |
-| `invalid token`, `token expired`, `token revoked` | Revoked, ended, or `config/mcp-tokens.yaml` was put back. | Step 8.1, then `bookbot mcp token revoke <old id>`. |
+| `invalid token`, `token expired`, `token revoked` | Revoked, ended, or `config/mcp-tokens.yaml` was put back. | Step 8.1, then `~/.local/bin/bookbot mcp token revoke <old id>`. |
 | `File glob "imports/*.beancount" does not match any files` | The imports file is gone. | `git checkout -- books/personal/imports`. |
 | `Year 2024 is locked, but its entries changed` | A locked year changed. | `git checkout -- books`. Never relock to pass a check. |
 | `this client cannot ask` | The client has no confirm form. | The person runs the command line. |
 | `The person did not type REFRESH` | A wrong word, a decline or a cancel. | Nothing changed. Ask what they want. |
 | `Cannot start Fava because port ... is already in use` | Another program uses the port. | Use another `-p`. |
-| A secret in the chat | It went to the model provider. | MCP token: `bookbot mcp token revoke <id>` (the person runs it), then step 8.1. SimpleFIN setup token: claim it at once in the Terminal, or revoke it at SimpleFIN Bridge and make a new one. Bank password: tell them to change it at the bank. |
+| A secret in the chat | It went to the model provider. | MCP token: `~/.local/bin/bookbot mcp token revoke <id>` (the person runs it), then step 8.1. SimpleFIN setup token: claim it at once in the Terminal, or revoke it at SimpleFIN Bridge and make a new one. Bank password: tell them to change it at the bank. |
 
 ## Glossary (for the person)
 

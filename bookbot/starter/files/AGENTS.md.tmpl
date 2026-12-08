@@ -32,13 +32,16 @@ The rules come first. The commands are at the end.
 10. Record each owner decision in `docs/decisions.md`, one row on one line: `| YYYY-MM-DD | text |`.
 11. When a decision repeats, propose a rule for `books/{{name}}/rules/categorize.yaml` (a diff). The owner approves
     it. Do not add a rule for a payee that sells many kinds of things.
-12. One logical change per commit. Do not force-push. Do not edit a file in `locks/` by hand.
+12. One logical change per commit. Do not force-push. Do not edit a file in `locks/` by hand. Add the files that
+    you changed by name, never `git add -A` or `git add .`: `.mcp.json` may hold a path of this machine (after
+    `bookbot mcp setup`), and it never goes in a commit.
 
 ## How to do common work
 
 Lines that wait for a decision:
 
-1. Find them: entries with the flag `!`, or on `Expenses:Uncategorized`.
+1. Find them: entries with the flag `!`, or on `Expenses:Uncategorized`. The metadata `category` of a line is the
+   category of the app (Rocket Money, Mint) that the category map did not have: evidence, not a decision.
 2. For each line, look for evidence in this repo only: earlier lines of the same payee
    (`bean-query books/{{name}}/main.beancount "SELECT date, payee, account, position WHERE payee ~ 'NAME'"`),
    the rules, `docs/decisions.md`.
@@ -63,4 +66,6 @@ Close a year (the owner only, after the year is final, for example after the tax
 - The locks and whether each holds: `bookbot periods.list`
 - What the refresh would do: `bookbot pipeline.plan`
 - Fava: `fava --host 127.0.0.1 books/{{name}}/main.beancount` (localhost only)
+- `bookbot`, `fava` or `bean-query` not found by name: after `uv tool install`, they are in the folder that
+  `uv tool dir --bin` prints (often `~/.local/bin`). Use the full path.
 - Queries: `bean-query books/{{name}}/main.beancount "SELECT ..."`

@@ -257,7 +257,7 @@ Fixes (the connector ones are from a review before the release; the `csv` merge 
   commit. It now gives the short sha of the commit that added the run to the log. When git does not know it (a
   shallow clone, or not committed), `commit` is empty and the note says so.
 - `pipeline.morning` cut a long alert inside a word, and a `fed_by` with brackets gave nested brackets
-  ("mail (fed by Valet (docs/x.md))"). A long alert is now cut at the end of a word and ends with "…" (the alerts of
+  ("mail (fed by an agent (docs/x.md))"). A long alert is now cut at the end of a word and ends with "…" (the alerts of
   `pipeline.status` too). A step fed elsewhere is "<step> fed by <who>", and the line joins them with "; ".
 
 Security:

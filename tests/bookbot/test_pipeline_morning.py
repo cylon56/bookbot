@@ -206,9 +206,9 @@ def test_who_feeds_a_step_can_have_brackets_and_none_are_nested():
     assert s.fed_elsewhere.items == ["mail-receipts fed by an agent (docs/mail.md step 2)",
                                      "mail fed by the mail agent"]
     log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], not_due="")
-    text = morning.render(morning.summarize(parse(log), TODAY, fed={"mail-receipts": "Valet (docs/x.md step 2)",
+    text = morning.render(morning.summarize(parse(log), TODAY, fed={"mail-receipts": "an agent (docs/x.md step 2)",
                                                                     "mail": "the mail agent"}), morning.OldSources())
-    assert ("Fed elsewhere, never due: mail-receipts fed by Valet (docs/x.md step 2); mail fed by the mail agent"
+    assert ("Fed elsewhere, never due: mail-receipts fed by an agent (docs/x.md step 2); mail fed by the mail agent"
             in text.splitlines())
 
 

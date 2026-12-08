@@ -75,6 +75,7 @@ def test_a_server_with_no_token_says_why_over_stdio(tmp_path):
     names, data, _, _ = _over_stdio(make_repo(tmp_path / "repo"))
     assert names == ["setup_problem"]
     assert "no token" in data["problem"] and "--keychain" in data["fix"]
+    assert data["books_folder"] == str(tmp_path / "repo")
 
 
 @pytest.mark.subprocess

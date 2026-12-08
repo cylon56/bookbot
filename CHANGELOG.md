@@ -371,6 +371,12 @@ New:
   token name and its expiry (it has no owner field).
 - The starter `categorize.yaml` says that a connector step reads it, with each key.
 
+Fixes from a walk of the new path in a clean home folder:
+
+- The starter `.gitignore` has `*.bookbot-backup-*`: the copy of `.mcp.json` that `bookbot mcp setup` keeps showed
+  as a new file in `git status`, so `git add -A` would commit it.
+- `setup_problem` names the full books folder (it said `.` for `--root .`).
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

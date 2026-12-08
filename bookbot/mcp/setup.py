@@ -4,7 +4,8 @@
   bookbot mcp setup --client claude-desktop [--read-only] [--root DIR] [--no-dry-run] [--json]
 
 A dry run by default: it shows each file that would change, as a diff, and changes nothing. With --no-dry-run it
-writes them. It keeps a copy of each file that it changes (`<file>.bookbot-backup-<time>`, mode 0600).
+writes them. It keeps a copy of each file that it changes (`<file>.bookbot-backup-<time>`, mode 0600; the starter
+.gitignore of `bookbot init` keeps these copies out of git).
 
 The server is the full path of `bookbot-mcp` (a client started from the Dock has no ~/.local/bin on its PATH), with
 `--root`. No config gets a token: the server reads it from the keychain (books.yaml `mcp.token`, see

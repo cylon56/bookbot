@@ -17,6 +17,8 @@ downloads/
 setup/
 # Your own Claude Code settings for this folder (bookbot mcp setup writes it).
 .claude/settings.local.json
+# The copies of the old files that `bookbot mcp setup` keeps.
+*.bookbot-backup-*
 # The load cache of Beancount.
 *.picklecache
 # Python and tools.

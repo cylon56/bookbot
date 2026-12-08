@@ -471,7 +471,7 @@ def serve(root: str | Path | None = None, read_only: bool = False, environ: Mapp
             return 1
         from bookbot.mcp.problem import serve_problem
 
-        return serve_problem(reason, str(root or ""))
+        return serve_problem(reason, str(Path(root).expanduser().absolute()) if root else str(Path.cwd()))
     print(f"bookbot MCP: serving {folder} on stdio{' (read-only)' if read_only else ''}", file=sys.stderr)
     server.run("stdio")
     return 0

@@ -189,14 +189,16 @@ def test_init_keeps_bank_files_out_of_git_and_has_an_imports_file(tmp_path):
     assert 'include "imports/*.beancount"' in (root / "books/personal/main.beancount").read_text()
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     for rel in ("inbox/rocket-money/export.csv", "data/rocketmoney/all.csv", "exports/x.csv", "setup/sources.yaml",
-                "downloads/Chase.CSV", "statement.QFX", ".claude/settings.local.json", ".ingest/mcp.db"):
+                "downloads/Chase.CSV", "statement.QFX", ".claude/settings.local.json", ".ingest/mcp.db",
+                ".mcp.json.bookbot-backup-20261208-104722"):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x")
     ignored = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--ignored"], capture_output=True,
                              text=True, check=True).stdout
     assert all(line.startswith("!!") for line in ignored.splitlines() if any(
-        p in line for p in ("inbox", "data", "exports", "setup", "downloads", "QFX", "settings.local", ".ingest")))
+        p in line for p in ("inbox", "data", "exports", "setup", "downloads", "QFX", "settings.local", ".ingest",
+                            "bookbot-backup")))
     # The commented example step of sources.yaml is a working csv step.
     text = (root / "sources.yaml").read_text()
     step = "\n".join(line[1:] for line in text.split("steps: []\n")[1].split("\n\n")[0].splitlines())

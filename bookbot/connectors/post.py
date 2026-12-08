@@ -16,7 +16,8 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
      - else the rules give the other account. No rule: the unmatched account, flag "!", and a needs_decision item.
        A step with `profile: staged` posts every line with flag "!".
   3. Balances: a `balance` entry only when it holds on the book plus the new lines. Else an `observed-balance`
-     custom entry and a BALANCE DRIFT alert. A wrong balance entry would fail check.all and undo the whole run.
+     custom entry and a BALANCE DRIFT alert. A wrong balance entry would fail check.all and undo the whole run. The
+     sum is Beancount's: the account and its sub-accounts, and both legs of each new line.
   4. Pending lines (`pending: file`): notes in one file that each run writes again. A note changes no balance.
   5. Late lines: a new line dated before a `balance` entry of the book on one of its accounts (or a parent account)
      changes that balance. A LATE LINE alert names the line and the balance date, and the step report lists it in
@@ -227,13 +228,18 @@ def book_loads(book: Book, path: Path, idx: Index) -> bool:
                for pattern in INCLUDE.findall(text))
 
 
+def _under(account: str, parent: str) -> bool:
+    return account == parent or account.startswith(parent + ":")
+
+
 def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: list[tuple[dt.date, Decimal]]) -> Decimal:
-    """The balance of one account (no sub-accounts) at the start of `on`, with the extra (date, amount) lines."""
+    """The balance of an account at the start of `on`, as a Beancount `balance` entry counts it: the account and its
+    sub-accounts. extra: (date, amount) lines that are not in `entries` yet."""
     total = Decimal(0)
     for e in entries:
         if isinstance(e, data.Transaction) and e.date < on:
             for p in e.postings:
-                if p.account == account and p.units is not None and p.units.currency == currency:
+                if _under(p.account, account) and p.units is not None and p.units.currency == currency:
                     total += p.units.number
     return total + sum((a for d, a in extra if d < on), Decimal(0))
 
@@ -429,7 +435,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
     entries: list[tuple[tuple, str, ImportedTxn]] = []
     posted: list[tuple[ImportedTxn, str, str]] = []
-    new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)  # (account, currency)
+    # (account, currency) -> (date, amount): both legs of each new line.
+    new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)
     for t, account in fresh:
         if t.import_id in rotated:
             counts["suspect"] += 1
@@ -463,6 +470,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         entries.append(((t.date, account, t.import_id), text, t))
         posted.append((t, account, other))
         new_lines[(account, t.currency)].append((t.date, t.amount))
+        new_lines[(other, t.currency)].append((t.date, -t.amount))
         counts["new"] += 1
         if rule is None and not hint:
             counts["unmatched"] += 1
@@ -487,7 +495,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             continue
         if inactive(idx, m.account, b.on):
             continue  # Beancount refuses a balance entry outside the open dates of its account.
-        book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, new_lines[(m.account, b.currency)])
+        extra = [x for (a, cur), xs in new_lines.items() if cur == b.currency and _under(a, m.account) for x in xs]
+        book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, extra)
         # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last
         # digit.
         places = Decimal(1).scaleb(min(-2, b.amount.as_tuple().exponent))

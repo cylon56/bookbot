@@ -166,6 +166,10 @@ Fixes:
   load, and each run was undone with all its lines. Now that line waits, with a `NOT OPEN` alert that names the
   date, and the other lines are posted (`not_open` in the report). A balance entry or a pending note outside the
   open dates is not written.
+- A `balance` entry was written that Beancount does not hold: the test of the step left out the sub-accounts, and
+  the other leg of a new line (a rule that books a checking line to the card of the same step). `check.all` failed
+  and each run was undone. The test now counts both, as Beancount does. When the sum differs the step writes an
+  `observed-balance` entry and a `BALANCE DRIFT` alert.
 
 ## 0.4.0 (2026-12-07)
 

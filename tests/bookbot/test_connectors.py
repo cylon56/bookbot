@@ -144,7 +144,7 @@ EXPECTED_DAY1 = '''; Imported by bookbot (simplefin). Generated: new entries are
 
 2026-12-06 custom "observed-balance" Assets:Bank:Checking 1234.56 USD
   import-id: "simplefin-observed:ACT-CHK-0001/2026-12-06"
-  ledger: "8295.35 USD"
+  ledger: "8245.35 USD"
 
 2026-12-06 ! "SNACK BAR"
   import-id: "simplefin:ACT-CRD-0002/TRN-C8"

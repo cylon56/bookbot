@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from beancount import loader
 
 from bookbot import ops
 from bookbot.catalog import load_operations
@@ -234,6 +235,61 @@ def test_a_balance_that_does_not_hold_is_an_observation(repo):
     assert "balance Liabilities:Card:Example" not in text
     assert 'custom "observed-balance" Liabilities:Card:Example -100.00 USD' in text
     assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
+
+
+def checking(repo: Path, children: bool) -> Decimal:
+    """The USD of Assets:Bank:Checking in the book (with its sub-accounts or not)."""
+    entries = loader.load_file(str(repo / "home/main.beancount"))[0]
+    return sum((p.units.number for e in entries if hasattr(e, "postings") for p in e.postings
+                if p.units.currency == "USD" and (p.account == "Assets:Bank:Checking"
+                                                  or (children and p.account.startswith("Assets:Bank:Checking:")))),
+               Decimal(0))
+
+
+def test_a_balance_counts_the_sub_accounts_as_beancount_does(repo):
+    """Review 0.5, M2: the step summed the account alone, wrote a balance entry that Beancount does not hold (it counts
+    the sub-accounts), and the run was undone."""
+    with (repo / "home/ledger/csv-accounts.beancount").open("a") as f:
+        f.write("2026-01-01 open Assets:Bank:Checking:Sub USD\n2026-01-01 open Equity:Opening USD\n"
+                '2026-11-01 * "to sub"\n  Assets:Bank:Checking:Sub  100.00 USD\n  Equity:Opening  -100.00 USD\n')
+    write_sources(repo, accounts={"default": {"account": "Assets:Bank:Checking"}})
+    alone = checking(repo, children=False) - Decimal("5.00")  # The bank counts the account alone.
+    drop(repo, "chk.csv", f"Date,Description,Amount,Balance\n12/02/2026,FEE,-5.00,{alone}\n12/03/2026,X,0,{alone}\n")
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    assert "balance Assets:Bank:Checking" not in text and 'custom "observed-balance" Assets:Bank:Checking' in text
+    assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
+def test_a_balance_with_its_sub_accounts_is_written_and_holds(repo):
+    with (repo / "home/ledger/csv-accounts.beancount").open("a") as f:
+        f.write("2026-01-01 open Assets:Bank:Checking:Sub USD\n2026-01-01 open Equity:Opening USD\n"
+                '2026-11-01 * "to sub"\n  Assets:Bank:Checking:Sub  100.00 USD\n  Equity:Opening  -100.00 USD\n')
+    write_sources(repo, accounts={"default": {"account": "Assets:Bank:Checking"}})
+    whole = checking(repo, children=True) - Decimal("5.00")
+    drop(repo, "chk.csv", f"Date,Description,Amount,Balance\n12/02/2026,FEE,-5.00,{whole}\n12/03/2026,X,0,{whole}\n")
+    r = run(repo)
+    assert r.report["balances_ok"] == 1 and "balance Assets:Bank:Checking" in (repo / OUT).read_text()
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
+def test_the_other_leg_of_a_new_line_counts_in_the_balance_of_that_account(repo):
+    """Review 0.5, M2: a checking line that a rule books to the card was left out of the card's sum."""
+    (repo / "home/rules/csv.yaml").write_text(RULES + '  - {id: pay, payee: "card payment", to: Liabilities:Card:Example}\n')
+    write_sources(repo, accounts={"chk": {"account": "Assets:Bank:Checking"},
+                                  "card": {"account": "Liabilities:Card:Example"}},
+                  columns={"date": "Date", "amount": "Amount", "description": "Description", "balance": "Balance",
+                           "account": "Acct"})
+    # The card company has not posted the payment yet: its balance on 12/03 is the 12/01 purchase only.
+    drop(repo, "all.csv", "Date,Acct,Description,Amount,Balance\n12/01/2026,card,SHOP,-40.00,-40.00\n"
+                          "12/03/2026,card,NOTHING,0,-40.00\n12/02/2026,chk,CARD PAYMENT,-40.00,\n")
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    assert "balance Liabilities:Card:Example" not in text
+    assert 'custom "observed-balance" Liabilities:Card:Example -40.00 USD' in text
+    assert any(a.startswith("BALANCE DRIFT: Liabilities:Card:Example") for a in r.report["alerts"])
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
 def test_a_later_line_of_the_newest_day_does_not_make_the_balance_wrong(repo):

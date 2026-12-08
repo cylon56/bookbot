@@ -111,7 +111,9 @@ the entry wrong.
 
 - A `balance` entry is written only when the book already agrees, to the last digit of the reported amount.
 - Otherwise the step writes an `observed-balance` entry and a `BALANCE DRIFT` alert. The checks still pass.
-- The book balance is per account and currency. An account with two currencies gets two checks.
+- The book balance is per account and currency. An account with two currencies gets two checks. As in Beancount,
+  it counts the sub-accounts of the account, and both legs of each new line (a rule can book a line to another
+  account of the step).
 - An account with a pending line gets no balance entry that run.
 - At most one entry for an account in `balance_every_days` (7).
 

@@ -120,3 +120,30 @@ These names are in `PROVISIONAL` of `bookbot.api.host`: they may still change in
 The end state is a repo on bookbot's runner (`engine: bookbot`), with what the repo does in its own way (a sync of
 `main` before the run, the files a commit may stage, the rotation of its run file) as options of the runner. Plan
 for that move; it is not in 0.5.
+
+## Fetch a connector step, post nothing
+
+A repo that keeps its own posting can still use the transport of a connector (the secret, the request budget, the
+allowed hosts, no redirects, the saved answer). And a repo that thinks of a move to a connector can compare
+bookbot's records with its own on the same answer (a shadow run).
+
+```python
+from bookbot.api.host import fetch_step
+
+got = fetch_step(ROOT, "bank")              # a step of sources.yaml with `connector:`
+got.snapshot.responses[0]["body"]          # the raw answer of the service (the same JSON as before)
+got.batch.txns, got.batch.balances         # the records that a real run would post
+got.path                                   # the saved answer (.ingest/raw/<step>/, mode 0600)
+got.requests                               # the requests that this call made
+```
+
+- `fetch_step(root, step_id, *, days=None, now=None, raw=None)`. It writes no ledger file and takes no ledger lock.
+  It saves the answer as a real run does, so a later `simplefin.replay` or a retry can use it. `days` is the window
+  (default: `window.days` of the step).
+- The request budget is the one of the step. When it is used, the snapshot is `skipped` with a `SIMPLEFIN BUDGET`
+  alert, and no request is made.
+- `raw=` takes a saved snapshot (a path) or a `Snapshot`: no network. To compare with an older tool, wrap its saved
+  answer: `Snapshot("simplefin", "<step>", fetched_at, start, days, [{"what": "accounts", "params": {}, "status":
+  200, "body": <the saved JSON>}])`.
+- The records use the account map of the step and the remaps of the book, so the book must load.
+- `fetch_step` and `Fetched` are provisional, as the connector types are.

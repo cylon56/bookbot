@@ -49,16 +49,19 @@ _NAMES = {
     "TIMED_OUT": "bookbot.pipeline.proc:TIMED_OUT", "tracked_files": "bookbot.pipeline.gitfiles:tracked",
     "stageable_files": "bookbot.pipeline.gitfiles:stageable", "HELD_ENV": "bookbot.write.lock:HELD_ENV",
     "names_of": "bookbot.config:names_of", "audit_commits": "bookbot.pipeline.audit:audit_commits",
+    # Fetch a connector step with no posting (API 1.1). Provisional, as the connector types of bookbot.api.
+    "fetch_step": "bookbot.connectors.run:fetch_step", "Fetched": "bookbot.connectors.run:Fetched",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }
 # The names of an ingestion engine of the repo may still change in a minor version until bookbot 1.0: the end state
 # is a repo on bookbot's runner (engine: bookbot), with its own steps as runner options. See docs/host-kit.md.
+# fetch_step and Fetched give the connector types, which are provisional too (bookbot.api.PROVISIONAL).
 PROVISIONAL = frozenset({
     "load_pipeline", "Pipeline", "Step", "plan_steps", "last_good_runs", "log_entries", "source_status", "input_date",
     "last_json", "step_report", "name_late_lines", "trim_log", "alert_key", "alert_state", "join_alerts",
     "run_alerts", "sorted_runs", "alert_changes", "sh", "stop_group", "TIMED_OUT", "tracked_files",
-    "stageable_files", "HELD_ENV", "names_of", "audit_commits"})
+    "stageable_files", "HELD_ENV", "names_of", "audit_commits", "fetch_step", "Fetched"})
 DEPRECATED: dict[str, str] = {}
 
 __all__ = sorted(["API_VERSION", "PROVISIONAL", *_NAMES])

@@ -35,7 +35,15 @@ from pathlib import Path
 
 from bookbot.checks import CheckResult, check_changes
 from bookbot.config import Book, load_books, names_of
-from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector, write_private
+from bookbot.connectors import (
+    Batch,
+    ConnectorError,
+    FetchContext,
+    Snapshot,
+    check_options,
+    load_connector,
+    write_private,
+)
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, late_line_causes, post
 from bookbot.generated import write_generated
@@ -152,6 +160,66 @@ def would_fail_alert(failed: list[CheckResult]) -> str:
             + "; ".join(f"{r.book} {r.check}: {r.detail}" for r in failed))
 
 
+def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, days: int, now: dt.datetime,
+          raw: Path | str | Snapshot | None, resolve: Callable[[str], str]) -> tuple[Snapshot, Path | None]:
+    """The snapshot of a step: raw (a saved file or a Snapshot) with no network, or a fetch (its secret, its budget
+    and its allowed hosts are in the connector) that is saved. Returns the snapshot and the file (None: not saved)."""
+    if isinstance(raw, Snapshot):
+        snap, saved = raw, None
+    elif raw is not None:
+        snap, saved = Snapshot.from_json(Path(raw).read_text()), Path(raw)
+    else:
+        if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
+            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+        ctx = FetchContext(step=step.id, root=root, days=days, today=now.date(),
+                           state_dir=root / pipeline.pipeline.state_dir, secret=lambda: resolve(step.secret),
+                           options=opts, now=now)
+        snap = conn.fetch(ctx)
+        saved = (save_snapshot(raw_dir(root, pipeline, step.id), snap, now, getattr(opts, "raw_keep_days", 90))
+                 if snap.responses else None)
+        return snap, saved
+    if snap.connector != getattr(cls, "name", snap.connector):
+        raise ConnectorError(f"the snapshot is of the connector {snap.connector}, not {cls.name}")
+    return snap, saved
+
+
+@dataclass
+class Fetched:
+    """What fetch_step gives: the answers of the service and the records made from them. Nothing was posted."""
+
+    step: str
+    snapshot: Snapshot  # The raw answers (responses), as saved.
+    path: Path | None  # The saved snapshot (mode 0600, in the raw folder of the step). None: a replay, or no answer.
+    batch: Batch  # The records: lines (txns), balances, accounts, alerts. As a real run would post them.
+    requests: int  # The requests that this call made (0 for a replay).
+
+
+def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: dt.datetime | None = None,
+               raw: Path | str | Snapshot | None = None, connector=None,
+               resolve: Callable[[str], str] | None = None) -> Fetched:
+    """Fetch a connector step of sources.yaml and make its records. Post nothing and write no ledger file.
+
+    For a repo that keeps its own posting, or that compares bookbot's records with its own (a shadow run). The fetch
+    is the one of a real run: the secret of the step (read in this process), its request budget, its allowed hosts
+    and its timeouts. The answer is saved like a real run saves it (the raw folder of the step, mode 0600,
+    raw_keep_days), so a later replay or a retry can use it. days: the window (default: window.days of the step).
+    raw: a saved snapshot (a path) or a Snapshot (for example the archive of an older tool, wrapped): no network.
+    The records are made with the mapping of the step and the remaps of the book (the book must load).
+    connector and resolve: for a test (an instance with its own HTTP function; a function that reads a secret)."""
+    root = Path(root)
+    now = now or dt.datetime.now().astimezone()
+    pipeline, step = load_step(root, step_id)
+    cls = load_connector(step.connector, root)
+    opts = check_options(step.connector, step.options, root)
+    conn = connector or cls()
+    book = book_of(root, pipeline, step, opts)
+    snap, saved = _take(root, pipeline, step, cls, conn, opts, step.window.days if days is None else days, now, raw,
+                        resolve or secret_refs.resolve)
+    idx = index_book(book, generated_files(root, opts))
+    batch = conn.normalize(snap, apply_remaps(opts, Remaps.of(idx, cls.source)))
+    return Fetched(step.id, snap, saved if raw is None else None, batch, 0 if raw is not None else len(snap.responses))
+
+
 def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector=None, raw: Path | None = None,
              dry_run: bool = False, now: dt.datetime | None = None,
              resolve: Callable[[str], str] = secret_refs.resolve, reuse_since: float | None = None,
@@ -172,20 +240,9 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     if raw is None and reuse_since is not None:
         raw = reusable_snapshot(folder, reuse_since)
         out.reused = raw is not None
-    if raw is not None:
-        snap = Snapshot.from_json(Path(raw).read_text())
-        if snap.connector != getattr(cls, "name", snap.connector):
-            raise ConnectorError(f"the snapshot is of the connector {snap.connector}, not {cls.name}")
-        out.snapshot = _rel(Path(raw), root)
-    else:
-        if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
-            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
-        ctx = FetchContext(step=step.id, root=root, days=days, today=now.date(),
-                           state_dir=root / pipeline.pipeline.state_dir, secret=lambda: resolve(step.secret),
-                           options=opts, now=now)
-        snap = conn.fetch(ctx)
-        if snap.responses:
-            out.snapshot = _rel(save_snapshot(folder, snap, now, getattr(opts, "raw_keep_days", 90)), root)
+    snap, saved = _take(root, pipeline, step, cls, conn, opts, days, now, raw, resolve)
+    if saved is not None:
+        out.snapshot = _rel(saved, root)
     with ledger_lock(root, wait=30, purpose=f"connector step {step.id}"):
         # The book first: its remaps give the mapping of an account that the service gave a new id.
         idx = index_book(book, generated_files(root, opts))

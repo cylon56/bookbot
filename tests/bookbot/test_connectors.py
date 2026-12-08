@@ -948,3 +948,45 @@ def test_a_line_before_a_pad_or_on_the_day_of_the_balance_is_not_late(repo):
     causes = [a for a in r.report["alerts"] if a.startswith("LIKELY CAUSE: the balance of Liabilities:Card:Example")]
     assert r.would_fail and len(causes) == 2  # A line on the account of the step: no rule can move it.
     assert all("a rule that books" not in a and "a decision on the line" in a for a in causes)
+
+
+# The host kit: fetch a step with no posting (bookbot.api.host.fetch_step).
+
+
+def test_fetch_step_fetches_saves_and_makes_records_but_posts_nothing(repo, monkeypatch):
+    from bookbot.api import host
+
+    git(repo, "init", "-q")
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    write_sources(repo, max_requests_per_day=1)
+    requests = []
+    with using_http(lambda req: requests.append(req) or HttpResponse(200, (SF / "v2_day1.json").read_bytes())):
+        got = host.fetch_step(repo, "bank", now=at(7))
+        assert isinstance(got, host.Fetched) and got.requests == len(requests) == 1 and got.step == "bank"
+        spent = host.fetch_step(repo, "bank", now=at(7))  # The budget of the step: 1 a day.
+        assert spent.snapshot.skipped and "SIMPLEFIN BUDGET" in spent.snapshot.alerts[0]
+        assert spent.requests == 0 and spent.path is None and spent.batch.skipped
+    assert got.snapshot.responses[0]["body"] == json.loads((SF / "v2_day1.json").read_text())
+    assert got.path is not None and got.path.parent == repo / ".ingest" / "raw" / "bank"
+    assert got.path.stat().st_mode & 0o777 == 0o600
+    ids = {t.import_id for t in got.batch.txns}
+    assert len(ids) >= 8 and all(i.startswith("simplefin:ACT-") for i in ids) and got.batch.balances
+    assert not (repo / OUT).exists() and len(requests) == 1
+    # The saved answer again, or a Snapshot that wraps an older archive: no request, the same records.
+    again = host.fetch_step(repo, "bank", raw=got.path, now=at(8))
+    body = json.loads((SF / "v2_day1.json").read_text())
+    wrapped = host.fetch_step(repo, "bank", now=at(8), raw=Snapshot(
+        "simplefin", "bank", at(7).isoformat(), "2026-11-23", 14,
+        [{"what": "accounts", "params": {}, "status": 200, "body": body}]))
+    for other in (again, wrapped):
+        assert other.requests == 0 and other.path is None
+        assert {t.import_id for t in other.batch.txns} == ids
+    assert len(requests) == 1 and not (repo / OUT).exists()
+
+
+def test_fetch_step_refuses_a_snapshot_of_another_connector(repo):
+    from bookbot.api import host
+
+    snap = Snapshot("csv", "bank", at(7).isoformat(), "2026-11-23", 14, [])
+    with pytest.raises(ConnectorError, match="the snapshot is of the connector csv"):
+        host.fetch_step(repo, "bank", raw=snap)

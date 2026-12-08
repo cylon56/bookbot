@@ -223,6 +223,9 @@ New:
   `join_alerts`, `run_alerts`, `sorted_runs`, `alert_changes`), `tracked_files`, `stageable_files`, `HELD_ENV`,
   `names_of` and `audit_commits`. They are in `bookbot.api.host.PROVISIONAL`: they may change in a minor version
   until 1.0. The plan is a repo on bookbot's runner.
+- `fetch_step(root, step_id, *, days=None, now=None, raw=None)`: the fetch of a connector step (its secret, budget,
+  allowed hosts and saved answer) and its records (`Fetched.batch`), with no posting and no ledger file written.
+  `raw=` takes a saved snapshot or a `Snapshot` (no network), for a shadow run against an older tool. Provisional.
 
 ## 0.4.0 (2026-12-07)
 

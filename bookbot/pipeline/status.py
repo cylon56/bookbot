@@ -82,6 +82,24 @@ def input_date(spec: dict, today: dt.date, root: Path) -> str | None:
     return date.strip() if date else None  # Only moves in the 20 newest commits of the file: the oldest of them.
 
 
+THIS_COMMIT = "this commit"  # The run log is written before its commit, so an entry names that commit so.
+
+
+def log_commit(path: Path | str, run: str) -> str:
+    """The short sha of the commit that added the entry of `run` to the run log file `path`, or "" when git does not
+    know it: no commit holds it, it is not a git repo, or a shallow clone does not have that commit (its oldest
+    commit has no parent, and it seems to add each line)."""
+    path = Path(path)
+    try:
+        r = subprocess.run(["git", "-C", str(path.parent), "log", "-n", "1", "--format=%h %p", "-S",
+                            f'custom "ingest-run" "{run}"', "--", path.name], capture_output=True, text=True,
+                           timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    sha, _, parents = r.stdout.strip().partition(" ")
+    return sha if r.returncode == 0 and sha and parents.strip() else ""
+
+
 @dataclass(frozen=True)
 class SourceStatus:
     id: str

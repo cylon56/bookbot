@@ -2,6 +2,8 @@
 
 import datetime as dt
 import json
+import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.pipeline import status
 from bookbot.pipeline.sources import load_pipeline
-from bookbot.testing import copy_repo
+from bookbot.testing import copy_repo, no_gpg_env
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"  # The shared fixtures of the tests.
 FIXTURE = FIXTURES / "bookbot_repo"
@@ -127,6 +129,43 @@ def test_with_no_status_file_the_status_is_the_newest_run_of_the_run_log(repo):
     out = ops.run("pipeline.status", {"root": str(repo)})
     assert (out["ok"], out["source"], out["run"]) == (False, "", "")
     assert out["note"] == "no run recorded: no status file on this machine, and no run in the run log (log.beancount)"
+
+
+R5 = """
+2026-11-28 custom "ingest-run" "r5"
+  kind: "ingest-run"
+  run: "r5"
+  status: "ok"
+  committed: "this commit"
+"""
+
+
+def test_this_commit_in_the_run_log_becomes_the_commit_that_added_the_run(repo):
+    """The runner writes the log before its commit, so the entry says "this commit". The status names that commit."""
+    env = {**os.environ, **no_gpg_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    (repo / "log.beancount").write_text(LOG + R5)
+    out = ops.run("pipeline.status", {"root": str(repo)})  # Not committed yet: git does not know it.
+    assert out["run"] == "r5" and out["commit"] == "" and out["note"].endswith(
+        "r5 at 2026-11-28, ok; its commit is not known here (a shallow clone, or not committed)")
+    git("commit", "-q", "-am", "the run")
+    sha = git("rev-parse", "--short", "HEAD")
+    (repo / "log.beancount").write_text(LOG + R5 + "; a later change of the log\n")
+    git("commit", "-q", "-am", "later")
+    out = ops.run("pipeline.status", {"root": str(repo)})
+    assert out["commit"] == sha and out["note"].endswith("r5 at 2026-11-28, ok")
+    shallow = repo.parent / "shallow"  # A cloud checkout: one commit, which seems to add the whole log.
+    git("clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
+    out = ops.run("pipeline.status", {"root": str(shallow)})
+    assert out["run"] == "r5" and out["commit"] == "" and "its commit is not known here" in out["note"]
 
 
 def test_run_is_a_dry_run_by_default_and_a_real_run_starts_the_command(repo):

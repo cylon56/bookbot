@@ -248,6 +248,9 @@ Fixes (the connector ones are from a review before the release; the `csv` merge 
   field empty. It now gives the newest run of the run log (`source: "run log"` and a `note`: "no status file on this
   machine; the last run in the run log ..."), or `ok: false` with "no run recorded". With a status file, `source` is
   `state`.
+- `pipeline.status` from the run log showed `commit: "this commit"`, the word that the log is written with before its
+  commit. It now gives the short sha of the commit that added the run to the log. When git does not know it (a
+  shallow clone, or not committed), `commit` is empty and the note says so.
 
 Security:
 

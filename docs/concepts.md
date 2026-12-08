@@ -114,7 +114,8 @@ See `locks.md`.
 
 `pipeline.run` starts the same run in the background. `pipeline.plan` shows what is due, `pipeline.status` the run in
 progress or the last one (with no status file on the machine, as in a new clone or the cloud: the newest run of the
-run log, `source: run log`; with no run at all, `ok: false` and "no run recorded"), and `pipeline.morning` a short
+run log, `source: run log`, and as `commit` the commit that added that run to the log; with no run at all,
+`ok: false` and "no run recorded"), and `pipeline.morning` a short
 summary. `pipeline.plan --trigger cloud-daily` plans for one trigger: a step whose `triggers` leave it out is "not on
 trigger". The morning summary has `due_now`, the same plan for the trigger of the newest run, so the two agree. `schedule.render` gives the files for cron,
 launchd, GitHub Actions and a cloud routine.

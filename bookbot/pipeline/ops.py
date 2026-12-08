@@ -96,7 +96,8 @@ class StatusOut(BaseModel):
     started: str = ""
     phase: str = ""
     status: str = ""
-    commit: str = ""
+    commit: str = Field("", description="the short sha of the commit of the run. From the run log: the commit that "
+                        "added its entry, or `` when git here does not know it (the note says so)")
     steps: dict[str, int] = Field(default_factory=dict, description="the number of steps for each status")
     failed: list[str] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
@@ -123,12 +124,16 @@ def _from_log(folder: Path, pipeline: Pipeline) -> StatusOut:
     counts: dict[str, int] = {}
     for s in steps:
         counts[str(s.get("status", ""))] = counts.get(str(s.get("status", "")), 0) + 1
+    commit, unknown = str(meta.get("committed", "")), ""
+    if commit == status.THIS_COMMIT:  # The log's word for the commit that holds the entry: ask git which one.
+        commit = status.log_commit(meta.get("filename") or folder / log, run)
+        unknown = "" if commit else "; its commit is not known here (a shallow clone, or not committed)"
     return StatusOut(ok=result.startswith("ok"), running=False, run=run, trigger=str(meta.get("trigger", "")),
-                     started=started, phase="done", status=result, commit=str(meta.get("committed", "")),
+                     started=started, phase="done", status=result, commit=commit,
                      steps=counts, failed=[str(s.get("step")) for s in steps if s.get("status") == "failed"],
                      alerts=[a[:200] for a in (alerts.run_alerts(meta) or [])][:10], source="run log",
                      note=f"no status file on this machine; the last run in the run log ({log}): {run} at {started}, "
-                     f"{result or 'no status'}")
+                     f"{result or 'no status'}{unknown}")
 
 
 @op("pipeline.status", StatusIn, StatusOut, ui="Refresh status")

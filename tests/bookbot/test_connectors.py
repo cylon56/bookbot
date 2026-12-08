@@ -692,7 +692,7 @@ def test_a_connector_step_with_no_window_days_asks_for_14_days(repo):
     (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
     assert load_step(repo, "bank")[1].window.days == 30  # A step that sets it keeps it.
     opts = SimpleFIN.Options(out="x/{year}.beancount")
-    assert (opts.chunk_days, opts.max_requests_per_day, opts.raw_keep_days, opts.pending) == (60, 6, 90, "skip")
+    assert (opts.chunk_days, opts.max_requests_per_day, opts.raw_keep_days, opts.pending) == (45, 6, 90, "skip")
 
 
 def test_saved_answers_are_deleted_after_90_days(repo):

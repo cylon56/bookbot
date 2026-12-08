@@ -64,7 +64,9 @@ The days: a daily run asks for the last `window.days` days. A `simplefin` step t
 for **14 days**. Each line is then in about 14 answers, so a line that the bank posts late, with an older date, still
 comes in, and the ledger keeps each one once (by its `import-id`). After an outage the runner asks for the days since
 the last good run plus `margin`, at most `catch_up_max` (90). The connector splits a long window into requests of at
-most `chunk_days` (60) days.
+most `chunk_days` (45) days. The SimpleFIN Bridge refuses a request over 45 days (since December 2026; it was 90), so
+45 is also the most that `chunk_days` can be. The last request has no end date and reaches to now, so it counts too:
+it starts less than 45 days ago. A 90-day catch-up is three requests.
 
 The retry: when the connector command fails, the runner runs it once more with `--reuse-since`. If the first try
 fetched and saved a good answer before it failed (for example on a `writes` glob or a book that does not load), the
@@ -215,7 +217,7 @@ shows the plan only and sends nothing.
 | `known_ids` | `[]` | Ids that an older importer wrote. See "Lines that an older importer booked". |
 | `allowed_hosts` | the two SimpleFIN Bridge hosts | The hosts that the claim URL and the access URL may use. Add another server only if you trust it. |
 | `max_requests_per_day` | `6` | The local request budget (at most 24, the limit of the server). |
-| `chunk_days` | `60` | Days in one request (at most 90, the limit of the server). |
+| `chunk_days` | `45` | Days in one request. At most 45, the limit of the SimpleFIN Bridge: a bigger value is refused when `sources.yaml` loads. If a run shows the alert "range exceeds", the server's limit is lower now: lower this. |
 | `timezone` | this machine | The time zone of the dates (IANA name). |
 | `raw_keep_days` | `90` | Saved answers older than this are deleted each time a fetch saves one. |
 

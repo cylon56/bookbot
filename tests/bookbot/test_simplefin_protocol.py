@@ -4,6 +4,7 @@ the test answers. All ids, names, hosts, amounts and secrets here are invented."
 import base64
 import datetime as dt
 import http.server
+import itertools
 import json
 import threading
 from decimal import Decimal
@@ -14,6 +15,8 @@ import pytest
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.simplefin import (
+    MAX_RANGE_DAYS,
+    OPEN_MARGIN,
     Budget,
     HttpRequest,
     HttpResponse,
@@ -21,11 +24,11 @@ from bookbot.connectors.simplefin import (
     SimpleFIN,
     SimpleFINError,
     check_url,
-    chunks,
     claim,
     decode_setup_token,
     split_access_url,
     urllib_http,
+    windows,
 )
 from bookbot.pipeline.sources import Pipeline
 from bookbot.security import redact
@@ -61,7 +64,7 @@ def ok(data: dict) -> HttpResponse:
 
 
 def opts(**more) -> Options:
-    return Options(out="home/sync/simplefin/{year}.beancount", allowed_hosts=HOSTS, timezone="UTC", **more)
+    return Options(**{"out": "home/sync/simplefin/{year}.beancount", "allowed_hosts": HOSTS, "timezone": "UTC", **more})
 
 
 def ctx(tmp_path, days=14, **more) -> FetchContext:
@@ -164,28 +167,63 @@ def test_urllib_http_does_not_follow_a_redirect():
 # The fetch: windows, parameters, the budget.
 
 
-def test_chunks_cover_the_days_in_windows_and_the_last_reaches_to_now():
-    assert chunks(dt.date(2026, 9, 8), TODAY, 60) == [(dt.date(2026, 9, 8), dt.date(2026, 11, 7)), (dt.date(2026, 11, 7), None)]
-    assert chunks(dt.date(2026, 11, 23), TODAY, 60) == [(dt.date(2026, 11, 23), None)]
+DAY = 86400
+T0 = 1_788_825_600  # 2026-09-08 00:00 UTC.
+
+
+def test_windows_are_at_most_45_days_and_the_last_reaches_to_now():
+    assert MAX_RANGE_DAYS == 45
+    size = 45 * DAY
+    # A closed range of exactly 45 days is one window. One more second is two.
+    assert windows(T0, T0 + size - OPEN_MARGIN, 45) == [(T0, None)]
+    assert windows(T0, T0 + size - OPEN_MARGIN + 1, 45) == [(T0, T0 + size), (T0 + size, None)]
+    # 46 days: one window of exactly 45 days, then the last day with no end-date.
+    assert windows(T0, T0 + 46 * DAY, 45) == [(T0, T0 + size), (T0 + size, None)]
+    # A start exactly 45 days ago: the open window would be a bit over 45 days at the server, so it is split.
+    assert windows(T0, T0 + size, 45) == [(T0, T0 + size), (T0 + size, None)]
+    assert windows(T0, T0 + 91 * DAY, 45) == [(T0, T0 + size), (T0 + size, T0 + 2 * size), (T0 + 2 * size, None)]
+    assert windows(T0, T0 + 14 * DAY, 45) == [(T0, None)]
+
+
+def test_no_window_is_longer_than_its_size_and_the_windows_touch():
+    for days in (1, 7, 44, 45):
+        for span in range(0, 200 * DAY, 3 * 3600 + 17):
+            parts = windows(T0, T0 + span, days)
+            for (a, b), (c, _) in itertools.pairwise(parts):
+                assert b - a == days * DAY and b == c  # No gap and no overlap.
+            first, end = parts[-1]
+            assert end is None and (T0 + span) + OPEN_MARGIN - first <= days * DAY
+
+
+def test_fetch_asks_for_45_days_at_most_also_across_a_dst_change(tmp_path):
+    for zone in ("UTC", "America/New_York"):  # 2026-11-01: New York's day is 25 hours long.
+        http = FakeHttp(*[ok(body("v2_day1"))] * 4)
+        snap = SimpleFIN(http).fetch(ctx(tmp_path / zone.replace("/", "-"), days=46, timezone=zone))
+        assert len(http.requests) == 2
+        first, last = (r["params"] for r in snap.responses)
+        assert int(first["end-date"]) - int(first["start-date"]) == MAX_RANGE_DAYS * DAY
+        assert last["start-date"] == first["end-date"] and "end-date" not in last
+        assert NOW.timestamp() + OPEN_MARGIN - int(last["start-date"]) <= MAX_RANGE_DAYS * DAY
 
 
 def test_fetch_sends_version_dates_and_basic_auth_and_saves_no_credential(tmp_path):
-    http = FakeHttp(ok(body("v2_day1")), ok(body("v2_day1")))
+    http = FakeHttp(ok(body("v2_day1")), ok(body("v2_day1")), ok(body("v2_day1")))
     snap = SimpleFIN(http).fetch(ctx(tmp_path, days=90, pending="file", pending_out="home/sync/simplefin/pending.beancount"))
-    assert [r["status"] for r in snap.responses] == [200, 200] and snap.start == "2026-09-08"
-    first, last = (r.url for r in http.requests)
+    assert [r["status"] for r in snap.responses] == [200, 200, 200] and snap.start == "2026-09-08"
+    first, middle, last = (r.url for r in http.requests)
     assert first.startswith("https://bridge.example.org/simplefin/accounts?") and "@" not in first
-    assert "version=2" in first and "pending=1" in first and "start-date=1788825600" in first and "end-date=" in first
+    assert "version=2" in first and "pending=1" in first and f"start-date={T0}" in first
+    assert f"end-date={T0 + 45 * DAY}" in first and f"end-date={T0 + 90 * DAY}" in middle
     assert "end-date" not in last  # The last window has no end.
     assert all(r.headers["Authorization"].startswith("Basic ") for r in http.requests)
     assert "pw-71ab0c3d5e" not in snap.to_json() and "user-9f2c" not in snap.to_json()
-    assert Budget(tmp_path / ".ingest", "bank", 6, TODAY).used == 2
+    assert Budget(tmp_path / ".ingest", "bank", 6, TODAY).used == 3
 
 
 def test_the_budget_stops_a_fetch_before_any_request(tmp_path):
     http = FakeHttp(ok(body("v2_day1")))
     SimpleFIN(http).fetch(ctx(tmp_path, max_requests_per_day=2))
-    snap = SimpleFIN(http).fetch(ctx(tmp_path, days=90, max_requests_per_day=2))  # 2 windows, 1 request left.
+    snap = SimpleFIN(http).fetch(ctx(tmp_path, days=90, max_requests_per_day=2))  # 3 windows, 1 request left.
     assert snap.skipped and snap.responses == [] and len(http.requests) == 1
     assert "SIMPLEFIN BUDGET" in snap.alerts[0] and "1 of 2" in snap.alerts[0]
     assert SimpleFIN().normalize(snap, opts()).skipped
@@ -196,8 +234,10 @@ def test_the_budget_stops_a_fetch_before_any_request(tmp_path):
 def test_the_budget_cannot_be_set_above_the_limit_of_the_server():
     with pytest.raises(ValueError):
         opts(max_requests_per_day=25)
-    with pytest.raises(ValueError):
-        opts(chunk_days=91)
+    for days in (46, 60, 90):
+        with pytest.raises(ValueError, match="refuses a request over 45 days. Set chunk_days to 45 or less"):
+            opts(chunk_days=days)
+    assert opts(chunk_days=45).chunk_days == 45 and opts().chunk_days == 45
 
 
 def test_a_refused_request_stops_the_windows_and_becomes_an_alert(tmp_path):
@@ -242,6 +282,16 @@ def test_normalize_makes_records_with_ids_dates_and_errlist_alerts():
     assert (card.on, card.amount) == (dt.date(2026, 12, 6), Decimal("-5.35"))
     assert {a.id for a in batch.accounts} == {"ACT-CHK-0001", "ACT-CRD-0002", "ACT-SAV-0003", "ACT-PTS-0004"}
     assert "simplefin:ACT-SAV-0003/TRN-S1" in batch.seen  # Seen, though not mapped.
+
+
+def test_a_range_alert_of_the_server_says_to_lower_chunk_days():
+    text = "Requested date range exceeds recommended range of 45 days. In the future, this may be capped."
+    batch = SimpleFIN().normalize(snap_of({"errlist": [{"code": "gen.range", "msg": text}], "accounts": []}),
+                                  opts(chunk_days=30))
+    assert any(a.startswith("SIMPLEFIN gen.range: Requested date range exceeds") and
+               a.endswith("Lower chunk_days in the step options (it is 30).") for a in batch.alerts)
+    batch = SimpleFIN().normalize(snap_of({"errlist": [{"msg": text}], "accounts": []}), opts())
+    assert any(a.startswith("SIMPLEFIN: Requested date range") for a in batch.alerts)
 
 
 def test_normalize_finds_pending_lines_and_dates_them_by_the_purchase():
@@ -303,6 +353,7 @@ def test_the_options_of_a_connector_step_are_checked_at_load():
     for change, message in [({"options": {"out": "a.beancount", "surprise": 1}}, "surprise"),
                             ({"options": {}}, "out"),
                             ({"options": {"out": "../x.beancount"}}, "inside the repo"),
+                            ({"options": {"out": "a.beancount", "chunk_days": 60}}, "chunk_days: .*60 is too many"),
                             ({"options": {"out": "a.beancount", "accounts": {"A": {"account": "Bank"}}}}, "not a Beancount account"),
                             ({"connector": "nope"}, "no connector 'nope'"),
                             ({"connector": "", "run": ["x"]}, "for a connector step only")]:

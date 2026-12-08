@@ -6,7 +6,8 @@ Protocol: https://www.simplefin.org/protocol.html (version 2; version 1 still wo
      reads it from the terminal, sends one POST to the claim URL, and stores the answer (the access URL) at the
      `secret` reference of the step. The claim command is for the command line only: never an MCP tool.
   2. Each run: GET <access URL>/accounts with start-date, end-date, pending and version. HTTP Basic auth with the
-     user and password of the access URL. At most `chunk_days` days in one request (the server allows 90).
+     user and password of the access URL. At most `chunk_days` days in one request (MAX_RANGE_DAYS, 45: the
+     SimpleFIN Bridge refuses a longer range). A request with no end-date reaches to now, so it counts too.
      A daily run asks for the last 14 days (WINDOW_DAYS, unless the step sets `window.days`): each line is seen in
      many runs, so a line that posts late, with an older date, still comes in.
 
@@ -42,7 +43,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from bookbot.connectors import (
     CURRENCY,
@@ -63,6 +64,12 @@ DEFAULT_HOSTS = ["beta-bridge.simplefin.org", "bridge.simplefin.org"]
 MAX_BODY = 50 * 1024 * 1024  # Bytes. A bigger answer is an error.
 STALE_DAYS = 5  # A balance date older than this is an alert: the bank connection can need a new login.
 WINDOW_DAYS = 14  # The days of a daily fetch when the step does not set window.days.
+# The longest range of one request, end-date less start-date. The SimpleFIN Bridge set it: since 2026-12-06 it answers
+# a longer range with the errlist text "Requested date range exceeds recommended range of 45 days", and it says it may
+# refuse one later. It was 90. Change it only when the Bridge changes it.
+MAX_RANGE_DAYS = 45
+DAY = 86400  # Seconds.
+OPEN_MARGIN = 3600  # Seconds. A request with no end-date reaches to the server's now, a little after ours.
 
 
 class SimpleFINError(ConnectorError):
@@ -73,9 +80,19 @@ class Options(PostingOptions):
     allowed_hosts: list[str] = Field(default_factory=lambda: list(DEFAULT_HOSTS))
     version: Literal[1, 2] = 2
     max_requests_per_day: int = Field(6, ge=1, le=24)  # The server allows about 24. Keep room for the accounts list.
-    chunk_days: int = Field(60, ge=1, le=90)  # Days in one request. The server allows 90.
+    chunk_days: int = Field(MAX_RANGE_DAYS, ge=1)  # Days in one request. At most MAX_RANGE_DAYS.
     timeout: int = Field(60, ge=5, le=600)  # Seconds for one request.
     raw_keep_days: int = Field(90, ge=1)  # Saved responses older than this are deleted when a fetch saves one.
+
+    @field_validator("chunk_days")
+    @classmethod
+    def _chunk_days(cls, v: int) -> int:
+        # Refused, not lowered: a value that the server refuses must not look as if it works.
+        if v > MAX_RANGE_DAYS:
+            raise ValueError(f"{v} is too many: the SimpleFIN Bridge refuses a request over {MAX_RANGE_DAYS} days. "
+                             f"Set chunk_days to {MAX_RANGE_DAYS} or less, or remove it (the default is "
+                             f"{MAX_RANGE_DAYS})")
+        return v
 
 
 # HTTP. One small function, so that a test can give its own: SimpleFIN(http=...), claim(..., http=...), or
@@ -257,18 +274,19 @@ def stamp_of(day: dt.date, tz) -> int:
     return int(start.timestamp())
 
 
-def chunks(start: dt.date, today: dt.date, size: int) -> list[tuple[dt.date, dt.date | None]]:
-    """The windows of the fetch: (first day, first day after it), each at most `size` days. The last window has no
-    end: it reaches to now."""
-    out: list[tuple[dt.date, dt.date | None]] = []
+def windows(start: int, now: int, days: int) -> list[tuple[int, int | None]]:
+    """The requests of a fetch in Unix seconds: (start-date, end-date). The end-date is not in the window. Each window
+    is at most `days` days long, end-date less start-date: a DST change or a late start cannot make one longer. The
+    last window has no end-date (the server reads it as its now), so it starts within `days` days of now, less
+    OPEN_MARGIN. Each window starts where the one before it ends."""
+    size = days * DAY
+    out: list[tuple[int, int | None]] = []
     cursor = start
-    while True:
-        end = cursor + dt.timedelta(days=size)
-        if end > today:
-            out.append((cursor, None))
-            return out
-        out.append((cursor, end))
-        cursor = end
+    while now + OPEN_MARGIN - cursor > size:
+        out.append((cursor, cursor + size))
+        cursor += size
+    out.append((cursor, None))
+    return out
 
 
 # The connector.
@@ -307,25 +325,26 @@ class SimpleFIN:
         start = ctx.today - dt.timedelta(days=days)
         snap = Snapshot(connector=self.name, step=ctx.step, fetched_at=now.isoformat(timespec="seconds"),
                         start=str(start), days=days)
-        windows = [(start, None)] if balances_only else chunks(start, ctx.today, opts.chunk_days)
+        parts = ([(stamp_of(start, tz), None)] if balances_only
+                 else windows(stamp_of(start, tz), int(now.timestamp()), min(opts.chunk_days, MAX_RANGE_DAYS)))
         base, headers = split_access_url(ctx.secret(), opts.allowed_hosts)  # Check the host before a request counts.
         budget = Budget(ctx.state_dir, ctx.step, opts.max_requests_per_day, ctx.today)
         try:
-            budget.take(len(windows))
+            budget.take(len(parts))
         except SimpleFINError as e:
             snap.alerts.append(f"SIMPLEFIN BUDGET: {e}")
             snap.skipped = True
             return snap
-        for first, end in windows:
+        for first, end in parts:
             params: dict[str, str] = {}
             if opts.version == 2:
                 params["version"] = "2"
             if balances_only:
                 params["balances-only"] = "1"
             else:
-                params["start-date"] = str(stamp_of(first, tz))
+                params["start-date"] = str(first)
                 if end is not None:
-                    params["end-date"] = str(stamp_of(end, tz))
+                    params["end-date"] = str(end)
                 if opts.pending == "file":
                     params["pending"] = "1"
             status, body = self.get(base, headers, params, opts.timeout)
@@ -365,7 +384,11 @@ class SimpleFIN:
                     conn = names.get(str(e.get("conn_id") or ""), "") or clean_text(e.get("conn_id"), 40)
                     auth = code.startswith(("con.auth", "gen.auth"))
                     hint = f" Reconnect {conn or 'the bank'} at the server." if auth else ""
-                    batch.alerts.append(f"SIMPLEFIN {code}: {msg}{f' ({conn})' if conn else ''}.{hint}")
+                    if "range exceeds" in msg.lower():
+                        hint = (f" The server allows fewer days in one request. Lower chunk_days in the step options "
+                                f"(it is {opts.chunk_days}).")
+                    head = f"SIMPLEFIN {code}" if code else "SIMPLEFIN"
+                    batch.alerts.append(f"{head}: {msg}{f' ({conn})' if conn else ''}.{hint}")
             if not errlist:
                 for e in body.get("errors") or []:  # Version 1. Deprecated in version 2.
                     batch.alerts.append(f"SIMPLEFIN: {clean_text(e, 200)}")

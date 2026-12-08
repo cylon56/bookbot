@@ -55,6 +55,11 @@ Changes that a repo must act on:
   the summary of the dry run, its new lines, then the result as JSON, between `<<<` and `>>>`. A repo test that
   matches the old text must change.
 - Add `BOOKBOT_PLUGINS_STRICT=1` to CI and to the pre-commit hook, so that a plugin that fails to load fails the run.
+- `chunk_days` of a `simplefin` step is at most 45 (it was 90), and 45 is the default (it was 60). The SimpleFIN
+  Bridge refuses a request over 45 days: since 2026-12-06 it answers one with the alert "Requested date range
+  exceeds recommended range of 45 days", and it may cap it later. A step that sets `chunk_days` over 45 is refused
+  when `sources.yaml` loads, with a message that says to lower it. It is not lowered for you: a value that the server
+  refuses should not look as if it works. Set it to 45 or less, or remove it.
 - `pipeline.status` on a machine with no status file reads the run log: `ok` is the result of its newest run, and
   `false` when no run is recorded (it was `true`). A script that reads it in a new clone or the cloud sees this.
 - Check `git status` for a bank export outside `inbox/`. Add `data/`, `exports/`, `downloads/`, the OFX and QFX
@@ -72,11 +77,12 @@ New, connectors (`docs/connectors.md`):
   `python -m bookbot.connectors.run`, so it has the contract of any step: one retry, the timeout, the checks, the
   undo and the commit. The ledger is the state: a line whose `import-id` the book has is never posted again.
 - `simplefin`: banks and cards through SimpleFIN Bridge. Claim a setup token, fetch in windows of at most
-  `chunk_days` (60, at most 90), a daily request budget (`max_requests_per_day`, 6, at most 24), `errlist` alerts,
-  pending lines skipped (or notes in a file), ids that change, and a remap after a reconnect
+  `chunk_days` (45, the most the Bridge takes), a daily request budget (`max_requests_per_day`, 6, at most 24),
+  `errlist` alerts, pending lines skipped (or notes in a file), ids that change, and a remap after a reconnect
   (`custom "simplefin-remap" "<old>" "<new>"` in the book). A step with no `window.days` asks for 14 days, so a line
   that posts late still comes in. The retry of a failed step posts the answer that the first try saved, so it spends
-  no second request.
+  no second request. No request is over 45 days, the last one (with no end date) too, and a DST change does not make
+  one longer. An `errlist` alert with "range exceeds" says to lower `chunk_days`.
 - Operations of the simplefin plugin: `simplefin.claim` and `simplefin.fetch_accounts` (command line only: they make
   a request), `simplefin.accounts` (the last saved answer and its age, no request), `simplefin.status`,
   `simplefin.remap` (word `REMAP`) and `simplefin.replay` (word `REFRESH`). The writes are dry runs by default.

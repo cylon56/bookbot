@@ -221,7 +221,7 @@ An item of `preflight` or `checks`.
 | `name` | `str` | `""` | no | For the log and the summary. |
 | `run` | `list[str]` | `[]` | one of `run`, `connector` | The command, run from the repo root. Its last output line can be the [step report](#the-step-report). |
 | `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `evm` (a plugin of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. |
-| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. The options of each connector: `simplefin` in `connectors.md` (with `known_ids`, the ids of an older importer), and the pages of `csv`, `ofx` and `evm`. |
+| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. The options of each connector: `simplefin` in `connectors.md` (with `known_ids`, the ids of an older importer, and `chunk_days`, at most 45), and the pages of `csv`, `ofx` and `evm`. |
 | `schedule` | `daily`, `weekly`, `monthly`, `manual` | `daily` | no | When the step is due. `manual`: only with `--only ID`. |
 | `timeout` | `int` (seconds) | `300` | no | |
 | `needs` | `list[str]` | `[]` | no | Steps that run first. A due step pulls them in. |
@@ -245,7 +245,7 @@ the morning summary can say who feeds the step, and a reader of `sources.yaml` s
 |---|---|---|---|
 | `days` | `int` | `30` | The normal fetch window. A connector step that does not set it asks for the days of its connector (14 for `simplefin`). |
 | `margin` | `int` | `7` | Days added after an outage. |
-| `catch_up_max` | `int` | `90` | The most days to ask for. Beyond it the plan shows a `FETCH GAP` (fill it with an export). |
+| `catch_up_max` | `int` | `90` | The most days to ask for. Beyond it the plan shows a `FETCH GAP` (fill it with an export). A `simplefin` step splits a long window into requests of at most `chunk_days` (45, the most the SimpleFIN Bridge takes). |
 
 ### sources
 

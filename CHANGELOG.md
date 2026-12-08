@@ -185,6 +185,9 @@ Fixes:
   not read and the line was dropped. A known leaf now stays a leaf when it is empty. A file nested more than 64 deep
   is refused with an alert ("not an OFX file (nested more than 64 deep)"), and the tree is walked with no recursion:
   no `RecursionError`.
+- The NAME of a `keychain:NAME` or `env:NAME` secret reference must be 1 to 100 letters, digits, `.`, `_` or `-`.
+  The name goes into the `security -i` command on stdin, and a quote or a new line in it could change that command.
+  `sources.yaml` is code in the threat model, so this is hardening.
 
 ## 0.4.0 (2026-12-07)
 

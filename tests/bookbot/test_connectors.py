@@ -492,6 +492,22 @@ def test_claim_is_for_the_command_line_only_and_never_shows_the_secret(repo, mon
     assert "pw-71ab0c3d5e" not in json.dumps(out) and token not in json.dumps(out)
 
 
+@pytest.mark.parametrize("name", ['bank" -a "x\ndelete-generic-password -s "other', "a b", "a'b", "a\\b", "", "x" * 101])
+def test_a_keychain_name_outside_the_safe_set_is_refused_before_any_command(name):
+    """Review 0.5, L5: the name of keychain:NAME went into the `security -i` command line on stdin unchecked. A quote
+    or a new line could add arguments or a second command."""
+    def run(cmd, **kw):
+        pytest.fail(f"a command ran: {cmd}")
+    with pytest.raises(secret_refs.SecretError):
+        secret_refs.store(f"keychain:{name}", "https://u:p@h/x", run=run, platform="darwin")
+    with pytest.raises(secret_refs.SecretError):
+        secret_refs.resolve(f"keychain:{name}", run=run, platform="darwin")
+    seen = {}
+    secret_refs.store("keychain:bookbot-simplefin_2.x", "https://u:p@h/x", platform="darwin",
+                      run=lambda cmd, input=None, **kw: seen.update(stdin=input) or subprocess.CompletedProcess(cmd, 0))
+    assert seen["stdin"] == 'add-generic-password -U -s "bookbot-simplefin_2.x" -a "bookbot" -w "https://u:p@h/x"\n'
+
+
 def test_claim_refuses_an_env_secret(repo):
     with pytest.raises(ops.OpError, match="must be keychain:NAME"):
         ops.run("simplefin.claim", {"root": str(repo), "step": "bank"})

@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -404,6 +405,33 @@ def test_accounts_answers_from_the_last_saved_answer_with_no_request(repo, monke
     assert not (repo / ".ingest" / "simplefin").exists()  # No request was counted.
     spec = next(o for o in ops.operations() if o.name == "simplefin.accounts")
     assert not spec.writes and not spec.cli_only
+
+
+def test_the_docs_say_that_a_real_pipeline_run_after_the_word_makes_the_request(repo, monkeypatch):
+    """Review 0.5, L2: the docs said that no MCP tool or Fava button sends a request to SimpleFIN. pipeline.run and
+    pipeline.execute (MCP tools, and the Fava Refresh button) run the step after the word REFRESH, and the step sends
+    one. Their dry run sends none."""
+    calls, runs = [], []
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    with using_http(lambda req: calls.append(req) or HttpResponse(500, b"")):
+        for name in ("pipeline.execute", "pipeline.run"):
+            out = ops.call(name, {"root": str(repo), "trigger": "button"}, surface="api")
+            assert out["ok"] and "dry run" in (out.get("status") or out.get("message"))
+    assert calls == [] and not (repo / ".ingest" / "simplefin").exists()
+
+    def fake_run(root, pipeline, options, say=None):
+        runs.append(options.only)
+        return types.SimpleNamespace(ok=True, run="r1", status="ok", steps=[], checks=[], alerts=[],
+                                     needs_decision=[], commit="", result_line="")
+    monkeypatch.setattr(runner, "run", fake_run)
+    ops.call("pipeline.execute", {"root": str(repo), "only": ["bank"], "dry_run": False, "trigger": "button"},
+             surface="api", confirm="REFRESH")
+    assert runs == [["bank"]]  # The word runs the simplefin step, which sends the request.
+    docs = Path(__file__).resolve().parents[2]
+    for name in ("docs/connectors.md", "docs/mcp.md", "SECURITY.md"):
+        text = " ".join((docs / name).read_text().split())
+        assert "No MCP tool or Fava button sends a request" not in text
+        assert "pipeline_execute" in text and "REFRESH" in text and "budget" in text
 
 
 def test_fetch_accounts_is_for_the_command_line_only_and_makes_one_request(repo, monkeypatch):

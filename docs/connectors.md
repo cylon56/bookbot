@@ -174,7 +174,10 @@ posted.
 4. Run the step: `bookbot pipeline.run` (or `pipeline.execute --only bank --no-dry-run`).
 
 `simplefin.claim` and `simplefin.fetch_accounts` are for the command line only. They are never MCP tools and never
-run on the Fava page. No MCP tool or Fava button sends a request to the server.
+run on the Fava page. A real run of the pipeline does send a request: `pipeline.run` and `pipeline.execute` (the MCP
+tools `pipeline_run` and `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`) run the
+simplefin step after the person types the word `REFRESH`. That request counts toward the daily budget. Their dry run
+shows the plan only and sends nothing.
 
 ## Options of the simplefin connector
 

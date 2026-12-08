@@ -29,6 +29,8 @@ A tool of kind read changes no file. Some of them run commands that books.yaml n
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
 tools (see `docs/connectors.md`). `books.yaml` can keep them away from agents: `plugins: {simplefin: {surfaces: [cli]}}`.
+`pipeline_run` and `pipeline_execute` do make a request when the person types `REFRESH`: the real run runs each due
+step, the simplefin step too, and that request counts toward the daily budget. Their dry run sends none.
 
 A plugin of another package (`docs/plugins.md`) adds tools only when `books.yaml` grants it `mcp`
 (`plugins: {<name>: {surfaces: [cli, mcp]}}`). Its tools follow the same rules as the ones above, and their `_meta`

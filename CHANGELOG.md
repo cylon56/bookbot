@@ -97,8 +97,8 @@ Security:
 - `redact` masks a URL in base64 (a SimpleFIN setup token is one).
 - The claim URL and the access URL must be https on a host in `allowed_hosts`. No redirect is followed.
 - A secret reference is read in the connector process only. `keychain:` stores the value through stdin, not argv.
-- No MCP tool and no Fava button sends a request to the SimpleFIN server. See "Connectors and SimpleFIN" in
-  `SECURITY.md`.
+- No MCP tool and no Fava button sends a request to the SimpleFIN server, except a real run of `pipeline.run` or
+  `pipeline.execute` after the word `REFRESH`, which runs the step. See "Connectors and SimpleFIN" in `SECURITY.md`.
 
 A dry run of a connector checks what it would write. Before, a dry run skipped the checks: it passed, and the real run
 failed `check.all` and was undone. Now `python -m bookbot.connectors.run --dry-run`, `simplefin.replay` and
@@ -176,6 +176,9 @@ Fixes:
   point. That line is skipped with a `BAD AMOUNT` alert, and the others are posted. When a line of the balance day is
   bad, the balance is not checked that run. An amount is always written in plain digits. The shared posting skips a
   bad amount of any connector, and `python -m bookbot.connectors.run` reports an `ArithmeticError` as an error line.
+- The docs said that no MCP tool and no Fava button sends a request to SimpleFIN. A real run of `pipeline.run` or
+  `pipeline.execute` (the MCP tools, or the Fava Refresh button with `fava: {writes: true}`) does, after the word
+  `REFRESH`, and it counts toward the daily budget. `docs/connectors.md`, `docs/mcp.md` and `SECURITY.md` now say so.
 
 ## 0.4.0 (2026-12-07)
 

@@ -215,9 +215,12 @@ can read the balances and lines of each connected account until it is revoked at
 - **The request budget.** The server allows about 24 requests a day and can turn off an access that asks for more.
   bookbot keeps its own count (`max_requests_per_day`, default 6, at most 24) in `<state_dir>/simplefin/`. A retry
   of the runner posts the answer that the failed try saved and asks the server nothing.
-- **Which surfaces make a request.** Only the step (through the runner) and the command-line operations
-  `simplefin.claim` and `simplefin.fetch_accounts`. Both are `cli_only`: never an MCP tool, never on the Fava page,
-  refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer and says how old it is.
+- **Which surfaces make a request.** The step (through the runner) and the command-line operations
+  `simplefin.claim` and `simplefin.fetch_accounts`. Those two are `cli_only`: never an MCP tool, never on the Fava
+  page, refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer and says how old
+  it is. The step itself also runs from `pipeline.run` and `pipeline.execute`: the MCP tools `pipeline_run` and
+  `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`. Each sends a request only after the
+  person types `REFRESH`, and the request counts toward the budget. Their dry run sends none.
   `simplefin.replay` and `simplefin.remap` write to the book, so through MCP they are confirming tools (words
   `REFRESH` and `REMAP`).
 - **Raw snapshots.** Each fetch saves the raw answers in `<state_dir>/raw/<step>/` (by default `.ingest/raw/`): mode

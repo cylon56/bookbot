@@ -54,6 +54,7 @@ from bookbot.mcp.confirm import AskPerson, ConfirmationUnavailable, can_elicit
 from bookbot.security import redact
 
 PREVIEW = 700  # Characters of the dry-run result of an operation in the question to the person.
+NEW_LINES = 2500  # Characters of the new lines of a dry run in the question (they come before the result).
 ARGS_MAX = 2000  # The longest arguments text that a question shows. Longer: nobody is asked (it is never cut).
 PLAN_ARG = "bookbot_plan"  # The tool parameters that the SDK fills (Resolve). They are not inputs of the caller.
 ANSWER_ARG = "bookbot_answer"
@@ -162,9 +163,23 @@ def dry_run_preview(spec: ops.Op, data: dict, registry: dict[str, ops.Op] | None
     result = ops.run(spec.name, {**data, "dry_run": True}, registry)
     if result.get("ok") is False:
         return {**result, "message_to_agent": DRY_RUN_FAILED}
-    text = redact(json.dumps(result, sort_keys=True))
-    return Preview(spec.confirm, text if len(text) <= PREVIEW else text[:PREVIEW] + " ...", data=result,
-                   label="dry run")
+    return Preview(spec.confirm, preview_text(result), data=result, label="dry run")
+
+
+def preview_text(result: dict) -> str:
+    """The dry run for the question, plain words first: its `summary`, then the new lines of each step preview (the
+    first NEW_LINES characters), then the whole result as JSON (its first PREVIEW characters). Redacted. The same
+    result gives the same text."""
+    parts = []
+    if isinstance(result.get("summary"), str) and result["summary"].strip():
+        parts.append("Summary: " + result["summary"].strip())
+    lines = "\n".join(p["new_lines"].strip() for p in result.get("previews") or []
+                      if isinstance(p, dict) and isinstance(p.get("new_lines"), str) and p["new_lines"].strip())
+    if lines:
+        parts.append("New lines:\n" + (lines if len(lines) <= NEW_LINES else lines[:NEW_LINES] + "\n..."))
+    text = json.dumps(result, sort_keys=True, default=str)
+    parts.append(("Result: " if parts else "") + (text if len(text) <= PREVIEW else text[:PREVIEW] + " ..."))
+    return redact("\n\n".join(parts))
 
 
 def _named(fn: Callable, name: str, doc: str, params: list[inspect.Parameter], module: str = "") -> Callable:

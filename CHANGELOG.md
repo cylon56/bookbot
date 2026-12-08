@@ -3,7 +3,7 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
-## Unreleased
+## 0.5.0 (2026-12-08)
 
 Plugins. A package can add operations and connectors through one manifest in the entry point group
 `bookbot.plugins`. It does nothing until `books.yaml plugins:` turns it on, and then only on the command line unless

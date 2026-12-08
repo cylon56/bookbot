@@ -4,4 +4,4 @@ Main principle: highly capable through MCP and LLMs, but deterministic and indep
 This package must not import the book code of a repo that uses it.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

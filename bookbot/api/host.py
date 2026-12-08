@@ -56,6 +56,11 @@ _NAMES = {
     "late_line_alert": "bookbot.connectors.post:late_line_alert",
     "late_line_causes": "bookbot.connectors.post:late_line_causes",
     "balance_failures": "bookbot.checks:balance_failures",
+    # A dry run of host code: the checks of a book on a temporary copy of the repo with some files changed.
+    "overlay": "bookbot.write.overlay:overlay", "check_changes": "bookbot.checks:check_changes",
+    "load_uncached": "bookbot.checks:load_uncached",
+    # Secret references (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME).
+    "resolve_secret": "bookbot.connectors.secrets:read_secret", "SecretError": "bookbot.connectors.secrets:SecretError",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }

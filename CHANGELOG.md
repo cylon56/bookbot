@@ -145,6 +145,11 @@ New, the host kit for a repo that runs bookbot from its own code (`docs/host-kit
   before.
 - `late_lines(entries, lines)` with `NewLine`, `late_line_alert`, `late_line_causes` and `balance_failures`: the late
   line check of a connector step, for a sync of the repo that books lines itself.
+- `overlay(root, changes, skip=())`, `check_changes(book, root, changes, snapshot_file, skip=())` and
+  `load_uncached(path)`: the dry run of a sync of the repo, on a temporary copy with the new text, as a connector
+  step checks its own (`checks._load_uncached` is now `checks.load_uncached`).
+- `resolve_secret(ref, *, hint="", env=None)` and `SecretError`: read a `keychain:` or `env:` reference (for
+  example `books.yaml mcp.token`) from code of the repo.
 
 New, the setup:
 

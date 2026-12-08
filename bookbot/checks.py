@@ -138,9 +138,10 @@ def balance_failures(errors) -> list[dict]:
     return out
 
 
-def _load_uncached(path: str):
-    """Load a book with no pickle cache. A temporary copy must not read or write the cache of the real book: with
-    BEANCOUNT_LOAD_CACHE_FILENAME the cache can be one file for both."""
+def load_uncached(path: str):
+    """Load a book with no pickle cache: (entries, errors, options). A temporary copy must not read or write the cache
+    of the real book: with BEANCOUNT_LOAD_CACHE_FILENAME the cache can be one file for both. Public as
+    bookbot.api.host.load_uncached."""
     load = getattr(loader, "_uncached_load_file", None)
     try:
         return load(path, None, None, None) if load else loader.load_file(path)
@@ -196,7 +197,7 @@ def check_changes(book: Book, root: Path, changes: dict[Path, str], snapshot_fil
     (the state folder). A path of the copy in a detail is given as the path of the repo."""
     root = Path(root)
     with overlay(root, changes, skip) as tmp:
-        results = check_book(book.model_copy(update={"root": tmp}), tmp / snapshot_file, load=_load_uncached)
+        results = check_book(book.model_copy(update={"root": tmp}), tmp / snapshot_file, load=load_uncached)
     real = str(root.resolve())
     for r in results:
         r.detail = r.detail.replace(str(tmp), real).replace(str(tmp.resolve()), real)

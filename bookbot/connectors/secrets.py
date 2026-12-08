@@ -76,8 +76,15 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
         raise SecretError(f"cannot read the keychain ({cmd[0]}): {type(e).__name__}") from None
     value = (out.stdout or "").strip()
     if out.returncode != 0 or not value:
-        raise SecretError(f"no secret {name!r} in the keychain. Store it first ({hint})")
+        raise SecretError(f"no secret {name!r} in the keychain. Store it first" + (f" ({hint})" if hint else ""))
     return value
+
+
+def read_secret(ref: str, *, hint: str = "", env: Mapping[str, str] | None = None) -> str:
+    """The value of a secret reference, for code of a repo (bookbot.api.host.resolve_secret). hint: how to store a
+    missing keychain secret, for the error. env: the environment to read an env: reference from (default: os.environ).
+    SecretError when it cannot be read; the message never holds the value."""
+    return resolve(ref, env=env, hint=hint)
 
 
 def store(ref: str, value: str, *, run: Run = subprocess.run, platform: str = sys.platform,

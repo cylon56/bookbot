@@ -462,3 +462,50 @@ def test_a_connector_step_uses_the_same_late_line_code():
 
     assert post.late_lines.__doc__.startswith("late_lines_of for the lines that post() books")
     assert host.late_lines is post.late_lines_of and host.late_line_alert is post.late_line_alert
+
+
+# A dry run of host code on a temporary copy, and its secrets
+
+
+def test_a_sync_of_the_repo_checks_a_dry_run_on_a_temporary_copy(tmp_path):
+    """A sync of the repo that books lines itself checks them before a real write: the book on a copy with the new
+    text, loaded with no pickle cache. The real files do not change."""
+    from bookbot.api import load_books
+
+    root = make_repo(tmp_path / "repo", books={"main": "2026-01-01 open Assets:Cash USD\n"
+                                                       "2026-01-01 open Equity:Opening USD\n"})
+    main = root / "main" / "main.beancount"
+    before = main.read_text()
+    late = before + ('2026-01-05 * "late"\n  Assets:Cash  5.00 USD\n  Equity:Opening\n'
+                     "2026-01-03 balance Assets:Cash  0.00 USD\n2026-01-06 balance Assets:Cash  0.00 USD\n")
+    with host.overlay(root, {main: late}, skip=[".ingest"]) as tmp:
+        entries, errors, _ = host.load_uncached(str(tmp / "main" / "main.beancount"))
+        assert host.balance_failures(errors) == [{"account": "Assets:Cash", "date": "2026-01-06"}]
+    assert not tmp.exists() and main.read_text() == before
+    book = next(iter(load_books(root)))
+    rows = {r.check: r for r in host.check_changes(book, root, {main: late}, "tests/snapshots/books.json")}
+    assert not rows["load"].ok and rows["load"].data == {"balance_failed": [{"account": "Assets:Cash",
+                                                                            "date": "2026-01-06"}]}
+    assert all(r.ok for r in host.check_changes(book, root, {main: before + "\n"}, "tests/snapshots/books.json"))
+    assert main.read_text() == before
+
+
+def test_host_code_reads_a_secret_reference_with_the_public_name():
+    assert host.resolve_secret("env:MY_TOKEN", env={"MY_TOKEN": " s3cret\n"}) == "s3cret"
+    with pytest.raises(host.SecretError, match="MY_TOKEN is not set"):
+        host.resolve_secret("env:MY_TOKEN", env={})
+    with pytest.raises(host.SecretError, match="is not a secret reference"):
+        host.resolve_secret("s3cret")
+    with pytest.raises(host.SecretError, match="a keychain name is letters"):
+        host.resolve_secret("keychain:my books/token")
+    import subprocess
+
+    from bookbot.connectors import secrets
+
+    def empty(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 44, "", "")
+
+    for hint, end in (("", "Store it first"), ("scripts/mint.py", "Store it first (scripts/mint.py)")):
+        with pytest.raises(host.SecretError) as e:
+            secrets.resolve("keychain:my-books/token", run=empty, platform="darwin", env={}, hint=hint)
+        assert str(e.value).endswith(end)

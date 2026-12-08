@@ -207,3 +207,55 @@ causes = late_line_causes(late, balance_failures(errors), "personal-sync")   # L
 - Put the items in `late_lines` of the last JSON line of your step (the step contract), so that `step_report` and
   `name_late_lines` read them.
 - A connector step uses the same function.
+
+## A dry run of your sync on a temporary copy
+
+A dry run of a connector step checks what it would write on a temporary copy of the repo (`WOULD FAIL`). A sync of
+the repo can do the same before it writes, with the same code:
+
+```python
+from bookbot.api import load_books
+from bookbot.api.host import balance_failures, check_changes, load_uncached, overlay
+
+changes = {MAIN_DIR / "imports" / "2026.beancount": old_text + new_text}   # path -> the whole new text
+with overlay(ROOT, changes, skip=[".ingest"]) as tmp:                       # a copy: links to the real files
+    _, errors, _ = load_uncached(str(tmp / "books" / "personal" / "main.beancount"))
+    failed = balance_failures(errors)                                       # then late_line_causes, as above
+# or bookbot's built-in checks of one book (load, locks, snapshot) on such a copy:
+book = load_books(ROOT)["personal"]
+rows = check_changes(book, ROOT, changes, "tests/snapshots/books.json", skip=[".ingest"])
+would_fail = [r for r in rows if not r.ok]
+```
+
+- `overlay(root, changes, skip=())` is a context manager. It yields a temporary folder with a link to each file of
+  the repo, and a real file with the new text for each changed one. The real files are never opened for writing. The
+  folder is removed at the end, also after an error. Left out: `.git`, the folders of tools, Beancount's pickle
+  caches, and the folders in `skip` (paths from the root, such as the state folder `.ingest`). A path in `changes`
+  must be in the repo.
+- `load_uncached(path)` loads a book with no pickle cache: `(entries, errors, options)`. Use it on a copy. The cache
+  of the real book (also one file set by `BEANCOUNT_LOAD_CACHE_FILENAME`) would give the old entries.
+- `check_changes(book, root, changes, snapshot_file, skip=())` gives the rows of `check.all` for one book as it would
+  be after the changes. A path of the copy in a detail is given as the path of the repo.
+- A script on the copy (your own check, a balance helper) gets the folder from `overlay`: give it the paths in
+  `tmp`, never the real ones.
+
+## Read a secret reference
+
+A repo server or a sync can read the same references as bookbot (`keychain:NAME`, `keychain:SERVICE/ACCOUNT`,
+`env:NAME`), for example the `mcp.token` of `books.yaml`:
+
+```python
+from bookbot.api.host import SecretError, resolve_secret
+
+try:
+    token = resolve_secret(books.mcp.token, hint="scripts/mcp_token.py mint --keychain")
+except SecretError as e:
+    refuse(str(e))        # the message never holds the value
+```
+
+- `resolve_secret(ref, *, hint="", env=None)`: the value, with spaces cut. `hint` says how to store a missing
+  keychain secret (it is put in the error). `env` is the environment for an `env:` reference (default `os.environ`).
+- macOS reads the keychain with `security find-generic-password` (`BOOKBOT_KEYCHAIN_FILE` names another keychain
+  file, for a test); Linux with `secret-tool lookup`. A missing item, a bad reference or an empty env variable is
+  `SecretError`.
+- Never log the value, never put it in argv of another program, never write it to a file of the repo.

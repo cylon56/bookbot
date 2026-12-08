@@ -12,8 +12,10 @@ import yaml
 
 from bookbot import config, ops, plugins
 from bookbot.catalog import load_operations
-from bookbot.connectors import ConnectorError, check_options, names
+from bookbot.connectors import ConnectorError, Snapshot, check_options, names
 from bookbot.connectors import run as run_module
+from bookbot.connectors.evm import Evm
+from bookbot.connectors.evm import Options as EvmOptions
 from bookbot.connectors.run import load_step, run_step
 from bookbot.connectors.simplefin import HttpResponse, using_http
 from bookbot.testing import copy_repo
@@ -76,8 +78,21 @@ def chain_data():
     }
 
 
+def shaped(action: str, rows: list[dict], etherscan: bool) -> list[dict]:
+    """The rows in the shape that the docs of each explorer give. Etherscan `tokentx` has no logIndex
+    (docs.etherscan.io/api-reference/endpoint/tokentx). Blockscout `txlistinternal` has `transactionHash` and `index`,
+    no `hash` and no `traceId` (docs.blockscout.com/devs/apis/rpc/account)."""
+    if etherscan and action == "tokentx":
+        return [{k: v for k, v in r.items() if k != "logIndex"} for r in rows]
+    if not etherscan and action == "txlistinternal":
+        return [{**{k: v for k, v in r.items() if k not in ("hash", "traceId")}, "transactionHash": r["hash"],
+                 "index": "0"} for r in rows]
+    return rows
+
+
 class Explorer:
-    """An explorer of the Etherscan form. It honours startblock and offset, and records each query."""
+    """An explorer of the Etherscan form. It honours startblock and offset, gives the rows in the documented shape of
+    the api (see shaped), and records each query."""
 
     def __init__(self, data, balances, fail: str = ""):
         self.data, self.balances, self.fail, self.queries = data, balances, fail, []
@@ -93,7 +108,7 @@ class Explorer:
         elif action in ("txlist", "txlistinternal", "tokentx"):
             rows = sorted((r for r in self.data.get((action, q["address"]), [])
                            if int(r["blockNumber"]) >= int(q["startblock"])), key=lambda r: int(r["blockNumber"]))
-            rows = rows[:int(q["offset"])]
+            rows = shaped(action, rows[:int(q["offset"])], etherscan="chainid" in q)
             found = {"status": "1", "message": "OK"} if rows else {"status": "0", "message": "No transactions found"}
             body = {**found, "result": rows}
         else:
@@ -163,8 +178,8 @@ EXPECTED = "\n".join([
     entry(2, "*", "Network fee", "0xt2/fee", M, "-0.00021", F, "ETH", "fees"),
     entry(2, "!", "Sent ETH to 0xaaaa...aaaa", "0xt2/v", M, "-0.20", U, "ETH"),
     entry(3, "*", "Network fee (transfer)", "0xt3/fee", M, "-0.001", F, "ETH", "fees"),
-    entry(3, "!", "Sent USDC to 0xaaaa...aaaa", "0xt3/t7", M, "-25.00", U, "USDC"),
-    entry(4, "!", "Received USDC from 0xaaaa...aaaa", "0xt4/t3", M, "100.00", "Income:Uncategorized", "USDC"),
+    entry(3, "!", "Sent USDC to 0xaaaa...aaaa", "0xt3/t0", M, "-25.00", U, "USDC"),
+    entry(4, "!", "Received USDC from 0xaaaa...aaaa", "0xt4/t0", M, "100.00", "Income:Uncategorized", "USDC"),
     entry(5, "*", "Network fee of a failed transaction", "0xt7/fee", M, "-0.0003", F, "ETH", "fees"),
     entry(6, "!", "Received ETH from 0xaaaa...aaaa (internal)", "0xi1/i0_1", M, "0.05", "Income:Uncategorized", "ETH"),
     entry(6, "*", "Network fee", "0xt9/fee", M, "-0.00021", F, "ETH", "fees"),
@@ -223,6 +238,64 @@ def test_a_transfer_between_two_wallets_of_the_step_uses_the_transfer_account(re
     assert out_leg in text and in_leg in text
     assert posting("Assets:Crypto:Transfers", "0.05", "ETH") in text
     assert posting("Assets:Crypto:Transfers", "-0.05", "ETH") in text
+
+
+def normalize_rows(action: str, rows: list[dict], api: str = "etherscan", pages: list[list[dict]] | None = None):
+    """The batch of rows of one action, as one answer (or as several pages)."""
+    opts = EvmOptions.model_validate({"out": "x/{year}.beancount", "timezone": "UTC", "api": api,
+                                      "base_url": "https://explorer.example.org/api",
+                                      "wallets": {W: {"account": "Assets:Crypto:Main"}},
+                                      "tokens": {"USDC": {"contract": C, "decimals": 6},
+                                                 "USDT": {"contract": "0x" + "e" * 40, "decimals": 6}}})
+    snap = Snapshot("evm", "chain", "2026-12-07T06:37:00+00:00", "2026-11-23", 14,
+                    [{"what": action, "params": {"address": W}, "status": 200,
+                      "body": {"status": "1", "message": "OK", "result": page}} for page in (pages or [rows])])
+    return Evm().normalize(snap, opts)
+
+
+def test_each_token_leg_of_a_transaction_is_a_line_with_no_log_index():
+    """Review 0.5, H2: the documented Etherscan tokentx row has no logIndex, and every leg of a transaction was t0: a
+    swap kept one leg."""
+    usdt = "0x" + "e" * 40
+    swap = [ttx("0xswap", 3, W, X, 25_000000, 5, 0), ttx("0xswap", 3, X, W, 24_900000, 5, 0, contract=usdt),
+            ttx("0xmulti", 4, X, W, 10_000000, 6, 0), ttx("0xmulti", 4, X, W, 10_000000, 6, 0)]
+    rows = shaped("tokentx", swap, etherscan=True)
+    batch = normalize_rows("tokentx", rows)
+    got = sorted((t.import_id.split("/", 1)[1], f"{t.amount:f}", t.currency) for t in batch.txns)
+    assert got == [("0xmulti/t0", "10", "USDC"), ("0xmulti/t1", "10", "USDC"), ("0xswap/t0", "-25", "USDC"),
+                   ("0xswap/t1", "24.9", "USDT")]
+    assert not batch.alerts
+    # The order of the rows in the answer does not change the ids.
+    again = normalize_rows("tokentx", list(reversed(rows)))
+    assert sorted(t.import_id for t in again.txns) == sorted(t.import_id for t in batch.txns)
+
+
+def test_a_transaction_split_over_two_pages_keeps_its_ids():
+    rows = shaped("tokentx", [ttx("0xm", 4, X, W, n * 1_000000, 6, 0) for n in (3, 1, 2)], etherscan=True)
+    whole = normalize_rows("tokentx", rows)
+    split = normalize_rows("tokentx", [], pages=[rows[:1], rows])  # The next page starts at the last block again.
+    assert [t.import_id for t in split.txns] == [t.import_id for t in whole.txns] and len(whole.txns) == 3
+    assert {t.import_id.rsplit("/", 1)[1]: f"{t.amount:f}" for t in whole.txns} == {"t0": "1", "t1": "2", "t2": "3"}
+
+
+def test_blockscout_internal_rows_use_the_transaction_hash():
+    """Review 0.5, H2: the documented Blockscout txlistinternal row has transactionHash and no hash: three transfers
+    were one line."""
+    rows = [{"hash": f"0xtx{n}", "timeStamp": ts(3), "from": X, "to": W, "value": str(10**17), "isError": "0",
+             "blockNumber": str(n)} for n in range(3)]
+    batch = normalize_rows("txlistinternal", shaped("txlistinternal", rows, etherscan=False), api="blockscout")
+    assert [t.import_id.split("/", 1)[1] for t in batch.txns] == ["0xtx0/i0", "0xtx1/i0", "0xtx2/i0"]
+    nohash = normalize_rows("txlistinternal", [{k: v for k, v in rows[0].items() if k != "hash"}], api="blockscout")
+    assert not nohash.txns and nohash.counts["no_hash"] == 1
+    assert any("have no transaction hash" in a for a in nohash.alerts)
+
+
+def test_a_blockscout_wallet_gives_its_internal_line(repo):
+    write_sources(repo, api="blockscout", base_url="https://explorer.example.org/api")
+    pipeline, step = load_step(repo, "chain")
+    with using_http(Explorer(chain_data(), BALANCES)):
+        r = run_step(repo, pipeline, step, 14, now=NOW, resolve=lambda ref: "", dry_run=True)
+    assert f"evm:ethereum:{W}/0xi1/i0" in r.added[OUT] and r.report["new"] == 11
 
 
 def test_an_explorer_error_is_an_alert_and_writes_no_balance(repo):

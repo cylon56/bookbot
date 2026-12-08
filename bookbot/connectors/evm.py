@@ -15,10 +15,19 @@ Each run, for each wallet: the block at the start of the window, then the normal
 transactions and the token transfers from that block, then the balance of the coin and of each token.
 
 What becomes a line (in units of the coin or the token, with no price):
-- money in or out of the wallet, in the coin (`v`), an internal transfer (`i<n>`) or a token of `tokens` (`t<log>`);
+- money in or out of the wallet, in the coin (`v`), an internal transfer (`i<n>`) or a token of `tokens` (`t<n>`);
 - the network fee of each transaction that the wallet sent (`fee`), also when it failed.
 The import-id is `evm:<chain>:<address>/<tx hash>/<leg>`. A transfer between two wallets of the step gives two lines.
 With `transfer_account`, both use that account, so the two lines cancel there.
+
+The leg of a token transfer is its number among the token transfers of its transaction, sorted by contract, from, to
+and value. The explorers do not all give a log index (the documented Etherscan `tokentx` row has none), so the id
+does not use one. An internal transfer is `i` and its `traceId` (Etherscan), else its `index` (Blockscout), else its
+number in the transaction. The hash of a row is `hash`, or `transactionHash` (Blockscout `txlistinternal`). A row
+with no hash is counted and left out, with an alert.
+
+This connector is experimental. The row shapes come from the docs of the explorers, not from a check against a real
+answer: check one answer of your explorer before you rely on it.
 
 Only tokens in `tokens` are read, at the decimals of the config. A token that is not in the list (spam, a fake copy of a
 real token) and a transfer of zero (address poisoning) are left out and counted. `min` leaves out small transfers
@@ -264,7 +273,7 @@ class Evm:
         today = dt.datetime.fromisoformat(snap.fetched_at).astimezone(tz).date() if snap.fetched_at else dt.date.today()
         by_contract = {t.contract: (cur, t) for cur, t in opts.tokens.items()}
         wallets = set(opts.wallets)
-        rows: dict[tuple[str, str], list[dict]] = {}
+        rows: dict[tuple[str, str], list[list[dict]]] = {}  # (address, action) -> the rows of each answer
         now_balance: dict[str, Decimal] = {}
         for r in snap.responses:
             body, params = r.get("body"), r.get("params") or {}
@@ -272,7 +281,7 @@ class Evm:
                 continue
             address = str(params.get("address", "")).lower()
             if r.get("what") in ACTIONS and isinstance(body.get("result"), list):
-                rows.setdefault((address, r["what"]), []).extend(x for x in body["result"] if isinstance(x, dict))
+                rows.setdefault((address, r["what"]), []).append([x for x in body["result"] if isinstance(x, dict)])
             elif r.get("what") == "balance" and str(body.get("status")) == "1":
                 now_balance[ref(opts.chain, address, opts.native)] = _units(body.get("result"), 18)
             elif r.get("what") == "tokenbalance" and str(body.get("status")) == "1":
@@ -280,8 +289,25 @@ class Evm:
                 if token is not None:
                     now_balance[ref(opts.chain, address, cur)] = _units(body.get("result"), token.decimals)
         lines: dict[str, ImportedTxn] = {}
-        counts = {"unlisted": 0, "zero": 0, "dust": 0}
+        counts = {"unlisted": 0, "zero": 0, "dust": 0, "no_hash": 0}
         warned: set[str] = set()
+
+        def legs(address: str, action: str, order) -> list[tuple[dict, str, int]]:
+            """(row, tx hash, number in its transaction) for each row of an action. Pages overlap (the next one starts at
+            the last block again), so each transaction is taken from the answer that has the most of its rows."""
+            best: dict[str, list[dict]] = {}
+            for answer in rows.get((address, action), []):
+                groups: dict[str, list[dict]] = {}
+                for t in answer:
+                    h = str(t.get("hash") or t.get("transactionHash") or "").lower()
+                    if not h:
+                        counts["no_hash"] += 1
+                        continue
+                    groups.setdefault(h, []).append(t)
+                for h, group in groups.items():
+                    if len(group) > len(best.get(h, [])):
+                        best[h] = group
+            return [(t, h, n) for h, group in best.items() for n, t in enumerate(sorted(group, key=order))]
 
         def add(address: str, tx_hash: str, leg: str, cur: str, amount: Decimal, stamp, text: str,
                 other: str = "") -> None:
@@ -293,7 +319,10 @@ class Evm:
                 return
             batch.seen.add(iid)
             if iid in lines:
-                return  # A repeat of the page before.
+                if (lines[iid].date, lines[iid].amount, lines[iid].currency) != (day, amount, cur):
+                    batch.alerts.append(f"EVM: two different transfers have the id {iid}. The second one was left "
+                                        "out. Check the transaction at the explorer.")
+                return
             extra = {"tx": tx_hash}
             if other and other in wallets and opts.transfer_account:
                 extra.update(to=opts.transfer_account, why="own-wallet")
@@ -302,9 +331,8 @@ class Evm:
                                      extra=extra)
 
         for address in sorted(wallets):
-            for t in rows.get((address, "txlist"), []):
-                tx_hash, frm, to = str(t.get("hash", "")).lower(), str(t.get("from", "")).lower(), \
-                    str(t.get("to", "")).lower()
+            for t, tx_hash, _ in legs(address, "txlist", _plain):
+                frm, to = str(t.get("from", "")).lower(), str(t.get("to", "")).lower()
                 failed = str(t.get("isError", "0")) == "1" or str(t.get("txreceipt_status", "1")) == "0"
                 value = _units(t.get("value"), 18)
                 if not failed and value and frm != to:
@@ -323,13 +351,13 @@ class Evm:
                         add(address, tx_hash, "fee", opts.native, -fee, t.get("timeStamp"),
                             "Network fee" + (f" ({what})" if what else "") + (" of a failed transaction" if failed
                                                                               else ""))
-            for n, t in enumerate(rows.get((address, "txlistinternal"), [])):
+            for t, tx_hash, n in legs(address, "txlistinternal", _plain):
                 if str(t.get("isError", "0")) == "1":
                     continue
-                tx_hash, frm, to = str(t.get("hash", "")).lower(), str(t.get("from", "")).lower(), \
-                    str(t.get("to", "")).lower()
+                frm, to = str(t.get("from", "")).lower(), str(t.get("to", "")).lower()
                 value = _units(t.get("value"), 18)
-                leg = "i" + clean_text(t.get("traceId") or t.get("index") or n, 20)
+                trace = t.get("traceId") if t.get("traceId") not in (None, "") else t.get("index")
+                leg = "i" + clean_text(trace if trace not in (None, "") else n, 20)
                 if not value or frm == to:
                     continue
                 if to == address and value >= opts.native_min:
@@ -338,7 +366,7 @@ class Evm:
                 elif frm == address:
                     add(address, tx_hash, leg, opts.native, -value, t.get("timeStamp"),
                         f"Sent {opts.native} to {short(to)} (internal)", to)
-            for t in rows.get((address, "tokentx"), []):
+            for t, tx_hash, n in legs(address, "tokentx", _token_order):
                 contract = str(t.get("contractAddress", "")).lower()
                 if contract not in by_contract:
                     counts["unlisted"] += 1
@@ -348,10 +376,9 @@ class Evm:
                     warned.add(cur)
                     batch.alerts.append(f"EVM TOKEN: {cur}: the explorer says {clean_text(t.get('tokenDecimal'), 4)} "
                                         f"decimals, the step says {token.decimals}. Check the contract and decimals.")
-                tx_hash, frm, to = str(t.get("hash", "")).lower(), str(t.get("from", "")).lower(), \
-                    str(t.get("to", "")).lower()
+                frm, to = str(t.get("from", "")).lower(), str(t.get("to", "")).lower()
                 value = _units(t.get("value"), token.decimals)
-                leg = "t" + clean_text(t.get("logIndex") or "0", 20)
+                leg = f"t{n}"
                 if not value:
                     counts["zero"] += 1
                 elif frm == to:
@@ -363,6 +390,9 @@ class Evm:
                     add(address, tx_hash, leg, cur, -value, t.get("timeStamp"), f"Sent {cur} to {short(to)}", to)
                 else:
                     counts["dust"] += 1
+        if counts["no_hash"]:
+            batch.alerts.append(f"EVM: {counts['no_hash']} record(s) of the explorer have no transaction hash. They "
+                                "were left out. The data is not complete.")
         batch.txns = sorted(lines.values(), key=lambda t: (t.date, t.import_id))
         batch.counts = {k: v for k, v in counts.items() if v}
         # The balance at the start of today: the balance now, less the lines of today. Only after a full fetch.
@@ -372,6 +402,24 @@ class Evm:
                 batch.balances.append(BalanceObs(account_ref=key, on=today, amount=(amount - todays).normalize(),
                                                  currency=key.rsplit("/", 1)[1]))
         return batch
+
+
+def _int(value) -> int:
+    try:
+        return int(str(value or "0"))
+    except ValueError:
+        return 0
+
+
+def _plain(t: dict) -> tuple:
+    """The order of the internal transfers of one transaction (and of a normal one, which is alone)."""
+    return (str(t.get("from", "")).lower(), str(t.get("to", "")).lower(), _int(t.get("value")))
+
+
+def _token_order(t: dict) -> tuple:
+    """The order of the token transfers of one transaction: by contract, from, to and value. Equal rows are equal, so
+    their order does not change an id."""
+    return (str(t.get("contractAddress", "")).lower(), *_plain(t))
 
 
 def _units(value, decimals: int) -> Decimal:

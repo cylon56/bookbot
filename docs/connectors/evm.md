@@ -10,6 +10,10 @@ One step reads one chain. Make one step for each chain.
 **Experimental.** The options and the ids may change in a minor release. If the core of bookbot becomes bank-only,
 this connector moves to a `bookbot-crypto` package with no change to its steps.
 
+The row shapes that the connector reads come from the docs of Etherscan and Blockscout. They were not checked against
+a real answer. Before you rely on a step, check one answer of your explorer: run the step with `--dry-run` on a
+wallet whose history you know, and compare each line (a swap gives one line for each token).
+
 ## What it writes
 
 Amounts are in units of the coin or the token (`ETH`, `USDC`), with no price and no cost. Open the wallet accounts
@@ -20,11 +24,20 @@ entries. It does not make lots: for cost basis, use a tax tool's export or a bea
 |---|---|---|
 | Coin in or out of a transaction | `v` | `Received ETH from 0xaaaa...aaaa`, `Sent ETH to ...` |
 | An internal transfer (from a contract) | `i<trace>` | `... (internal)` |
-| A transfer of a token in `tokens` | `t<log index>` | `Received USDC from ...` |
+| A transfer of a token in `tokens` | `t<n>` | `Received USDC from ...` |
 | The network fee of a transaction that the wallet sent, also when it failed | `fee` | `Network fee (transfer)` |
 
 The import-id is `evm:<chain>:<address>/<tx hash>/<leg>`. A transaction hash does not change, so a second run gives
-no duplicate. Write rules for the usual lines, for example:
+no duplicate.
+
+- `<n>` of a token transfer is its number among the token transfers of the wallet in that transaction, sorted by
+  contract, from, to and value. The Etherscan `tokentx` row has no log index, so the id does not use one.
+- `<trace>` is the `traceId` of Etherscan, else the `index` of Blockscout, else the number of the transfer in the
+  transaction.
+- The hash is `hash`, or `transactionHash` (Blockscout internal transfers). A record with no hash is left out, with
+  an alert, and the step writes no balance.
+- Two different transfers with one id give an alert. The second one is left out.
+ Write rules for the usual lines, for example:
 
 ```yaml
 rules:

@@ -156,6 +156,12 @@ Fixes:
   `csv` connector now merges the files of a run by id, as `ofx` does. Two exports with the same two equal charges
   give two lines, not four. The shared posting also takes an id once per batch (the repeat counts as `dupes`), for
   every connector.
+- `evm`: each token leg of a transaction got the id `t0` when the explorer gave no log index (the documented
+  Etherscan `tokentx` row has none), so a swap kept one leg. Blockscout internal rows have `transactionHash`, not
+  `hash`, so the internal transfers of a window were one line. Now a token leg is `t<n>`, its number in the
+  transaction (sorted by contract, from, to and value), and the hash is `hash` or `transactionHash`. A row with no
+  hash, and two different transfers with one id, give an alert. The fake explorer of the tests gives the documented
+  shapes. `evm` stays experimental: check one real answer of your explorer first.
 
 ## 0.4.0 (2026-12-07)
 

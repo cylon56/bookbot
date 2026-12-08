@@ -113,10 +113,18 @@ lists what Claude must never do (ask for a secret, make a real change, edit the 
 
 ## See it work
 
-Your books in Fava, a web page that only your computer can open (the demo book, with invented data). Income shows as
-a negative number: that is how double-entry books count money that comes in.
+Your books in Fava, a web page that only your computer can open. `bookbot init` adds six starter dashboards:
+overview, net worth, spending, income and expenses, cash and cards, and the transactions that wait for you
+([docs/dashboards.md](docs/dashboards.md)). This is the demo book, with invented data:
 
-<p align="center"><img src="docs/img/fava-income-statement.png" alt="Fava showing the income statement of the demo book: a monthly chart and the income and expense accounts" width="880"></p>
+<p align="center"><img src="docs/img/dashboard-overview.png" alt="The Overview dashboard of the demo book in Fava: net worth, this month's spending, income, savings rate, transactions to decide; net worth by month; income and expenses by month; spending by category; the largest expenses" width="880"></p>
+
+<details>
+<summary>The Spending dashboard</summary>
+
+<p align="center"><img src="docs/img/dashboard-spending.png" alt="The Spending dashboard of the demo book: this month, the monthly average, the year so far against last year, and spending by category for each of the last 12 months" width="880"></p>
+
+</details>
 
 Under the hood, as Claude runs it for you (you never type these lines): a test run of a bank file, a transaction
 that waits for your decision, and a closed year that catches an edit. Every line of output is real.
@@ -336,6 +344,7 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 | The MCP server: tokens, insert-only audit log, a typed word for each write, `--read-only` | since 0.4 |
 | The MCP token in the keychain, `bookbot mcp setup` for Claude Code and Claude Desktop, and `setup_problem` when the server cannot start ([docs/mcp.md](docs/mcp.md)) | new in 0.5 |
 | `bookbot doctor`: checks the machine and the books, and says what to fix | new in 0.5 |
+| Six starter dashboards in Fava (fava-dashboards), written and turned on by `bookbot init` ([docs/dashboards.md](docs/dashboards.md)) | new in 0.5 |
 | Set up with Claude: a guide that Claude follows with a person who is new to this ([docs/setup-with-claude.md](docs/setup-with-claude.md)) | new in 0.5 |
 | Plugins: packages that add operations and connectors, turned on in `books.yaml`, with the command line as the default surface of a plugin of another package ([docs/plugins.md](docs/plugins.md)) | new in 0.5 |
 | The host kit: public names for a repo with its own MCP server or engine ([docs/host-kit.md](docs/host-kit.md)) | new in 0.5 |

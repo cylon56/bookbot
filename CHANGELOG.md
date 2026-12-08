@@ -217,6 +217,12 @@ New:
   `digest`, `PLAN_ARG`, `ANSWER_ARG`, `RESOLVED_ARGS`, `KIND_KEY`, `USER_INTERACTION_KEY`, `client_of`, `Token`,
   `AuthError`, `token_fields`, `audit_schema`, `args_digest` and `redact`. `KIND_KEY` and `USER_INTERACTION_KEY`
   moved to `bookbot.mcp.table` (the server still has them).
+- Public names for an ingestion engine of the repo (`engine: external`): `load_pipeline`, `Pipeline`, `Step`,
+  `plan_steps`, `last_good_runs`, `log_entries`, `source_status`, `input_date`, `sh`, `stop_group`, `TIMED_OUT`,
+  `last_json`, `step_report`, `name_late_lines`, `trim_log`, the alert names (`alert_key`, `alert_state`,
+  `join_alerts`, `run_alerts`, `sorted_runs`, `alert_changes`), `tracked_files`, `stageable_files`, `HELD_ENV`,
+  `names_of` and `audit_commits`. They are in `bookbot.api.host.PROVISIONAL`: they may change in a minor version
+  until 1.0. The plan is a repo on bookbot's runner.
 
 ## 0.4.0 (2026-12-07)
 

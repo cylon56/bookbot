@@ -367,3 +367,38 @@ def test_questions_take_one_answer_per_request():
     assert q.opened(key) and q.ask(key) == request
     assert q.close(key, request) and not q.close(key, request)
     assert host.read_tools([len, max], {"max"}) == [len]
+
+
+# K4: an ingestion engine of the repo
+
+
+def test_an_external_engine_plans_runs_and_reads_a_step_with_the_public_names(tmp_path):
+    """The loop of an engine of the repo: load sources.yaml, plan the due steps (a fed_by step is never due), run a
+    step, read its report, and name a late line after check.all failed on a balance."""
+    import datetime as dt
+    import json
+    import sys
+
+    import yaml
+
+    report = {"new": 1, "alerts": ["LATE LINE: x"], "late_lines": [
+        {"import_id": "bank:1", "date": "2026-11-28", "text": "COIN", "account": "Assets:Crypto:Ex", "side": "other",
+         "amount": "10.00", "currency": "USD", "balance_account": "Assets:Crypto", "balance_date": "2026-12-01",
+         "later": 0}]}
+    (tmp_path / "sources.yaml").write_text(yaml.safe_dump({
+        "pipeline": {"engine": "external"},
+        "steps": [{"id": "bank", "run": [sys.executable, "-c", f"print({json.dumps(json.dumps(report))})"]},
+                  {"id": "mail", "run": ["x"], "fed_by": "the mail agent"}],
+        "sources": []}))
+    pipeline = host.load_pipeline(tmp_path / "sources.yaml")
+    assert isinstance(pipeline, host.Pipeline) and isinstance(pipeline.step("bank"), host.Step)
+    rows = {r.step: (r.due, r.reason) for r in host.plan_steps(pipeline, {}, dt.date(2026, 12, 7))}
+    assert rows == {"bank": (True, "never run"), "mail": (False, "fed by the mail agent")}
+    code, out = host.sh(pipeline.step("bank").run, tmp_path)
+    assert code == 0 and host.last_json(out)["new"] == 1
+    step = host.step_report(pipeline.step("bank"), code, out, 1.0)
+    assert step["status"] == "ok" and step["late_lines"][0]["import_id"] == "bank:1"
+    causes = host.name_late_lines([step], [{"ok": False, "data": {"balance_failed": [
+        {"account": "Assets:Crypto", "date": "2026-12-01"}]}}])
+    assert causes and causes[0].startswith("LIKELY CAUSE: the balance of Assets:Crypto on 2026-12-01 fails.")
+    assert host.HELD_ENV == "BOOKBOT_LEDGER_LOCK_HELD" and "plan_steps" in host.PROVISIONAL

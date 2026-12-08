@@ -95,3 +95,28 @@ parts it needs from `bookbot.api.host`, not from `bookbot.mcp.*`:
 | `client_of(context)` | (protocol version, "client name and version") of a call, after `redact` |
 | `Token`, `AuthError`, `token_fields`, `audit_schema`, `args_digest` | The token record, the refusal, the fields of the token file, the SQL of the insert-only audit table, the sha256 of the arguments of a row |
 | `redact(text)` | Mask secrets of a known form (also in `bookbot.api`) |
+
+## An ingestion engine of your own
+
+A repo with `engine: external` in `sources.yaml` runs the steps with its own code. It can use bookbot's parts for
+the plan, the run log and the alerts, so that its log and its morning summary read like bookbot's:
+
+| Name | What it is |
+|---|---|
+| `load_pipeline(path)`, `Pipeline`, `Step` | `sources.yaml`, checked |
+| `plan_steps(pipeline, last_good, today, only=None, everything=False, trigger=None)` | The run plan: each step, due or not, with the reason. A `fed_by` step is never due; `only` runs it |
+| `last_good_runs(log)`, `log_entries(log)` | The last good run of each step, and the entries of the run log |
+| `source_status(pipeline, root, today)`, `input_date(spec, today, root)` | The age of each source; the date of a hand-kept input file |
+| `sh(cmd, cwd, timeout=120, group=False, ...)`, `stop_group(proc)`, `TIMED_OUT` | Run a step command (its own process group stops at the timeout) |
+| `last_json(out)`, `step_report(step, code, out, seconds)` | The step contract: the last JSON line of the output, as a step row (counts, alerts, `needs_decision`, `late_lines`) |
+| `name_late_lines(steps, results)` | After a failed `check.all`: the `LIKELY CAUSE` alert for a late line before a balance that fails |
+| `trim_log(text, keep)` | Keep the newest runs of a run log |
+| `alert_key`, `alert_state`, `join_alerts`, `run_alerts`, `sorted_runs`, `alert_changes` | New, still and cleared alerts across runs |
+| `tracked_files(paths, root)`, `stageable_files(paths, root)` | Which changed files git tracks, and which a commit may stage |
+| `HELD_ENV` | The env variable that tells a child process that its parent holds the ledger lock |
+| `names_of(root)`, `audit_commits(root, allowed, ...)` | The file names of the repo; the audit of the commits of the last days |
+
+These names are in `PROVISIONAL` of `bookbot.api.host`: they may still change in a minor version until bookbot 1.0.
+The end state is a repo on bookbot's runner (`engine: bookbot`), with what the repo does in its own way (a sync of
+`main` before the run, the files a commit may stage, the rotation of its run file) as options of the runner. Plan
+for that move; it is not in 0.5.

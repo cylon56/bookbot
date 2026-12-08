@@ -35,12 +35,33 @@ _NAMES = {
     "AuthError": "bookbot.mcp.auth:AuthError", "token_fields": "bookbot.mcp.auth:FIELDS",
     "audit_schema": "bookbot.mcp.auth:SCHEMA", "args_digest": "bookbot.mcp.auth:args_digest",
     "redact": "bookbot.security:redact",
+    # An ingestion engine of the repo (sources.yaml `engine: external`). Provisional (API 1.1).
+    "load_pipeline": "bookbot.pipeline.sources:load_pipeline", "Pipeline": "bookbot.pipeline.sources:Pipeline",
+    "Step": "bookbot.pipeline.sources:Step", "plan_steps": "bookbot.pipeline.due:plan",
+    "last_good_runs": "bookbot.pipeline.status:last_good_runs", "log_entries": "bookbot.pipeline.status:log_entries",
+    "source_status": "bookbot.pipeline.status:source_status", "input_date": "bookbot.pipeline.status:input_date",
+    "last_json": "bookbot.pipeline.runner:last_json", "step_report": "bookbot.pipeline.runner:step_report",
+    "name_late_lines": "bookbot.pipeline.runner:name_late_lines", "trim_log": "bookbot.pipeline.runner:trim_log",
+    "alert_key": "bookbot.pipeline.alerts:alert_key", "alert_state": "bookbot.pipeline.alerts:alert_state",
+    "join_alerts": "bookbot.pipeline.alerts:join_alerts", "run_alerts": "bookbot.pipeline.alerts:run_alerts",
+    "sorted_runs": "bookbot.pipeline.alerts:sorted_runs", "alert_changes": "bookbot.pipeline.morning:alert_changes",
+    "sh": "bookbot.pipeline.proc:sh", "stop_group": "bookbot.pipeline.proc:stop_group",
+    "TIMED_OUT": "bookbot.pipeline.proc:TIMED_OUT", "tracked_files": "bookbot.pipeline.gitfiles:tracked",
+    "stageable_files": "bookbot.pipeline.gitfiles:stageable", "HELD_ENV": "bookbot.write.lock:HELD_ENV",
+    "names_of": "bookbot.config:names_of", "audit_commits": "bookbot.pipeline.audit:audit_commits",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }
+# The names of an ingestion engine of the repo may still change in a minor version until bookbot 1.0: the end state
+# is a repo on bookbot's runner (engine: bookbot), with its own steps as runner options. See docs/host-kit.md.
+PROVISIONAL = frozenset({
+    "load_pipeline", "Pipeline", "Step", "plan_steps", "last_good_runs", "log_entries", "source_status", "input_date",
+    "last_json", "step_report", "name_late_lines", "trim_log", "alert_key", "alert_state", "join_alerts",
+    "run_alerts", "sorted_runs", "alert_changes", "sh", "stop_group", "TIMED_OUT", "tracked_files",
+    "stageable_files", "HELD_ENV", "names_of", "audit_commits"})
 DEPRECATED: dict[str, str] = {}
 
-__all__ = sorted(["API_VERSION", *_NAMES])
+__all__ = sorted(["API_VERSION", "PROVISIONAL", *_NAMES])
 
 
 def __getattr__(name: str):

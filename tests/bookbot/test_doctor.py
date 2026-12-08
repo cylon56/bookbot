@@ -100,6 +100,20 @@ def test_each_row_says_what_to_do():
     assert "--with-executables-from beancount,beanquery,fava" in newer.fix
 
 
+
+@pytest.mark.parametrize("uv_here", [True, False])
+def test_the_path_row_says_update_shell_when_uv_came_from_elsewhere(tmp_path, monkeypatch, uv_here):
+    """The uv installer (uv in ~/.local/bin) adds the folder for new windows. uv from Homebrew does not."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    local = tmp_path / ".local" / "bin"
+    local.mkdir(parents=True)
+    (local / "bookbot").write_text("")
+    if uv_here:
+        (local / "uv").write_text("")
+    row = doctor.path_row({"PATH": "/usr/bin:/bin"})
+    assert row.status == "warn" and "uv tool update-shell" in row.fix and f"{local}/bookbot" in row.fix
+    assert row.fix.startswith("Open a new Terminal window" if uv_here else "Run `uv tool update-shell` once")
+    assert doctor.path_row({"PATH": str(local)}).status == "ok"
 def test_doctor_is_offline_by_default_and_says_when_it_could_not_check(tmp_path, monkeypatch):
     """By default doctor makes no network call. The live test said "the newest release is 0.3.0" for an unreleased
     0.5.0 (the public repo had no newer tag): it now says that the version is not released yet."""

@@ -280,13 +280,16 @@ RENEW = ("Make a new one: `bookbot mcp token mint --name {name} --keychain` (in 
 
 
 def days_left(expires_at: str | None, now: dt.datetime | None = None) -> int | None:
-    """Whole days until a token ends (0: it ends today, negative: it ended). None: no valid expiry."""
+    """Days until a token ends, by the calendar (UTC): a token of 90 days has 90 left just after it was made, and the
+    day that it ends has 0. Negative: it ended (-1 also when it ended earlier today). None: no valid expiry."""
     try:
         end = dt.datetime.fromisoformat(expires_at or "")
     except ValueError:
         return None
-    end = end if end.tzinfo else end.replace(tzinfo=dt.UTC)
-    return (end - (now or _now())).days
+    end = (end if end.tzinfo else end.replace(tzinfo=dt.UTC)).astimezone(dt.UTC)
+    now = (now or _now()).astimezone(dt.UTC)
+    days = (end.date() - now.date()).days
+    return min(days, -1) if end <= now else days
 
 
 def expiry_warning(row: dict, now: dt.datetime | None = None) -> str:

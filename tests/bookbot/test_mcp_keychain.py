@@ -190,5 +190,20 @@ def test_every_token_ended(tmp_path):
     token_id, _ = auth.mint(settings, "laptop", days=1)
     later = dt.datetime.now(dt.UTC) + dt.timedelta(days=3)
     assert any("Every MCP token has ended" in w for w in auth.expiry_warnings(settings, now=later))
-    assert auth.expiry_warnings(settings, now=later - dt.timedelta(days=2, hours=23))[0].startswith(
-        f"The MCP token {token_id} (laptop) ends today")
+    end = dt.datetime.fromisoformat(auth.list_tokens(settings)[0]["expires_at"])
+    same_day = dt.datetime.combine(end.date(), dt.time(0), dt.UTC) if end.time() != dt.time(0) else end
+    assert auth.expiry_warnings(settings, now=same_day)[0].startswith(
+        f"The MCP token {token_id} (laptop) ends {'today' if same_day < end else 'tomorrow'}")
+
+
+def test_the_days_left_count_by_the_calendar():
+    """A new token of 90 days says 90 (whoami), not 89. The day that it ends says 0, and after its end it is negative."""
+    made = dt.datetime(2026, 12, 8, 19, 59, 18, tzinfo=dt.UTC)
+    end = (made + dt.timedelta(days=90)).isoformat()
+    assert auth.days_left(end, made) == 90
+    assert auth.days_left(end, made + dt.timedelta(seconds=1)) == 90
+    assert auth.days_left(end, made + dt.timedelta(days=89, hours=4)) == 1
+    assert auth.days_left(end, made + dt.timedelta(days=89, hours=4, minutes=1)) == 0  # 2027-03-08, before 19:59.
+    assert auth.days_left(end, made + dt.timedelta(days=90, seconds=1)) == -1  # It ended earlier today.
+    assert auth.days_left(end, made + dt.timedelta(days=92)) == -2
+    assert auth.days_left("not a date", made) is None

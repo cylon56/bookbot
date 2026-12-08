@@ -97,9 +97,15 @@ def path_row(environ=os.environ) -> Row:
     folders = [Path(p).expanduser() for p in environ.get("PATH", "").split(os.pathsep) if p]
     local = Path.home() / ".local" / "bin"
     if (local / "bookbot").exists() and local not in folders:
+        # The uv installer (uv in ~/.local/bin) adds the folder for new windows. uv from Homebrew or another place
+        # does not: then `uv tool update-shell` does.
+        fix = ("Open a new Terminal window (the uv installer added it for new windows). If bookbot is still not "
+               "found there, run `uv tool update-shell` once, then open a new window."
+               if (local / "uv").exists() else
+               "Run `uv tool update-shell` once (it adds the folder to the PATH of new Terminal windows), then open a "
+               "new Terminal window.")
         return Row("path", "warn", f"{local} is not on the PATH of this shell, so `bookbot` is not found by name",
-                   "Open a new Terminal window (the uv installer added it for new windows), or use the full path "
-                   f"{local}/bookbot.")
+                   f"{fix} Or use the full path {local}/bookbot.")
     return Row("path", "ok", f"bookbot runs from {here.parent if here.parent != Path('.') else 'the PATH'}")
 
 

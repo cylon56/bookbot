@@ -53,6 +53,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin manifest is the way now.
 ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
+META_KEY = re.compile(r"^[a-z][a-zA-Z0-9_-]*$")
 
 
 class ConnectorError(Exception):
@@ -188,6 +189,38 @@ class AccountMap(BaseModel):
         return v
 
 
+class KnownId(BaseModel):
+    """Ids that an older importer wrote: an entry of the book with the metadata `meta` counts as a line that is booked.
+
+    form is the shape of the value, with {line} for the id of the line at the service and, if the value has it,
+    {account} for the account id. "sfin:{line}": the value sfin:TRN-1 is the line TRN-1 of any account of the step
+    (an import-id <source>:<any account>/TRN-1). "{account}/{line}": the line of that account only."""
+
+    model_config = ConfigDict(extra="forbid")
+    meta: str
+    form: str = "{line}"
+
+    @field_validator("meta")
+    @classmethod
+    def _meta(cls, v: str) -> str:
+        if not META_KEY.match(v):
+            raise ValueError(f"{v!r} is not a Beancount metadata key (a lower-case letter, then letters, digits, - or _)")
+        return v
+
+    @field_validator("form")
+    @classmethod
+    def _form(cls, v: str) -> str:
+        rest = v.replace("{line}", "").replace("{account}", "")
+        if v.count("{line}") != 1 or v.count("{account}") > 1 or "{" in rest or "}" in rest:
+            raise ValueError(f"{v!r}: a form has {{line}} one time, {{account}} at most one time, and no other {{ }}")
+        return v
+
+    def pattern(self) -> re.Pattern:
+        parts = re.split(r"(\{line\}|\{account\})", self.form)
+        return re.compile("".join("(?P<line>.+)" if p == "{line}" else "(?P<account>[^/]+)" if p == "{account}"
+                                  else re.escape(p) for p in parts))
+
+
 class PostingOptions(BaseModel):
     """The settings of the shared posting code (bookbot.connectors.post)."""
 
@@ -206,6 +239,7 @@ class PostingOptions(BaseModel):
     rotation_days: int = Field(3, ge=0)  # A new id with the same account, amount and text within this many days of
     #                                      a line whose id is gone from the response: a possible duplicate.
     timezone: str = ""  # The time zone of the dates (IANA name). Empty: the time zone of this machine.
+    known_ids: list[KnownId] = Field(default_factory=list)  # Ids that an older importer wrote (KnownId).
 
     @field_validator("unmatched_out", "unmatched_in")
     @classmethod

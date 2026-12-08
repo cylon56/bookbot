@@ -162,3 +162,20 @@ secret: keychain:my-books-simplefin/access-url
 - Linux (`secret-tool`): attributes `service=bookbot name=my-books-simplefin/access-url`, as `store` writes them.
 - The first `/` splits the service and the account. A name with a quote, a backslash or a control character is
   refused. `keychain:NAME` works as before.
+
+## Lines that an older importer booked
+
+A repo that moves a feed from its own importer to a connector step has entries with its own ids (for example
+`simplefin_id: "sfin:<line>"`), not an `import-id`. The option `known_ids` of the step makes them count as booked,
+so the first run does not post them again:
+
+```yaml
+options:
+  known_ids:
+    - {meta: simplefin_id, form: "sfin:{line}"}
+```
+
+See "Lines that an older importer booked" in `connectors.md`. Run a dry run on a saved answer first (`fetch_step`
+above, then `simplefin.replay`), and check that `dupes` counts the old lines.
+
+Not in 0.5: a `custom "import-ignore"` with a prefix (to skip many old ids at once).

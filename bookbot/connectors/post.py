@@ -385,6 +385,36 @@ def _rotations(new: list[tuple[ImportedTxn, str]], idx: Index, seen: set[str], w
     return out
 
 
+class OlderIds:
+    """The lines that an older importer booked (PostingOptions.known_ids): from the metadata of the entries of the
+    book. has(import_id) is True for an import-id <source>:<account>/<line> whose line (and account, when the form
+    has one) an older entry names. Account refs go through the remaps."""
+
+    def __init__(self, entries, known: list, source: str, remaps: Remaps) -> None:
+        self.source, self.remaps = source, remaps
+        self.lines: set[str] = set()  # Lines of any account.
+        self.pairs: set[tuple[str, str]] = set()  # (account ref, line).
+        forms = [(k.meta, k.pattern()) for k in known]
+        for e in entries if forms else ():
+            meta = getattr(e, "meta", None) or {}
+            for key, pattern in forms:
+                value = meta.get(key)
+                found = pattern.fullmatch(str(value)) if value is not None else None
+                if not found:
+                    continue
+                if "account" in pattern.groupindex:
+                    self.pairs.add((remaps.ref(found["account"]), found["line"]))
+                else:
+                    self.lines.add(found["line"])
+
+    def has(self, import_id: str) -> bool:
+        head, sep, rest = import_id.partition(":")
+        ref, slash, line = rest.partition("/")
+        if head != self.source or not sep or not slash:
+            return False
+        return line in self.lines or (self.remaps.ref(ref), line) in self.pairs
+
+
 def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: str, profile: str = "",
          writes: list[str] | None = None, today: dt.date | None = None, idx: Index | None = None) -> Result:
     """The ledger text for a Batch. Pure apart from reading the book and the rule file: nothing is written here.
@@ -396,6 +426,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     remaps = Remaps.of(idx, source)
     opts = apply_remaps(opts, remaps)
     known_ids = {remaps.id(i) for i in idx.ids}
+    older = OlderIds(idx.entries, opts.known_ids, source, remaps)
     ignored = {remaps.id(i) for i in idx.ignored}
     seen = {remaps.id(i) for i in batch.seen}
     rules = load_rules(root, opts)
@@ -432,7 +463,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         taken.add(iid)
         if iid in ignored:
             counts["ignored"] += 1
-        elif iid in known_ids:
+        elif iid in known_ids or older.has(t.import_id):
             counts["dupes"] += 1
         elif _closed(idx, t.date):
             counts["closed"] += 1

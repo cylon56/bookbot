@@ -990,3 +990,44 @@ def test_fetch_step_refuses_a_snapshot_of_another_connector(repo):
     snap = Snapshot("csv", "bank", at(7).isoformat(), "2026-11-23", 14, [])
     with pytest.raises(ConnectorError, match="the snapshot is of the connector csv"):
         host.fetch_step(repo, "bank", raw=snap)
+
+
+# Ids that an older importer wrote (options.known_ids).
+
+OLDER = """
+2026-11-20 * "CORNER MARKET #12"
+  simplefin_id: "{value}"
+  Liabilities:Card:Example                 -42.10 USD
+  Expenses:Uncategorized                    42.10 USD
+"""
+
+
+@pytest.mark.parametrize(("form", "value", "known"), [
+    ("sfin:{line}", "sfin:TRN-C1", True),
+    ("{account}/{line}", "ACT-CRD-0002/TRN-C1", True),
+    ("{account}/{line}", "ACT-CHK-0001/TRN-C1", False),  # Another account.
+    ("sfin:{line}", "TRN-C1", False),  # Not of the form.
+])
+def test_a_line_that_an_older_importer_booked_is_not_posted_again(repo, form, value, known):
+    sync = repo / "home" / "ledger" / "sync-accounts.beancount"
+    sync.write_text(sync.read_text() + OLDER.format(value=value))
+    write_sources(repo, known_ids=[{"meta": "simplefin_id", "form": form}])
+    r = replay(repo, "v2_day1", 7, dry_run=True, check=False)
+    text = "".join(r.added.values())
+    assert ("TRN-C1" in text) is not known
+    assert r.report["new"] == (7 if known else 8) and r.report.get("dupes", 0) == (1 if known else 0)
+
+
+def test_known_ids_follow_a_remap_and_bad_forms_are_refused(repo):
+    sync = repo / "home" / "ledger" / "sync-accounts.beancount"
+    sync.write_text(sync.read_text() + OLDER.format(value="ACT-CRD-0002/TRN-C1")
+                    + '\n2026-11-21 custom "simplefin-remap" "ACT-CRD-0002" "ACT-CRD-0009"\n')
+    write_sources(repo, known_ids=[{"meta": "simplefin_id", "form": "{account}/{line}"}],
+                  accounts={**ACCOUNTS, "ACT-CRD-0009": {"account": "Liabilities:Card:Example"}})
+    r = replay(repo, "v2_day1", 7, text=reconnected("v2_day1"), dry_run=True, check=False)
+    assert "TRN-C1" not in "".join(r.added.values()) and r.report["dupes"] == 1
+    for bad in ({"meta": "Simplefin", "form": "{line}"}, {"meta": "simplefin_id", "form": "sfin"},
+                {"meta": "simplefin_id", "form": "{line}/{line}"}, {"meta": "x", "form": "{id}{line}"}):
+        with pytest.raises(Exception, match="known_ids"):
+            write_sources(repo, known_ids=[bad])
+            load_step(repo, "bank")

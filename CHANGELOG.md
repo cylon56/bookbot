@@ -230,6 +230,9 @@ New:
   `security -s SERVICE -a ACCOUNT`; Linux attributes `service=bookbot name=SERVICE/ACCOUNT`). `keychain:NAME` works
   as before (account `bookbot`). A keychain name with a quote, a backslash or a control character is refused: the
   name goes into the command that `store` sends to `security -i`.
+- Connector option `known_ids: [{meta, form}]` (`PostingOptions.known_ids`): an entry of the book whose metadata
+  `meta` has the form (`"sfin:{line}"`, `"{account}/{line}"`) counts as a booked line, so a move from an older
+  importer does not post its lines again. See `docs/connectors.md`.
 
 ## 0.4.0 (2026-12-07)
 

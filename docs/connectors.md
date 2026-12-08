@@ -195,6 +195,7 @@ shows the plan only and sends nothing.
 | `balances` | `verify` | `verify`: a `balance` entry only when it holds. Else an `observed-balance` entry and a BALANCE DRIFT alert. `observe`: only observations. `off`: none. |
 | `balance_every_days` | `7` | At most one balance entry for an account in this many days. |
 | `rotation_days` | `3` | See "Ids that change". |
+| `known_ids` | `[]` | Ids that an older importer wrote. See "Lines that an older importer booked". |
 | `allowed_hosts` | the two SimpleFIN Bridge hosts | The hosts that the claim URL and the access URL may use. Add another server only if you trust it. |
 | `max_requests_per_day` | `6` | The local request budget (at most 24, the limit of the server). |
 | `chunk_days` | `60` | Days in one request (at most 90, the limit of the server). |
@@ -229,6 +230,26 @@ A person may change an entry. Its `import-id` keeps it from coming back. To keep
 Some servers give old lines new ids, for example after a reconnect. A new line with the same account, amount and text
 as a booked line, within `rotation_days`, whose old id is gone from the answer, is not posted. The step report has a
 `possible-duplicate` item for it. Three equal charges with three ids stay three entries.
+
+## Lines that an older importer booked
+
+A book that an older tool filled has the lines of the bank already, with that tool's ids in metadata, not an
+`import-id`. Without help the first run posts each of them again. Tell the step where the old ids are:
+
+```yaml
+options:
+  known_ids:
+    - {meta: simplefin_id, form: "sfin:{line}"}       # simplefin_id: "sfin:TRN-1" is the line TRN-1 of any account
+    - {meta: bank_ref, form: "{account}/{line}"}      # bank_ref: "ACT-2/TRN-1" is the line TRN-1 of account ACT-2
+```
+
+- An entry of the book with that metadata, whose value has the form, counts as a booked line: a new line
+  `simplefin:<account>/<line>` with the same line id (and the same account, when the form has `{account}`) is a
+  duplicate, not a new entry. Account ids go through the remaps.
+- `form` has `{line}` one time and `{account}` at most one time. The rest must be the same text.
+- Nothing in the book is changed. New entries get an `import-id` as always.
+- Use it for a move from another tool. Test it first with a dry run (`simplefin.replay`) on a saved answer: `dupes`
+  should count the lines that the old tool booked.
 
 ## A reconnect: remap the account
 

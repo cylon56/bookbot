@@ -34,6 +34,7 @@ import datetime as dt
 import fnmatch
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -298,22 +299,38 @@ def _parents(account: str) -> list[str]:
     return [":".join(parts[:n]) for n in range(len(parts), 0, -1)]
 
 
-def late_lines(idx: Index, posted: list[tuple[ImportedTxn, str, str]]) -> list[dict]:
-    """The new lines dated before a balance entry of the book on one of their two accounts (or a parent), in the
-    same currency. posted: (line, its account, the other account). The book loaded with no error, so each such entry
-    holds now, and the line changes its amount. A pad between the balance entry before it and it takes the change, so
-    that entry does not count. One item for each line and account: the first balance entry after the line, and the
-    number of later ones."""
+@dataclass(frozen=True)
+class NewLine:
+    """A line that code is about to book, for late_lines_of: its date, its account and the other account, its amount
+    on its account (the other account gets the negative), its currency, its id and a short text (payee or narration)."""
+
+    date: dt.date
+    account: str
+    other: str
+    amount: Decimal
+    currency: str
+    id: str
+    text: str = ""
+
+
+def late_lines_of(entries, lines: Iterable[NewLine]) -> list[dict]:
+    """The new lines dated before a balance entry of entries on one of their two accounts (or a parent), in the same
+    currency. Pure. entries: the entries of a book that loads with no error, so each such balance entry holds now, and
+    the line changes its amount. A pad between the balance entry before it and it takes the change, so that entry does
+    not count. One item for each line and account: the first balance entry after the line, and the number of later
+    ones. Items: import_id, date, text, account, side (account or other), amount, currency, balance_account,
+    balance_date, later. late_line_alert(item) gives the LATE LINE text."""
     balances: dict[str, list[tuple[dt.date, str]]] = defaultdict(list)
     pads: dict[str, list[dt.date]] = defaultdict(list)
-    for e in idx.entries:
+    for e in entries:
         if isinstance(e, data.Balance):
             balances[e.account].append((e.date, e.amount.currency))
         elif isinstance(e, data.Pad):
             pads[e.account].append(e.date)
     out = []
-    for t, account, other in posted:
-        for leg, amount, side in ((account, t.amount, "account"), (other, -t.amount, "other")):
+    for t in lines:
+        amount = Decimal(str(t.amount))
+        for leg, value, side in ((t.account, amount, "account"), (t.other, -amount, "other")):
             for owner in _parents(leg):
                 dates = sorted(d for d, cur in balances.get(owner, []) if cur == t.currency)
                 after = [d for d in dates if d > t.date]  # A balance entry is checked at the start of its day.
@@ -322,15 +339,22 @@ def late_lines(idx: Index, posted: list[tuple[ImportedTxn, str, str]]) -> list[d
                 before = max((d for d in dates if d < after[0]), default=None)
                 if any((before is None or p >= before) and p < after[0] for p in pads.get(owner, [])):
                     continue
-                out.append({"import_id": t.import_id, "date": str(t.date),
-                            "text": clean_text(t.payee or t.narration, 60), "account": leg, "side": side,
-                            "amount": _amount(amount), "currency": t.currency, "balance_account": owner,
+                out.append({"import_id": t.id, "date": str(t.date), "text": clean_text(t.text, 60), "account": leg,
+                            "side": side, "amount": _amount(value), "currency": t.currency, "balance_account": owner,
                             "balance_date": str(after[0]), "later": len(after) - 1})
                 break
     return out
 
 
-def late_line_alert(x: dict) -> str:
+def late_lines(idx: Index, posted: list[tuple[ImportedTxn, str, str]]) -> list[dict]:
+    """late_lines_of for the lines that post() books: (line, its account, the other account)."""
+    return late_lines_of(idx.entries, [NewLine(t.date, account, other, t.amount, t.currency, t.import_id,
+                                               t.payee or t.narration) for t, account, other in posted])
+
+
+def late_line_alert(item: dict) -> str:
+    """The LATE LINE alert of an item of late_lines_of."""
+    x = item
     more = f" (and {x['later']} later one{'s' if x['later'] > 1 else ''})" if x["later"] else ""
     return (f"LATE LINE: {x['account']}: {x['date']} \"{x['text']}\" {x['amount']} {x['currency']} ({x['import_id']}) is "
             f"dated before the balance entry of {x['balance_date']} on {x['balance_account']}{more}. Posting it "

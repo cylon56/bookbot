@@ -402,3 +402,63 @@ def test_an_external_engine_plans_runs_and_reads_a_step_with_the_public_names(tm
         {"account": "Assets:Crypto", "date": "2026-12-01"}]}}])
     assert causes and causes[0].startswith("LIKELY CAUSE: the balance of Assets:Crypto on 2026-12-01 fails.")
     assert host.HELD_ENV == "BOOKBOT_LEDGER_LOCK_HELD" and "plan_steps" in host.PROVISIONAL
+
+
+# K8: late lines for host code
+
+
+BOOK = """
+2026-01-01 open Assets:Crypto USD
+2026-01-01 open Assets:Crypto:Exchange USD
+2026-01-01 open Assets:Bank USD
+2026-01-01 open Liabilities:Card USD
+2026-01-01 open Expenses:Food USD
+2026-01-01 open Equity:Opening USD
+2026-12-02 balance Assets:Crypto  0.00 USD
+2026-12-05 balance Assets:Crypto  0.00 USD
+2026-11-01 pad Assets:Bank Equity:Opening
+2026-12-03 balance Assets:Bank  100.00 USD
+"""
+
+
+def test_late_lines_name_a_new_line_dated_before_a_balance_of_the_book():
+    """A sync of the repo (not a connector step) asks before it writes: which new lines break a balance entry?"""
+    import datetime as dt
+    from decimal import Decimal
+
+    from beancount import loader
+
+    entries, errors, _ = loader.load_string(BOOK)
+    assert not errors
+    coin = host.NewLine(dt.date(2026, 11, 30), "Liabilities:Card", "Assets:Crypto:Exchange", Decimal("-25.00"), "USD",
+                        "sfin:TRN-9", "COIN EXCHANGE")
+    food = host.NewLine(dt.date(2026, 11, 30), "Liabilities:Card", "Expenses:Food", Decimal("-5"), "USD", "sfin:TRN-8")
+    same_day = host.NewLine(dt.date(2026, 12, 2), "Liabilities:Card", "Assets:Crypto:Exchange", Decimal("-1"), "USD",
+                            "sfin:TRN-7")
+    padded = host.NewLine(dt.date(2026, 11, 20), "Assets:Bank", "Expenses:Food", Decimal("-3"), "USD", "sfin:TRN-6")
+    late = host.late_lines(entries, [coin, food, same_day, padded])
+    assert late == [{"import_id": "sfin:TRN-9", "date": "2026-11-30", "text": "COIN EXCHANGE",
+                     "account": "Assets:Crypto:Exchange", "side": "other", "amount": "25.00", "currency": "USD",
+                     "balance_account": "Assets:Crypto", "balance_date": "2026-12-02", "later": 1},
+                    {"import_id": "sfin:TRN-7", "date": "2026-12-02", "text": "", "account": "Assets:Crypto:Exchange",
+                     "side": "other", "amount": "1.00", "currency": "USD", "balance_account": "Assets:Crypto",
+                     "balance_date": "2026-12-05", "later": 0}]
+    assert host.late_line_alert(late[0]) == (
+        'LATE LINE: Assets:Crypto:Exchange: 2026-11-30 "COIN EXCHANGE" 25.00 USD (sfin:TRN-9) is dated before the '
+        "balance entry of 2026-12-02 on Assets:Crypto (and 1 later one). Posting it changes that balance.")
+    # After the write the book fails on that balance: the failures, and the cause named.
+    booked = BOOK + '2026-11-30 * "COIN EXCHANGE"\n  Liabilities:Card  -25.00 USD\n  Assets:Crypto:Exchange  25.00 USD\n'
+    _, errors, _ = loader.load_string(booked)
+    failed = host.balance_failures(errors)
+    assert {"account": "Assets:Crypto", "date": "2026-12-02"} in failed
+    causes = host.late_line_causes(late, failed, "personal-sync")
+    assert causes[0].startswith("LIKELY CAUSE: the balance of Assets:Crypto on 2026-12-02 fails. The late line "
+                                '2026-11-30 "COIN EXCHANGE" 25.00 USD (sfin:TRN-9) of step personal-sync')
+    assert "a rule that books the line to another account than Assets:Crypto:Exchange" in causes[0]
+
+
+def test_a_connector_step_uses_the_same_late_line_code():
+    from bookbot.connectors import post
+
+    assert post.late_lines.__doc__.startswith("late_lines_of for the lines that post() books")
+    assert host.late_lines is post.late_lines_of and host.late_line_alert is post.late_line_alert

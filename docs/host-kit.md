@@ -179,3 +179,31 @@ See "Lines that an older importer booked" in `connectors.md`. Run a dry run on a
 above, then `simplefin.replay`), and check that `dupes` counts the old lines.
 
 Not in 0.5: a `custom "import-ignore"` with a prefix (to skip many old ids at once).
+
+## Late lines in a sync of your own
+
+A connector step names a new line that is dated before a `balance` entry of the book (`LATE LINE`), and after a
+failed `check.all` names it as the likely cause. A sync of the repo that books lines itself can give the same alerts:
+
+```python
+from beancount import loader
+from bookbot.api.host import NewLine, balance_failures, late_line_alert, late_line_causes, late_lines
+
+entries, errors, _ = loader.load_file(MAIN)          # the book before the write; it must load with no error
+new = [NewLine(date, account, other, amount, currency, line_id, payee) for ... in lines_to_book]
+late = late_lines(entries, new)
+alerts = [late_line_alert(x) for x in late]            # LATE LINE: <account>: <date> "<text>" ... is dated before ...
+# ... write, then load again:
+_, errors, _ = loader.load_file(MAIN)
+causes = late_line_causes(late, balance_failures(errors), "personal-sync")   # LIKELY CAUSE: ...
+```
+
+- `NewLine(date, account, other, amount, currency, id, text="")`: `amount` is the amount on `account`; `other` gets
+  the negative.
+- `late_lines(entries, lines)` is pure. It checks both accounts of each line, and each parent account, against the
+  `balance` entries of the same currency dated after the line (a balance is checked at the start of its day). A
+  `pad` between the balance before and that one takes the change: no item. One item per line: the first balance
+  after it, and `later`, the count of later ones.
+- Put the items in `late_lines` of the last JSON line of your step (the step contract), so that `step_report` and
+  `name_late_lines` read them.
+- A connector step uses the same function.

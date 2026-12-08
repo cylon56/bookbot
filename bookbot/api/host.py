@@ -51,6 +51,11 @@ _NAMES = {
     "names_of": "bookbot.config:names_of", "audit_commits": "bookbot.pipeline.audit:audit_commits",
     # Fetch a connector step with no posting (API 1.1). Provisional, as the connector types of bookbot.api.
     "fetch_step": "bookbot.connectors.run:fetch_step", "Fetched": "bookbot.connectors.run:Fetched",
+    # Late lines: a line dated before a balance entry of the book (API 1.1).
+    "NewLine": "bookbot.connectors.post:NewLine", "late_lines": "bookbot.connectors.post:late_lines_of",
+    "late_line_alert": "bookbot.connectors.post:late_line_alert",
+    "late_line_causes": "bookbot.connectors.post:late_line_causes",
+    "balance_failures": "bookbot.checks:balance_failures",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }

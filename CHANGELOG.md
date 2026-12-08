@@ -233,6 +233,9 @@ New:
 - Connector option `known_ids: [{meta, form}]` (`PostingOptions.known_ids`): an entry of the book whose metadata
   `meta` has the form (`"sfin:{line}"`, `"{account}/{line}"`) counts as a booked line, so a move from an older
   importer does not post its lines again. See `docs/connectors.md`.
+- `late_lines(entries, lines)` with `NewLine`, `late_line_alert`, `late_line_causes` and `balance_failures`: the late
+  line check of a connector step, for a sync of the repo that books lines itself. The connector step now calls the
+  same pure function.
 
 ## 0.4.0 (2026-12-07)
 

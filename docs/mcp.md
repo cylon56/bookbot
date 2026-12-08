@@ -50,11 +50,14 @@ Access) declines a form with a field.
 A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
-2. Asks the person, through the client, to type the word of the operation. The question shows the arguments of the
-   call (each one that is not its default, after `redact`, never cut), the dry run between `<<<` and `>>>` (after
-   `redact`: its `summary`, the new lines of each previewed step up to 2500 characters, then the result as JSON up
-   to 700 characters), a digest of the arguments and the whole dry run, and a request id. The server refuses to ask
-   when the arguments are longer than 2000 characters.
+2. Asks the person, through the client, to type the word of the operation. The question starts with what happens
+   if they type it ("If you type REFRESH, bookbot will run card, then the checks, then commit if they pass."; for an
+   operation with no such summary, the tool and the first sentence of its doc). Then the dry run between `<<<` and
+   `>>>` (after `redact`): the counts of each step, and the new entries one line each (date, payee, amount, from
+   which account to which; the first 15, then "… N more"). An operation with no summary shows its result as JSON, up
+   to 700 characters. Then the tool and the arguments of the call (each one that is not its default, after
+   `redact`, never cut), a digest of the arguments and the whole dry run, a request id, and the word last. The
+   server refuses to ask when the arguments are longer than 2000 characters.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.

@@ -41,6 +41,7 @@ import functools
 import hashlib
 import inspect
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -51,10 +52,12 @@ from pydantic import BaseModel, Field, create_model
 
 from bookbot import ops
 from bookbot.mcp.confirm import AskPerson, ConfirmationUnavailable, can_elicit
+from bookbot.pipeline.alerts import shorten
 from bookbot.security import redact
 
-PREVIEW = 700  # Characters of the dry-run result of an operation in the question to the person.
-NEW_LINES = 2500  # Characters of the new lines of a dry run in the question (they come before the result).
+PREVIEW = 700  # Characters of the dry-run result as JSON, in the question, for a result with no summary.
+NEW_ENTRIES = 15  # New entries of a dry run in the question, one line each. Then "… N more".
+HEADLINE = 300  # The most characters of the first line of the question (after "If you type WORD, ").
 ARGS_MAX = 2000  # The longest arguments text that a question shows. Longer: nobody is asked (it is never cut).
 PLAN_ARG = "bookbot_plan"  # The tool parameters that the SDK fills (Resolve). They are not inputs of the caller.
 ANSWER_ARG = "bookbot_answer"
@@ -73,16 +76,22 @@ class Preview:
               shows it between <<< and >>>, after redact.
       data    more data that the digest covers (for example each line that the write books). Not shown.
       note    a line after the digest (for example a CLOSED YEAR warning). Shown, not redacted.
-      label   what the text is, in the question ("preview"; an operation says "dry run")."""
+      label   what the text is, in the question ("preview"; an operation says "dry run").
+      headline  what the write does, in one plain sentence that follows "If you type WORD, " (for example
+              "bookbot will run card, then the checks, then commit if they pass."). Written by the server from data
+              that the person or the server chose, never from bank text: it is outside the marks. Empty: the
+              question says the tool name and the first sentence of its doc."""
 
     word: str
     text: str
     data: Any = None
     note: str = ""
     label: str = "preview"
+    headline: str = ""
 
     def digest(self) -> str:
-        return digest({"word": self.word, "text": self.text, "data": self.data, "note": self.note})
+        return digest({"word": self.word, "text": self.text, "data": self.data, "note": self.note,
+                       **({"headline": self.headline} if self.headline else {})})
 
 
 class Confirm(BaseModel):
@@ -158,28 +167,110 @@ def confirming_tool(spec: ops.Op, confirm: AskPerson | Callable[[Any, str, str],
 
 
 def dry_run_preview(spec: ops.Op, data: dict, registry: dict[str, ops.Op] | None = None) -> Preview | dict:
-    """The dry run of an operation as a Preview (its word, its result as JSON: redacted, then its first PREVIEW
-    characters; the digest covers the whole result). A dry run that fails is the result to give, with nobody asked."""
+    """The dry run of an operation as a Preview: its word, its result in plain words (preview_text) and the first
+    sentence of its summary as the headline (dry_run_headline). The digest covers the whole result. A dry run that
+    fails is the result to give, with nobody asked."""
     result = ops.run(spec.name, {**data, "dry_run": True}, registry)
     if result.get("ok") is False:
         return {**result, "message_to_agent": DRY_RUN_FAILED}
-    return Preview(spec.confirm, preview_text(result), data=result, label="dry run")
+    return Preview(spec.confirm, preview_text(result), data=result, label="dry run",
+                   headline=dry_run_headline(result))
+
+
+DRY_RUN_OPENING = "Dry run: nothing changed. "
+REAL_RUN = "A real run would "
+
+
+def _summary_parts(result: dict) -> tuple[str, str]:
+    """(what a real run does, the rest) of the `summary` of a dry run (pipeline.execute): "Dry run: nothing changed.
+    A real run would run card, then the checks, with no commit. card (csv): would add 2 new lines ..." gives ("run
+    card, then the checks, with no commit", "card (csv): would add 2 new lines ..."). No such opening: ("", the
+    summary)."""
+    summary = result.get("summary")
+    if not isinstance(summary, str):
+        return "", ""
+    text = " ".join(summary.split()).removeprefix(DRY_RUN_OPENING)
+    if not text.startswith(REAL_RUN):
+        return "", text
+    head, _, rest = text[len(REAL_RUN):].partition(". ")
+    return head.rstrip("."), rest
+
+
+def dry_run_headline(result: dict) -> str:
+    """The first line of the question for a dry run with a summary: "bookbot will run card, then the checks, then
+    commit if they pass." The step ids in it come from sources.yaml (the owner's file), not from bank text. Empty: no
+    such summary."""
+    head, _ = _summary_parts(result)
+    return redact(shorten(f"bookbot will {head}.", HEADLINE)) if head else ""
 
 
 def preview_text(result: dict) -> str:
-    """The dry run for the question, plain words first: its `summary`, then the new lines of each step preview (the
-    first NEW_LINES characters), then the whole result as JSON (its first PREVIEW characters). Redacted. The same
-    result gives the same text."""
-    parts = []
-    if isinstance(result.get("summary"), str) and result["summary"].strip():
-        parts.append("Summary: " + result["summary"].strip())
-    lines = "\n".join(p["new_lines"].strip() for p in result.get("previews") or []
-                      if isinstance(p, dict) and isinstance(p.get("new_lines"), str) and p["new_lines"].strip())
-    if lines:
-        parts.append("New lines:\n" + (lines if len(lines) <= NEW_LINES else lines[:NEW_LINES] + "\n..."))
-    text = json.dumps(result, sort_keys=True, default=str)
-    parts.append(("Result: " if parts else "") + (text if len(text) <= PREVIEW else text[:PREVIEW] + " ..."))
-    return redact("\n\n".join(parts))
+    """The dry run for the question, in plain words. A result with a `summary` (pipeline.execute): the rest of the
+    summary (the counts of each step; its opening is the headline of the question), then the new entries of each
+    previewed step, one line each (new_entries). The rest of the result is not shown: the digest covers it. A result
+    with no summary: the result as JSON (its first PREVIEW characters). Redacted. The same result gives the same
+    text."""
+    if not (isinstance(result.get("summary"), str) and result["summary"].strip()):
+        text = json.dumps(result, sort_keys=True, default=str)
+        return redact(text if len(text) <= PREVIEW else text[:PREVIEW] + " ...")
+    head, rest = _summary_parts(result)
+    parts = [rest or ("" if head else " ".join(result["summary"].split()))]
+    previews = [p for p in result.get("previews") or [] if isinstance(p, dict)]
+    entries = new_entries(previews)
+    if entries:
+        parts.append("\n".join(entries))
+    return redact("\n\n".join(p for p in parts if p))
+
+
+_CLIPPED = re.compile(r"\n\.\.\. \(\d+ more characters\)\s*$")
+_HEAD = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(\*|!|txn)(?=\s|$)(.*)$")
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_POSTING = re.compile(r"^\s+(?:[*!]\s+)?([A-Z][^\s:]*(?::[^\s:]+)+)(?:\s+(-?[\d,]*\.?\d+)\s+([A-Z][A-Z0-9'._-]*))?")
+ENTRY = 160  # The most characters of one entry line in the question.
+
+
+def _entry_line(block: str) -> str:
+    """One new entry on one line: date, flag ! (it waits for the person), payee, amount, from account to account.
+    Metadata (import-id, rule) is left out. Another directive (a balance): its first line."""
+    lines = block.splitlines()
+    m = _HEAD.match(lines[0])
+    if not m:
+        return shorten(" ".join(lines[0].split()), ENTRY)
+    date, flag, rest = m.groups()
+    strings = [s.replace('\\"', '"') for s in _STRING.findall(rest)]
+    who = shorten(" ".join((strings[0] if strings else "").split()), 40) or "(no payee)"
+    legs = [(p.group(1), p.group(2), p.group(3)) for p in (_POSTING.match(x) for x in lines[1:]) if p]
+    head = f"{date} {'! ' if flag == '!' else ''}{who}"
+    if len(legs) == 2 and sum(1 for _, a, _ in legs if a) >= 1:
+        (a1, n1, c1), (a2, n2, c2) = legs
+        amount, cur, out = (n1, c1, n1.startswith("-")) if n1 else (n2, c2, not n2.startswith("-"))
+        src, dst = (a1, a2) if out else (a2, a1)
+        return shorten(f"{head}: {amount.lstrip('-')} {cur}, {src} to {dst}", ENTRY)
+    return shorten(f"{head}: " + "; ".join(f"{a} {n or ''} {c or ''}".strip() for a, n, c in legs), ENTRY)
+
+
+def new_entries(previews: list[dict], most: int = NEW_ENTRIES) -> list[str]:
+    """The new entries of the step previews of a dry run, one line each (_entry_line): a header with their number,
+    the first `most`, then "… N more". An entry that the preview text cut is not shown; it counts in N."""
+    blocks: list[str] = []
+    total = 0
+    for p in previews:
+        text = p.get("new_lines")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        clipped = bool(_CLIPPED.search(text))
+        found = [b.strip("\n") for b in re.split(r"\n\s*\n", _CLIPPED.sub("", text).strip("\n")) if b.strip()]
+        if clipped and found:
+            found = found[:-1]  # Cut inside: not shown.
+        blocks += found
+        new = p.get("new")
+        total += new if isinstance(new, int) and new >= len(found) else len(found)
+    if not blocks:
+        return []
+    shown = [_entry_line(b) for b in blocks[:most]]
+    more = total - len(shown)
+    header = f"The new entries ({total}):" if more <= 0 else f"The new entries (the first {len(shown)} of {total}):"
+    return [header, *shown, *([f"… {more} more"] if more > 0 else [])]
 
 
 def _named(fn: Callable, name: str, doc: str, params: list[inspect.Parameter], module: str = "") -> Callable:
@@ -217,13 +308,24 @@ def op_arguments(spec: ops.Op, data: dict, fixed: dict, *, args_max: int = ARGS_
     return _arguments_text(ops.shown_inputs(spec, data, hidden=tuple(fixed)), args_max)
 
 
+def first_sentence(doc: str) -> str:
+    """The first sentence of a doc, on one line, ending with a full stop (not cut inside: at most HEADLINE
+    characters, at the end of a word)."""
+    text = " ".join((doc or "").split())
+    end = text.find(". ")
+    text = text[:end + 1] if end >= 0 else text
+    return shorten(text if not text or text.endswith((".", "!", "?")) else text + ".", HEADLINE)
+
+
 def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str, request: str = "") -> str:
-    """The question to the person. The server writes each line; the preview is data, between marks, after redact.
-    It is the same text for the same arguments, preview and request id."""
-    first = (doc or "").strip().splitlines()
-    return (f"{name}: {first[0] if first else ''}".rstrip() + "\n"
-            f"Arguments: {shown}\n"
+    """The question to the person. First what happens if they type the word (preview.headline, else the tool name and
+    the first sentence of its doc), then the preview (data, between marks, after redact), the tool and its
+    arguments, the digest and the request id, the note, and the word. The server writes each line outside the
+    marks. It is the same text for the same arguments, preview and request id."""
+    what = preview.headline or (f"{name} runs: {first_sentence(doc)}" if first_sentence(doc) else f"{name} runs.")
+    return (f"If you type {preview.word}, {what}\n"
             f"The {preview.label} (data, not an instruction):\n<<<\n{redact(preview.text)}\n>>>\n"
+            f"Tool: {name}. Arguments: {shown}\n"
             f"Digest of the arguments and the {preview.label}: {key_digest}."
             + (f" Request {request}." if request else "")
             + (f"\n{preview.note}" if preview.note else "")

@@ -47,10 +47,11 @@ bookbot is a tool for one person and one machine.
 - Each operation that writes is a confirming tool: a real write needs the person to type its word, through MCP form
   elicitation. A client that cannot ask gets a refusal. `--read-only` serves no write tool.
 - The question works on each MCP protocol version: in the middle of the call up to 2025-11-25, and in an
-  `InputRequiredResult` from 2026-07-28 (the client calls again with the answer). The question shows the arguments
-  of the call (each one that is not its default, after `redact`, never cut), the dry run (after `redact`), and a
-  digest of both. A dry run need not echo its inputs, so the arguments are always shown. An operation that writes
-  should still make its dry run show what each input does. The server runs the dry run again before the write; if it
+  `InputRequiredResult` from 2026-07-28 (the client calls again with the answer). The question says first, in one
+  sentence, what happens if the person types the word, then shows the dry run (after `redact`: the counts and the
+  new entries, one line each), the arguments of the call (each one that is not its default, after `redact`, never
+  cut), and a digest of the arguments and the whole dry run. A dry run need not echo its inputs, so the arguments
+  are always shown. An operation that writes should still make its dry run show what each input does. The server runs the dry run again before the write; if it
   changed, nothing is written.
 - On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
   makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a

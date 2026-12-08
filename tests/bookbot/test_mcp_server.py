@@ -573,12 +573,15 @@ def test_the_question_names_the_arguments_that_the_dry_run_does_not_echo(tmp_pat
                          answer="decline", mode=mode))
     assert "Arguments: none (each input has its default)" in plain[0]
     assert 'Arguments: {"commit": true, "only": ["wipe"]}' in hidden[0]
-    assert '"step": "wipe"' in hidden[0] and '"would_commit": true' in hidden[0]
+    # The first line says the step that will run, and the commit.
+    assert hidden[0].startswith("If you type REFRESH, bookbot will run wipe, then the checks, then commit if they "
+                                "pass.\n")
+    assert not plain[0].startswith("If you type REFRESH, bookbot will run wipe")
     strip = lambda q: q.split("Request")[0]  # noqa: E731
     assert strip(plain[0]) != strip(hidden[0])
-    args = next(line for line in hidden[0].splitlines() if line.startswith("Arguments:"))
+    args = next(line for line in hidden[0].splitlines() if "Arguments:" in line)
+    assert args.startswith("Tool: pipeline.execute. Arguments:")
     assert '"root"' not in hidden[0] and '"trigger"' not in args  # Fixed by the server: not the caller's.
-    assert '"trigger": "mcp"' in hidden[0]  # The plan of the dry run says for which trigger it plans.
     assert not (root / "WIPED").exists()
 
 

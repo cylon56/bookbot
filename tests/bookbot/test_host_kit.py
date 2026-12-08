@@ -194,7 +194,7 @@ def test_the_right_word_writes_one_time_and_the_question_shows_arguments_and_pre
     assert out(result) == {"ok": True, "written": "coffee 4.50", "word": "BOOK"}
     assert books.lines == ["coffee 4.50"] and len(asked) == 1 and books.confirmed == ["BOOK"]
     q = asked[0]
-    assert q.startswith("add_line: Add one line to the books.\n") and "More text" not in q
+    assert q.startswith("If you type BOOK, add_line runs: Add one line to the books.\n") and "More text" not in q
     assert 'Arguments: {"line": "coffee 4.50"}' in q  # year and note have their defaults: not shown.
     assert "The preview (data, not an instruction):\n<<<\nAdd 1 line in 2026 after 0 lines: coffee 4.50\n>>>" in q
     assert "Digest of the arguments and the preview: " in q and " Request " in q

@@ -102,7 +102,7 @@ HOST = {
     'PLAN_ARG': 'str',
     'PROVISIONAL': 'frozenset',
     'Pipeline': 'model pipeline steps sources',
-    'Preview': 'dataclass word text data note label',
+    'Preview': 'dataclass word text data note label headline',
     'QUESTION_TTL': 'float',
     'Questions': 'class',
     'RESOLVED_ARGS': 'tuple',

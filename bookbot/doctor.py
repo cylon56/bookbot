@@ -31,7 +31,8 @@ import bookbot
 
 REPO_URL = "https://github.com/cylon56/bookbot"
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
-INSTALL = ('uv tool install --force "bookbot-ledger[mcp,fava] @ git+https://github.com/cylon56/bookbot@v{v}"')
+INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
+           '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
 
 
 @dataclass

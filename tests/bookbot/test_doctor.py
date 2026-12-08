@@ -96,6 +96,8 @@ def test_each_row_says_what_to_do():
     assert "xcode-select --install" in doctor.git_row(which=lambda name: None).fix
     newer = doctor.version_row(latest=lambda: "99.0.0")
     assert newer.status == "warn" and "@v99.0.0" in newer.fix
+    # The upgrade line keeps fava, bean-check and bean-query: `uv tool install --force` drops what it does not name.
+    assert "--with-executables-from beancount,beanquery,fava" in newer.fix
     assert doctor.version_row(latest=lambda: "").status == "info"  # Offline: no error.
     assert doctor.version_row(latest=lambda: "0.0.1").status == "ok"
 

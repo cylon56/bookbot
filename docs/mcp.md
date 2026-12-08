@@ -63,7 +63,8 @@ A tool of kind confirm writes only with `dry_run: false`. Then the server:
    do not.
 
 The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
-question to the person. If the client cannot ask, the server refuses the write, and nothing is written. A decline,
+question to the person. If the client cannot ask, the server refuses the write, and nothing is written: the refusal
+gives the command line that makes the same write, for the person to run. A decline,
 a cancel or a wrong word writes nothing.
 
 With `--read-only` the tools of kind confirm are not there.

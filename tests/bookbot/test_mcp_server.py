@@ -201,6 +201,8 @@ def test_a_write_is_refused_when_the_client_cannot_ask(repo, mode):
     root, settings, _ = repo
     result, _ = run(call(server_for(repo), "task_run", WRITE, mode=mode))
     assert result.is_error and "cannot ask" in text(result) and "Nothing was written" in text(result)
+    assert "The command for this call, in a terminal in the books folder: bookbot task.run --json " in text(result)
+    assert text(result).rstrip().endswith("--no-dry-run")
     assert not (root / "touched.txt").exists()
     assert audit_rows(settings)[-1][3:5] == ("task_run", 0)
 

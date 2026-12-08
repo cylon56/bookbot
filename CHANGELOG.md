@@ -246,6 +246,11 @@ New, safer ingestion:
 
 Fixes (the connector ones are from a review before the release; the `csv` merge and the `NOT OPEN` lines are above):
 
+- A write over MCP from a client with no form is refused as before, and the refusal now gives the exact command
+  line for the same write (`bookbot <operation> --json '...' --no-dry-run`). A word typed in lower case is refused
+  with "The word is in capital letters." The summary of a connector step says how many lines were outside its
+  `since` and `until`. A new repo ignores `opencode.json` (it holds the path of this machine). The setup guide
+  shows the Dashboards page, and says that a new book shows an error there until the first import.
 - bookbot is not tied to Claude: `bookbot mcp setup --client opencode` writes `opencode.json` (the form of
   `opencode mcp add`), and `--client generic` writes nothing and gives the server entry for any MCP client.
   `bookbot doctor` finds the server in `opencode.json`. The messages of `doctor`, `setup_problem` and `mcp setup`

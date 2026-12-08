@@ -325,6 +325,9 @@ def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
     known = counts.get("dupes", 0)
     if known:
         text += f"; {_n(known, 'line')} already in the book"
+    outside = counts.get("outside", 0)
+    if outside:
+        text += f"; {_n(outside, 'line')} outside the dates of the step (since, until) left out"
     if out.would_fail:
         text += ("; the checks would FAIL with them, so a real run would be undone: "
                  + shorten("; ".join(out.check_errors), 300))

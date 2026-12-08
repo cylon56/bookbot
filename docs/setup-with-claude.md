@@ -126,6 +126,9 @@ and `git config --global user.email` prints the email that the person chose.
 
 ## Step 2. Install bookbot
 
+If step 1 found uv in another place (Homebrew: `/opt/homebrew/bin/uv`), put that path in place of `~/.local/bin/uv`
+in the commands below.
+
 ```sh
 ~/.local/bin/uv tool install --with-executables-from beancount,beanquery,fava \
   "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
@@ -142,7 +145,7 @@ and `git config --global user.email` prints the email that the person chose.
 - `doctor` checks the machine (outside a books folder it checks only the machine). Read each WARN or FAIL line and
   its fix to the person.
 - If doctor warns that `~/.local/bin` is not on the PATH (often so when uv came from Homebrew), ask the person, then
-  run `~/.local/bin/uv tool update-shell` (with the uv path of step 1). It adds one line to `~/.zshrc`, so that new
+  run `~/.local/bin/uv tool update-shell` (with the uv path of step 1). It adds one line to the shell's startup file (`~/.zshenv` for zsh), so that new
   Terminal windows find `bookbot` by name. In this session, keep the full paths.
 
 **Checkpoint:** `bookbot --version` prints `bookbot 0.5.0` (or later), and `doctor` has no FAIL line.
@@ -168,7 +171,9 @@ One command, in the background:
 cd ~/bookbot-demo && echo '2024-01-01 custom "fava-extension" "bookbot.fava.ops_ext"' >> books/personal/accounts.beancount && ~/.local/bin/fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
-Tell them to open <http://127.0.0.1:5077>: Balance Sheet, Income Statement, and "Bookbot" in the sidebar. Stop Fava
+Tell them to open <http://127.0.0.1:5077>: "Dashboards" in the sidebar first (an overview, net worth, spending,
+income and expenses, cash and cards, and the lines that wait), then Balance Sheet, Income Statement, and "Bookbot".
+Their own books (step 5) show an error on the Dashboards page until the first import: say so, it is expected. Stop Fava
 when they are done.
 
 **Checkpoint:** the person has seen Fava and wants their own books.

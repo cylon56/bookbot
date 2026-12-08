@@ -562,3 +562,10 @@ def test_the_summary_cuts_a_long_alert_at_the_end_of_a_word():
     cut = text.split("1 alert: ")[1][:-1]
     assert alert.startswith(cut) and alert[len(cut)] == " " and len(cut) < 200
     assert summary("rm", "csv", StepRun(report={"new": 0, "alerts": ["SHORT."]}), True) == "rm (csv): nothing new. 1 alert: SHORT."
+
+
+def test_the_summary_says_how_many_lines_were_outside_the_dates_of_the_step():
+    from bookbot.connectors.run import StepRun, summary
+
+    text = summary("rm", "csv", StepRun(report={"new": 2, "outside": 3}), dry_run=True)
+    assert "3 lines outside the dates of the step (since, until) left out" in text

@@ -43,6 +43,7 @@ import inspect
 import json
 import re
 import secrets
+import shlex
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -148,7 +149,9 @@ def confirming_tool(spec: ops.Op, confirm: AskPerson | Callable[[Any, str, str],
         return _asking(write, lambda **args: dry_run_preview(spec, inputs(args), registry), asker=confirm,
                        context_type=context_type, name=spec.tool_name, title=spec.name, doc=spec.help,
                        params=params, word=spec.confirm, skip=lambda args: inputs(args).get("dry_run", True) is True,
-                       show=lambda args: ops.shown_inputs(spec, inputs(args), hidden=tuple(fixed)))
+                       show=lambda args: ops.shown_inputs(spec, inputs(args), hidden=tuple(fixed)),
+                       cli=lambda args: cli_command(spec.name, ops.shown_inputs(spec, inputs(args),
+                                                                                 hidden=tuple(fixed))))
 
     async def tool(ctx=None, **kwargs):
         data = inputs(kwargs)
@@ -425,10 +428,16 @@ def asking_tool(write: Callable | None = None, *, prepare: Callable[..., Preview
     return deco if write is None else deco(write)
 
 
+def cli_command(op_name: str, shown: dict) -> str:
+    """The command line that makes the same real write as a call: for a person whose MCP client has no form."""
+    data = f" --json {shlex.quote(json.dumps(shown, sort_keys=True, default=str))}" if shown else ""
+    return f"bookbot {op_name}{data} --no-dry-run"
+
+
 def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_type: type, name: str, doc: str,
             params: list[inspect.Parameter], title: str = "", word: str = "",
             skip: Callable[[dict], bool] | None = None, show: Callable[[dict], dict] | None = None,
-            args_max: int = ARGS_MAX, module: str = "") -> Callable:
+            args_max: int = ARGS_MAX, module: str = "", cli: Callable[[dict], str] | None = None) -> Callable:
     """The one implementation of a confirming tool with AskPerson: the SDK asks the question (Resolve, Elicit), in
     the way of the session. title: the first word of the question (default name). word: the word, when it is the
     same for each call (for the refusal of a client that cannot ask). skip(args): True to call write at once with
@@ -452,7 +461,13 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         except Exception as e:  # noqa: BLE001  (the tool raises it, so the server logs it)
             return _Plan("stop", PermissionError(f"{e}. Nobody was asked and nothing was written."))
         if not can_elicit(ctx):
-            return _Plan("stop", ConfirmationUnavailable(asker.unavailable(word)))
+            text = asker.unavailable(word)
+            if cli is not None:
+                try:
+                    text += f" The command for this call, in a terminal in the books folder: {cli(args)}"
+                except Exception:  # noqa: BLE001  (a bad input: the refusal stands without the command)
+                    pass
+            return _Plan("stop", ConfirmationUnavailable(text))
         try:
             shown = _arguments_text(show(args), args_max)
             preview = await _value(prepare(**args))
@@ -495,8 +510,10 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         action = getattr(bookbot_answer, "action", None)
         if action != "accept":
             raise PermissionError(f"The person did not confirm ({action}). Nothing was written.")
-        if bookbot_answer.data.confirm.strip() != word_now:
-            raise PermissionError(f"The person did not type {word_now}. Nothing was written.")
+        typed = bookbot_answer.data.confirm.strip()
+        if typed != word_now:
+            case = " The word is in capital letters." if typed.upper() == word_now else ""
+            raise PermissionError(f"The person did not type {word_now}. Nothing was written.{case}")
         now = await _value(prepare(**kwargs))
         if not isinstance(now, Preview) or now.digest() != p.key[1]:
             label = p.preview.label

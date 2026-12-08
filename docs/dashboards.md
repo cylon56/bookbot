@@ -42,8 +42,9 @@ filter keeps.
   price on or before the end of each month (a `price` entry, either way round). A commodity with no such price is
   left out, and the Net worth page names it ("Not counted"). An income or expense line is converted at the price of
   its own date. A line in a commodity with no price is left out.
-- A book with no transaction yet shows the message of fava-dashboards, "no transactions found". The pages show
-  "No entries yet" (or the like) until there is data for a panel.
+- A new book with no transaction yet: the Dashboards page shows an error of fava-dashboards ("no transactions
+  found"), and the render check (`python -m bookbot.dashboards.render`) cannot run. That is expected: it goes away
+  with the first import. After that, a panel with no data shows "No entries yet" (or the like).
 
 ## Change them
 

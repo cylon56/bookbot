@@ -63,8 +63,7 @@ SURFACE = "mcp-stdio"
 NO_TOKEN = "none"  # The token id in the audit log when books.yaml lets the server run with no token.
 PLUGIN_KEY = "bookbot/plugin"  # The key in the `_meta` of a tool of a plugin: "<name>@<version>".
 KINDS = ("read", "dry-run", "confirm")  # The kinds that this server serves. (auth.KINDS also has draft: unused.)
-CLI_HINT = ("To write without MCP, run the operation on the command line (`bookbot <operation> --no-dry-run`) or "
-            "from the Bookbot page of Fava.")
+CLI_HINT = ("To write without MCP, the person runs the operation on the command line, with --no-dry-run.")
 INSTRUCTIONS = """These tools keep the Beancount books of one person, the owner. You act for the owner.
 - Tools of kind read change nothing. A tool of kind confirm writes only with dry_run false.
 - Run a dry run first and show the result. A real write asks the person to type a word in their client. Only the

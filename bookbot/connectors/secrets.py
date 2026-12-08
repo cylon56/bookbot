@@ -11,7 +11,8 @@ The value goes to the process that needs it only (a connector, the MCP server). 
 a file of the repo.
 
 On macOS the env variable BOOKBOT_KEYCHAIN_FILE names a keychain file to use in place of the default keychain: for a
-test or a sandbox, never needed in daily use.
+test or a sandbox, never needed in daily use. It is still a keychain (made with `security create-keychain`), and
+bookbot still calls `security` for it: it is not a plain file.
 """
 
 from __future__ import annotations

@@ -209,6 +209,8 @@ def test_the_word_is_chosen_for_each_call(mode):
     server, _ = host_server(books)
     wrong, asked = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="BOOK", mode=mode))
     assert wrong.is_error and "did not type CHANGE 2025" in text(wrong) and books.lines == []
+    lower, _ = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="change 2025", mode=mode))
+    assert lower.is_error and "The word is in capital letters." in text(lower) and books.lines == []
     assert "Type CHANGE 2025 to confirm" in asked[0] and "\nCLOSED YEAR: it changes a locked year.\n" in asked[0]
     assert 'Arguments: {"line": "old", "year": 2025}' in asked[0]
     assert SCHEMAS[-1]["properties"]["confirm"]["description"] == "Type CHANGE 2025 to confirm"

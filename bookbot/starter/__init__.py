@@ -9,7 +9,9 @@
 It writes these files. It refuses when one of them exists, and then it writes nothing:
 
   books.yaml, sources.yaml            the facts of the repo and the refresh pipeline (no step yet)
-  books/<name>/main.beancount         options, plugins and includes only
+  books/<name>/main.beancount         options, plugins and includes, and the line that turns on the dashboards
+  books/<name>/dashboards.tsx         the starter Fava dashboards (fava-dashboards 2.x): overview, net worth,
+                                      spending, income and expenses, cash and cards, review
   books/<name>/accounts.beancount     open entries and commodities
   books/<name>/prices.beancount       prices
   books/<name>/locks.beancount        the year and month locks (bookbot periods.lock writes them)
@@ -45,6 +47,7 @@ import sys
 from pathlib import Path
 
 FILES = Path(__file__).resolve().parent / "files"
+DASHBOARDS = Path(__file__).resolve().parent / "dashboards" / "dashboards.tsx"  # Built from dashboards/src (build_dashboards).
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 # The demo data: bean-example with these arguments. Two full years; the first one is locked.
 DEMO = {"begin": "2024-01-01", "end": "2025-12-31", "birth": "1980-05-12", "seed": 2024}
@@ -95,6 +98,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         "books.yaml": _template("books.yaml", **v),
         "sources.yaml": _template("sources.yaml", **v),
         f"{book}/main.beancount": _template("main.beancount", **v),
+        f"{book}/dashboards.tsx": DASHBOARDS.read_text(),
         f"{book}/accounts.beancount": _template("accounts.beancount", **v),
         f"{book}/prices.beancount": _template("prices.beancount", **v),
         f"{book}/locks.beancount": HEADER,

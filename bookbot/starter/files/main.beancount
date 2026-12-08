@@ -1,4 +1,5 @@
-; The {{name}} book. This file holds options, plugins and includes only: never an entry.
+; The {{name}} book. This file holds options, plugins and includes, and the one Fava line below: never an entry
+; of the books.
 ; bookbot finds it through books.yaml (books: {{name}}: main).
 
 option "title" "{{title}}"
@@ -10,6 +11,11 @@ option "operating_currency" "USD"
 ;   plugin "bookbot.periods.year_lock" "scope=^(Income|Expenses:Taxes)"
 plugin "bookbot.periods.year_lock"
 plugin "bookbot.periods.month_lock"
+
+; The starter dashboards in Fava (the Dashboards link of the sidebar): dashboards.tsx, next to this file. They
+; need the Python package fava-dashboards (in the fava extra: pip install "bookbot-ledger[fava]"). See
+; docs/dashboards.md of bookbot. Remove the line to turn them off.
+{{year}}-01-01 custom "fava-extension" "fava_dashboards" "{'config': 'dashboards.tsx'}"
 
 include "accounts.beancount"
 include "prices.beancount"

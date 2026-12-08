@@ -40,7 +40,8 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3"]              # bookbot.mcp: tokens, typed confirmation, tools.
-fava = ["fava>=1.31"]           # bookbot.fava (the endpoint guard and the Bookbot page), bookbot.dashboards.render.
+fava = ["fava>=1.31", "fava-dashboards>=2.0.3"]  # bookbot.fava (the endpoint guard and the Bookbot page), the starter
+                                # dashboards (dashboards.tsx of `bookbot init`), bookbot.dashboards.render.
                                 # 1.31 is the first Fava that checks the Host header (DNS rebinding) by itself.
 
 [project.urls]

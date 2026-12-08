@@ -150,4 +150,5 @@ def test_pyproject_excludes_the_beancount_versions_that_change_interpolation_and
     meta = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]
     beancount = next(d for d in meta["dependencies"] if d.startswith("beancount"))
     assert {"!=3.2.1", "!=3.2.2", ">=3"} <= set(beancount.removeprefix("beancount").replace(" ", "").split(","))
-    assert meta["optional-dependencies"]["fava"] == ["fava>=1.31"]
+    # fava-dashboards 2.0.3: the first that gives query rows as objects with Fava 1.31 (the starter dashboards).
+    assert meta["optional-dependencies"]["fava"] == ["fava>=1.31", "fava-dashboards>=2.0.3"]

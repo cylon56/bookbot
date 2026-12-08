@@ -8,10 +8,6 @@ bookbot lets an AI agent do the routine work of your [Beancount](https://beancou
 it the pen. The agent can read the books, run the checks and prepare a change. Only you make a change real: you type
 a word that the agent cannot type. Closed months and years stay closed, and each change is in git.
 
-<!-- TODO: docs/img/hero.png. Make it from the demo data (`bookbot init --demo`): an MCP client that asks
-"Type RUN to confirm" next to the Bookbot page of Fava. Do not use real books. Then add:
-![bookbot: the agent asks, you type the word, Fava shows the result](docs/img/hero.png) -->
-
 ## Why bookbot
 
 - **Typed-word approval.** Each operation that writes is a dry run by default. Over MCP, a real write shows you the
@@ -23,6 +19,9 @@ a word that the agent cannot type. Closed months and years stay closed, and each
 - **An audit trail.** The books live in git. A refresh commits only the files on its allowlist.
   `audit.commits` lists the commits that changed other files and have no good signature. The MCP server writes each
   call to an insert-only audit log.
+- **Your bank lines with no code.** A step of the pipeline names a connector: a CSV or OFX file from your bank, an
+  export of Rocket Money or Mint, or a daily SimpleFIN bank feed. A test run says, in plain words, what a real run
+  would write, and checks it first.
 - **Deterministic first.** Rules and checks decide before an agent uses judgment. A refresh runs the checks and puts
   back each file that it changed if a check fails. No part of bookbot calls a model.
 - **The same operations everywhere.** Each operation is one typed function. The command line, the MCP server and the
@@ -128,8 +127,9 @@ See [Privacy](#privacy).
 For people at ease with a terminal. You need [uv](https://docs.astral.sh/uv/), git, and macOS or Linux (on
 Windows, use WSL). You do not need Python: uv brings its own.
 
-**bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`.** The
-package is `bookbot-ledger`. The command and the import name are `bookbot`. Install it from the version tag:
+**bookbot is not on PyPI yet (it is coming). The name `bookbot` on PyPI is another project: do not run
+`pip install bookbot`.** The package is `bookbot-ledger`. The command and the import name are `bookbot`. Install it
+from the version tag:
 
 ```
 uv tool install --with-executables-from beancount,beanquery,fava \
@@ -194,13 +194,19 @@ The agent gets each operation as a tool, except the ones for the terminal only. 
 word. That needs an MCP client that can ask the person (MCP form elicitation). `docs/mcp.md` has the setup for
 Claude Code and Claude Desktop, a test for your client, and the token commands.
 
-### After the first PyPI release
+### Your own books
 
-These commands work only after bookbot is on PyPI:
+`bookbot init ~/books` makes an empty repo, with an `inbox/` folder for the files of your bank. Then add a step to
+`sources.yaml` that names a connector, and run its test run: `bookbot pipeline.execute --only <step>`.
+[docs/personal-finance-guide.md](docs/personal-finance-guide.md) walks through it, from the account tree to the
+year lock. [docs/connectors.md](docs/connectors.md) has each connector.
+
+### PyPI (coming)
+
+`bookbot-ledger` is not on PyPI yet. When it is, the install line will be shorter:
 
 ```
 uv tool install --with-executables-from beancount,beanquery,fava "bookbot-ledger[fava,mcp]"
-bookbot mcp setup --client claude-desktop --root /path/to/books
 ```
 
 ## Install
@@ -231,25 +237,26 @@ In a uv project, run each command with `uv run`. `bookbot init` sees the project
 A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the operations, and
 `bookbot help --json` gives them as data (with the `writes` flag of each).
 
-## What is in 0.4
+## What is in 0.5
 
 | Part | Status |
 |---|---|
-| `bookbot init DIR [--demo]`: a new repo of books that passes its checks at once | 0.4 |
-| `check.all`: the book loads, the locks hold, the closed periods match the snapshot, your own command checks | 0.4 |
-| Year and month locks: the plugins, `periods.lock` (command line only), `periods.list`, `snapshot.write` | 0.4 |
-| The refresh pipeline (`sources.yaml`): plan, steps that are your own commands, checks, undo on a failed check, commit of allowed files, run log, morning summary, `schedule.render` | 0.4 |
-| The MCP server: `bookbot mcp serve`, tokens, insert-only audit log, a typed word for each write, `--read-only` | 0.4 |
-| The Bookbot page of Fava, with a localhost guard. Writes off by default. | 0.4 |
-| The rule engine (`bookbot.rules`), as a library for your importer | 0.4 |
-| Connectors: SimpleFIN bank sync, CSV and OFX/QFX file import, EVM wallets (experimental) | 0.5 ([docs/connectors.md](docs/connectors.md)) |
-| Plugins: packages that add operations and connectors, turned on in `books.yaml` (`plugins:`), with the command line as the default surface | 0.5 ([docs/plugins.md](docs/plugins.md)) |
+| `bookbot init DIR [--demo]`: a new repo of books that passes its checks at once | since 0.4 |
+| `check.all`: the book loads, the locks hold, the closed periods match the snapshot, your own command checks | since 0.4 |
+| Year and month locks: the plugins, `periods.lock` (command line only), `periods.list`, `snapshot.write` | since 0.4 |
+| The refresh pipeline (`sources.yaml`): plan, steps, checks, undo on a failed check, commit of allowed files, run log, morning summary, `schedule.render` | since 0.4 |
+| Connectors: SimpleFIN bank sync, CSV (presets for Rocket Money and Mint) and OFX/QFX files. A test run that says what it would write, and checks it ([docs/connectors.md](docs/connectors.md)) | new in 0.5 |
+| The EVM wallet connector, off until you turn it on | new in 0.5, experimental |
+| The MCP server: tokens, insert-only audit log, a typed word for each write, `--read-only` | since 0.4 |
+| The MCP token in the keychain, `bookbot mcp setup` for Claude Code and Claude Desktop, and `setup_problem` when the server cannot start ([docs/mcp.md](docs/mcp.md)) | new in 0.5 |
+| `bookbot doctor`: checks the machine and the books, and says what to fix | new in 0.5 |
+| Set up with Claude: a guide that Claude follows with a person who is new to this ([docs/setup-with-claude.md](docs/setup-with-claude.md)) | new in 0.5 |
+| Plugins: packages that add operations and connectors, turned on in `books.yaml`, with the command line as the default surface ([docs/plugins.md](docs/plugins.md)) | new in 0.5 |
+| The host kit: public names for a repo with its own MCP server or engine ([docs/host-kit.md](docs/host-kit.md)) | new in 0.5 |
+| The Bookbot page of Fava, with a localhost guard. Writes off by default. | since 0.4 |
+| The rule engine (`bookbot.rules`), used by the connectors and as a library | since 0.4 |
 | A review queue: decide waiting lines, and add a rule, from the CLI, MCP and Fava | later |
 | Roles for MCP tokens (reader, bookkeeper) | later |
-
-In 0.4 a pipeline step is a command of your own. From 0.5 a step can name a connector in place of a command: a CSV
-or OFX file in `inbox/`, an export of Rocket Money or Mint, or SimpleFIN (see [docs/connectors.md](docs/connectors.md)
-and [docs/personal-finance-guide.md](docs/personal-finance-guide.md)).
 
 ## Who it is for
 
@@ -272,6 +279,10 @@ the MCP client sends it to the provider of the model. So balances, payees, amoun
 machine. Use an agent only with a provider whose terms you accept for your books. `--read-only` does not change what
 the agent can read. The audit log and the token file stay on your machine.
 
+A connector talks only to the service of its step: SimpleFIN Bridge for `simplefin` (you sign up there), the
+explorer that you name for `evm`. `csv` and `ofx` read local files and make no request. `bookbot doctor` asks
+GitHub for the newest version tag of bookbot (`--offline` skips it).
+
 ## Docs
 
 - [`docs/README.md`](docs/README.md): the list of all docs.
@@ -281,9 +292,11 @@ the agent can read. The audit log and the token file stay on your machine.
 - [`docs/personal-finance-guide.md`](docs/personal-finance-guide.md): personal books, step by step.
 - [`docs/config-reference.md`](docs/config-reference.md): each key of `books.yaml` and `sources.yaml`.
 - [`docs/init.md`](docs/init.md), [`docs/locks.md`](docs/locks.md), [`docs/mcp.md`](docs/mcp.md).
-- [`docs/connectors.md`](docs/connectors.md): connector steps (SimpleFIN, CSV, OFX, EVM). From 0.5.
+- [`docs/connectors.md`](docs/connectors.md): connector steps (SimpleFIN, and the pages of
+  [CSV](docs/connectors/csv.md), [OFX](docs/connectors/ofx.md) and [EVM](docs/connectors/evm.md)).
 - [`docs/plugins.md`](docs/plugins.md): turn a plugin on, see what is wrong, write one (the API in `bookbot.api`).
-  An example plugin is in [`examples/bookbot-hello`](examples/bookbot-hello). From 0.5.
+  An example plugin is in [`examples/bookbot-hello`](examples/bookbot-hello).
+- [`docs/host-kit.md`](docs/host-kit.md): for a repo with its own MCP server or ingestion engine.
 - [`SECURITY.md`](SECURITY.md): the threat model. Read it before you use the Fava page or the MCP server.
 - [`CHANGELOG.md`](CHANGELOG.md): what changed in each version, and what a repo must do.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how to set up, test and send a change.

@@ -34,9 +34,12 @@ bookbot is a tool for one person and one machine.
 
 - stdio only. The client starts the server as you. There is no HTTP surface.
 - The root is fixed at start (`--root`, or the repo of the current folder). No tool takes `root` or `trigger`.
-- The server needs `owner:` and `mcp:` in `books.yaml`, and a valid token in `BOOKBOT_MCP_TOKEN`. It refuses to
-  start with a bad, expired or revoked token, and with no token. It checks the token again at a call when the token
-  file changed, so a revoke works with no restart.
+- The server needs `owner:` and `mcp:` in `books.yaml`, and a valid token: in `BOOKBOT_MCP_TOKEN` when the client
+  sets it, else at the reference `mcp.token` of `books.yaml` (the keychain). It does not serve the books with a bad,
+  expired or revoked token, or with no token. It checks the token again at a call when the token file changed, so a
+  revoke works with no restart.
+- A server that cannot start serves one read tool in place of the others, `setup_problem`: the reason and the fix,
+  after `redact`. No other tool, no book, no prompt, no resource. `--no-fallback` exits at once instead.
 - Each token must be an owner token. A token with another role (`reader`, `bookkeeper`) is refused: roles are not
   enforced yet, so such a token must not get the rights of the owner.
 - `mcp: {require_token: false}` lets the server start with no token. On stdio a token does not stop another user
@@ -95,6 +98,8 @@ ops.attach(server, wrap=guard, confirm=AskPerson(), context_type=Context)  # Eac
 ops.attach(server, wrap=guard, read_only=True)                             # No write tools.
 ```
 
+- Build the list of operations with `bookbot.api.host.mcp_operations(root)`: only the operations on the mcp
+  surface. A filter on `not spec.cli_only` lets through an operation that is not for MCP (`plugins.doctor`).
 - With `confirm=`, each operation that writes is a confirming tool (`bookbot.mcp.tools.confirming_tool`). A dry run
   runs at once. A real write runs the dry run first, then asks the person.
 - `confirm=AskPerson(...)` (`bookbot.mcp.confirm`) asks through the resolvers of the MCP SDK, so it works on each
@@ -162,6 +167,11 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
 - A record with a key that bookbot does not know (for example `Role` or `roles`) makes the store unreadable, and
   each token is refused until the record is corrected. A wrong spelling must not make an owner.
 - `mint`, `revoke` and `migrate_from_db` hold a lock on the folder of the store, so two writers do not lose a record.
+- `mint --keychain` stores the new token in the keychain (macOS `security`, through stdin; Linux `secret-tool`) and
+  prints no secret. If the keychain refuses it, the token is revoked at once. No client config needs the token then:
+  `bookbot mcp setup` writes none.
+- A token ends after its days (90 by default). From 14 days before, `whoami`, `check.all` and `mcp token list`
+  warn.
 
 ## The commit audit
 
@@ -208,10 +218,10 @@ can read the balances and lines of each connected account until it is revoked at
   from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
   claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`, Linux
   `secret-tool`; the value goes on stdin), then reads it back to check it. `sources.yaml` holds only the reference
-  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. NAME, SERVICE and ACCOUNT are
-  letters, digits, `.`, `_`, `@`, `+` and `-` only, so they cannot change the command that stores the secret. The connector
-  process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the environment or the argv of
-  the runner, and a replay never reads it.
+  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. A keychain name (NAME, or SERVICE
+  and ACCOUNT) is letters, digits, `.`, `_`, `@`, `+` and `-` only, so it cannot change the command that stores the
+  secret. The connector process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the
+  environment or the argv of the runner, and a replay never reads it.
 - **A setup token works one time.** If the claim gets HTTP 403, someone may have claimed the token first. Revoke it at
   the server and make a new one. A setup token in output is masked by `redact` (a URL in base64), and an access URL
   by the user-and-password filter.
@@ -286,7 +296,9 @@ cannot sandbox it. What bookbot controls is exposure:
 
 The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.
 The token store is written with mode 600 (it holds hashes only). The files of `bookbot init` hold no secret and
-follow your umask. The log of a background run is mode 600.
+follow your umask. The log of a background run is mode 600. The saved answers of a connector are mode 600 in a
+folder of mode 700. `bookbot mcp setup` keeps a copy of each client config that it changes, with mode 600
+(`*.bookbot-backup-*`, in the starter `.gitignore`). `bookbot doctor` writes nothing and never shows a secret.
 
 A whole-file write goes to a temp file with a random name in the same folder, then replaces the file in one step.
 A reader never sees half a file, and a symlink at the path is replaced, not followed. Files that are appended to or

@@ -32,7 +32,8 @@ would wait, and whether the checks pass). Read it to the person before a real ru
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
-tools (see `docs/connectors.md`). `books.yaml` can keep them away from agents: `plugins: {simplefin: {surfaces: [cli]}}`.
+tools (see `docs/connectors.md`). `books.yaml` can keep all of them away from agents:
+`plugins: {simplefin: {surfaces: [cli]}}`.
 `pipeline_run` and `pipeline_execute` do make a request when the person types `REFRESH`: the real run runs each due
 step, the simplefin step too, and that request counts toward the daily budget. Their dry run sends none.
 
@@ -50,9 +51,10 @@ A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
 2. Asks the person, through the client, to type the word of the operation. The question shows the arguments of the
-   call (each one that is not its default, after `redact`, never cut), the dry run (after `redact`, its first 700
-   characters, between `<<<` and `>>>`), a digest of the arguments and the whole dry run, and a request id. The
-   server refuses to ask when the arguments are longer than 2000 characters.
+   call (each one that is not its default, after `redact`, never cut), the dry run between `<<<` and `>>>` (after
+   `redact`: its `summary`, the new lines of each previewed step up to 2500 characters, then the result as JSON up
+   to 700 characters), a digest of the arguments and the whole dry run, and a request id. The server refuses to ask
+   when the arguments are longer than 2000 characters.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.
@@ -176,12 +178,13 @@ given is still checked. The default is `true`. A command line option or an env v
 - `--scope local`: the server `bookbot` in `~/.claude.json`, for this folder only, with the full root. The project
   server `books` is turned off (`disabledMcpjsonServers`), so that two servers do not start.
 
-By hand, the project server is:
+By hand, the project server is (the full path is what `command -v bookbot-mcp` prints; after `uv tool install`
+it is `.local/bin/bookbot-mcp` in your home folder):
 
 ```json
 {
   "mcpServers": {
-    "books": {"type": "stdio", "command": "/Users/you/.local/bin/bookbot-mcp", "args": ["--root", "."]}
+    "books": {"type": "stdio", "command": "/full/path/to/bookbot-mcp", "args": ["--root", "."]}
   }
 }
 ```
@@ -205,7 +208,7 @@ servers. By hand:
 ```json
 {
   "mcpServers": {
-    "bookbot": {"command": "/Users/you/.local/bin/bookbot-mcp", "args": ["--root", "/Users/you/books"]}
+    "bookbot": {"command": "/full/path/to/bookbot-mcp", "args": ["--root", "/full/path/to/books"]}
   }
 }
 ```

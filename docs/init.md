@@ -30,7 +30,7 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 | `books/snapshot.json` | The digests of the closed periods. |
 | `docs/decisions.md` | The decisions of the owner, one dated row each. |
 | `AGENTS.md`, `CLAUDE.md` | The rules for agents. `CLAUDE.md` imports `AGENTS.md`. |
-| `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the load cache, secrets. |
+| `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the backups of `bookbot mcp setup`, the load cache, secrets. |
 | `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`, with no token: the server reads it from the keychain (`books.yaml mcp.token`). `bookbot mcp setup` writes the full path of the command. |
 | `.pre-commit-config.yaml` | A hook that runs `bookbot check.all --no-commands` before each commit. |
 | `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token`, and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
@@ -38,8 +38,9 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 
 It also makes the folder `inbox/` (not in git): put each export of a bank or an app in `inbox/<source>/`.
 
-The main file includes `years/*.beancount` and `imports/*.beancount`. A new year needs no edit of the main file. A glob that matches no
-file is an error in Beancount, so `init` writes the file of the current year (`--year` picks another one).
+The main file includes `years/*.beancount` and `imports/*.beancount`. A new year needs no edit of the main file. A
+glob that matches no file is an error in Beancount, so `init` writes the file of the current year (`--year` picks
+another one).
 
 `init` never overwrites a file. If one of its files exists, it says which, and writes nothing. Other files in the
 folder (a README, a `.git` folder) are fine.
@@ -77,11 +78,15 @@ entry. Undo the change, and the check passes again.
 1. `git init`, then commit the files.
 2. `pre-commit install`, if you use pre-commit. In a uv project, the hook entry is
    `uv run bookbot check.all --no-commands` (`--uv`).
-3. In `.mcp.json`, `bookbot-mcp` must be on the PATH of your MCP client. In a uv project, `init` writes the command
-   `uv` with the arguments `run bookbot-mcp --root .` (`--uv`).
+3. Connect an agent: `bookbot mcp token mint --name laptop --keychain`, then `bookbot mcp setup --client
+   claude-code` (a dry run; add `--no-dry-run` to write). `setup` puts the full path of `bookbot-mcp` in `.mcp.json`.
+   In a uv project, `init` writes the command `uv` with the arguments `run bookbot-mcp --root .` (`--uv`). See
+   `docs/mcp.md`.
 4. Add accounts to `accounts.beancount`, and entries to the year files.
-5. Add a step to `sources.yaml` when you have an importer.
+5. Add a step to `sources.yaml`: a connector for a CSV or OFX file in `inbox/`, or SimpleFIN (`docs/connectors.md`),
+   or a command of your own.
 6. Lock a year when it is final: see `docs/locks.md`.
+7. `bookbot doctor` checks the setup and says what to fix.
 
 For the Bookbot page in Fava, add this entry to a ledger file (it loads code, so it is not in the main file by
 default): `2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"`.

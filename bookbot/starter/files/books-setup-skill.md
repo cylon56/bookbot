@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v{{version}}/docs/s
    Commit.
 5. The dry run, and say it in words: `bookbot pipeline.execute --only <id>`. Read `summary` and
    `previews[0].new_lines`. Fix each alert: `NOT READ` (a file that the globs do not read), `NOT MAPPED`,
-   `Invalid reference to inactive account` (a line older than the open date: set `since`), `BALANCE DRIFT`,
+   `NOT OPEN` (a line older than the open date waits: set `since`), `BALANCE DRIFT`,
    `LATE LINE`.
 6. The write: over MCP, `pipeline_execute` with `only: [<id>]`, `commit: true`, `dry_run: false`; the owner types
    REFRESH in the form. Or give the owner the command `bookbot pipeline.execute --only <id> --no-dry-run --commit`.

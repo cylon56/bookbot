@@ -392,7 +392,7 @@ The alerts of a step, and what to do:
 |---|---|
 | `NOT READ: inbox/checking/ has 1 file(s) that files does not match ...: Checking-Activity.CSV (the case of its name differs from *.csv: add "inbox/checking/*.CSV" to files)` | Add the glob that it names. A glob is exact about case. |
 | `NOT MAPPED: CSV account '...'` | Map the account of the file in `accounts`, or list it in `ignore_accounts`. |
-| `Invalid reference to inactive account '...'` (in `check_errors`, with `would_fail: true`) | A line is older than the `open` of its account. Set `since` to the start date, or open the account earlier. |
+| `NOT OPEN: Assets:... opens on 2026-09-01. Line ... is dated outside it and is not imported.` | A line is older than the `open` of its account. It waits, and the other lines are posted. Set `since` to the start date, or open the account earlier. |
 | `BALANCE DRIFT` | The balance of the file and the book differ: a missing opening balance, or two sources for one account. |
 | `LATE LINE` | A new line is dated before a `balance` entry of the book, so that balance breaks. See "A late line" in `connectors.md`. |
 | `CSV COLUMNS`, `BAD ROWS` | The header or the date format does not fit. Check `columns`, `date_format` and `skip_lines`. |
@@ -870,7 +870,7 @@ Read `SECURITY.md`. The short form:
 | You see | What to do |
 |---|---|
 | `{"ok": false, "error": ".../books.yaml: books.personal.mian: Extra inputs are not permitted"}` | A key of `books.yaml` is wrong. The error names it. |
-| A Python traceback with `ValidationError for Pipeline` | A key of `sources.yaml` is wrong. The last lines name it. |
+| `{"ok": false, "error": ".../sources.yaml: steps.0.bogus: Extra inputs are not permitted"}` | A key of `sources.yaml` is wrong. The error names it. |
 | `no books.yaml in ... or above it` | Run the command in the repo, or give `--root`. |
 | `Year 2025 is locked, but its entries changed` | Undo the change (`git checkout -- FILE`). If you approve the change, relock (section 12). |
 | `Balance failed for 'Assets:...': expected X != accumulated Y` | A line is missing, double, or has the wrong sign. Query the account (section 10). |
@@ -880,5 +880,5 @@ Read `SECURITY.md`. The short form:
 | A write over MCP: `this client cannot ask (it has no form elicitation)` | The client has no form for the typed word. Run the write on the command line (`--no-dry-run`) or on the Fava page. |
 | The client shows the server as failed, or it has one tool only, `setup_problem` | The server could not start. Call `setup_problem`, or run `uv run bookbot doctor`: each says what to fix. |
 | `NOT READ: inbox/... has 1 file(s) that files does not match` | A file of the inbox was not read. Add the glob that the alert names (often the `.CSV` case). |
-| `Invalid reference to inactive account '...'` | A line is older than the `open` of its account. Set `since` on the step, or open the account earlier. |
+| `NOT OPEN: ... opens on <date>` | A line is older than the `open` of its account, so it waits. Set `since` on the step, or open the account earlier. |
 | `Writes are off on the Fava surface.` | Expected. Set `fava: {writes: true}` only if that is safe on your machine. |

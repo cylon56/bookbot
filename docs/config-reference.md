@@ -1,8 +1,7 @@
 # Configuration reference
 
-This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.4 reads them, with the keys that 0.5
-adds (marked "0.5"). The source of truth is the
-pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If this page and the code do not agree,
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.5 reads them. A key that is new in 0.5
+is marked "0.5". The source of truth is the pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If this page and the code do not agree,
 the code is right: please report the difference.
 
 Both files are code. They name commands that bookbot runs and modules that it imports. Review a change of them as a
@@ -31,8 +30,8 @@ How to read the tables:
 
   The Bookbot page of Fava shows the same error, and the other pages of Fava still work.
 - `id` or `root` in a book stops the load with a Python traceback (`TypeError`). bookbot sets them: do not give them.
-- `sources.yaml`: each level is strict, the top level too. In 0.4 an error in `sources.yaml` prints a Python
-  traceback (a pydantic `ValidationError`) and exits with 1. The last lines name the key.
+- `sources.yaml`: each level is strict, the top level too. An error is a `ConfigError` too: one JSON line that
+  names the file and each key, and exit 2. The options of a connector step are checked when the file loads.
 - bookbot reads `books.yaml` one time for each process. Restart Fava and the MCP server after you change it.
 
 ---
@@ -118,7 +117,7 @@ The MCP server needs `owner` and `mcp`. The audit log records `name <email>` as 
 | `tokens_file` | path | - | yes | The token store (YAML). It holds a sha256 of each secret, never a secret. You can commit it. |
 | `audit_db` | path | - | yes | The audit log (SQLite, insert-only). Keep it out of git. `bookbot init` puts it in `.ingest/`. |
 | `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. See `mcp.md`. |
-| `token` | `str` | - | no | Where the server finds its token when the env variable `BOOKBOT_MCP_TOKEN` is not set: a reference, never the token. `keychain:NAME` (macOS: service NAME, account `bookbot`; Linux: `secret-tool`, service `bookbot`, name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`. `bookbot init` writes `keychain:bookbot-mcp`. `bookbot mcp token mint --name X --keychain` stores a new token there and prints no secret. |
+| `token` | `str` | - | no | 0.5. Where the server finds its token when the env variable `BOOKBOT_MCP_TOKEN` is not set: a reference, never the token. `keychain:NAME` (macOS: service NAME, account `bookbot`; Linux: `secret-tool`, service `bookbot`, name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`. `bookbot init` writes `keychain:bookbot-mcp`. `bookbot mcp token mint --name X --keychain` stores a new token there and prints no secret. |
 | `config_file` | path | none | no | Server settings of the repo. bookbot does not read it. |
 
 ### checks
@@ -220,8 +219,8 @@ An item of `preflight` or `checks`.
 | `id` | `str` | - | yes | Unique. |
 | `name` | `str` | `""` | no | For the log and the summary. |
 | `run` | `list[str]` | `[]` | one of `run`, `connector` | The command, run from the repo root. Its last output line can be the [step report](#the-step-report). |
-| `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `evm` (a plugin of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. In 0.4 the runner stops with an error. |
-| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. |
+| `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `evm` (a plugin of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. |
+| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. The options of each connector: `simplefin` in `connectors.md` (with `known_ids`, the ids of an older importer), and the pages of `csv`, `ofx` and `evm`. |
 | `schedule` | `daily`, `weekly`, `monthly`, `manual` | `daily` | no | When the step is due. `manual`: only with `--only ID`. |
 | `timeout` | `int` (seconds) | `300` | no | |
 | `needs` | `list[str]` | `[]` | no | Steps that run first. A due step pulls them in. |
@@ -229,8 +228,8 @@ An item of `preflight` or `checks`.
 | `writes` | `list[str]` (globs) | `[]` | no | The only files that the step may change. A run commits only these (and `pipeline.writes`). |
 | `windowed` | `bool` | `false` | no | `true`: the runner replaces the value after `--days` in `run` with the fetch window. |
 | `window` | [window](#window) | the defaults below | no | |
-| `secret` | `str` | `""` | no | A reference: `keychain:NAME`, `keychain:SERVICE/ACCOUNT` (an item that another tool stored: macOS service and account) or `env:NAME`. A value is refused at load. bookbot reads nothing from it in 0.4: your step reads the secret. In 0.5 a connector step reads it in the connector process. |
-| `profile` | `auto-post`, `staged`, `""` | `""` | no | Not used by bookbot 0.4. |
+| `secret` | `str` | `""` | no | A reference: `keychain:NAME`, `keychain:SERVICE/ACCOUNT` (an item that another tool stored: macOS service and account) or `env:NAME`. A keychain name is letters, digits and `. _ @ + -`. A value is refused at load. A `run:` step reads the secret itself. A connector step reads it in the connector process: never in argv or in the output. |
+| `profile` | `auto-post`, `staged`, `""` | `""` | no | A connector step: `staged` gives each new line the flag `!`, also a line that a rule matched. Else a matched line gets `*`. |
 | `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`). |
 | `fed_by` | `str` | `""` | no | 0.5. Who gathers the data of the step outside the pipeline: an agent, a person (for example `"the mail agent"`). Set: the step is never due, also not with `everything` or as a `needs` of a due step. `pipeline.plan` lists it in `not_due_steps` with the reason `fed by <who>`, and `pipeline.morning` lists it under "Fed elsewhere", not as skipped or not due. It runs only when asked by name (`--only ID`). The sources that it feeds still go old after their `stale_days`. |
 
@@ -243,7 +242,7 @@ the morning summary can say who feeds the step, and a reader of `sources.yaml` s
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `days` | `int` | `30` | The normal fetch window. |
+| `days` | `int` | `30` | The normal fetch window. A connector step that does not set it asks for the days of its connector (14 for `simplefin`). |
 | `margin` | `int` | `7` | Days added after an outage. |
 | `catch_up_max` | `int` | `90` | The most days to ask for. Beyond it the plan shows a `FETCH GAP` (fill it with an export). |
 
@@ -254,7 +253,7 @@ the morning summary can say who feeds the step, and a reader of `sources.yaml` s
 | `id` | `str` | - | yes | Unique. |
 | `name` | `str` | `""` | no | |
 | `book` | `str` | - | yes | A book id. bookbot does not check that it exists. |
-| `entity` | `str` | `""` | no | Not used by bookbot 0.4. |
+| `entity` | `str` | `""` | no | Not used by bookbot. |
 | `files` | `list[str]` (globs) | `[]` | no | The ledger files of the source. The age is the newest entry date in them. |
 | `input` | map `{file, key}` | none | no | A hand-kept input file. `file` (required in the map) can have `{year}`. With `key` (a dotted path in a YAML file) the date is that value. With no `key` it is the date of the last commit that changed the file. |
 | `schedule` | `daily`, `weekly`, `monthly`, `manual`, `closed` | `manual` | no | `closed`: a source that is no longer used. |
@@ -287,7 +286,8 @@ The runner reads the last output line of a step, if it is a JSON object:
 
 | Variable | Meaning |
 |---|---|
-| `BOOKBOT_MCP_TOKEN` | The token of the MCP server. The MCP client sets it. Never put it in git. |
+| `BOOKBOT_MCP_TOKEN` | The token of the MCP server, when the client sets it. It wins over `mcp.token` of `books.yaml` (the keychain). Never put it in git. |
+| `BOOKBOT_KEYCHAIN_FILE=<file>` | 0.5. macOS: a keychain file to use in place of the default one, for a test or a sandbox. Not for daily use. |
 | `BOOKBOT_TRUST_ROOT=1` | Use a `books.yaml` that another user owns (for example in a container). |
 | `BOOKBOT_PLUGINS_STRICT=1` | 0.5. A plugin (or an `operations:` module) that fails to load is an error: the command line exits 2, and the MCP server does not start. Set it in CI and in the pre-commit hook. |
 | `BOOKBOT_FAVA_WRITES=0` | No real write on the Fava surface for this process. It cannot turn writes on. |
@@ -306,5 +306,6 @@ The runner reads the last output line of a step, if it is a JSON object:
 - An operation that writes is a dry run unless you give `--no-dry-run`.
 - `bookbot help` lists the operations. `bookbot help --json` gives them as data, with the JSON Schema of each input
   and output.
-- `bookbot init` and `bookbot mcp` are commands, not operations. They need no `books.yaml` (`init`) or read it
-  themselves (`mcp`).
+- A list field takes its values after one flag: `--only a b`. A second `--only` replaces the first.
+- `bookbot init`, `bookbot doctor`, `bookbot mcp` and `bookbot --version` are commands, not operations. `init` and
+  `doctor` need no `books.yaml`; `mcp` reads it itself.

@@ -16,8 +16,9 @@ flowchart LR
 
 ## Operations
 
-An operation is one typed function: a pydantic input, a pydantic output, and a help text. bookbot has 16. A repo
-adds its own with `@op` and the `operations` key of `books.yaml`.
+An operation is one typed function: a pydantic input, a pydantic output, and a help text. bookbot has 18, and its
+`simplefin` plugin adds 6. A repo adds its own with `@op` and the `operations` key of `books.yaml`. A plugin package
+adds more, once `books.yaml` turns it on (see `plugins.md`).
 
 ```
 bookbot help           # the list. "(writes)" marks an operation that writes.
@@ -45,6 +46,9 @@ Each operation that writes has a word:
 | `pipeline.execute` | `REFRESH` | CLI, MCP, API |
 | `periods.lock` | `LOCK` | CLI only |
 | `snapshot.write` | `SNAPSHOT` | CLI only |
+| `simplefin.remap` | `REMAP` | CLI, MCP, API |
+| `simplefin.replay` | `REFRESH` | CLI, MCP, API |
+| `simplefin.claim` | `CLAIM` | CLI only |
 
 - **Command line.** `--no-dry-run` writes. It asks for no word: the command line is your surface. See `SECURITY.md`.
 - **MCP.** The server runs the dry run, then asks the person, through the client, to type the word. The agent cannot
@@ -68,9 +72,14 @@ A request cannot set `root` or `trigger`.
 ## Command line only
 
 An operation with `cli_only` is for a person at a terminal only. It is not an MCP tool, the Fava page does not list
-it, and the API refuses it. `periods.lock` and `snapshot.write` are `cli_only`. So an agent cannot lock, relock or
-rewrite the snapshot through MCP or Fava. On the command line, `bookbot init` writes Claude Code deny rules
-(`.claude/settings.json`). That is a speed bump: an agent with a shell can still get around it (see `SECURITY.md`). Do not let an agent run `--no-dry-run` with no prompt.
+it, and the API refuses it. `periods.lock`, `snapshot.write`, `simplefin.claim` and `simplefin.fetch_accounts` are
+`cli_only`. So an agent cannot lock, relock or rewrite the snapshot through MCP or Fava, and cannot make a request
+to SimpleFIN outside a run of the pipeline. On the command line, `bookbot init` writes Claude Code deny rules
+(`.claude/settings.json`). That is a speed bump: an agent with a shell can still get around it (see `SECURITY.md`).
+Do not let an agent run `--no-dry-run` with no prompt.
+
+An operation of a plugin runs on a surface only when its manifest and the grant in `books.yaml` allow it. The
+default grant is `[cli]`. See `plugins.md`.
 
 ## Locks and the snapshot
 
@@ -89,8 +98,8 @@ See `locks.md`.
 
 `sources.yaml` names the refresh pipeline:
 
-- A **step** is a command that changes files: an importer, for example. `writes` lists the only files that it may
-  change. The last output line of a step can be a JSON report (counts, `skipped`, `alerts`, `needs_decision`).
+- A **step** changes files: a command of your own (`run:`), or a connector of bookbot (`connector:`, for example a
+  CSV file or a SimpleFIN bank feed). `writes` lists the only files that it may change. The last output line of a step can be a JSON report (counts, `skipped`, `alerts`, `needs_decision`).
 - A **source** is data that the books depend on, with an age. `stale_days` makes an old source show in the plan.
 
 `bookbot pipeline.execute --no-dry-run` runs the pipeline as one transaction:
@@ -106,7 +115,8 @@ See `locks.md`.
 progress or the last one, and `pipeline.morning` a short summary. `schedule.render` gives the files for cron,
 launchd, GitHub Actions and a cloud routine.
 
-In 0.4 a step is a command of your own (`run:`). Built-in connectors come in 0.5 (see `connectors.md`).
+A connector step needs no code of your own. See `connectors.md`. A step that someone else feeds (an agent that
+reads mail, a person who types a statement) has `fed_by`: it is never due.
 
 ## Checks
 

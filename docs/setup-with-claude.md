@@ -313,7 +313,7 @@ Run `~/.local/bin/bookbot check.all`, then commit ("Accounts").
    |---|---|
    | `NOT READ: inbox/... has 1 file(s) that files does not match` | The globs miss a file (often `.CSV` in place of `.csv`). Add the glob that the alert names. |
    | `NOT MAPPED: CSV account '...'` | Ask: which book account, or leave it out (`ignore_accounts`). |
-   | `Invalid reference to inactive account` | A line is older than the start date. Set `since`, or open the accounts earlier. |
+   | `NOT OPEN: ... opens on <date>` | A line is older than the open date of its account. It waits; the other lines come in. Set `since` to the start date, or open the account earlier. |
    | `BALANCE DRIFT` | The file's balance and the book differ: a missing opening balance, or two sources for one account. |
    | `LATE LINE` | A new line is dated before a balance entry of the book. Ask the person. |
    | `nothing new` and no alert | The folder is empty, or every line is in the book already. |

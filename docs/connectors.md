@@ -305,7 +305,9 @@ affects. The mapping of the old id is still the one place that says which book a
   Both end the step as skipped.
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
   say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
-  would write".
+  would write". `BAD AMOUNT`: an amount that is not a plain number (NaN, Infinity, more than 15 digits before the
+  point); that line is skipped, the others are posted. `NOT READ` (`csv`, `ofx`): a file in the folder that no glob
+  of `files` reads, for example `Statement.CSV` for `*.csv`.
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
   mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
   only.

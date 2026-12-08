@@ -74,7 +74,7 @@ Open Settings, then "Actions", then "General".
 Open Settings, then "Rules", then "Rulesets".
 
 1. A branch ruleset for the default branch: require a pull request, require the status checks `test (3.11)`,
-   `test (3.13)`, `test (3.14)`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
+   `test (3.13)`, `test (3.14)`, `test (3.15)`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
    bypass list if you push release commits directly.
 2. A tag ruleset for `v*`: turn on "Restrict creations", "Restrict updates" and "Restrict deletions", and add
    yourself to the bypass list. A tag starts a release, so only the maintainer may make one. The `pypi`
@@ -117,6 +117,9 @@ gh repo edit cylon56/bookbot \
    - In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)`. Start the part with one or two
      sentences: what the version is for, and whether the lock digests, the month digests of the snapshot and the
      run log text changed. Put "Changes that a repo must act on" first.
+   - The install lines of the docs name the new tag: `grep -rn '@v[0-9]' README.md docs` shows `@vX.Y.Z` only. The
+     paste-in prompt of the README and the skill that `bookbot init` writes fetch `docs/setup-with-claude.md` of
+     that tag.
 3. Check on your machine:
 
    ```
@@ -153,7 +156,9 @@ The tag must be `v` plus `__version__`, or the workflow stops. A signed tag is b
 ### After the release
 
 1. Open <https://pypi.org/project/bookbot-ledger/>. Check the version, the text and the links.
-2. Check that it installs and runs: `uvx --from bookbot-ledger==X.Y.Z bookbot help`.
+2. Check that it installs and runs: `uvx --from bookbot-ledger==X.Y.Z bookbot help`. Check the install line of the
+   README too, in a new Terminal window: `uv tool install ... @vX.Y.Z`, then `bookbot --version`, and the `curl`
+   line of the paste-in prompt.
 3. Check the attestations:
 
    ```

@@ -78,7 +78,8 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
         server["command"] = "uv"
     hook = files[".pre-commit-config.yaml"]
     hook = "\n".join(line for line in hook.split("\n") if not line.startswith("# In a uv project"))
-    hook = hook.replace("entry: bookbot check.all", "entry: uv run bookbot check.all")
+    hook = hook.replace("entry: env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all",
+                        "entry: env BOOKBOT_PLUGINS_STRICT=1 uv run bookbot check.all")
     return {**files, ".mcp.json": json.dumps(mcp, indent=2) + "\n", ".pre-commit-config.yaml": hook}
 
 

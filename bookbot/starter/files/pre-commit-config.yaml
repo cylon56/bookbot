@@ -5,7 +5,7 @@ repos:
     hooks:
       - id: bookbot-check
         name: bookbot check.all
-        entry: bookbot check.all --no-commands
+        entry: env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all --no-commands
         language: system
         pass_filenames: false
         always_run: true

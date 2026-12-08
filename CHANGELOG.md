@@ -206,6 +206,12 @@ New, the setup:
   `mcp setup`). A `csv` step with the `rocket-money` preset as the example of the starter `sources.yaml`. And
   `.claude/skills/books-setup/SKILL.md`: a Claude Code skill for later setup tasks, which names the guide of its
   version.
+- Starter dashboards in Fava (`docs/dashboards.md`). `bookbot init` (blank and `--demo`) writes
+  `books/<name>/dashboards.tsx` and turns it on in `main.beancount` (one `fava-extension` line for
+  `fava_dashboards`). Six pages: Overview, Net worth, Spending, Income and expenses, Cash and cards, and Review (the
+  lines that wait for a decision, with a link to each in Fava's journal). They use no account name: only the four
+  roots and the operating currency. The `fava` extra now installs `fava-dashboards>=2.0.3`. The user needs no Node:
+  the bundle comes built, and `python -m bookbot.starter.build_dashboards` rebuilds it from its sources.
 - Python 3.15. The tests run on 3.11, 3.13, 3.14 and 3.15 in CI, and `bookbot-mcp` starts on 3.14 and 3.15. No
   install line needs `--python 3.13` any more.
 

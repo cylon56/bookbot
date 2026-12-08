@@ -20,7 +20,8 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 |---|---|
 | `books.yaml` | The facts of the repo: the book, its main file, its locks file, the snapshot file. |
 | `sources.yaml` | The refresh pipeline. It has no step yet, and one example `csv` step in comments. |
-| `books/<name>/main.beancount` | Options, plugins and includes only. Never an entry. |
+| `books/<name>/main.beancount` | Options, plugins and includes, and the line that turns on the dashboards. Never an entry of the books. |
+| `books/<name>/dashboards.tsx` | The starter dashboards of Fava (fava-dashboards 2.x): Overview, Net worth, Spending, Income and expenses, Cash and cards, Review. Yours to edit. See `docs/dashboards.md`. |
 | `books/<name>/accounts.beancount` | Open entries and commodities. |
 | `books/<name>/prices.beancount` | Prices. |
 | `books/<name>/locks.beancount` | The year and month locks. `bookbot periods.lock` writes them. |
@@ -88,5 +89,6 @@ entry. Undo the change, and the check passes again.
 6. Lock a year when it is final: see `docs/locks.md`.
 7. `bookbot doctor` checks the setup and says what to fix.
 
-For the Bookbot page in Fava, add this entry to a ledger file (it loads code, so it is not in the main file by
-default): `2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"`.
+The dashboards are on at once: start Fava and choose "Dashboards" in the sidebar (they need the `fava` extra; see
+`docs/dashboards.md`). For the Bookbot page in Fava, add this entry to a ledger file (it loads code of bookbot, so it
+is not on by default): `2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"`.

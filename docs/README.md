@@ -10,6 +10,8 @@ terminal, else the quickstart.
 - [`setup-with-claude.md`](setup-with-claude.md): the guide for an agent that sets up the books with a person who is
   new to this. The paste-in prompt of the README fetches it.
 - [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.
+- [`dashboards.md`](dashboards.md) (0.5): the starter dashboards in Fava that `init` writes. What each page shows,
+  how the numbers are made, and how to change them.
 - [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step. The account tree, history
   from bank files, rules, balance assertions, the monthly close, the year lock, Fava, agents, scheduling, backups.
 

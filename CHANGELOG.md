@@ -263,6 +263,25 @@ Fixes (the connector ones are from a review before the release; the `csv` merge 
 - `pipeline.morning` cut a long alert inside a word, and a `fed_by` with brackets gave nested brackets
   ("mail (fed by an agent (docs/x.md))"). A long alert is now cut at the end of a word and ends with "…" (the alerts of
   `pipeline.status` too). A step fed elsewhere is "<step> fed by <who>", and the line joins them with "; ".
+- The confirm form of a write over MCP was hard to read: its first line was cut mid-sentence, it said "Dry run:
+  nothing changed" in the box that makes the change, and the word came after raw Beancount with `import-id` lines
+  and a JSON dump. It now starts with what happens if the person types the word ("If you type REFRESH, bookbot will
+  run rocket-money, then the checks, then commit if they pass."), then the counts, the new entries one line each
+  (date, payee, amount, from which account to which; the first 15, then "… N more"), the tool and its arguments, the
+  digest and the request id, and the word. The digest still covers the whole dry run.
+- A line that waits (`!`) kept no trace of the app's category when the category map did not have it, so deciding it
+  meant opening the bank file again. A `csv` preset (`rocket-money`, `mint`) now writes it on the line as
+  `category: "<name>"`, and the decision's `basis` says `app category: <name>`. The import id does not change.
+- The dry-run summary of a step cut its first alert inside a word (`add "in.`). It is now cut at the end of a word.
+- `bookbot doctor` said to open a new Terminal window when `~/.local/bin` is not on the PATH. With uv from Homebrew no
+  installer added it, so it now says `uv tool update-shell`.
+- `whoami` and `mcp token list` said 89 days for a new 90-day token. The days left now count by the calendar (UTC).
+- `docs/setup-with-claude.md` and the `books-setup` skill: uv found elsewhere (Homebrew) is used where it is, with no
+  hard-coded `~/.local/bin/uv`; the person chooses the git name and email before the first commit (git no longer
+  guesses the Mac's user and computer name); a command that needs a folder says it (`cd <dir> && ...` or `--root`);
+  `csv-peek` reads a Windows-1252 bank file; commits add files by name, never `git add -A`, so the changed
+  `.mcp.json` stays out; full paths for `bookbot` and `fava`; how to list the `!` lines with their category;
+  SimpleFIN costs about $15 a year; step 0 fits the README's one-line start. `AGENTS.md` says to commit by name.
 
 Security:
 

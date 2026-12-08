@@ -77,3 +77,21 @@ def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
 
 `confirming_tool(spec, AskPerson(...), Context)` is built on the same code: its prepare is the dry run of the
 operation, and its word is the word of the operation.
+
+## The MCP kit for the guard and the audit log of your server
+
+A repo server has a guard around each tool (a token check, an audit row, errors that the client can read). Take the
+parts it needs from `bookbot.api.host`, not from `bookbot.mcp.*`:
+
+| Name | What it is |
+|---|---|
+| `AskPerson`, `ConfirmationUnavailable`, `QUESTION_TTL` | How a confirming tool asks; the refusal of a client that cannot ask; the seconds that a question stays open (use it for `RequestStateSecurity.ephemeral(ttl=...)` too) |
+| `can_elicit(ctx)` | True when the client declared form elicitation |
+| `confirm_word(years, book_word="BOOK", change_word="CHANGE {year}")` | The word for a write: `BOOK`, or `CHANGE <year>` for closed years |
+| `Questions(ttl)`, `digest(data)` | The open questions of a tool (one answer per request id); a short sha256 of JSON data |
+| `PLAN_ARG`, `ANSWER_ARG`, `RESOLVED_ARGS` | The parameters that the MCP SDK fills in a confirming tool. Leave them out of audit rows |
+| `read_tools(tools, write_names)` | The tools that are not writes, for a read-only server |
+| `KIND_KEY`, `USER_INTERACTION_KEY` | The `_meta` keys of a tool: its kind (`bookbot/kind`), and `anthropic/requiresUserInteraction` for a confirming tool |
+| `client_of(context)` | (protocol version, "client name and version") of a call, after `redact` |
+| `Token`, `AuthError`, `token_fields`, `audit_schema`, `args_digest` | The token record, the refusal, the fields of the token file, the SQL of the insert-only audit table, the sha256 of the arguments of a row |
+| `redact(text)` | Mask secrets of a known form (also in `bookbot.api`) |

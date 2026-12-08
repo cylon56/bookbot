@@ -53,18 +53,13 @@ from bookbot.catalog import load_operations, problems
 from bookbot.config import CONFIG_NAME, ConfigError, load_books
 from bookbot.mcp import auth, table
 from bookbot.mcp.confirm import QUESTION_TTL, AskPerson
-from bookbot.mcp.table import tool_kind
+from bookbot.mcp.table import KIND_KEY, USER_INTERACTION_KEY, tool_kind
 from bookbot.mcp.tools import RESOLVED_ARGS
 from bookbot.security import redact
 
 TOKEN_ENV = "BOOKBOT_MCP_TOKEN"
 SURFACE = "mcp-stdio"
 NO_TOKEN = "none"  # The token id in the audit log when books.yaml lets the server run with no token.
-KIND_KEY = "bookbot/kind"  # The key in the `_meta` of each tool that holds its kind.
-# In the `_meta` of each tool of kind confirm. Claude Code then asks the person before each call of the tool, also in
-# its auto and bypassPermissions modes, and refuses the call where it cannot ask (claude -p). A second human gate,
-# before the question of the server. Other clients ignore it.
-USER_INTERACTION_KEY = "anthropic/requiresUserInteraction"
 PLUGIN_KEY = "bookbot/plugin"  # The key in the `_meta` of a tool of a plugin: "<name>@<version>".
 KINDS = ("read", "dry-run", "confirm")  # The kinds that this server serves. (auth.KINDS also has draft: unused.)
 CLI_HINT = ("To write without MCP, run the operation on the command line (`bookbot <operation> --no-dry-run`) or "

@@ -25,6 +25,16 @@ _NAMES = {
     "ARGS_MAX": "bookbot.mcp.tools:ARGS_MAX", "AskPerson": "bookbot.mcp.confirm:AskPerson",
     "ConfirmationUnavailable": "bookbot.mcp.confirm:ConfirmationUnavailable",
     "confirm_word": "bookbot.mcp.confirm:confirm_word",
+    # The MCP kit that a repo server uses: its guard, its audit log, its tokens (API 1.1).
+    "QUESTION_TTL": "bookbot.mcp.confirm:QUESTION_TTL", "can_elicit": "bookbot.mcp.confirm:can_elicit",
+    "read_tools": "bookbot.mcp.confirm:read_tools", "Questions": "bookbot.mcp.tools:Questions",
+    "digest": "bookbot.mcp.tools:digest", "PLAN_ARG": "bookbot.mcp.tools:PLAN_ARG",
+    "ANSWER_ARG": "bookbot.mcp.tools:ANSWER_ARG", "RESOLVED_ARGS": "bookbot.mcp.tools:RESOLVED_ARGS",
+    "KIND_KEY": "bookbot.mcp.table:KIND_KEY", "USER_INTERACTION_KEY": "bookbot.mcp.table:USER_INTERACTION_KEY",
+    "client_of": "bookbot.mcp.server:client_of", "Token": "bookbot.mcp.auth:Token",
+    "AuthError": "bookbot.mcp.auth:AuthError", "token_fields": "bookbot.mcp.auth:FIELDS",
+    "audit_schema": "bookbot.mcp.auth:SCHEMA", "args_digest": "bookbot.mcp.auth:args_digest",
+    "redact": "bookbot.security:redact",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }

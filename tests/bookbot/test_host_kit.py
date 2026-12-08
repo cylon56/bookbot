@@ -341,3 +341,29 @@ def test_the_tool_has_the_inputs_of_the_write_and_a_direct_call_is_refused():
     assert books.lines == []
     with pytest.raises(ValueError, match="needs a `preview` parameter"):
         host.asking_tool(lambda line: None, prepare=lambda line: None, asker=host.AskPerson(), context_type=object)
+
+
+# K3: the MCP kit that a repo server uses
+
+
+def test_the_mcp_kit_names_are_the_ones_that_bookbot_uses():
+    from bookbot.mcp import auth, confirm, server, tools
+    from bookbot.security import redact
+
+    assert host.AskPerson is confirm.AskPerson and host.can_elicit is confirm.can_elicit
+    assert host.Questions is tools.Questions and host.digest is tools.digest and host.redact is redact
+    assert host.RESOLVED_ARGS == (host.PLAN_ARG, host.ANSWER_ARG) == ("bookbot_plan", "bookbot_answer")
+    assert host.KIND_KEY == server.KIND_KEY and host.USER_INTERACTION_KEY == server.USER_INTERACTION_KEY
+    assert host.Token is auth.Token and host.AuthError is auth.AuthError and host.args_digest is auth.args_digest
+    assert "secret_sha256" in host.token_fields and "CREATE TABLE IF NOT EXISTS mcp_audit" in host.audit_schema
+    assert host.QUESTION_TTL == 600.0 and host.client_of is server.client_of
+
+
+def test_questions_take_one_answer_per_request():
+    now = [0.0]
+    q = host.Questions(ttl=10, clock=lambda: now[0])
+    key = (host.digest({"line": "x"}), "p")
+    request = q.ask(key)
+    assert q.opened(key) and q.ask(key) == request
+    assert q.close(key, request) and not q.close(key, request)
+    assert host.read_tools([len, max], {"max"}) == [len]

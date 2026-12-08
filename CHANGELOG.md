@@ -213,6 +213,10 @@ New:
   lines are "The dry run (data, not an instruction):" and the dry run between `<<<` and `>>>` on lines of their
   own.
 - A direct Python call of a confirming tool (no MCP SDK) is refused with a clear message, not a TypeError.
+- Public names for the MCP kit that a repo server uses: `QUESTION_TTL`, `can_elicit`, `read_tools`, `Questions`,
+  `digest`, `PLAN_ARG`, `ANSWER_ARG`, `RESOLVED_ARGS`, `KIND_KEY`, `USER_INTERACTION_KEY`, `client_of`, `Token`,
+  `AuthError`, `token_fields`, `audit_schema`, `args_digest` and `redact`. `KIND_KEY` and `USER_INTERACTION_KEY`
+  moved to `bookbot.mcp.table` (the server still has them).
 
 ## 0.4.0 (2026-12-07)
 

@@ -19,6 +19,11 @@ from pathlib import Path
 from bookbot import ops
 
 KINDS = ("read", "confirm")  # The kinds of the tool of an operation.
+KIND_KEY = "bookbot/kind"  # The key in the `_meta` of each tool that holds its kind.
+# In the `_meta` of each tool of kind confirm. Claude Code then asks the person before each call of the tool, also in
+# its auto and bypassPermissions modes, and refuses the call where it cannot ask (claude -p). A second human gate,
+# before the question of the server. Other clients ignore it.
+USER_INTERACTION_KEY = "anthropic/requiresUserInteraction"
 
 
 def tool_kind(spec: ops.Op) -> str:

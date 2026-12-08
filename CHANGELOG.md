@@ -220,6 +220,10 @@ New, safer ingestion:
 - A step can be fed elsewhere: `steps[].fed_by: "<who>"`. The step is never due (also not with `everything` or as a
   `needs`), and runs when asked by name. Its sources still go old. `pipeline.plan` has `not_due_steps` with the
   reason, and `pipeline.morning` lists the step under "Fed elsewhere, never due".
+- One due computation for the plan and the morning summary. `pipeline.plan` takes `trigger` (and says it in its
+  result): a step whose `triggers` do not name it is not due, "not on trigger <trigger>". `pipeline.morning` has
+  `due_now` and a line "Due now for <trigger>": the same plan, for the trigger of the newest run. Before, the plan
+  (any trigger) could call a step due that the morning, from a cloud run, called not due.
 - One bad amount from a feed skips its line, not the step: a `BAD AMOUNT` alert for a non-number, NaN, Infinity or
   more than 15 digits before the point. An amount is always written in plain digits (never `1E-7`).
 

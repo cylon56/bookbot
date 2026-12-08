@@ -576,7 +576,9 @@ def test_the_question_names_the_arguments_that_the_dry_run_does_not_echo(tmp_pat
     assert '"step": "wipe"' in hidden[0] and '"would_commit": true' in hidden[0]
     strip = lambda q: q.split("Request")[0]  # noqa: E731
     assert strip(plain[0]) != strip(hidden[0])
-    assert '"root"' not in hidden[0] and '"trigger"' not in hidden[0]  # Fixed by the server: not the caller's.
+    args = next(line for line in hidden[0].splitlines() if line.startswith("Arguments:"))
+    assert '"root"' not in hidden[0] and '"trigger"' not in args  # Fixed by the server: not the caller's.
+    assert '"trigger": "mcp"' in hidden[0]  # The plan of the dry run says for which trigger it plans.
     assert not (root / "WIPED").exists()
 
 

@@ -159,3 +159,28 @@ def test_a_step_fed_elsewhere_is_not_reported_as_skipped_or_not_due(repo):
     out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
     assert out["skipped"]["count"] == 0 and out["fed_elsewhere"]["items"] == ["mail (fed by the mail agent)"]
     assert [x["source"] for x in out["old_sources"]["items"]] == ["bank-biz"]
+
+
+def test_the_morning_and_the_plan_give_one_due_state_for_one_trigger(repo):
+    """The live test: the plan (no trigger) said onchain was due, and the morning (a cloud run, which does not run
+    onchain) said it was not. The morning now gives the steps due now for the trigger of the newest run, from the
+    same plan as pipeline.plan, and pipeline.plan takes the trigger."""
+    (repo / "sources.yaml").write_text(SOURCES.replace("steps:\n",
+                                                       "steps:\n  - {id: onchain, run: [x], triggers: [cli, button]}\n"))
+    (repo / "log.beancount").write_text(LOG + run("r6", "2026-12-03", "06:30:00", "cloud-daily",
+                                                  steps=[("bank", "ok")], not_due="onchain,prices"))
+    today = {"root": str(repo), "today": str(TODAY)}
+    out = ops.run("pipeline.morning", today)
+    assert out["newest"]["trigger"] == "cloud-daily" and out["not_due"]["items"] == ["onchain", "prices"]
+    cloud = ops.run("pipeline.plan", {**today, "trigger": "cloud-daily"})
+    assert cloud["trigger"] == "cloud-daily"
+    assert out["due_now"] == {"trigger": "cloud-daily", "steps": {
+        "count": len(cloud["due"]), "items": [d["step"] for d in cloud["due"]], "more": 0}}
+    assert "onchain" not in out["due_now"]["steps"]["items"]
+    assert {"step": "onchain", "reason": "not on trigger cloud-daily", "fetch_days": 0} in cloud["not_due_steps"]
+    for trigger in ("cli", None):
+        plan = ops.run("pipeline.plan", {**today, **({"trigger": trigger} if trigger else {})})
+        assert plan["trigger"] == (trigger or "") and "onchain" in [d["step"] for d in plan["due"]]
+    line = next(x for x in out["text"].splitlines() if x.startswith("Due now for "))
+    assert line == "Due now for cloud-daily (as pipeline.plan): " + (", ".join(out["due_now"]["steps"]["items"])
+                                                                     or "none")

@@ -40,11 +40,15 @@ class StaleSource(BaseModel):
 class PlanIn(BaseModel):
     root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
     today: str | None = Field(None, description="the day to plan for, YYYY-MM-DD (default: today)")
+    trigger: str | None = Field(None, description="plan for a run of this trigger (cli, button, mcp, api, or the "
+                                "trigger of another runner such as cloud-daily): a step whose `triggers` do not name "
+                                "it is not due. Default: none, as if each step's trigger ran it")
 
 
 class PlanOut(BaseModel):
     ok: bool
     today: str
+    trigger: str = Field("", description="the trigger of the plan; empty: any trigger")
     due: list[DueStep]
     not_due: int
     not_due_steps: list[DueStep] = Field(default_factory=list, description="the steps that are not due, with the "
@@ -65,7 +69,7 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
            for s in status.source_status(pipeline, folder, today) if s.state == "old"]
     gaps = [f"{r.step}: lines from {r.gap[0]} to {r.gap[1]} may be missing. Fill them by an export."
             for r in rows if r.gap]
-    return PlanOut(ok=True, today=str(today), due=[DueStep(step=r.step, reason=r.reason, fetch_days=r.fetch_days)
+    return PlanOut(ok=True, today=str(today), trigger=trigger or "", due=[DueStep(step=r.step, reason=r.reason, fetch_days=r.fetch_days)
                                                    for r in rows if r.due],
                    not_due=sum(1 for r in rows if not r.due),
                    not_due_steps=[DueStep(step=r.step, reason=r.reason) for r in rows if not r.due], gaps=gaps, stale=old,
@@ -76,7 +80,8 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
 def pipeline_plan(inp: PlanIn) -> PlanOut:
     """Show the steps that are due and the sources with old data. It reads files only: no fetch, no write."""
     folder, pipeline = _load(inp.root)
-    return _plan(folder, pipeline, dt.date.fromisoformat(inp.today) if inp.today else dt.date.today())
+    return _plan(folder, pipeline, dt.date.fromisoformat(inp.today) if inp.today else dt.date.today(),
+                 trigger=inp.trigger or None)
 
 
 class StatusIn(BaseModel):

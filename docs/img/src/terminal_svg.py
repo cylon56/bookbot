@@ -20,7 +20,7 @@ COLORS = {"": "#d8dee9", "ok": "#a3d977", "bad": "#ff7b72", "dim": "#8b949e", "w
 
 
 def parse(text):
-    screens, cur, t = [], [], 0.6
+    screens, cur, t = [], [], 0.0
     for raw in text.splitlines():
         if raw.startswith("@pause"):
             t += float(raw.split()[1])

@@ -566,7 +566,7 @@ sign.
 When an assertion fails, `check.all` names it:
 
 ```
-"detail": "1 errors. Balance failed for 'Assets:Bank:Checking': expected 5190.50 USD != accumulated 5190.55 USD (0.05 too much)"
+"detail": "1 error. Balance failed for 'Assets:Bank:Checking': expected 5190.50 USD != accumulated 5190.55 USD (0.05 too much)"
 ```
 
 Find the cause with a query that starts with the balance on a date:

@@ -4,40 +4,64 @@
 
 **Your money, in plain text, on your own computer. An AI does the bookkeeping. You keep the pen.**
 
-bookbot keeps your books (the record of your money) as plain text files on your Mac, in
-[Beancount](https://beancount.github.io/) format. An AI agent such as Claude can import your bank lines, sort them
-into categories, find what is off and prepare the month's work. **Nothing changes until you approve it**: bookbot
-shows you a test run and asks you to type a word that the agent cannot type. Closed months and years are locked, and
-every change is saved in git, so any change can be undone.
+bookbot keeps your books (the record of your money) as simple text files on your computer, in
+[Beancount](https://beancount.github.io/), an open format that any program can read, for as long as you keep them.
+An AI agent such as Claude can import your transactions, sort them into categories, find what is off and prepare
+the month's work.
 
-- **Local control.** Your books are files on your Mac. No bookbot account, no bookbot cloud, no subscription. You
-  approve each change, you lock what is closed, and git keeps every version.
-- **Flexibility.** Any account structure: personal, a side business, two currencies, a crypto wallet. Bank lines
-  come from CSV or OFX files, a Rocket Money or Mint export, or a daily bank feed. Rules, plugins and your own
-  checks are text files that you can read and change.
-- **Independent of any AI.** bookbot calls no AI model. Use Claude, another agent that speaks MCP, or no agent at
-  all. Change your AI provider tomorrow: your books, rules and history stay the same, and they outlive any app.
+**Nothing changes until you approve it.** When Claude asks bookbot for a change, bookbot first shows a test run.
+Then it asks *you* to type a word (like `REFRESH`) in a box that Claude cannot type in. Claude Code also asks you
+before it runs any command on your computer. Closed months and years are sealed: an edit makes the checks fail.
+Every change is saved with its history (in git), so any change can be undone.
 
-<p align="center"><img src="docs/img/how-it-works.svg" alt="How bookbot works: an AI agent proposes, bookbot makes a test run on your Mac, you type the word, git saves the change" width="880"></p>
+- **Local control.** Your books are files on your computer (Mac or Linux). No bookbot account, no bookbot cloud, no
+  bookbot subscription. You approve each change, you seal each closed month, and every version is kept. When you
+  work with an AI, what it reads goes to its maker (for Claude, Anthropic): see [Privacy](#privacy).
+- **Flexibility.** Any account structure: personal, a side business, two currencies, a crypto wallet. Transactions
+  come from CSV or OFX downloads, a Rocket Money or Mint export, or a daily bank feed. Rules, dashboards, plugins and
+  your own checks are text files that you can read and change.
+- **No AI lock-in.** bookbot calls no AI model. Use Claude, another AI app that speaks MCP (the open standard that
+  lets AI apps use tools), or no AI at all. Change your AI provider tomorrow: your books, rules and history stay the
+  same, and they outlive any app.
 
-## Set up with Claude, in one step (no experience needed)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
+  <img src="docs/img/how-it-works-light.svg" width="880" alt="Outside your computer, the AI agent and the source of your transactions can be swapped. On your computer, bookbot tests every change, and only you let a change into your books, by typing a word that the agent cannot type. Your books are plain text files in git, and closed years are locked.">
+</picture>
+
+**Used Mint?** Bring its export: your history comes with you. This time it lives in files that you own, and no
+company can close them. Claude's Personal Finance shows your accounts and answers questions, but it keeps no books.
+bookbot keeps the record, for years, on your computer. You can use both.
+
+## Set up with Claude (no experience needed)
 
 You do not need to know the terminal, Beancount or git. Claude types the commands and explains each step. You make
 the decisions, and you approve each change.
 
 **You need:** a Mac with macOS 13 or later, a paid [Claude](https://claude.com/pricing) plan (Pro or higher), and 30
 to 60 minutes. A file of your transactions helps (a CSV download from your bank, or a Rocket Money or Mint export),
-but you can start with the demo and add it later. Linux works too; on Windows, use WSL.
+but you can start with the demo and add it later. (On Linux, the same steps work in your terminal; see also the
+[Quickstart](#quickstart-for-the-terminal-5-minutes).)
 
-**1. Open Terminal.** Press <kbd>⌘</kbd> <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>.
+**1. Open Terminal.** Press <kbd>⌘</kbd> <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>. A window with a
+line of text and a blinking cursor opens. That is where you paste the two lines below.
 
-**2. Install Claude Code** (skip this if you have it). Copy this line, paste it in Terminal, press Return:
+**2. Install Claude Code.** Claude Code is Claude for the Terminal. It is a different program from the Claude app,
+but it uses the same plan and the same sign-in. (If you have never installed it, you do not have it.) This line is
+Anthropic's official installer, from [claude.com/claude-code](https://claude.com/claude-code). Click the copy button
+at the right of the grey box, click in the Terminal window, press <kbd>⌘</kbd> <kbd>V</kbd> to paste, then
+<kbd>Return</kbd>:
 
 ```
 curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-Then close the Terminal window and open a new one.
+When it is done, close the Terminal window (<kbd>⌘</kbd> <kbd>W</kbd>) and open a new one. If the new window says
+`command not found: claude` at step 3, paste this line, press Return, and try step 3 again:
+
+```
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile && exec zsh -l
+```
 
 **3. Start the setup.** Copy this whole line, paste it in Terminal, press Return:
 
@@ -45,61 +69,74 @@ Then close the Terminal window and open a new one.
 mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
-The first time, Claude Code asks you to sign in to Claude, and asks whether you trust the folder `books`: say yes
-(it is empty, and it will hold your books). From here Claude leads. Before each command it asks "Do you want to
-run this?": say yes, or ask what it does.
+That is all you type. Claude does the rest with you.
 
-If you stop halfway, open Terminal and type `cd ~/books && claude --continue`. Claude picks up where you were.
+**What you will see the first time:** Claude Code asks you to pick colors (any choice is fine), then how to sign in
+(choose your Claude account with a subscription). Your browser opens: click Authorize, then come back to Terminal.
+Then it asks whether you trust the folder `books`: say yes (it is empty, and it will hold your books).
+
+From here Claude leads. Its first question is whether it may read the setup guide from GitHub: say yes. Before each
+command, Claude Code shows the command and asks **"Do you want to proceed?"** Press Return for **1. Yes**, or press
+Esc and ask what it does. Do not choose "Yes, and don't ask again": those questions are how you stay in control.
+
+If you stop halfway, open Terminal and type `cd ~/books && claude --continue`. Claude picks up where you were. If
+Claude says that you have reached your usage limit, nothing is broken: wait until the time it shows, then continue.
 
 ### What happens next
 
 | | Claude does | You do |
 |---|---|---|
-| 1 | Checks your Mac, and installs what is missing (Apple's developer tools, uv, bookbot). It asks first. | Say yes. Your Mac password, if macOS asks for it. |
-| 2 | Makes a demo with invented data, and opens it in Fava, a web page on your Mac. | Look around. |
-| 3 | Asks a few questions: your banks and cards (names only), where your lines come from, the start date. | Answer. |
+| 1 | Checks your computer, and installs what is missing (Apple's developer tools, uv, bookbot). It asks first. | Say yes. Your Mac password, if macOS asks for it. |
+| 2 | Makes a demo with invented data, and opens it in Fava, a web page on your computer. | Look around. |
+| 3 | Asks a few questions: your banks and cards (names only), where your transactions come from, the start date. | Answer. |
 | 4 | Makes your books in `~/books`, with your accounts. | Check the account list. |
-| 5 | Reads only the shape of your bank file (columns and categories, no amounts) and proposes how it maps to your books. Shows a test run: how many lines would come in, which ones wait for you, whether the checks pass. | Put the file in the `inbox` folder. Approve the mapping. |
-| 6 | Gives you two commands that connect Claude to your books. | Run them. One makes a password for bookbot (a token) and puts it straight into your Keychain: Claude never sees it. |
+| 5 | Reads only the shape of your bank file (columns and categories, no amounts) and proposes how it maps to your books. Shows a test run: how many transactions would come in, which ones wait for you, whether the checks pass. | Put the file in the `inbox` folder. Approve the mapping. |
+| 6 | Gives you two commands that connect Claude to your books. | Run them: type `!`, paste the command, press Return. One makes a password for bookbot (a token) and puts it straight into your Mac's Keychain: Claude never sees it. |
 | 7 | Asks bookbot to import the file. | Read the test run in the box that Claude Code shows, and type `REFRESH`. That is the first real change to your books. |
-| 8 | Shows the lines that no rule could place, with a proposal for each. | Decide. A decision that repeats becomes a rule. |
+| 8 | Shows the transactions that no rule could place, with a proposal for each. | Decide. A decision that repeats becomes a rule. |
 
 After that, the monthly routine is short: download the new file, put it in `inbox`, and ask Claude to import it.
-With SimpleFIN (optional, a paid bank feed), bookbot can fetch new lines each day.
+With SimpleFIN (optional, a paid bank feed, about $15 a year), bookbot can fetch new transactions each day.
 
 ### The word you type
 
-bookbot never changes your books on the word of an agent. Each change is a test run first. Then bookbot asks you
-to type a word (like `REFRESH`) in a box that Claude Code draws, named `books`. Claude cannot type in that box. If
-you type another word, or decline, nothing changes. The word goes in that box, never in the chat: if Claude ever
-asks you to type it in the chat, say no.
+Through its connection to Claude (MCP), bookbot never makes a change on an agent's say-so. Each change is a test run
+first. Then bookbot asks you to type a word (like `REFRESH`) in a box that Claude Code draws, named `books`. Claude
+cannot type in that box. If you type another word, or decline, nothing changes. The word goes in that box, never in
+the chat: if Claude ever asks you to type it in the chat, say no.
+
+Claude Code can also run commands in your books folder, and it asks you before each one. Say no to a command that
+you did not expect. [SECURITY.md](SECURITY.md) explains what each guard covers, and what it does not.
 
 The guide that Claude follows is [docs/setup-with-claude.md](docs/setup-with-claude.md). You can read it first: it
 lists what Claude must never do (ask for a secret, make a real change, edit the settings of your books).
 
 ## See it work
 
-A test run of a bank file on the demo book, a line that waits for your decision, and a closed year that catches an
-edit. Every line of output is real:
-
-<p align="center"><img src="docs/img/control.svg" alt="Terminal: a test run that would add 7 lines with 1 waiting for a decision; an edit of the locked year 2024 makes check.all fail; git checkout undoes it" width="880"></p>
-
-Your books in Fava, a web page that only your Mac can open (the demo book, with invented data):
+Your books in Fava, a web page that only your computer can open (the demo book, with invented data). Income shows as
+a negative number: that is how double-entry books count money that comes in.
 
 <p align="center"><img src="docs/img/fava-income-statement.png" alt="Fava showing the income statement of the demo book: a monthly chart and the income and expense accounts" width="880"></p>
+
+Under the hood, as Claude runs it for you (you never type these lines): a test run of a bank file, a transaction
+that waits for your decision, and a closed year that catches an edit. Every line of output is real.
+
+<p align="center"><img src="docs/img/control.svg" alt="Terminal: a test run that would add 7 transactions with 1 waiting for a decision; an edit of the locked year 2024 makes check.all fail; git checkout undoes it" width="880"></p>
 
 ## What bookbot does, and what it replaces
 
 **It does:**
 
-- **Imports your bank lines** from a CSV or OFX download, a Rocket Money or Mint export, or a SimpleFIN bank feed.
-  A line that is already in the books is skipped, so overlapping files are fine.
-- **Sorts them into categories** with your rules, first, before any AI. A line that no rule places waits for you,
-  marked `!`, so nothing is guessed.
+- **Imports your transactions** from a CSV or OFX download, a Rocket Money or Mint export, or a SimpleFIN bank feed.
+  A transaction that is already in the books is skipped, so overlapping files are fine.
+- **Sorts them into categories** with your rules, first, before any AI. A transaction that no rule places waits for
+  you, marked `!`, so nothing is guessed.
 - **Checks the books** each time: the books add up, the balances match the bank, closed periods have not changed.
   If a check fails, the change is undone.
-- **Locks closed months and years.** An edit of a locked year makes the checks fail and names the entry.
+- **Seals closed months and years.** An edit of a sealed year makes the checks fail and names the entry.
 - **Keeps the history.** Each import is a git commit. A daily run writes a short log and a morning summary.
+- **Shows your money** in Fava, with starter dashboards: net worth, spending, income and expenses, cash and cards,
+  and the transactions that wait for you.
 - **Lets an agent help, safely.** Claude (or another MCP client) gets bookbot's operations as tools. Each tool that
   writes asks you for the word. An audit log records every call.
 
@@ -107,7 +144,7 @@ Your books in Fava, a web page that only your Mac can open (the demo book, with 
 2024, and its export still imports); a pile of bank statements at tax time; categorizing by hand; and the hope that
 last year's numbers did not change.
 
-**It does not replace:** a budgeting app with envelopes and alerts, a mobile app, bill negotiation or subscription
+**It does not replace:** a budgeting app with envelopes and alerts, a phone app, bill negotiation or subscription
 cancelling, invoicing and payroll, or books shared by several people. bookbot is for one person (or one small
 business) on one computer.
 
@@ -117,25 +154,28 @@ Checked in December 2026. Prices and features change: see the sources below the 
 
 | | **bookbot** | **QuickBooks Online** | **Rocket Money** | **Claude Personal Finance** |
 |---|---|---|---|---|
-| What it is | Books as plain text on your Mac, with an agent that you approve | Accounting software for businesses, in Intuit's cloud | A budgeting and subscription app | A read-only view of your bank data inside Claude (US beta) |
-| Price | Free and open source (MIT). SimpleFIN bank feed optional, about $15 a year | From $38 to $340 a month; a limited free tier | Free; paid tiers | Included in Claude Pro and higher |
-| Where your data lives | Files on your Mac, in git | Intuit's cloud | Rocket Money's cloud | Anthropic and Plaid |
+| What it is | Books as plain text on your computer, with an agent that you approve | Accounting software for businesses, in Intuit's cloud | A budgeting and subscription app | A read-only view of your bank data inside Claude (US beta) |
+| Price | Free and open source (MIT). The guided setup and the agent use your Claude plan (or any MCP client, or none). SimpleFIN bank feed optional, about $15 a year | From $38 to $340 a month; a limited free tier | Free; paid tiers | Included in Claude Pro and higher |
+| Setup | 30 to 60 minutes with Claude, in Terminal | Sign up online | Sign up, phone or web | Link banks in the Claude app |
+| Bank connection | Downloaded files, or SimpleFIN (paid) | Built in | Built in | Built in (Plaid) |
+| Phone app | No | Yes | Yes | The Claude app |
+| Where your data lives | Files on your computer, in git | Intuit's cloud | Rocket Money's cloud | Anthropic and Plaid |
 | Leaving | The files are the export | Excel reports and lists; read-only for a year after you cancel | A CSV of transactions | Chats; the dashboard is not in the data export yet |
 | Double-entry books | Yes | Yes | No | No |
-| How an AI changes your books | A test run first; then you type a word the agent cannot type | Intuit's agents propose and you approve in the app; its Claude connector asks before each write | Its assistant, Rowan, helps with subscriptions, bills and savings | It does not: read-only |
-| Closed periods | Locked by a digest; an edit fails the checks | Closing date with a password | – | – |
-| Control | You hold the files and approve each change | Intuit hosts; admins set roles | Rocket Money hosts | Anthropic hosts |
-| Flexibility | Any account structure, your own rules, plugins, scripts | Chart of accounts, app marketplace, API | Its own features | Its own dashboard |
-| AI independence | Calls no model; any MCP client, or none | Intuit's AI platform; you do not choose the model | Its assistant is built on Anthropic models | Claude only |
+| How an AI changes your books | A test run first; then you type a word the agent cannot type | Intuit's agents propose and you approve in the app; its Claude connector asks before each write | Its assistant, Rowan, was developed with Anthropic | It does not: read-only |
+| Closed periods | Sealed by a digest; an edit fails the checks | Closing date with a password | – | – |
+| AI independence | Calls no model; any MCP client, or none | Intuit's AI platform; you can also connect Claude or another assistant | Its own assistant | Claude only |
 
 **Pick another tool when:**
 
 - you run a business with invoices, payroll, several users, or an accountant who works in QuickBooks: QuickBooks;
 - you want subscription cancelling, bill negotiation and a phone app: Rocket Money;
-- you only want to ask questions about your spending, with nothing to install: Claude Personal Finance (or the same
-  feature in ChatGPT). It reads; it keeps no books;
+- you only want to ask questions about your spending, with nothing to install: Claude Personal Finance. It reads; it
+  keeps no books;
 - you want a budget with envelopes: YNAB or Monarch;
-- you want plain-text books and no agent: Beancount and Fava alone, or hledger, are enough.
+- you want plain-text books and no agent: Beancount and Fava alone, or hledger, are enough. bookbot adds sealed
+  periods, importers that skip what is already booked, and a refresh that undoes itself when a check fails. All of
+  that works with no agent at all.
 
 <details>
 <summary>Sources (December 2026)</summary>
@@ -156,6 +196,22 @@ Checked in December 2026. Prices and features change: see the sources below the 
   [closing](https://www.nerdwallet.com/article/finance/mint-app-closing-what-it-means-how-to-pick-a-new-budget-service).
 
 </details>
+
+## Privacy
+
+Your books stay on your computer, and in your git remote if you add one. When you use an agent, the agent sees each
+tool result, and the MCP client sends it to the provider of the model. So balances, payees, amounts and account
+names leave your machine. Use an agent only with a provider whose terms you accept for your books. `--read-only` does
+not change what the agent can read. The audit log and the token file stay on your machine.
+
+A connector talks only to the service of its step: SimpleFIN Bridge for `simplefin` (you sign up there), the
+explorer that you name for `evm`. `csv` and `ofx` read local files and make no request. `bookbot doctor` makes no
+request; `bookbot doctor --online` asks GitHub for the newest version tag of bookbot.
+
+---
+
+*The rest of this page is for people at ease with a terminal. If you set up with Claude, you can stop here: Claude
+has the details.*
 
 ## Quickstart for the terminal (5 minutes)
 
@@ -206,7 +262,7 @@ fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 
 Open <http://127.0.0.1:5077> and choose "Bookbot" in the sidebar (port 5000, Fava's default, is often taken by
 AirPlay on a Mac). Ctrl-C stops Fava. Each button runs an operation. The buttons run dry runs only until you set
-`fava: {writes: true}` in `books.yaml`. Read `SECURITY.md` before you do that.
+`fava: {writes: true}` in `books.yaml`. Read [SECURITY.md](SECURITY.md) before you do that.
 
 ### An agent over MCP
 
@@ -223,8 +279,13 @@ Start Claude Code (`claude`) in `mybooks`, and ask: "Call whoami, then run check
 it serves one tool, `setup_problem`, that says why; `bookbot doctor` says the same.
 
 The agent gets each operation as a tool, except the ones for the terminal only. A tool that writes asks you for its
-word. That needs an MCP client that can ask the person (MCP form elicitation). `docs/mcp.md` has the setup for
+word. That needs an MCP client that can ask the person (MCP form elicitation). [docs/mcp.md](docs/mcp.md) has the setup for
 Claude Code and Claude Desktop, a test for your client, and the token commands.
+
+**Already keep Beancount books?** Point `books.<id>.main` in `books.yaml` at your main file
+([docs/config-reference.md](docs/config-reference.md)). Each step of a refresh writes only the files of its
+`writes` list. `bookbot report.determinism` shows, month by month, how many imported transactions a rule
+posted and how many a person decided.
 
 ### Your own books
 
@@ -299,17 +360,6 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 - **The same operations everywhere.** Each operation is one typed function. The command line, the MCP server and the
   Bookbot page of Fava call the same code and give the same JSON.
 
-## Privacy
-
-Your books stay on your machine and in your git remote, if you add one. When you use an agent, the agent sees each
-tool result, and the MCP client sends it to the provider of the model. So balances, payees, amounts and account
-names leave your machine. Use an agent only with a provider whose terms you accept for your books. `--read-only` does
-not change what the agent can read. The audit log and the token file stay on your machine.
-
-A connector talks only to the service of its step: SimpleFIN Bridge for `simplefin` (you sign up there), the
-explorer that you name for `evm`. `csv` and `ofx` read local files and make no request. `bookbot doctor` makes no
-request; `bookbot doctor --online` asks GitHub for the newest version tag of bookbot.
-
 ## Docs
 
 - [`docs/README.md`](docs/README.md): the list of all docs.
@@ -349,5 +399,5 @@ ledger file always runs the lock plugins again.
 
 ## License
 
-bookbot is MIT (`LICENSE`). It imports Beancount, which is GPL-2.0, as a dependency. bookbot does not include code
+bookbot is MIT ([LICENSE](LICENSE)). It imports Beancount, which is GPL-2.0, as a dependency. bookbot does not include code
 of Beancount.

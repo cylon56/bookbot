@@ -157,7 +157,7 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     failed = balance_failures(errors)
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
-        detail="0 errors" if not errors else _short(f"{len(errors)} errors. " + " | ".join(
+        detail="0 errors" if not errors else _short(f"{len(errors)} error{'s' if len(errors) != 1 else ''}. " + " | ".join(
             str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()

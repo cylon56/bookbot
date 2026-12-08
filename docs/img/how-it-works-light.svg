@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="318" viewBox="0 0 880 318" role="img" aria-label="Outside your computer, the AI agent and the source of your bank lines can be swapped. On your computer, bookbot tests every change, and only you let a change into your books, by typing a word that the agent cannot type. Your books are plain text files in git, and closed years are locked.">
+  <title>How bookbot works</title>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1.5,1.5 L8.5,5 L1.5,8.5" fill="none" stroke="#8c959f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#1f2328" flood-opacity="0.10"/>
+    </filter>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .h { font-size: 15.5px; font-weight: 650; fill: #1f2328; }
+      .s { font-size: 12.5px; fill: #59636e; }
+      .z { font-size: 11px; font-weight: 700; letter-spacing: .09em; fill: #818b98; }
+      .a { font-size: 11.5px; fill: #818b98; }
+      .i { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="879" height="317" rx="14" fill="#ffffff" stroke="#d1d9e0"/>
+
+  <!-- outside: what you can swap -->
+  <text class="z" x="26" y="40">AI AGENTS</text>
+  <rect x="106" y="27" width="84" height="20" rx="10" fill="#fbefff"/><text x="115" y="41" style="font-size:11.5px;font-weight:600;fill:#8250df">no lock-in</text>
+  <rect x="26" y="54" width="200" height="30" rx="15" fill="#ffffff" stroke="#d1d9e0"/><text x="126" y="73.5" text-anchor="middle" style="font-size:12.5px;fill:#1f2328">Claude Code</text>
+  <rect x="26" y="92" width="200" height="30" rx="15" fill="#ffffff" stroke="#d1d9e0"/><text x="126" y="111.5" text-anchor="middle" style="font-size:12.5px;fill:#1f2328">another MCP client</text>
+  <rect x="26" y="130" width="200" height="30" rx="15" fill="#ffffff" stroke="#d1d9e0" stroke-dasharray="4 4"/><text x="126" y="149.5" text-anchor="middle" style="font-size:12.5px;fill:#59636e">or no agent at all</text>
+  <text class="z" x="26" y="196">BANK LINES</text>
+  <rect x="110" y="183" width="70" height="20" rx="10" fill="#ddf4ff"/><text x="119" y="197" style="font-size:11.5px;font-weight:600;fill:#0969da">flexible</text>
+  <rect x="26" y="210" width="200" height="30" rx="15" fill="#ffffff" stroke="#d1d9e0"/><text x="126" y="229.5" text-anchor="middle" style="font-size:12.5px;fill:#1f2328">CSV, OFX or app export</text>
+  <rect x="26" y="248" width="200" height="30" rx="15" fill="#ffffff" stroke="#d1d9e0"/><text x="126" y="267.5" text-anchor="middle" style="font-size:12.5px;fill:#1f2328">SimpleFIN bank feed</text>
+
+  <!-- your computer -->
+  <rect x="250" y="16" width="614" height="286" rx="16" fill="#f6f8fa" stroke="#afb8c1" stroke-dasharray="5 5"/>
+  <text class="z" x="272" y="45">YOUR COMPUTER</text>
+  <rect x="392" y="32" width="103" height="20" rx="10" fill="#dafbe1"/><text x="401" y="46" style="font-size:11.5px;font-weight:600;fill:#1a7f37">local control</text>
+  <text class="a" x="505" y="45">Mac or Linux. Your files stay here.</text>
+
+  <path d="M228,69 C 258,69 262,118 281,118" stroke="#8c959f" stroke-width="1.6" fill="none"/>
+  <path d="M228,107 C 254,107 262,118 281,118" stroke="#8c959f" stroke-width="1.6" fill="none"/>
+  <path d="M280,118 H 295" stroke="#8c959f" stroke-width="1.6" fill="none" marker-end="url(#ar)"/>
+  <path d="M228,225 C 262,225 262,168 281,168" stroke="#8c959f" stroke-width="1.6" fill="none"/>
+  <path d="M228,263 C 266,263 262,168 281,168" stroke="#8c959f" stroke-width="1.6" fill="none"/>
+  <path d="M280,168 H 295" stroke="#8c959f" stroke-width="1.6" fill="none" marker-end="url(#ar)"/>
+
+  <rect x="300" y="74" width="150" height="168" rx="14" fill="#ffffff" stroke="#d1d9e0" filter="url(#sh)"/>
+  <circle cx="375.0" cy="124" r="27" fill="#ddf4ff"/><path class="i" stroke="#0969da" d="M375.0,109 l13,5 v10 c0,9 -6,15 -13,18 c-7,-3 -13,-9 -13,-18 v-10 z"/><path class="i" stroke="#0969da" d="M369.0,124 l4,4 l8,-9"/>
+  <text class="h" x="375.0" y="184" text-anchor="middle">bookbot</text>
+  <text class="s" x="375.0" y="207" text-anchor="middle">tests every change;</text>
+  <text class="s" x="375.0" y="224" text-anchor="middle">rules first, no AI inside</text>
+  <rect x="492" y="74" width="150" height="168" rx="14" fill="#fff8c5" stroke="#d4a72c" filter="url(#sh)"/>
+  <rect x="515.0" y="105" width="104" height="40" rx="8" fill="#d4a72c"/><rect x="515.0" y="103" width="104" height="38" rx="8" fill="#ffffff" stroke="#d4a72c" stroke-width="1.5"/><text x="567.0" y="127" text-anchor="middle" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;font-weight:700;letter-spacing:.08em;fill:#9a6700">REFRESH</text>
+  <text class="h" x="567.0" y="184" text-anchor="middle">You decide</text>
+  <text class="s" x="567.0" y="207" text-anchor="middle">read the test run,</text>
+  <text class="s" x="567.0" y="224" text-anchor="middle">then type the word</text>
+  <rect x="684" y="74" width="150" height="168" rx="14" fill="#ffffff" stroke="#d1d9e0" filter="url(#sh)"/>
+  <circle cx="759.0" cy="124" r="27" fill="#dafbe1"/><path class="i" stroke="#1a7f37" d="M748.0,109 h14 l8,8 v20 a2,2 0 0 1 -2,2 h-20 a2,2 0 0 1 -2,-2 v-26 a2,2 0 0 1 2,-2 z"/><path class="i" stroke="#1a7f37" d="M752.0,123 h12 M752.0,129 h12 M752.0,135 h7"/><circle cx="776.0" cy="139" r="11" fill="#ffffff" stroke="#dafbe1" stroke-width="2"/><rect x="771.0" y="138" width="10" height="8" rx="1.5" fill="#1a7f37"/><path d="M773.0,138 v-2.5 a3,3 0 0 1 6,0 v2.5" fill="none" stroke="#1a7f37" stroke-width="1.6"/>
+  <text class="h" x="759.0" y="184" text-anchor="middle">Your books</text>
+  <text class="s" x="759.0" y="207" text-anchor="middle">plain text files in git;</text>
+  <text class="s" x="759.0" y="224" text-anchor="middle">closed years locked</text>
+
+  <path d="M454,124 H 486" stroke="#8c959f" stroke-width="1.6" fill="none" marker-end="url(#ar)"/>
+  <path d="M646,124 H 678" stroke="#8c959f" stroke-width="1.6" fill="none" marker-end="url(#ar)"/>
+  <text class="a" x="471.0" y="115" text-anchor="middle">asks</text>
+  <text class="a" x="663.0" y="115" text-anchor="middle">writes</text>
+
+  <text x="567.0" y="278" text-anchor="middle" style="font-size:14px;fill:#59636e">The agent proposes. <tspan style="font-weight:650;fill:#1f2328">Only you approve.</tspan></text>
+</svg>

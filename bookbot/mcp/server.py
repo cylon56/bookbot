@@ -246,6 +246,14 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
             except Exception as e:  # noqa: BLE001  (each error is logged, then raised as a ToolError)
                 return end(args, error=e)
             return end(args, result)
+    # Python 3.14: functools.wraps does not copy annotations that were set by hand (ops.as_tool sets them). The SDK
+    # reads them to build the input schema, so copy the signature and the annotations here.
+    sig = inspect.signature(fn, eval_str=True)  # Real types, not the strings of `from __future__ import annotations`.
+    wrapper.__signature__ = sig
+    wrapper.__annotations__ = {**{p.name: p.annotation for p in sig.parameters.values()
+                                  if p.annotation is not inspect.Parameter.empty},
+                               **({"return": sig.return_annotation}
+                                  if sig.return_annotation is not inspect.Signature.empty else {})}
     return wrapper
 
 

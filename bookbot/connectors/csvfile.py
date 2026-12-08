@@ -299,6 +299,7 @@ class CsvFile:
     name = "csv"
     source = "csv"
     needs_secret = False
+    offline = True  # It reads local files only: a dry run of pipeline.execute previews it.
     Options = Options
 
     def fetch(self, ctx: FetchContext) -> Snapshot:

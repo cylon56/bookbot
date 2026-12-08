@@ -155,6 +155,21 @@ class ExecuteIn(BaseModel):
     root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
 
 
+class StepPreview(BaseModel):
+    """What a due step would do: the dry run of a connector that reads local files (csv, ofx)."""
+
+    step: str
+    connector: str
+    summary: str = Field("", description="one sentence in plain words")
+    new: int = 0
+    files: list[str] = Field(default_factory=list, description="the files that would change")
+    new_lines: str = Field("", description="the start of the text that the real run would add")
+    waits: int = Field(0, description="new lines that would wait for a decision (flag !)")
+    alerts: list[str] = Field(default_factory=list)
+    would_fail: bool | None = Field(None, description="true: the checks fail on a copy with the new lines")
+    check_errors: list[str] = Field(default_factory=list)
+
+
 class ExecuteOut(BaseModel):
     ok: bool
     run: str = ""
@@ -167,6 +182,9 @@ class ExecuteOut(BaseModel):
     result_line: str = ""
     plan: PlanOut | None = None
     would_commit: bool = Field(False, description="a dry run: the real run commits after the checks pass")
+    summary: str = Field("", description="a dry run: what the real run would do, in plain words")
+    previews: list[StepPreview] = Field(default_factory=list, description="a dry run: the new lines of each due "
+                                        "step that reads local files (csv, ofx). The summary names the other steps")
 
 
 @op("pipeline.execute", ExecuteIn, ExecuteOut, writes=True, confirm="REFRESH")
@@ -183,9 +201,14 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     if unknown:
         raise OpError(f"no step {', '.join(unknown)}. Steps: {', '.join(x.id for x in pipeline.steps)}")
     if inp.dry_run:
-        return ExecuteOut(ok=True, status="dry run: nothing ran", would_commit=inp.commit,
-                          plan=_plan(folder, pipeline, dt.date.today(), only=inp.only or None,
-                                     everything=inp.everything, trigger=inp.trigger))
+        planned = _plan(folder, pipeline, dt.date.today(), only=inp.only or None, everything=inp.everything,
+                        trigger=inp.trigger)
+        found = [(d.step, _preview(folder, pipeline, d)) for d in planned.due]
+        previews = [p for _, p in found if isinstance(p, StepPreview)]
+        failing = any(p.would_fail for p in previews)
+        return ExecuteOut(ok=not failing, status="dry run: nothing ran", would_commit=inp.commit, plan=planned,
+                          previews=previews, summary=_summary(found, inp.commit),
+                          alerts=[a for p in previews for a in p.alerts][:20])
     if pipeline.pipeline.engine != "bookbot":
         raise OpError("this repo runs its pipeline with its own command (sources.yaml, pipeline.command). "
                       "Use pipeline.run to start it.")
@@ -195,6 +218,46 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     return ExecuteOut(ok=r.ok, run=r.run, status=r.status, steps={s["id"]: s["status"] for s in r.steps},
                       checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50], commit=r.commit,
                       result_line=r.result_line)
+
+
+def _preview(folder: Path, pipeline: Pipeline, due: DueStep) -> StepPreview | str:
+    """The dry run of one due step, when its connector reads local files only. It writes nothing and keeps no
+    snapshot; the checks run on a temporary copy with the new lines. Another step is not run: then the reason."""
+    from bookbot.connectors import ConnectorError, load_connector
+    from bookbot.connectors.run import run_step
+    from bookbot.write.lock import LedgerBusy
+
+    step = pipeline.step(due.step)
+    if not step.connector:
+        return "a command, not run in a dry run"
+    try:
+        cls = load_connector(step.connector, folder)
+    except ConnectorError as e:
+        return str(e)[:300]
+    if not getattr(cls, "offline", False):
+        return "it fetches from the network, not in a dry run"
+    try:
+        out = run_step(folder, pipeline, step, due.fetch_days or step.window.days, dry_run=True, save=False)
+    except (ConnectorError, LedgerBusy, OSError, ValueError) as e:
+        return f"no preview: {e}"[:300]
+    r = out.report
+    return StepPreview(step=step.id, connector=step.connector, summary=r["summary"], new=r.get("new", 0),
+                       files=out.files if r.get("new") else [], new_lines=r.get("new_lines", ""),
+                       waits=len(r.get("needs_decision") or []), alerts=r.get("alerts", [])[:20],
+                       would_fail=out.would_fail, check_errors=out.check_errors)
+
+
+def _summary(found: list[tuple[str, StepPreview | str]], commit: bool) -> str:
+    """What a real run would do, in plain words. Pure."""
+    if not found:
+        return "Dry run: nothing changed. No step is due: a real run would run none."
+    text = (f"Dry run: nothing changed. A real run would run {', '.join(s for s, _ in found)}, then the checks"
+            + (", then commit if they pass." if commit else ", with no commit."))
+    for step, p in found:
+        text += " " + (p.summary if isinstance(p, StepPreview) else f"{step}: not previewed ({p}).")
+    if any(isinstance(p, StepPreview) and p.would_fail for _, p in found):
+        text += " So the real run would be undone: fix the step first."
+    return text
 
 
 class ScheduleIn(BaseModel):

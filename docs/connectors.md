@@ -102,6 +102,21 @@ run.
 - A real run is not checked twice: the runner (or the operation) runs `check.all` after the write and undoes the
   files if a check fails, as before.
 
+A dry run of the pipeline shows the lines. `bookbot pipeline.execute --only <step>` (a dry run by default; the MCP tool
+`pipeline_execute` with `dry_run: true`) runs this dry run for each due step whose connector reads local files (`csv`,
+`ofx`). It keeps no snapshot. The result has:
+
+- `summary`: what a real run would do, in plain words. For example: "Dry run: nothing changed. A real run would run
+  rocket-money, then the checks, then commit if they pass. rocket-money (csv): would add 19 new lines to
+  books/personal/imports/2026.beancount; 2 lines wait for your decision (flag !); the checks pass on a copy with
+  them."
+- `previews`: for each of those steps, `new`, `files`, `new_lines` (the start of the text, at most 6000 characters),
+  `waits`, `alerts`, `would_fail` and `check_errors`. `ok` is false when a step would fail.
+- A step that fetches from the network (SimpleFIN, evm) or runs a command is not run in a dry run: the summary says
+  so.
+
+The step report of a connector has `summary` too, and a dry run has `new_lines`.
+
 ## Balances
 
 Each connector gives the balance that the service or the file reports. The step asserts it at the **start of the

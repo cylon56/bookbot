@@ -330,6 +330,26 @@ New:
 - The commented example step of the starter `sources.yaml` is a `csv` step with the `rocket-money` preset.
 - `docs/connectors/csv.md` and `ofx.md` read from `inbox/`, with both cases of the extension.
 
+A dry run of the pipeline shows what it would write, in plain words. The dry run of `pipeline.execute` showed the
+plan only ("dry run: nothing ran" and the due step). The person could not see which lines, or how many, a real run
+would write. The per-line preview of a connector was in `python -m bookbot.connectors.run --dry-run`, which a
+`uv tool install` does not reach.
+
+Changes that a repo must act on:
+
+- None. A dry run of `pipeline.execute` now gives `ok: false` when a previewed step would fail its checks.
+
+New:
+
+- `pipeline.execute` dry run: `summary` (what a real run would do, in plain words) and `previews` (for each due step
+  whose connector reads local files, `csv` and `ofx`: `new`, `files`, `new_lines`, `waits`, `alerts`, `would_fail`,
+  `check_errors`). It writes nothing and keeps no snapshot. A step that fetches or runs a command is not run; the
+  summary says so.
+- The step report of a connector has `summary`; a dry run also has `new_lines` (the start of the text, at most 6000
+  characters).
+- A connector class can say `offline = True` (it reads local files only). `csv` and `ofx` do.
+- `run_step(..., save=False)`: do not keep the snapshot of the fetch.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

@@ -17,6 +17,9 @@ the step did its work or was skipped, 1 on an error.
 It writes only files that match the `writes` of the step. It takes the ledger lock (a run of the runner holds it
 already). It does not run check.all: the runner does, and it undoes the files if a check fails.
 
+Each report has `summary`: one sentence in plain words (how many new lines, where, how many wait for a decision,
+whether the checks pass). A dry run also has `new_lines`: the start of the text that a real run would add.
+
 --dry-run writes nothing, and checks what it would write: the built-in checks (load, locks, snapshot) run on a
 temporary copy of the repo with the new text (bookbot.checks.check_changes). The report then has `would_fail` (and
 `check_errors` and a WOULD FAIL alert when it is true). A dry run that would fail exits 1.
@@ -161,7 +164,8 @@ def would_fail_alert(failed: list[CheckResult]) -> str:
 
 
 def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, days: int, now: dt.datetime,
-          raw: Path | str | Snapshot | None, resolve: Callable[[str], str]) -> tuple[Snapshot, Path | None]:
+          raw: Path | str | Snapshot | None, resolve: Callable[[str], str],
+          save: bool = True) -> tuple[Snapshot, Path | None]:
     """The snapshot of a step: raw (a saved file or a Snapshot) with no network, or a fetch (its secret, its budget
     and its allowed hosts are in the connector) that is saved. Returns the snapshot and the file (None: not saved)."""
     if isinstance(raw, Snapshot):
@@ -176,7 +180,7 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, day
                            options=opts, now=now)
         snap = conn.fetch(ctx)
         saved = (save_snapshot(raw_dir(root, pipeline, step.id), snap, now, getattr(opts, "raw_keep_days", 90))
-                 if snap.responses else None)
+                 if snap.responses and save else None)
         return snap, saved
     if snap.connector != getattr(cls, "name", snap.connector):
         raise ConnectorError(f"the snapshot is of the connector {snap.connector}, not {cls.name}")
@@ -223,12 +227,13 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
 def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector=None, raw: Path | None = None,
              dry_run: bool = False, now: dt.datetime | None = None,
              resolve: Callable[[str], str] = secret_refs.resolve, reuse_since: float | None = None,
-             check: bool = True) -> StepRun:
+             check: bool = True, save: bool = True) -> StepRun:
     """Run the step. connector: an instance (a test gives one with its own HTTP function). raw: replay this
     snapshot, with no network. dry_run: write nothing (a fetch still saves its snapshot: the requests counted).
     reuse_since: a retry. Replay the good snapshot saved since then, if there is one (see reusable_snapshot).
     check: on a dry run, run the built-in checks on a temporary copy with the new text (default: yes). False: a
-    caller that checks itself (the preview of a real replay). See dry_check."""
+    caller that checks itself (the preview of a real replay). See dry_check. save: keep the snapshot of a fetch
+    (False: a preview of a file connector, which leaves no trace)."""
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
     cls = load_connector(step.connector, root)
@@ -240,7 +245,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     if raw is None and reuse_since is not None:
         raw = reusable_snapshot(folder, reuse_since)
         out.reused = raw is not None
-    snap, saved = _take(root, pipeline, step, cls, conn, opts, days, now, raw, resolve)
+    snap, saved = _take(root, pipeline, step, cls, conn, opts, days, now, raw, resolve, save=save)
     if saved is not None:
         out.snapshot = _rel(saved, root)
     with ledger_lock(root, wait=30, purpose=f"connector step {step.id}"):
@@ -276,6 +281,9 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
         out.report["would_fail"] = out.would_fail
         if out.check_errors:
             out.report["check_errors"] = [redact(e) for e in out.check_errors]
+    out.report["summary"] = redact(summary(step.id, cls.name, out, dry_run))
+    if dry_run:
+        out.report["new_lines"] = redact(clip("\n".join(out.added.values())))
     verb = "Would write" if dry_run else "Wrote"
     checked = ([] if out.would_fail is None or out.would_fail or not changes
                else ["Checks on a temporary copy with the new entries: ok."])
@@ -285,6 +293,45 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
                  f"{counts.get('suspect', 0)} possible duplicates, {counts.get('pending', 0)} pending.",
                  *(f"{verb} {f}." for f in out.files), *checked, *out.report["alerts"]]
     return out
+
+
+NEW_LINES = 6000  # Characters of new text in a dry run report.
+
+
+def clip(text: str, limit: int = NEW_LINES) -> str:
+    text = text.strip("\n")
+    return text if len(text) <= limit else text[:limit].rstrip() + f"\n... ({len(text) - limit} more characters)"
+
+
+def _n(count: int, one: str, many: str = "") -> str:
+    return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
+    """One sentence on a run of a step, in plain words. Pure."""
+    counts = out.report
+    new, waits = counts.get("new", 0), len(counts.get("needs_decision") or [])
+    verb = "would add" if dry_run else "added"
+    head = f"{step_id} ({connector}): "
+    if not new:
+        text = head + "nothing new"
+    else:
+        text = head + f"{verb} {_n(new, 'new line')}"
+        if out.files:
+            text += f" to {', '.join(out.files)}"
+        if waits:
+            text += f"; {_n(waits, 'line waits', 'lines wait')} for your decision (flag !)"
+    known = counts.get("dupes", 0)
+    if known:
+        text += f"; {_n(known, 'line')} already in the book"
+    if out.would_fail:
+        text += "; the checks would FAIL with them, so a real run would be undone: " + "; ".join(out.check_errors)[:300]
+    elif out.would_fail is False and out.files:
+        text += "; the checks pass on a copy with them"
+    alerts = [a for a in counts.get("alerts") or [] if not a.startswith("WOULD FAIL")]
+    if alerts:
+        text += f". {_n(len(alerts), 'alert')}: {alerts[0][:200]}"
+    return text + "."
 
 
 def _rel(path: Path, root: Path) -> str:

@@ -478,3 +478,43 @@ def test_a_found_file_and_a_file_in_another_case(repo):
     drop(repo, "notes.txt", "my notes")
     alerts = [a for a in run(repo, dry_run=True).report["alerts"] if a.startswith("NOT READ")]
     assert len(alerts) == 1 and "B.CSV" in alerts[0] and "notes.txt" not in alerts[0]
+
+
+def test_a_dry_run_of_the_pipeline_shows_the_new_lines_in_plain_words(repo):
+    drop(repo, "card.csv", CARD)
+    def books():  # The state folder gets the ledger lock: not a file of the books.
+        return sorted(p for p in repo.rglob("*") if p.is_file() and ".ingest" not in p.parts)
+
+    before = books()
+    out = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"], "commit": True})
+    assert books() == before and not (repo / ".ingest" / "raw").exists()  # No file, no snapshot.
+    (p,) = out["previews"]
+    assert out["ok"] and p["step"] == "card" and p["connector"] == "csv" and p["new"] == 6
+    assert p["files"] == [OUT] and "CORNER MARKET" in p["new_lines"] and p["would_fail"] is False
+    assert p["waits"] == 4  # TRANSIT FARE three times and the payment: no rule.
+    assert p["summary"] == (f"card (csv): would add 6 new lines to {OUT}; 4 lines wait for your decision (flag !); "
+                            "the checks pass on a copy with them.")
+    assert out["summary"].startswith("Dry run: nothing changed. A real run would run card, then the checks, then "
+                                     "commit if they pass. card (csv): would add 6 new lines")
+    # The step report of a dry run has them too.
+    pipeline, step = load_step(repo, "card")
+    report = run_step(repo, pipeline, step, 14, dry_run=True, now=NOW).report
+    assert report["summary"] == p["summary"] and report["new_lines"] == p["new_lines"]
+
+
+def test_a_dry_run_that_would_fail_is_not_ok(repo):
+    drop(repo, "card.csv", CARD.replace("12/01/2026,CORNER", "12/01/2025,CORNER"))
+    out = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"]})
+    (p,) = out["previews"]
+    assert not out["ok"] and p["would_fail"] is True and "would FAIL" in p["summary"]
+    assert "with no commit" in out["summary"] and out["summary"].endswith("fix the step first.")
+
+
+def test_a_dry_run_of_a_step_that_fetches_does_not_run_it(repo):
+    text = yaml.safe_load((repo / "sources.yaml").read_text())
+    text["steps"].append({"id": "cmd", "run": [sys.executable, "-c", "open('RAN', 'w')"], "schedule": "manual",
+                          "writes": ["RAN"]})
+    (repo / "sources.yaml").write_text(yaml.safe_dump(text))
+    out = ops.run("pipeline.execute", {"root": str(repo), "only": ["cmd"]})
+    assert out["previews"] == [] and "cmd: not previewed (a command, not run in a dry run)." in out["summary"]
+    assert not (repo / "RAN").exists()

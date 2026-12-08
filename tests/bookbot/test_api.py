@@ -97,14 +97,16 @@ HOST = {
     'fava_guard': "(req, post, header='', value='')",
     'load_catalog': '(root=None)',
     'load_operations': '(root=None)',
+    'mcp_operations': '(root=None, *, hidden=(), read_only=False, registry=None)',
     'operations': '(registry=None)',
     'render_docs': '(registry=None)',
     'surface_fixed': "(spec, fixed=None, trigger='mcp')",
+    'tool_kind': '(spec)',
 }
 
 
 def test_api_version():
-    assert api.API_VERSION == (1, 0)
+    assert api.API_VERSION == (1, 1)
 
 
 def test_the_api_has_the_frozen_names_and_shapes():

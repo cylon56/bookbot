@@ -19,6 +19,8 @@ These docs are for bookbot 0.4. Start with the quickstart in the main `README.md
 - [`connectors.md`](connectors.md) (0.5): connector steps. SimpleFIN bank sync, and the pages of
   [`csv`](connectors/csv.md), [`ofx`](connectors/ofx.md) and [`evm`](connectors/evm.md).
 - [`plugins.md`](plugins.md) (0.5): turn a plugin on, see what is wrong, write one. The API in `bookbot.api`.
+- [`host-kit.md`](host-kit.md) (0.5): for a repo with its own MCP server or ingestion engine. The names in
+  `bookbot.api.host`.
 - `bookbot help` and `bookbot help --json`: the operations of your repo, with their inputs.
 
 ## Project

@@ -23,6 +23,13 @@ Changes that a repo must act on:
   repo lists it. `simplefin`, `csv` and `ofx` are on by default (`enabled: false` turns one off).
 - `connector: package.module:Class` needs a `sources.yaml` that belongs to the current user.
 - Add `BOOKBOT_PLUGINS_STRICT=1` to CI and the pre-commit hook, so that a plugin that fails to load fails the run.
+- A repo MCP server that builds its own tool table from `ops.operations()` must filter with `spec.on("mcp")`, or use
+  `bookbot.api.host.mcp_operations(root)`, and give each new tool a kind. After `load_operations()` the registry now
+  has `plugins.list`, `plugins.doctor` and the operations of the simplefin plugin (`simplefin.accounts`,
+  `simplefin.status`, `simplefin.remap`, `simplefin.replay`). A filter on `not spec.cli_only` keeps `plugins.doctor`,
+  which is not on mcp. A server with an exhaustive table of tools then does not start ("tools and TOOL_KINDS
+  differ"). Hide what you do not want with `hidden=`, or narrow a plugin in `books.yaml`
+  (`plugins: {simplefin: {surfaces: [cli]}}`).
 
 New:
 
@@ -188,6 +195,14 @@ Fixes:
 - The NAME of a `keychain:NAME` or `env:NAME` secret reference must be 1 to 100 letters, digits, `.`, `_` or `-`.
   The name goes into the `security -i` command on stdin, and a quote or a new line in it could change that command.
   `sources.yaml` is code in the threat model, so this is hardening.
+The host kit. A repo that runs bookbot from its own code (its own MCP server, its own ingestion engine) has public
+names for it in `bookbot.api.host`. `API_VERSION` is `(1, 1)`: new names only, so a plugin built for 1.0 still
+loads. See `docs/host-kit.md`.
+
+New:
+
+- `mcp_operations(root, *, hidden=(), read_only=False)` and `tool_kind(spec)`: the tool table of a repo's own MCP
+  server. bookbot's own server uses them.
 
 ## 0.4.0 (2026-12-07)
 

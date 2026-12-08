@@ -1,7 +1,7 @@
 """The public API for code that runs bookbot itself: a repo's own MCP server, Fava extension or runner. Same rules
-as bookbot.api (one API_VERSION). A plugin does not need these names.
+as bookbot.api (one API_VERSION). A plugin does not need these names. See docs/host-kit.md.
 
-  from bookbot.api.host import load_catalog, attach, confirming_tool
+  from bookbot.api.host import load_catalog, attach, confirming_tool, mcp_operations, tool_kind
 """
 
 from bookbot.api import API_VERSION as API_VERSION
@@ -16,6 +16,8 @@ _NAMES = {
     # MCP.
     "attach": "bookbot.ops:attach", "as_tool": "bookbot.ops:as_tool", "surface_fixed": "bookbot.ops:surface_fixed",
     "confirming_tool": "bookbot.mcp.tools:confirming_tool",
+    # The tool table of a repo's own MCP server (API 1.1).
+    "mcp_operations": "bookbot.mcp.table:mcp_operations", "tool_kind": "bookbot.mcp.table:tool_kind",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }

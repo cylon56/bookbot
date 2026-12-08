@@ -305,6 +305,15 @@ An audit database from an older version gets these columns at the next start. It
 
 `redact` is best effort. It masks secrets of a known form, not account names or amounts.
 
+## A repo with its own MCP server
+
+A repo can run its own MCP server with tools of its own and the operations of bookbot. Build it on the host kit
+(`bookbot.api.host`, see `host-kit.md`), not on internal modules:
+
+- The tool table: `mcp_operations(root, hidden=...)` gives the operations that may be tools (on the mcp surface, of
+  the catalog of the repo), and `tool_kind(spec)` the kind of each. Do not filter with `not spec.cli_only`: since
+  0.5, `plugins.doctor` is not cli_only and is not on mcp, and the simplefin plugin adds operations.
+
 ## Privacy
 
 The agent sees each tool result. The client sends it to the provider of the model. So balances, payees, amounts,

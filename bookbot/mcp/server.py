@@ -51,8 +51,9 @@ from pydantic import ValidationError
 from bookbot import __version__, ops, plugins
 from bookbot.catalog import load_operations, problems
 from bookbot.config import CONFIG_NAME, ConfigError, load_books
-from bookbot.mcp import auth
+from bookbot.mcp import auth, table
 from bookbot.mcp.confirm import QUESTION_TTL, AskPerson
+from bookbot.mcp.table import tool_kind
 from bookbot.mcp.tools import RESOLVED_ARGS
 from bookbot.security import redact
 
@@ -286,9 +287,7 @@ def ask_person(caller: Caller) -> AskPerson:
 # The server
 
 
-def kind_of(spec: ops.Op) -> str:
-    """The kind of the tool of an operation: confirm for one that writes, read for one that does not."""
-    return "confirm" if spec.writes else "read"
+kind_of = tool_kind  # The kind of the tool of an operation (bookbot.mcp.table).
 
 
 _NOTES = {
@@ -354,10 +353,10 @@ class AuditedServer(MCPServer):
             _client.reset(reset)
 
 
-def mcp_operations(registry: Mapping[str, ops.Op] | None = None) -> dict[str, ops.Op]:
+def mcp_operations(registry: Mapping[str, ops.Op]) -> dict[str, ops.Op]:
     """The operations that the server serves: the ones on the mcp surface (not one for the command line only, not one
-    of a plugin that books.yaml does not grant mcp)."""
-    return {o.name: o for o in ops.operations(None if registry is None else dict(registry)) if o.on("mcp")}
+    of a plugin that books.yaml does not grant mcp). See bookbot.mcp.table."""
+    return {o.name: o for o in table.mcp_operations(registry=registry)}
 
 
 def build_server(root: Path | str, caller: Caller, read_only: bool = False,

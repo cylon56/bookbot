@@ -277,12 +277,14 @@ def test_note(tmp_path, site):
 
 ## The API: bookbot.api
 
-Import only from `bookbot.api` (and, for code that runs bookbot itself, `bookbot.api.host`). Every other module of
-bookbot is internal and can change in any version.
+Import only from `bookbot.api` (and, for code that runs bookbot itself, `bookbot.api.host`: see `host-kit.md`).
+Every other module of bookbot is internal and can change in any version.
 
-- `API_VERSION = (1, 0)`, apart from the version of the package. A new name: the minor number goes up. A name that is
-  removed or changes so that a caller breaks: the major number goes up, after the name was in `DEPRECATED` (a
-  `DeprecationWarning` on use, which `plugins.doctor` shows) for at least one minor version of bookbot.
+- `API_VERSION = (1, 1)`, apart from the version of the package. 1.0: the first names. 1.1: new names in
+  `bookbot.api.host` for a repo with its own MCP server or ingestion engine (`host-kit.md`). A plugin built for 1.0
+  loads on 1.1. A new name: the minor number goes up. A name that is removed or changes so that a caller breaks: the
+  major number goes up, after the name was in `DEPRECATED` (a `DeprecationWarning` on use, which `plugins.doctor`
+  shows) for at least one minor version of bookbot.
 - The names load on first use, so `import bookbot.api` loads no Beancount, Fava or MCP.
 - `PROVISIONAL` lists the names that may still change in a minor version (the connector types).
 - A test in bookbot freezes every name, the parameters of each function and the fields of each model.

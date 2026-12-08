@@ -38,9 +38,9 @@ class AskPerson:
     def refusal(self, text: str) -> str:
         return f"{text} {self.hint}".strip()
 
-    def unavailable(self, word: str) -> str:
-        return self.refusal(f"This write needs the person to type {word} in their MCP client, and this client cannot "
-                            "ask (it has no form elicitation). Nothing was written.")
+    def unavailable(self, word: str = "") -> str:
+        return self.refusal(f"This write needs the person to type {word or 'a word'} in their MCP client, and this "
+                            "client cannot ask (it has no form elicitation). Nothing was written.")
 
 
 def can_elicit(ctx) -> bool:

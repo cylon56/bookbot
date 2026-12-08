@@ -18,6 +18,13 @@ _NAMES = {
     "confirming_tool": "bookbot.mcp.tools:confirming_tool",
     # The tool table of a repo's own MCP server (API 1.1).
     "mcp_operations": "bookbot.mcp.table:mcp_operations", "tool_kind": "bookbot.mcp.table:tool_kind",
+    # A confirming tool for a function that is not an operation (API 1.1).
+    "asking_tool": "bookbot.mcp.tools:asking_tool", "Preview": "bookbot.mcp.tools:Preview",
+    "Confirm": "bookbot.mcp.tools:Confirm", "confirm_schema": "bookbot.mcp.tools:confirm_schema",
+    "arguments": "bookbot.mcp.tools:arguments", "question": "bookbot.mcp.tools:question",
+    "ARGS_MAX": "bookbot.mcp.tools:ARGS_MAX", "AskPerson": "bookbot.mcp.confirm:AskPerson",
+    "ConfirmationUnavailable": "bookbot.mcp.confirm:ConfirmationUnavailable",
+    "confirm_word": "bookbot.mcp.confirm:confirm_word",
     # Fava.
     "fava_guard": "bookbot.fava.guard:check",
 }

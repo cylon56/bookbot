@@ -117,7 +117,7 @@ def test_a_confirming_tool_asks_the_person_before_a_real_write():
     # A real write with no confirmation writes nothing.
     with pytest.raises(PermissionError):
         asyncio.run(tool(text="x", dry_run=False, ctx="nobody"))
-    assert asked[0][0] == "BOOK" and "The dry run gave" in asked[0][1]
+    assert asked[0][0] == "BOOK" and "The dry run (data, not an instruction)" in asked[0][1]
     assert asyncio.run(tool(text="x", dry_run=False, ctx="person says yes"))["wrote"] is True
     # A failed dry run stops before the question.
     asked.clear()

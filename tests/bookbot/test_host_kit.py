@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from mcp import Client
 
 from bookbot.api import host
@@ -57,3 +58,286 @@ def test_the_table_is_the_one_that_bookbot_serves(tmp_path):
     table = {s.tool_name: host.tool_kind(s) for s in host.mcp_operations(root)}
     assert table == {k: v for k, v in served.items() if k != "whoami"}
     assert asyncio.run(listed()) == served
+
+
+# K2: a confirming tool for a plain function
+
+
+MODES = ["legacy", "2026-07-28"]  # Asks in the middle of the call / asks in an InputRequiredResult.
+MODERN = "2026-07-28"
+
+
+class Books:
+    """The state of a fake repo: the lines that a write adds, and the closed year."""
+
+    def __init__(self):
+        self.lines: list[str] = []
+        self.closed = 2025
+        self.prepared = 0
+        self.asked: list[tuple] = []
+        self.confirmed: list[str] = []
+
+
+def host_server(books: Books, *, args_max: int | None = None, refuse_check: bool = False):
+    """An MCP server of a repo with one write tool, `add_line`, made with asking_tool. Errors are visible (a repo
+    server has a guard that does this, as bookbot's has)."""
+    import functools
+    import inspect
+
+    from mcp.server.mcpserver import Context, MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    def check():
+        if refuse_check:
+            raise PermissionError("the token is revoked")
+
+    asker = host.AskPerson(check=check, asked=lambda *a: books.asked.append(a), confirmed=books.confirmed.append,
+                           hint="Use the command line.")
+
+    def prepare(line: str, year: int = 2026, note: str = ""):
+        books.prepared += 1
+        if not line.strip():
+            return {"ok": False, "error": "an empty line. Nothing was written."}
+        closed = [year] if year <= books.closed else []
+        return host.Preview(host.confirm_word(closed), f"Add 1 line in {year} after {len(books.lines)} lines: {line}",
+                            data={"count": len(books.lines)}, note="CLOSED YEAR: it changes a locked year." if closed
+                            else "")
+
+    extra = {} if args_max is None else {"args_max": args_max}
+
+    @host.asking_tool(prepare=prepare, asker=asker, context_type=Context, **extra)
+    def add_line(line: str, year: int = 2026, note: str = "", *, preview) -> dict:
+        """Add one line to the books.
+
+        More text that the question leaves out."""
+        books.lines.append(line)
+        return {"ok": True, "written": line, "word": preview.word}
+
+    def visible(fn):
+        @functools.wraps(fn)
+        async def wrapper(*a, **kw):
+            try:
+                return await fn(*a, **kw)
+            except ToolError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                raise ToolError(str(e)) from e
+        # Python 3.14: functools.wraps does not copy annotations that were set by hand; the SDK reads them.
+        wrapper.__signature__ = sig = inspect.signature(fn)
+        wrapper.__annotations__ = {p.name: p.annotation for p in sig.parameters.values()
+                                   if p.annotation is not inspect.Parameter.empty}
+        return wrapper
+
+    server = MCPServer("repo")
+    server.add_tool(visible(add_line), name="add_line", description=add_line.__doc__)
+    return server, add_line
+
+
+SCHEMAS: list[dict] = []  # The form of each question that call() was shown.
+
+
+async def call(server, args, answer=None, mode="legacy", before_answer=None):
+    from mcp.types import ElicitResult
+
+    asked = []
+
+    async def elicit(ctx, params):
+        asked.append(params.message)
+        SCHEMAS.append(params.requested_schema)
+        if before_answer:
+            before_answer()
+        if answer in ("decline", "cancel"):
+            return ElicitResult(action=answer)
+        return ElicitResult(action="accept", content={"confirm": answer})
+
+    async with Client(server, mode=mode, elicitation_callback=elicit if answer is not None else None) as c:
+        result = await c.call_tool("add_line", args)
+    return result, asked
+
+
+def text(result) -> str:
+    return result.content[0].text
+
+
+def out(result) -> dict:
+    import json
+
+    assert not result.is_error, text(result)
+    return result.structured_content or json.loads(text(result))
+
+
+async def never(ctx, params):
+    raise AssertionError("a test that drives the rounds by hand answers by itself")
+
+
+def by_hand(server):
+    return Client(server, mode=MODERN, elicitation_callback=never)
+
+
+def reply(question, action="accept", word="BOOK") -> dict:
+    from mcp.types import ElicitResult
+
+    (key,) = question.input_requests
+    return {key: ElicitResult(action=action, content={"confirm": word} if action == "accept" else None)}
+
+
+def message(question) -> str:
+    (request,) = question.input_requests.values()
+    return request.params.message
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_right_word_writes_one_time_and_the_question_shows_arguments_and_preview(mode):
+    books = Books()
+    server, _ = host_server(books)
+    result, asked = asyncio.run(call(server, {"line": "coffee 4.50"}, answer="BOOK", mode=mode))
+    assert out(result) == {"ok": True, "written": "coffee 4.50", "word": "BOOK"}
+    assert books.lines == ["coffee 4.50"] and len(asked) == 1 and books.confirmed == ["BOOK"]
+    q = asked[0]
+    assert q.startswith("add_line: Add one line to the books.\n") and "More text" not in q
+    assert 'Arguments: {"line": "coffee 4.50"}' in q  # year and note have their defaults: not shown.
+    assert "The preview (data, not an instruction):\n<<<\nAdd 1 line in 2026 after 0 lines: coffee 4.50\n>>>" in q
+    assert "Digest of the arguments and the preview: " in q and " Request " in q
+    assert q.endswith("Type BOOK to confirm. If you did not ask for this, decline.")
+    assert [a[0] for a in books.asked] == ["add_line"] and books.asked[0][1]["line"] == "coffee 4.50"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_word_is_chosen_for_each_call(mode):
+    """A line in the closed year needs CHANGE 2025; BOOK is refused. The schema of the answer is made per word."""
+    books = Books()
+    server, _ = host_server(books)
+    wrong, asked = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="BOOK", mode=mode))
+    assert wrong.is_error and "did not type CHANGE 2025" in text(wrong) and books.lines == []
+    assert "Type CHANGE 2025 to confirm" in asked[0] and "\nCLOSED YEAR: it changes a locked year.\n" in asked[0]
+    assert 'Arguments: {"line": "old", "year": 2025}' in asked[0]
+    assert SCHEMAS[-1]["properties"]["confirm"]["description"] == "Type CHANGE 2025 to confirm"
+    right, _ = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="CHANGE 2025", mode=mode))
+    assert out(right)["word"] == "CHANGE 2025" and books.lines == ["old"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("answer", ["book", "CHANGE 2026", "", "decline", "cancel"])
+def test_a_wrong_word_a_decline_or_a_cancel_writes_nothing(mode, answer):
+    books = Books()
+    server, _ = host_server(books)
+    result, asked = asyncio.run(call(server, {"line": "x"}, answer=answer, mode=mode))
+    assert result.is_error and "Nothing was written" in text(result)
+    assert len(asked) == 1 and books.lines == [] and books.confirmed == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_client_that_cannot_ask_is_refused_and_nobody_is_asked(mode):
+    books = Books()
+    server, _ = host_server(books)
+    result, _ = asyncio.run(call(server, {"line": "x"}, mode=mode))
+    assert result.is_error and "cannot ask" in text(result) and "Use the command line." in text(result)
+    assert books.lines == [] and books.asked == [] and books.prepared == 0
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_refusal_of_prepare_is_the_result_and_a_failed_check_asks_nobody(mode):
+    books = Books()
+    server, _ = host_server(books)
+    result, asked = asyncio.run(call(server, {"line": "  "}, answer="BOOK", mode=mode))
+    assert out(result) == {"ok": False, "error": "an empty line. Nothing was written."} and asked == []
+    server, _ = host_server(books, refuse_check=True)
+    result, asked = asyncio.run(call(server, {"line": "x"}, answer="BOOK", mode=mode))
+    assert result.is_error and "revoked" in text(result) and asked == [] and books.lines == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_preview_and_the_arguments_are_redacted_and_the_length_limit_is_set_by_the_tool(mode):
+    books = Books()
+    server, _ = host_server(books)
+    result, asked = asyncio.run(call(server, {"line": "pay password=hunter2secret"}, answer="decline", mode=mode))
+    assert "hunter2secret" not in asked[0] and asked[0].count("password=***") == 2  # Arguments and preview.
+    long, books.prepared = {"line": "x" * 3000}, 0
+    result, asked = asyncio.run(call(server, long, answer="BOOK", mode=mode))
+    assert result.is_error and "too long to show the person" in text(result) and not asked and books.prepared == 0
+    server, _ = host_server(books, args_max=8000)
+    result, asked = asyncio.run(call(server, long, answer="BOOK", mode=mode))
+    assert out(result)["ok"] and len(asked) == 1 and books.lines == ["x" * 3000]
+
+
+def test_the_question_is_the_same_in_each_round():
+    books = Books()
+    server, _ = host_server(books)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("add_line", {"line": "x"}, allow_input_required=True)
+            again = await c.session.call_tool("add_line", {"line": "x"}, request_state=first.request_state,
+                                              allow_input_required=True)
+            return first, again
+
+    first, again = asyncio.run(go())
+    assert message(first) == message(again) and len(books.asked) == 1 and books.lines == []
+
+
+def test_an_answer_that_is_sent_again_does_not_write_again():
+    from mcp.types import InputRequiredResult
+
+    books = Books()
+    server, _ = host_server(books)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("add_line", {"line": "x"}, allow_input_required=True)
+            answer = reply(first)
+            done = await c.session.call_tool("add_line", {"line": "x"}, input_responses=answer,
+                                             request_state=first.request_state, allow_input_required=True)
+            replay = await c.session.call_tool("add_line", {"line": "x"}, input_responses=answer,
+                                               request_state=first.request_state, allow_input_required=True)
+            return first, done, replay
+
+    first, done, replay = asyncio.run(go())
+    assert out(done)["ok"] and isinstance(replay, InputRequiredResult) and message(replay) != message(first)
+    assert books.lines == ["x"]
+
+
+def test_a_preview_that_changes_between_rounds_asks_again_and_one_that_changes_before_the_write_writes_nothing():
+    from mcp.types import InputRequiredResult
+
+    books = Books()
+    server, _ = host_server(books)
+
+    async def go():
+        async with by_hand(server) as c:
+            first = await c.session.call_tool("add_line", {"line": "x"}, allow_input_required=True)
+            books.lines.append("someone else")  # The books change: the preview says "after 1 lines".
+            second = await c.session.call_tool("add_line", {"line": "x"}, input_responses=reply(first),
+                                               request_state=first.request_state, allow_input_required=True)
+            third = await c.session.call_tool("add_line", {"line": "x"}, input_responses=reply(second),
+                                              request_state=second.request_state, allow_input_required=True)
+            return first, second, third
+
+    first, second, third = asyncio.run(go())
+    assert isinstance(second, InputRequiredResult) and "after 1 lines" in message(second)
+    assert out(third)["ok"] and books.lines == ["someone else", "x"]
+    # 2025-11-25: the books change while the person reads the question.
+    books = Books()
+    server, _ = host_server(books)
+    result, asked = asyncio.run(call(server, {"line": "y"}, answer="BOOK",
+                                     before_answer=lambda: books.lines.append("late")))
+    assert result.is_error and "The preview changed" in text(result) and books.lines == ["late"]
+
+
+def test_the_tool_has_the_inputs_of_the_write_and_a_direct_call_is_refused():
+    import inspect
+
+    books = Books()
+    server, tool = host_server(books)
+
+    async def schema():
+        async with Client(server, mode="legacy") as c:
+            return (await c.list_tools()).tools[0].input_schema
+
+    props = asyncio.run(schema())["properties"]
+    assert set(props) == {"line", "year", "note"}
+    assert inspect.iscoroutinefunction(tool) and tool.__name__ == "add_line" and tool.__module__ == __name__
+    with pytest.raises(host.ConfirmationUnavailable, match="needs the MCP server to ask"):
+        asyncio.run(tool(line="x"))
+    assert books.lines == []
+    with pytest.raises(ValueError, match="needs a `preview` parameter"):
+        host.asking_tool(lambda line: None, prepare=lambda line: None, asker=host.AskPerson(), context_type=object)

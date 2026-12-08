@@ -211,7 +211,7 @@ def test_a_wrong_word_a_decline_or_a_cancel_writes_nothing(repo, answer, mode):
     root, settings, _ = repo
     result, asked = run(call(server_for(repo), "task_run", WRITE, answer=answer, mode=mode))
     assert result.is_error and "Nothing was written" in text(result)
-    assert len(asked) == 1 and "Type RUN to confirm" in asked[0] and "The dry run gave" in asked[0]
+    assert len(asked) == 1 and "Type RUN to confirm" in asked[0] and "The dry run (data, not an instruction)" in asked[0]
     assert "Digest of the arguments and the dry run" in asked[0] and "Request " in asked[0]
     assert 'Arguments: {"name": "touch"}' in asked[0]  # Each input that is not its default, and no dry_run.
     assert not (root / "touched.txt").exists()
@@ -583,12 +583,12 @@ def test_the_question_names_the_arguments_that_the_dry_run_does_not_echo(tmp_pat
 def test_the_question_redacts_and_never_cuts_the_arguments(repo):
     from bookbot import ops
     from bookbot.catalog import load_operations
-    from bookbot.mcp.tools import arguments
+    from bookbot.mcp.tools import op_arguments
 
     load_operations(repo[0])
     secret = "bbt_0123abcd_" + "A" * 43
     spec = {o.name: o for o in ops.operations()}["task.run"]
-    shown = arguments(spec, {"name": f"touch {secret}", "dry_run": False, "root": "/r"}, fixed={"root": "/r"})
+    shown = op_arguments(spec, {"name": f"touch {secret}", "dry_run": False, "root": "/r"}, fixed={"root": "/r"})
     assert secret not in shown and "***" in shown and "/r" not in shown
     long = "x" * 3000
     result, asked = run(call(server_for(repo), "task_run", {**WRITE, "name": long}, answer="RUN"))

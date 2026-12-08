@@ -45,9 +45,10 @@ bookbot is a tool for one person and one machine.
   elicitation. A client that cannot ask gets a refusal. `--read-only` serves no write tool.
 - The question works on each MCP protocol version: in the middle of the call up to 2025-11-25, and in an
   `InputRequiredResult` from 2026-07-28 (the client calls again with the answer). The question shows the arguments
-  of the call (each one that is not its default, after `redact`, never cut), the dry run, and a digest of both. A
-  dry run need not echo its inputs, so the arguments are always shown. An operation that writes should still make
-  its dry run show what each input does. The server runs the dry run again before the write; if it changed, nothing is written.
+  of the call (each one that is not its default, after `redact`, never cut), the dry run (after `redact`), and a
+  digest of both. A dry run need not echo its inputs, so the arguments are always shown. An operation that writes
+  should still make its dry run show what each input does. The server runs the dry run again before the write; if it
+  changed, nothing is written.
 - On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
   makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a
   state that says the person answered. Each question also has a request id on the server that takes one answer, so
@@ -103,6 +104,10 @@ ops.attach(server, wrap=guard, read_only=True)                             # No 
   it works up to MCP 2025-11-25 only. It must ask the person, and raise unless the person typed the word.
 - With no `confirm=` and no `read_only=True`, `attach` refuses a registry that has a write (ValueError). It never adds
   a write tool with no confirmation by default.
+- A write tool of the repo that is not an operation can ask the same way: `bookbot.api.host.asking_tool(write,
+  prepare=..., asker=AskPerson(...), context_type=Context)`. `prepare` gives the preview and the word for each call;
+  the question, the request id, the check that the preview did not change, and the refusals are the code of the
+  confirming tools of operations (one implementation). See `docs/host-kit.md`.
 - `unconfirmed_writes=True` adds each write as a plain tool: an agent can then write with nobody asked. Do not use it
   for a server that an agent calls.
 

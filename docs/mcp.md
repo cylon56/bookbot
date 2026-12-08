@@ -46,9 +46,9 @@ A tool of kind confirm writes only with `dry_run: false`. Then the server:
 
 1. Runs the dry run. If it fails, the server stops. Nobody is asked and nothing is written.
 2. Asks the person, through the client, to type the word of the operation. The question shows the arguments of the
-   call (each one that is not its default, after `redact`, never cut), the dry run (its first 700 characters,
-   between `<<<` and `>>>`), a digest of the arguments and the whole dry run, and a request id. The server refuses
-   to ask when the arguments are longer than 2000 characters.
+   call (each one that is not its default, after `redact`, never cut), the dry run (after `redact`, its first 700
+   characters, between `<<<` and `>>>`), a digest of the arguments and the whole dry run, and a request id. The
+   server refuses to ask when the arguments are longer than 2000 characters.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.
@@ -313,6 +313,35 @@ A repo can run its own MCP server with tools of its own and the operations of bo
 - The tool table: `mcp_operations(root, hidden=...)` gives the operations that may be tools (on the mcp surface, of
   the catalog of the repo), and `tool_kind(spec)` the kind of each. Do not filter with `not spec.cli_only`: since
   0.5, `plugins.doctor` is not cli_only and is not on mcp, and the simplefin plugin adds operations.
+- The operations: `ops.attach(server, wrap=guard, confirm=AskPerson(...), context_type=Context)` (see `SECURITY.md`).
+- A write tool of your own that is not an operation: `asking_tool`. It asks the person the same way as a confirming
+  tool of an operation, on each protocol version, with the same code:
+
+  ```python
+  from bookbot.api.host import AskPerson, Preview, asking_tool, confirm_word
+  from mcp.server.mcpserver import Context
+
+  ASKER = AskPerson(check=check_token, asked=audit_asked, confirmed=audit_pending, hint="Use the command line.")
+
+  def commit_preview(text: str, message: str) -> Preview | dict:
+      entries = parse(text)                       # no file changes here
+      if entries is None:
+          return {"ok": False, "error": "bad entries"}   # given back as is; nobody is asked
+      return Preview(confirm_word(closed_years(entries)), summary(entries), data=facts(entries))
+
+  @guarded
+  @asking_tool(prepare=commit_preview, asker=ASKER, context_type=Context, args_max=8000)
+  def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
+      """Append entries to the ledger and commit."""
+      return write(text, message, allow_closed_years=preview.word != "BOOK")
+  ```
+
+  The word is chosen for each call (`BOOK`, or `CHANGE <year>`), and the form of the answer is made for that word.
+  The question shows the arguments (`args_max` sets the limit), the preview text after `redact`, a digest and a
+  request id. `prepare` runs again before the write: a preview that changed writes nothing. The guard of your
+  server must leave the parameters `bookbot_plan` and `bookbot_answer` (`RESOLVED_ARGS`) out of its audit rows, and
+  must copy the signature and the annotations of the tool to its wrapper: on Python 3.14 `functools.wraps` does not
+  copy annotations that were set by hand, and the SDK reads them.
 
 ## Privacy
 

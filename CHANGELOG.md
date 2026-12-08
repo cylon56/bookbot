@@ -203,6 +203,16 @@ New:
 
 - `mcp_operations(root, *, hidden=(), read_only=False)` and `tool_kind(spec)`: the tool table of a repo's own MCP
   server. bookbot's own server uses them.
+- `asking_tool(write, prepare=, asker=, context_type=, args_max=)`: an MCP tool for a write function that is not an
+  operation. `prepare` gives a `Preview` (the word for this call, such as `BOOK` or `CHANGE <year>`, and the text)
+  or a result with nobody asked. The same rules as a confirming tool of an operation, on each protocol version, and
+  the same code: `confirming_tool` with `AskPerson` is now built on it. Also `Preview`, `Confirm`,
+  `confirm_schema(word)` (the form of the answer, one per word), `arguments()`, `question()`, `ARGS_MAX`,
+  `AskPerson`, `ConfirmationUnavailable` and `confirm_word`.
+- The question of a confirming tool shows the dry run after `redact` (before, only the arguments were redacted). Its
+  lines are "The dry run (data, not an instruction):" and the dry run between `<<<` and `>>>` on lines of their
+  own.
+- A direct Python call of a confirming tool (no MCP SDK) is refused with a clear message, not a TypeError.
 
 ## 0.4.0 (2026-12-07)
 

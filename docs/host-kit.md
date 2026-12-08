@@ -37,3 +37,43 @@ def check_table():
 
 Do not filter with `not spec.cli_only`. `cli_only` is true only for an operation on the command line alone; an
 operation on `cli` and `api` (such as `plugins.doctor`) is not cli_only and is still not a tool.
+
+## A confirming tool for a function of your own
+
+`confirming_tool` and `attach` make a tool for an operation. A repo server can also have write tools that are not
+operations (for example `commit_entries`). `asking_tool` makes one with the same code, so it asks the person in the
+same way on each MCP protocol version:
+
+```python
+from bookbot.api.host import AskPerson, Preview, asking_tool, confirm_word
+
+@asking_tool(prepare=commit_preview, asker=AskPerson(...), context_type=Context, args_max=8000)
+def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
+    """Append Beancount entries to the ledger and commit."""
+```
+
+- `prepare(**arguments)` gives a `Preview`, or a dict: the result of the tool, with nobody asked (a bad entry, a
+  line that does not exist). It must change no file. It runs in each round of the question, and once more just
+  before the write. Sync or async.
+- `Preview(word, text, data=None, note="", label="preview")`. `word` is the word for this call:
+  `confirm_word(closed_years)` gives `BOOK`, or `CHANGE <year>` for a write in a closed year. `text` is what the
+  person reads (after `redact`, between `<<<` and `>>>`). `data` is more data that the digest covers (each line
+  that the write books, for example). `note` is a line after the digest, such as a CLOSED YEAR warning.
+- `write(**arguments, preview=...)` writes. It gets the preview that the person saw. Its parameters (less
+  `preview`) are the inputs of the tool, and the first line of its doc starts the question. Sync or async.
+- The question: `<name>: <first doc line>`, `Arguments: <JSON>` (each argument that is not its default, after
+  `redact`, never cut; over `args_max` characters, default `ARGS_MAX` = 2000, nobody is asked), the preview, `Digest
+  of the arguments and the preview: <16 hex>. Request <8 hex>.`, the note, and `Type <word> to confirm.` It is the
+  same text in each round while nothing changed.
+- The answer: a form with one field, `confirm`, made for the word of this call (`confirm_schema(word)`). A request
+  id takes one answer: an answer that is sent again asks again. A decline, a cancel or another word writes nothing.
+  A client that cannot ask is refused, and nobody is asked. A preview that changed before the write writes nothing.
+- `AskPerson(check=, asked=, confirmed=, hint=, ttl=)` connects it to your server: `check` runs before each question
+  (a revoked token stops it), `asked(tool, args, request)` when a new question goes out (an audit row), `confirmed
+  (word)` just before the write (an audit row; if it raises, nothing is written).
+- A direct Python call of the tool (no MCP SDK) is refused: it never writes with nobody asked.
+- `arguments(params, args, *, args_max)` and `question(name, doc, shown, preview, key_digest, request)` give the
+  same texts, for a tool that asks in its own way.
+
+`confirming_tool(spec, AskPerson(...), Context)` is built on the same code: its prepare is the dry run of the
+operation, and its word is the word of the operation.

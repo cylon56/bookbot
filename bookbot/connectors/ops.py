@@ -27,7 +27,16 @@ from bookbot.config import find_root
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.post import HEADER, REMAP_SUFFIX, Remaps, apply_remaps, check_path, generated_files, index_book
-from bookbot.connectors.run import book_of, load_step, newest_snapshot, raw_dir, run_step, save_snapshot
+from bookbot.connectors.run import (
+    book_of,
+    dry_check,
+    load_step,
+    newest_snapshot,
+    raw_dir,
+    run_step,
+    save_snapshot,
+    would_fail_alert,
+)
 from bookbot.connectors.simplefin import Budget, SimpleFIN, SimpleFINError, check_url, claim, decode_setup_token
 from bookbot.generated import write_generated
 from bookbot.ops import OpError, op
@@ -247,6 +256,8 @@ class RemapOut(BaseModel):
     book_account: str = Field("", description="the book account of the old id, which the new id gets")
     lines_under_old: int = Field(0, description="imported entries in the book with the old id")
     new_in_last_answer: bool = Field(False, description="the new id is in the newest saved answer")
+    would_fail: bool = Field(False, description="a dry run: the checks fail on a temporary copy with the entry")
+    check_errors: list[str] = Field(default_factory=list, description="the checks that would fail")
     message: str = ""
 
 
@@ -314,6 +325,13 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
                            new_in_last_answer=seen_new)
             note = "" if seen_new else f" Note: {new} is not in the newest saved answer of the step."
             if inp.dry_run:
+                old_text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                failed = dry_check(folder, pipeline, book, {path: old_text.rstrip("\n") + "\n\n" + entry})
+                if failed:
+                    out.ok, out.would_fail = False, True
+                    out.check_errors = [f"{r.book} {r.check}: {r.detail}" for r in failed]
+                    out.message = f"dry run: nothing written. {would_fail_alert(failed)}"
+                    return out
                 out.message = f"dry run: nothing written. Run again with --no-dry-run to add it to {rel}.{note}"
                 return out
 
@@ -349,13 +367,16 @@ class ReplayOut(BaseModel):
     preview: str = Field("", description="the start of the text that is added")
     alerts: list[str] = Field(default_factory=list)
     needs_decision: list[dict] = Field(default_factory=list)
+    would_fail: bool = Field(False, description="a dry run: the checks fail on a temporary copy with the new text")
+    check_errors: list[str] = Field(default_factory=list, description="the checks that would fail")
     message: str = ""
 
 
 @op("simplefin.replay", ReplayIn, ReplayOut, writes=True, confirm=CONFIRM)
 def simplefin_replay(inp: ReplayIn) -> ReplayOut:
     """Post a saved SimpleFIN snapshot again, with no network: for a rule change, a test or a fix. A dry run shows
-    the new entries. A real run writes them, runs check.all, and puts every file back if a check fails."""
+    the new entries and runs the built-in checks on a temporary copy with them (`would_fail`). A real run writes
+    them, runs check.all, and puts every file back if a check fails."""
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     where = raw_dir(folder, pipeline, step.id)
     path = (folder / inp.raw) if inp.raw else newest_snapshot(where)
@@ -366,7 +387,7 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
     book = book_of(folder, pipeline, step, opts)
     try:
         with ledger_lock(folder, wait=0, purpose="simplefin.replay"):
-            preview = run_step(folder, pipeline, step, 0, raw=path, dry_run=True)
+            preview = run_step(folder, pipeline, step, 0, raw=path, dry_run=True, check=inp.dry_run)
             if inp.dry_run or not preview.files:
                 result = preview
             else:
@@ -380,12 +401,15 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
     except ConnectorError as e:
         return ReplayOut(ok=False, message=str(e))
     text = "\n".join(result.added.values())
-    return ReplayOut(ok=True, raw=result.snapshot, counts={k: v for k, v in result.report.items() if isinstance(v, int)
-                                                           and not isinstance(v, bool)},
+    message = (("dry run: nothing written" if inp.dry_run else "written. Commit it, or run pipeline.run next time")
+               if result.files else "nothing new")
+    if result.would_fail:
+        message = "dry run: nothing written. The checks would fail on the new entries, so a real run would be undone"
+    return ReplayOut(ok=not result.would_fail, raw=result.snapshot,
+                     counts={k: v for k, v in result.report.items() if isinstance(v, int) and not isinstance(v, bool)},
                      files=result.files, preview=text[:2000], alerts=result.report["alerts"],
-                     needs_decision=result.report["needs_decision"][:50],
-                     message=("dry run: nothing written" if inp.dry_run else "written. Commit it, or run "
-                              "pipeline.run next time") if result.files else "nothing new")
+                     needs_decision=result.report["needs_decision"][:50], would_fail=bool(result.would_fail),
+                     check_errors=result.check_errors, message=message)
 
 
 class StatusIn(BaseModel):

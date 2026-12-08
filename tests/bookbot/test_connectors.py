@@ -683,3 +683,97 @@ def test_a_retry_with_no_good_saved_answer_fetches(repo, monkeypatch):
     with using_http(lambda req: requests.append(req) or HttpResponse(200, (SF / "v2_day1.json").read_bytes())):
         r = run_step(repo, pipeline, step, 14, now=at(7), reuse_since=time.time() - 60)
     assert len(requests) == 1 and not r.reused and r.report["requests"] == 1
+
+
+# A dry run checks what it would write.
+
+STATEMENT = "home/ledger/statement.beancount"
+
+
+def with_balance(root: Path, text: str = "2026-12-02 balance Liabilities:Card:Example  0.00 USD\n") -> None:
+    """A balance entry of the book that holds now (no card line yet), dated after the first card line of the
+    fixture (2026-12-01): the import brings that line late, so the balance breaks."""
+    from bookbot.connectors.post import HEADER
+
+    (root / OUT).parent.mkdir(parents=True, exist_ok=True)
+    (root / OUT).write_text(HEADER.format(source="simplefin"))  # A book that imported before: its file exists.
+    (root / STATEMENT).write_text(text)
+    main = root / "home" / "main.beancount"
+    main.write_text(main.read_text() + 'include "ledger/statement.beancount"\n')
+    assert checks_pass(root)
+
+
+def tree(root: Path) -> dict[str, str]:
+    return {p.relative_to(root).as_posix(): p.read_text() for p in sorted(root.rglob("*"))
+            if p.is_file() and ".ingest" not in p.parts and not p.name.endswith(".picklecache")}
+
+
+@pytest.fixture
+def temp_dirs(monkeypatch):
+    """The temporary folders of the checks of a dry run."""
+    from bookbot.write import overlay
+
+    made: list[Path] = []
+    real = overlay.tempfile.mkdtemp
+
+    def mkdtemp(*a, **kw):
+        made.append(Path(real(*a, **kw)))
+        return str(made[-1])
+
+    monkeypatch.setattr(overlay.tempfile, "mkdtemp", mkdtemp)
+    return made
+
+
+def test_a_dry_run_with_a_late_line_that_breaks_a_balance_says_that_it_would_fail(repo, temp_dirs):
+    with_balance(repo)
+    before = tree(repo)
+    r = replay(repo, "v2_day1", 7, dry_run=True)
+    assert r.would_fail is True and r.report["would_fail"] is True
+    assert any("Balance failed for 'Liabilities:Card:Example'" in e for e in r.report["check_errors"])
+    (alert,) = [a for a in r.report["alerts"] if a.startswith("WOULD FAIL")]
+    assert "home load:" in alert and "Liabilities:Card:Example" in alert and str(temp_dirs[0]) not in alert
+    assert r.files == [OUT] and tree(repo) == before  # Nothing written.
+    assert len(temp_dirs) == 1 and not temp_dirs[0].exists()
+    # The same input in a real run: check.all fails and every file is put back.
+    out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank", "dry_run": False})
+    assert not out["ok"] and "put back" in out["message"] and tree(repo) == before
+
+
+def test_a_clean_dry_run_is_checked_and_writes_nothing(repo, temp_dirs):
+    before = tree(repo)
+    r = replay(repo, "v2_day1", 7, dry_run=True)
+    assert r.would_fail is False and r.report["would_fail"] is False and "check_errors" not in r.report
+    assert "Checks on a temporary copy with the new entries: ok." in r.lines
+    assert not any(a.startswith("WOULD FAIL") for a in r.report["alerts"])
+    assert tree(repo) == before and len(temp_dirs) == 1 and not temp_dirs[0].exists()
+    # A real run is not checked here: the runner (or the operation) runs check.all after it.
+    r = replay(repo, "v2_day1", 7)
+    assert r.would_fail is None and "would_fail" not in r.report and (repo / OUT).read_text() == EXPECTED_DAY1
+
+
+def test_the_run_module_exits_1_on_a_dry_run_that_would_fail(repo):
+    with_balance(repo)
+    path = snapshot(repo, "v2_day1", 7)
+    cmd = [sys.executable, "-m", "bookbot.connectors.run", "--root", str(repo), "--step", "bank", "--replay", str(path),
+           "--dry-run"]
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    assert done.returncode == 1 and report["would_fail"] is True and "WOULD FAIL" in done.stdout
+    assert "CORNER MARKET" not in (repo / OUT).read_text()
+
+
+def test_the_replay_operation_reports_would_fail_on_a_dry_run(repo):
+    with_balance(repo)
+    snapshot(repo, "v2_day1", 7)
+    out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank"})
+    assert not out["ok"] and out["would_fail"] and "would be undone" in out["message"]
+    assert any("Balance failed" in e for e in out["check_errors"]) and "CORNER MARKET" not in (repo / OUT).read_text()
+    (repo / STATEMENT).write_text("")
+    out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank"})
+    assert out["ok"] and not out["would_fail"] and out["check_errors"] == []
+
+
+def test_the_dry_run_of_a_remap_is_checked(repo, temp_dirs):
+    replay(repo, "v2_day1", 7)
+    out = remap(repo, "ACT-CRD-0002", "ACT-CRD-0009")
+    assert out["ok"] and not out["would_fail"] and len(temp_dirs) == 1 and not temp_dirs[0].exists()

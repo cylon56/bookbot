@@ -85,6 +85,23 @@ Each run:
 
 The ledger is the state. There is no side database. A run on another machine gives no duplicate.
 
+## A dry run checks what it would write
+
+A dry run (`python -m bookbot.connectors.run ... --dry-run`, `simplefin.replay`, `simplefin.remap`) writes nothing.
+It still checks the new text: it makes a temporary copy of the repo with the new entries and runs the built-in checks
+of the book there (load and `bean-check` errors, the locks, the snapshot). The command checks of `books.yaml` do not
+run.
+
+- The step report has `would_fail`: `false` when the checks pass, `true` when they fail. Then it also has
+  `check_errors` and a `WOULD FAIL` alert: a real run would fail `check.all` and be undone.
+- `python -m bookbot.connectors.run --dry-run` exits 1 when the checks would fail. `simplefin.replay` and
+  `simplefin.remap` give `ok: false`, `would_fail: true` and `check_errors`.
+- The copy is a folder in the temporary folder of the system. It has a link to each file of the repo, and a real
+  file for each file that the step would change. `.git`, the state folder (`.ingest`) and Beancount's pickle caches
+  stay out. The folder is removed at the end, also after an error. A real file is never opened for writing.
+- A real run is not checked twice: the runner (or the operation) runs `check.all` after the write and undoes the
+  files if a check fails, as before.
+
 ## Balances
 
 Each connector gives the balance that the service or the file reports. The step asserts it at the **start of the
@@ -235,7 +252,8 @@ affects. The mapping of the old id is still the one place that says which book a
 ## Replay
 
 `bookbot simplefin.replay --step bank` posts the newest saved answer again, with no network: after a rule change, for
-a test, or to fix a run. It is a dry run by default. A real run (`--no-dry-run`, or the word `REFRESH` on the api and
+a test, or to fix a run. It is a dry run by default, checked on a temporary copy (see "A dry run checks what it would
+write"). A real run (`--no-dry-run`, or the word `REFRESH` on the api and
 ui surfaces) writes, runs `check.all`, and puts every file back if a check fails.
 
 ## What ships where

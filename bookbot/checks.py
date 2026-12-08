@@ -9,6 +9,9 @@ Then each `checks:` command of books.yaml runs from the repo root. Exit code 0 m
 line is the detail; when it is a JSON object, the result also has it as `data`.
 
 The result has the time of each check (`seconds`), the end time (`at`, UTC) and the bookbot version.
+
+check_changes runs the built-in checks of a book as it would be after a write, on a temporary copy of the repo: a dry
+run uses it to say that the real run would fail.
 """
 
 import datetime as dt
@@ -27,6 +30,7 @@ from bookbot.config import Book, load_books
 from bookbot.ops import OpError, op
 from bookbot.periods import month_lock
 from bookbot.periods.year_lock import digest, digest_of, fingerprints, parse_options
+from bookbot.write.overlay import overlay
 
 TIMEOUT = 300  # Seconds for each command check.
 DETAIL = 200  # Characters in a detail.
@@ -108,10 +112,20 @@ def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
     return digest(entries, lock.date)[0] == expected
 
 
-def check_book(book: Book, snapshot_file: Path) -> list[CheckResult]:
-    """The built-in checks of one book."""
+def _load_uncached(path: str):
+    """Load a book with no pickle cache. A temporary copy must not read or write the cache of the real book: with
+    BEANCOUNT_LOAD_CACHE_FILENAME the cache can be one file for both."""
+    load = getattr(loader, "_uncached_load_file", None)
+    try:
+        return load(path, None, None, None) if load else loader.load_file(path)
+    except TypeError:  # Another version of Beancount: its own function.
+        return loader.load_file(path)
+
+
+def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[CheckResult]:
+    """The built-in checks of one book. load: the function that loads the main file."""
     start = time.perf_counter()
-    entries, errors, options = loader.load_file(str(book.main_path))
+    entries, errors, options = load(str(book.main_path))
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
         detail="0 errors" if not errors else _short(f"{len(errors)} errors. " + " | ".join(
@@ -144,6 +158,20 @@ def check_book(book: Book, snapshot_file: Path) -> list[CheckResult]:
         results.append(CheckResult(
             book=book.id, check="snapshot", ok=not diffs,
             detail=match if not diffs else _short(f"{len(diffs)} differences. " + "; ".join(diffs[:3]))))
+    return results
+
+
+def check_changes(book: Book, root: Path, changes: dict[Path, str], snapshot_file: str,
+                  skip: list[str] | tuple[str, ...] = ()) -> list[CheckResult]:
+    """The built-in checks of a book as it would be after the changes (path -> new text). They run on a temporary
+    copy of the repo (bookbot.write.overlay): the real files do not change. skip: folders to leave out of the copy
+    (the state folder). A path of the copy in a detail is given as the path of the repo."""
+    root = Path(root)
+    with overlay(root, changes, skip) as tmp:
+        results = check_book(book.model_copy(update={"root": tmp}), tmp / snapshot_file, load=_load_uncached)
+    real = str(root.resolve())
+    for r in results:
+        r.detail = r.detail.replace(str(tmp), real).replace(str(tmp.resolve()), real)
     return results
 
 

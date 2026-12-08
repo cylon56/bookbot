@@ -100,6 +100,26 @@ Security:
 - No MCP tool and no Fava button sends a request to the SimpleFIN server. See "Connectors and SimpleFIN" in
   `SECURITY.md`.
 
+A dry run of a connector checks what it would write. Before, a dry run skipped the checks: it passed, and the real run
+failed `check.all` and was undone. Now `python -m bookbot.connectors.run --dry-run`, `simplefin.replay` and
+`simplefin.remap` run the built-in checks (load and `bean-check` errors, locks, snapshot) on a temporary copy of the
+repo with the new text. See "A dry run checks what it would write" in `docs/connectors.md`.
+
+Changes that a repo must act on:
+
+- `python -m bookbot.connectors.run --dry-run` exits 1 when the checks would fail (it exited 0). A dry run of
+  `simplefin.replay` or `simplefin.remap` that would fail gives `ok: false`.
+
+New:
+
+- The step report of a dry run has `would_fail` (true or false). When it is true it also has `check_errors` and a
+  `WOULD FAIL` alert. The outputs of `simplefin.replay` and `simplefin.remap` have `would_fail` and `check_errors`.
+- `bookbot.checks.check_changes(book, root, changes, snapshot_file)`: the built-in checks of a book after a write, on
+  a temporary copy of the repo (`bookbot.write.overlay`). The copy links each file of the repo and has a real file for
+  each changed one. `.git`, the state folder and Beancount's pickle caches stay out, and the copy is removed at the
+  end. A real file is never opened for writing. The book of the copy loads with no pickle cache.
+- `checks.check_book(..., load=...)`: the function that loads the main file.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

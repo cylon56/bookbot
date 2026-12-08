@@ -15,6 +15,10 @@ work or was skipped, 1 on an error.
 
 It writes only files that match the `writes` of the step. It takes the ledger lock (a run of the runner holds it
 already). It does not run check.all: the runner does, and it undoes the files if a check fails.
+
+--dry-run writes nothing, and checks what it would write: the built-in checks (load, locks, snapshot) run on a
+temporary copy of the repo with the new text (bookbot.checks.check_changes). The report then has `would_fail` (and
+`check_errors` and a WOULD FAIL alert when it is true). A dry run that would fail exits 1.
 """
 
 from __future__ import annotations
@@ -28,7 +32,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from bookbot.config import Book, load_books
+from bookbot.checks import CheckResult, check_changes
+from bookbot.config import Book, load_books, names_of
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector, write_private
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, post
@@ -48,6 +53,8 @@ class StepRun:
     snapshot: str = ""  # The saved snapshot, from the root.
     reused: bool = False  # True: a retry posted the snapshot of the failed try again (no request).
     lines: list[str] = field(default_factory=list)  # Plain output lines.
+    would_fail: bool | None = None  # A checked dry run: True when the checks fail on the new text. None: not checked.
+    check_errors: list[str] = field(default_factory=list)  # The checks that would fail ("<book> <check>: <detail>").
 
 
 def load_step(root: Path, step_id: str) -> tuple[Pipeline, Step]:
@@ -131,12 +138,28 @@ def reusable_snapshot(folder: Path, since: float) -> Path | None:
     return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
+def dry_check(root: Path, pipeline: Pipeline, book: Book, changes: dict[Path, str]) -> list[CheckResult]:
+    """The built-in checks of the book with the changes (path -> new text), on a temporary copy of the repo. The
+    state folder and the lock folder stay out of the copy. Only the rows that fail."""
+    names = names_of(root)
+    results = check_changes(book, root, changes, names.snapshot_file, skip=(pipeline.pipeline.state_dir, names.lock_dir))
+    return [r for r in results if not r.ok]
+
+
+def would_fail_alert(failed: list[CheckResult]) -> str:
+    return ("WOULD FAIL: with the new entries the checks fail, so a real run would be undone. "
+            + "; ".join(f"{r.book} {r.check}: {r.detail}" for r in failed))
+
+
 def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector=None, raw: Path | None = None,
              dry_run: bool = False, now: dt.datetime | None = None,
-             resolve: Callable[[str], str] = secret_refs.resolve, reuse_since: float | None = None) -> StepRun:
+             resolve: Callable[[str], str] = secret_refs.resolve, reuse_since: float | None = None,
+             check: bool = True) -> StepRun:
     """Run the step. connector: an instance (a test gives one with its own HTTP function). raw: replay this
     snapshot, with no network. dry_run: write nothing (a fetch still saves its snapshot: the requests counted).
-    reuse_since: a retry. Replay the good snapshot saved since then, if there is one (see reusable_snapshot)."""
+    reuse_since: a retry. Replay the good snapshot saved since then, if there is one (see reusable_snapshot).
+    check: on a dry run, run the built-in checks on a temporary copy with the new text (default: yes). False: a
+    caller that checks itself (the preview of a real replay). See dry_check."""
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
     cls = load_connector(step.connector, root)
@@ -169,22 +192,36 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
         batch = conn.normalize(snap, opts)
         res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
                    today=now.date(), idx=idx)
+        changes: dict[Path, str] = {}
         for path, text in sorted(res.files.items()):
             changed = write_generated(path, text, dry_run=dry_run)
             if changed:
                 out.files.append(_rel(path, root))
+                changes[path] = text
+        failed: list[CheckResult] = []
+        if dry_run and check:
+            failed = dry_check(root, pipeline, book, changes) if changes else []
+            out.would_fail = bool(failed)
+            out.check_errors = [f"{r.book} {r.check}: {r.detail}" for r in failed]
     out.added = {_rel(p, root): t for p, t in res.added.items()}
     counts = {k: v for k, v in sorted(res.counts.items()) if v}
     counts["requests"] = 0 if raw is not None else len(snap.responses)
     skipped = batch.skipped and not res.files
-    out.report = {**counts, "skipped": skipped, "alerts": [redact(a) for a in res.alerts],
+    alerts = [*res.alerts, *([would_fail_alert(failed)] if failed else [])]
+    out.report = {**counts, "skipped": skipped, "alerts": [redact(a) for a in alerts],
                   "needs_decision": res.needs_decision}
+    if out.would_fail is not None:
+        out.report["would_fail"] = out.would_fail
+        if out.check_errors:
+            out.report["check_errors"] = [redact(e) for e in out.check_errors]
     verb = "Would write" if dry_run else "Wrote"
+    checked = ([] if out.would_fail is None or out.would_fail or not changes
+               else ["Checks on a temporary copy with the new entries: ok."])
     out.lines = [*([f"Retry: posted the snapshot of the failed try again ({out.snapshot}), with no request."]
                    if out.reused else []),
                  f"{cls.name}: {counts.get('new', 0)} new, {counts.get('dupes', 0)} known, "
                  f"{counts.get('suspect', 0)} possible duplicates, {counts.get('pending', 0)} pending.",
-                 *(f"{verb} {f}." for f in out.files), *out.report["alerts"]]
+                 *(f"{verb} {f}." for f in out.files), *checked, *out.report["alerts"]]
     return out
 
 
@@ -218,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in result.lines:
         print(redact(line))
     print(json.dumps(result.report, sort_keys=True))
-    return 0
+    return 1 if result.would_fail else 0
 
 
 if __name__ == "__main__":

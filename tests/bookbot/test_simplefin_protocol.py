@@ -355,6 +355,35 @@ def test_store_sends_the_value_on_stdin_not_in_argv():
         secret_refs.store("keychain:x", 'https://a:b"@c', run=FakeRun())
 
 
+def test_a_keychain_reference_can_name_the_service_and_the_account():
+    """keychain:SERVICE/ACCOUNT reads an item that another tool stored, as it is. keychain:NAME stays account
+    bookbot."""
+    run = FakeRun(out=ACCESS)
+    assert secret_refs.resolve("keychain:ccl-books-simplefin/access-url", run=run, platform="darwin") == ACCESS
+    assert run.calls[-1][0] == ["security", "find-generic-password", "-s", "ccl-books-simplefin", "-a", "access-url",
+                                "-w"]
+    secret_refs.resolve("keychain:sf-home", run=run, platform="darwin")
+    assert run.calls[-1][0] == ["security", "find-generic-password", "-s", "sf-home", "-a", "bookbot", "-w"]
+    secret_refs.resolve("keychain:ccl-books-simplefin/access-url", run=run, platform="linux")
+    assert run.calls[-1][0] == ["secret-tool", "lookup", "service", "bookbot", "name",
+                                "ccl-books-simplefin/access-url"]
+    store = FakeRun()
+    secret_refs.store("keychain:svc/acct", ACCESS, run=store, platform="darwin")
+    assert store.calls[0][1].startswith('add-generic-password -U -s "svc" -a "acct" -w ')
+    for bad in ("keychain:/acct", "keychain:svc/", 'keychain:s"vc/a', "keychain:svc\nadd/x"):
+        with pytest.raises(secret_refs.SecretError):
+            secret_refs.resolve(bad, run=FakeRun(out=ACCESS), platform="darwin")
+        with pytest.raises(secret_refs.SecretError):
+            secret_refs.store(bad, ACCESS, run=FakeRun(), platform="darwin")
+    with pytest.raises(secret_refs.SecretError, match="no secret 'svc/acct'"):
+        secret_refs.resolve("keychain:svc/acct", run=FakeRun(code=44), platform="darwin")
+    from pydantic import TypeAdapter
+
+    from bookbot.api import SecretRef
+
+    assert TypeAdapter(SecretRef).validate_python("keychain:svc/acct") == "keychain:svc/acct"
+
+
 def test_a_setup_token_and_an_access_url_are_masked():
     token = token_for("https://bridge.example.org/simplefin/claim/DEMO-0001-ABCDEF")
     for text in (f"token {token} was refused", f'{{"alerts": ["{token}"]}}', f"GET {ACCESS}/accounts: 500",

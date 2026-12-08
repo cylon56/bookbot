@@ -147,3 +147,18 @@ got.requests                               # the requests that this call made
   200, "body": <the saved JSON>}])`.
 - The records use the account map of the step and the remaps of the book, so the book must load.
 - `fetch_step` and `Fetched` are provisional, as the connector types are.
+
+## A secret that another tool stored
+
+`keychain:NAME` reads the item with service `NAME` and account `bookbot` (macOS). A repo that stored its secret
+before bookbot (for example service `my-books-simplefin`, account `access-url`) can name both:
+
+```yaml
+secret: keychain:my-books-simplefin/access-url
+```
+
+- macOS: `security find-generic-password -s my-books-simplefin -a access-url -w`. The item is used as it is; nothing
+  is stored again.
+- Linux (`secret-tool`): attributes `service=bookbot name=my-books-simplefin/access-url`, as `store` writes them.
+- The first `/` splits the service and the account. A name with a quote, a backslash or a control character is
+  refused. `keychain:NAME` works as before.

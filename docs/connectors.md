@@ -159,7 +159,9 @@ posted.
    ```
 
    The access URL goes to the keychain at the `secret` of the step. A token works one time only. If the server
-   refuses the token (HTTP 403), someone may have claimed it first: revoke it at the server.
+   refuses the token (HTTP 403), someone may have claimed it first: revoke it at the server. An access URL that
+   another tool stored already can stay where it is: `secret: keychain:SERVICE/ACCOUNT` (on macOS the service and
+   the account of the item). Skip the claim then.
 3. List the accounts and copy their ids to `options.accounts`:
 
    ```sh

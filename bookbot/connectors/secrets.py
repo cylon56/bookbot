@@ -1,11 +1,15 @@
 """Read and store the secret of a step. A step names its secret by a reference, never by the value:
 
-  keychain:NAME   The keychain of the system. macOS: the login keychain (`security`), service NAME.
-                  Linux: the Secret Service (`secret-tool`), attributes service=bookbot, name=NAME.
+  keychain:NAME   The keychain of the system. macOS: the login keychain (`security`), service NAME, account
+                  bookbot. Linux: the Secret Service (`secret-tool`), attributes service=bookbot, name=NAME.
+  keychain:SERVICE/ACCOUNT
+                  An item with its own account: an item that another tool stored, used as it is. macOS: service
+                  SERVICE, account ACCOUNT (`security -s SERVICE -a ACCOUNT`). Linux: attributes service=bookbot,
+                  name=SERVICE/ACCOUNT. The first / splits the two.
   env:NAME        The environment variable NAME. For a cloud or CI run. bookbot cannot store it.
 
-NAME is 1 to 100 letters, digits, `.`, `_` or `-`. It goes into the command line of `security -i` on stdin, so a quote,
-a space or a new line is refused.
+NAME (and each of SERVICE and ACCOUNT) is 1 to 100 letters, digits, `.`, `_` or `-`. It goes into the command line
+of `security -i` on stdin, so a quote, a space or a new line is refused.
 
 The value goes to the connector process only. It is never in argv, in output or in a file of the repo.
 """
@@ -30,11 +34,24 @@ class SecretError(Exception):
 def _split(ref: str) -> tuple[str, str]:
     kind, _, name = ref.partition(":")
     if kind not in ("keychain", "env") or not name:
-        raise SecretError(f"{ref!r} is not a secret reference (keychain:NAME or env:NAME)")
-    if not NAME.fullmatch(name):
+        raise SecretError(f"{ref!r} is not a secret reference (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME)")
+    parts = name.split("/", 1) if kind == "keychain" else [name]
+    if not all(NAME.fullmatch(part) for part in parts):
         raise SecretError(f"the name of {kind}:{name[:40]!r} has a character that is not a letter, a digit, '.', '_' "
-                          "or '-'")
+                          "or '-' (keychain:SERVICE/ACCOUNT has one '/')")
+    if kind == "keychain":
+        _item(name)  # Check it.
     return kind, name
+
+
+def _item(name: str) -> tuple[str, str]:
+    """(service, account) of a keychain name: NAME is (NAME, bookbot); SERVICE/ACCOUNT is (SERVICE, ACCOUNT)."""
+    if any(c in "\"\\" or ord(c) < 32 or ord(c) == 127 for c in name):
+        raise SecretError(f"the keychain name {name!r} has a quote, a backslash or a control character")
+    service, slash, account = name.partition("/")
+    if slash and not (service.strip() and account.strip()):
+        raise SecretError(f"keychain:{name} needs a service and an account (keychain:SERVICE/ACCOUNT)")
+    return (service, account) if slash else (name, SERVICE)
 
 
 def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subprocess.run,
@@ -47,7 +64,8 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
             raise SecretError(f"the env variable {name} is not set")
         return value
     if platform == "darwin":
-        cmd = ["security", "find-generic-password", "-s", name, "-a", SERVICE, "-w"]
+        service, account = _item(name)
+        cmd = ["security", "find-generic-password", "-s", service, "-a", account, "-w"]
     else:
         cmd = ["secret-tool", "lookup", "service", SERVICE, "name", name]
     try:
@@ -71,8 +89,9 @@ def store(ref: str, value: str, *, run: Run = subprocess.run, platform: str = sy
         raise SecretError("the value has a space or a quote. It was not stored")
     if platform == "darwin":
         # Interactive mode reads the command from stdin, so the value is not in the process list.
+        service, account = _item(name)
         cmd = ["security", "-i"]
-        stdin = f'add-generic-password -U -s "{name}" -a "{SERVICE}" -w "{value}"\n'
+        stdin = f'add-generic-password -U -s "{service}" -a "{account}" -w "{value}"\n'
     else:
         cmd = ["secret-tool", "store", "--label", f"bookbot {name}", "service", SERVICE, "name", name]
         stdin = value

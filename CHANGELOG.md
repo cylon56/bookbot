@@ -226,6 +226,10 @@ New:
 - `fetch_step(root, step_id, *, days=None, now=None, raw=None)`: the fetch of a connector step (its secret, budget,
   allowed hosts and saved answer) and its records (`Fetched.batch`), with no posting and no ledger file written.
   `raw=` takes a saved snapshot or a `Snapshot` (no network), for a shadow run against an older tool. Provisional.
+- `keychain:SERVICE/ACCOUNT`: a secret reference with its own account, for an item that another tool stored (macOS
+  `security -s SERVICE -a ACCOUNT`; Linux attributes `service=bookbot name=SERVICE/ACCOUNT`). `keychain:NAME` works
+  as before (account `bookbot`). A keychain name with a quote, a backslash or a control character is refused: the
+  name goes into the command that `store` sends to `security -i`.
 
 ## 0.4.0 (2026-12-07)
 

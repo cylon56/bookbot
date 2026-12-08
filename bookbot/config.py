@@ -123,7 +123,7 @@ Surface = Literal["cli", "mcp", "api", "ui"]
 
 def _secret_ref(value: str) -> str:
     if not value.startswith(("keychain:", "env:")) or len(value.split(":", 1)[1].strip()) == 0:
-        raise ValueError("a secret is a reference (keychain:NAME or env:NAME), never the value itself")
+        raise ValueError("a secret is a reference (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME), never the value itself")
     return value
 
 

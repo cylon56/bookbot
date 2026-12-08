@@ -208,9 +208,10 @@ can read the balances and lines of each connected account until it is revoked at
   from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
   claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`, Linux
   `secret-tool`; the value goes on stdin), then reads it back to check it. `sources.yaml` holds only the reference
-  (`keychain:NAME` or `env:NAME`), never the value. NAME is letters, digits, `.`, `_` and `-` only, so it cannot
-  change the command that stores the secret. The connector process (`python -m bookbot.connectors.run`) reads
-  the secret itself: it is not in the environment or the argv of the runner, and a replay never reads it.
+  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. NAME, SERVICE and ACCOUNT are
+  letters, digits, `.`, `_` and `-` only, so they cannot change the command that stores the secret. The connector
+  process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the environment or the argv of
+  the runner, and a replay never reads it.
 - **A setup token works one time.** If the claim gets HTTP 403, someone may have claimed the token first. Revoke it at
   the server and make a new one. A setup token in output is masked by `redact` (a URL in base64), and an access URL
   by the user-and-password filter.

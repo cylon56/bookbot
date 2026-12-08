@@ -450,9 +450,12 @@ def repo_root(root: str | Path | None) -> Path:
     return path
 
 
-def serve(root: str | Path | None = None, read_only: bool = False, environ: Mapping[str, str] | None = None) -> int:
+def serve(root: str | Path | None = None, read_only: bool = False, environ: Mapping[str, str] | None = None,
+          fallback: bool = True) -> int:
     """Check the token, build the server, check the kinds, then serve on stdio. stdout is the MCP channel, so each
-    message goes to stderr."""
+    message goes to stderr. When the server cannot start, the reason goes to stderr and, with fallback, a server with
+    the one tool setup_problem serves in its place (bookbot.mcp.problem), so that the client can show the reason.
+    Exit code 1 then."""
     environ = os.environ if environ is None else environ
     try:
         folder = repo_root(root)
@@ -460,9 +463,15 @@ def serve(root: str | Path | None = None, read_only: bool = False, environ: Mapp
         caller = login(settings, token_from(books, environ), books.mcp.require_token)
         server = build_server(folder, caller, read_only)
         asyncio.run(check_kinds(server, read_only))
-    except (StartError, ConfigError, ImportError, OSError, ValueError) as e:  # OSError: also UntrustedRoot.
-        print(f"bookbot MCP: refusing to start: {_message(e)}", file=sys.stderr)
-        return 1
+    except Exception as e:  # noqa: BLE001  (each reason, also a bug, goes to the person)
+        known = isinstance(e, (StartError, ConfigError, ImportError, OSError, ValueError))  # OSError: UntrustedRoot.
+        reason = _message(e) if known else f"{type(e).__name__}: {_message(e)}"
+        print(f"bookbot MCP: refusing to start: {redact(reason)}", file=sys.stderr)
+        if not fallback:
+            return 1
+        from bookbot.mcp.problem import serve_problem
+
+        return serve_problem(reason, str(root or ""))
     print(f"bookbot MCP: serving {folder} on stdio{' (read-only)' if read_only else ''}", file=sys.stderr)
     server.run("stdio")
     return 0

@@ -264,6 +264,21 @@ New:
   for each token). `check.all` also warns when every token has ended.
 - `bookbot init` writes `token: keychain:bookbot-mcp` in `books.yaml`, and its `.mcp.json` has no `env` any more.
 
+A server that cannot start says why. Claude Code showed only "Failed to connect" for each start problem (no token, an
+ended token, a bad `books.yaml`, a Python that bookbot does not support yet). The reason went to stderr, which
+nobody saw.
+
+Changes that a repo must act on:
+
+- None. `bookbot mcp serve` still prints `refusing to start: <reason>` on stderr and ends with exit code 1.
+
+New:
+
+- When the server cannot start, it serves one tool in its place: `setup_problem` (kind read). It gives the reason
+  and the fix in plain words, and nothing else: no other tool, no book, no prompt, no resource. So the agent can
+  tell the person what to do. See `bookbot.mcp.problem`.
+- `bookbot mcp serve --no-fallback`: exit at once, as before.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

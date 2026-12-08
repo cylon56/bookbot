@@ -454,13 +454,13 @@ def test_a_revoked_token_stops_at_the_next_call(repo):
 
 def test_serve_refuses_to_start_with_a_bad_token(repo, capsys):
     root = repo[0]
-    assert serve(root, environ={TOKEN_ENV: "nope"}) == 1
+    assert serve(root, environ={TOKEN_ENV: "nope"}, fallback=False) == 1
     assert "refusing to start" in capsys.readouterr().err
 
 
 def test_serve_needs_an_mcp_section(tmp_path, capsys):
     (tmp_path / "books.yaml").write_text("books: {}\n")
-    assert serve(tmp_path, environ={}) == 1
+    assert serve(tmp_path, environ={}, fallback=False) == 1
     assert "needs an `owner:` and an `mcp:` section" in capsys.readouterr().err
 
 

@@ -1,6 +1,7 @@
 """`bookbot mcp ...` and the `bookbot-mcp` command: serve the MCP server, and make, list and revoke its tokens.
 
-  bookbot mcp serve [--root DIR] [--read-only]        serve on stdio (the MCP client starts this)
+  bookbot mcp serve [--root DIR] [--read-only]        serve on stdio (the MCP client starts this). When it cannot
+                    [--no-fallback]                   start, it serves one tool, setup_problem, that says why.
   bookbot mcp token mint --name NAME [--days 90]      make an owner token. Only the token goes to stdout, one time.
   bookbot mcp token mint --name NAME --keychain [REF] make one and store it in the keychain (REF, default: books.yaml
                                                       mcp.token). It prints no secret: one JSON line.
@@ -32,6 +33,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--root", default=None, help="the repo root (a folder with books.yaml). Default: the repo of the "
                                                 "current folder. A tool caller can never change it.")
     s.add_argument("--read-only", action="store_true", help="serve the tools that read only: no write tool")
+    s.add_argument("--no-fallback", action="store_true", help="when the server cannot start, exit 1. Default: serve "
+                   "one tool, setup_problem, that tells the client why")
     t = sub.add_parser("token", help="make, list or revoke a token")
     tsub = t.add_subparsers(dest="token_command", required=True)
     m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
@@ -129,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as e:
         print(f"bookbot MCP: the server needs the MCP SDK: install bookbot-ledger[mcp] ({e})", file=sys.stderr)
         return 1
-    return serve(args.root, args.read_only)
+    return serve(args.root, args.read_only, fallback=not args.no_fallback)
 
 
 if __name__ == "__main__":

@@ -236,6 +236,8 @@ New:
 - `late_lines(entries, lines)` with `NewLine`, `late_line_alert`, `late_line_causes` and `balance_failures`: the late
   line check of a connector step, for a sync of the repo that books lines itself. The connector step now calls the
   same pure function.
+Python 3.15. The tests run on 3.11, 3.13, 3.14 and 3.15 in CI. `bookbot-mcp` starts on 3.14 and 3.15 (the fix of
+the tool signatures for 3.14 is on this branch). So no install line needs `--python 3.13` any more.
 
 ## 0.4.0 (2026-12-07)
 

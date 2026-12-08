@@ -280,8 +280,8 @@ machine. Use an agent only with a provider whose terms you accept for your books
 the agent can read. The audit log and the token file stay on your machine.
 
 A connector talks only to the service of its step: SimpleFIN Bridge for `simplefin` (you sign up there), the
-explorer that you name for `evm`. `csv` and `ofx` read local files and make no request. `bookbot doctor` asks
-GitHub for the newest version tag of bookbot (`--offline` skips it).
+explorer that you name for `evm`. `csv` and `ofx` read local files and make no request. `bookbot doctor` makes no
+request; `bookbot doctor --online` asks GitHub for the newest version tag of bookbot.
 
 ## Docs
 

@@ -158,12 +158,13 @@ New, the host kit for a repo that runs bookbot from its own code (`docs/host-kit
 
 New, the setup:
 
-- `bookbot doctor [--root DIR] [--offline] [--json]`: one line per check (ok, WARN, FAIL, info), with the fix of
-  each problem. The Python, uv, git (and Apple's developer tools), `~/.local/bin` on the PATH, the newest version
-  tag, `books.yaml`, the checks of the books, the plugins, the MCP token and its expiry, the clients that start the
-  server, Fava, and port 5000 (what listens on it: a Fava of these books is fine, AirPlay Receiver is named only
-  when it is AirPlay). It reads only, and never shows a secret. It works outside a books folder too. Exit 1 when a
-  check fails. Also `bookbot --version`.
+- `bookbot doctor [--root DIR] [--online] [--json]`: one line per check (ok, WARN, FAIL, info), with the fix of
+  each problem. The Python, uv, git (and Apple's developer tools), `~/.local/bin` on the PATH, the version (against
+  the newest release tag with `--online` only: by default doctor makes no network call; an unreleased version is
+  "not released yet", and no tag is "could not check"), `books.yaml`, the checks of the books, the plugins, the MCP
+  token and its expiry, the clients that start the server, Fava, and port 5000 (what listens on it: a Fava of these
+  books is fine, AirPlay Receiver is named only when it is AirPlay). It reads only, and never shows a secret. It
+  works outside a books folder too. Exit 1 when a check fails. Also `bookbot --version`.
 - `books.yaml mcp.server: own` says that the clients start a server of the repo, not `bookbot-mcp`. `bookbot doctor`
   then names each server of the repo's `.mcp.json` as "the repo's own server" (ok), and checks the token at
   `mcp.token` only. Any server entry (of `.mcp.json`, `~/.claude.json` or Claude Desktop, whatever its name) that

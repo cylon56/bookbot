@@ -1,13 +1,14 @@
-"""`bookbot doctor [--root DIR] [--offline] [--json]`: check the setup of this machine and of the books, and say what
+"""`bookbot doctor [--root DIR] [--online] [--json]`: check the setup of this machine and of the books, and say what
 to fix, in plain words. It reads only: it writes no file, and it never reads or shows a secret (it asks the keychain
 whether the token is there).
 
   bookbot doctor              one line per check (ok, warn, fail, info) and the fix of each problem
   bookbot doctor --json       the same as one JSON line, for an agent
-  bookbot doctor --offline    no network: it does not look for a newer bookbot
+  bookbot doctor --online     also look for a newer release of bookbot (git ls-remote of GitHub, 5 seconds at most)
 
 The checks: the Python of bookbot, uv, git (and Apple's developer tools), ~/.local/bin on the PATH, the version of
-bookbot against the newest tag (git ls-remote, 5 seconds at most; offline is fine), books.yaml, the books load (the
+bookbot against the newest release tag (with --online only: by default doctor makes no network call), books.yaml,
+the books load (the
 built-in checks of check.all), the MCP part (the SDK, owner: and mcp:, the token in the keychain or the env, its
 expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (and what listens on it: a Fava of
 these books is fine), and the plugins.
@@ -118,19 +119,24 @@ def newest_tag(url: str = REPO_URL, timeout: float = 5) -> str:
     return str(max(tags)) if tags else ""
 
 
-def version_row(offline: bool = False, latest: Callable[[], str] = newest_tag) -> Row:
+def version_row(online: bool = False, latest: Callable[[], str] = newest_tag) -> Row:
+    """The version of bookbot. With online, against the newest vX.Y.Z tag of the repo."""
     from packaging.version import Version
 
     here = bookbot.__version__
-    if offline:
-        return Row("version", "info", f"bookbot {here} (offline: the newest version was not checked)")
+    if not online:
+        return Row("version", "info", f"bookbot {here} (the newest release was not checked: `bookbot doctor --online` "
+                   "checks it)")
     tag = latest()
     if not tag:
-        return Row("version", "info", f"bookbot {here} (the newest version could not be checked: offline?)")
+        return Row("version", "info", f"bookbot {here} (could not check the newest release: no network, or no "
+                   "release tag)")
     if Version(tag) > Version(here):
         return Row("version", "warn", f"bookbot {here}; the newest release is {tag}",
                    f"Read CHANGELOG.md of {tag}, then: {INSTALL.format(v=tag)}")
-    return Row("version", "ok", f"bookbot {here} (the newest release is {tag})")
+    if Version(tag) < Version(here):
+        return Row("version", "info", f"bookbot {here}: not released yet (the newest release tag is v{tag})")
+    return Row("version", "ok", f"bookbot {here} (the newest release)")
 
 
 def listener(port: int) -> tuple[str, str] | None:
@@ -378,9 +384,9 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
     return rows
 
 
-def run(root: Path | str | None = None, offline: bool = False) -> dict:
+def run(root: Path | str | None = None, online: bool = False) -> dict:
     root = Path(root).expanduser() if root else None
-    rows = [python_row(), uv_row(), git_row(), path_row(), version_row(offline)]
+    rows = [python_row(), uv_row(), git_row(), path_row(), version_row(online)]
     book_rows, books = books_rows(root)
     rows += book_rows
     rows += mcp_rows(books)
@@ -411,9 +417,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bookbot doctor", description=__doc__.splitlines()[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
-    ap.add_argument("--offline", action="store_true", help="do not look for a newer bookbot (no network)")
+    ap.add_argument("--online", action="store_true", help="also look for a newer release of bookbot (network)")
+    ap.add_argument("--offline", action="store_true", help=argparse.SUPPRESS)  # The default since 0.5.0; still taken.
     ap.add_argument("--json", action="store_true", help="one JSON line, for an agent")
     args = ap.parse_args(argv)
-    out = run(args.root, offline=args.offline)
+    out = run(args.root, online=args.online and not args.offline)
     print(json.dumps(out, sort_keys=True) if args.json else text(out))
     return 0 if out["ok"] else 1

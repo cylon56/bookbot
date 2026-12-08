@@ -40,13 +40,13 @@ def test_a_new_repo_with_no_token_says_how_to_make_one(books, monkeypatch):
 
     monkeypatch.setattr(secrets, "resolve", missing)
     before = files(root), files(home)
-    out = doctor.run(root, offline=True)
+    out = doctor.run(root)
     assert (files(root), files(home)) == before  # It reads only.
     rows = by_check(out)
     assert not out["ok"] and rows["mcp token"]["status"] == "fail"
     assert "mint --name claude-code --keychain" in rows["mcp token"]["fix"]
     assert rows["books"]["status"] == "ok" and rows["books.yaml"]["status"] == "ok"
-    assert rows["version"]["status"] == "info" and "offline" in rows["version"]["detail"]
+    assert rows["version"]["status"] == "info" and "--online" in rows["version"]["detail"]
     assert rows["client"]["status"] == "ok" and "project, .mcp.json" in rows["client"]["detail"]
 
 
@@ -55,35 +55,35 @@ def test_a_token_that_ends_soon_is_a_warning(books, monkeypatch):
     _, settings = settings_for(root)
     _, token = auth.mint(settings, "laptop", days=3)
     monkeypatch.setattr(secrets, "resolve", lambda ref, **kw: token)
-    row = by_check(doctor.run(root, offline=True))["mcp token"]
+    row = by_check(doctor.run(root))["mcp token"]
     assert row["status"] == "warn" and "from keychain:bookbot-mcp is good" in row["detail"]
     assert "ends in" in row["fix"]
     _, token = auth.mint(settings, "laptop", days=90)
-    out = doctor.run(root, offline=True)
+    out = doctor.run(root)
     assert by_check(out)["mcp token"]["status"] == "ok"
     auth.revoke(settings, token.split("_")[1])
-    assert "revoked" in by_check(doctor.run(root, offline=True))["mcp token"]["detail"]
+    assert "revoked" in by_check(doctor.run(root))["mcp token"]["detail"]
 
 
 def test_a_broken_lock_fails(books):
     root, _ = books
     year = root / "books/personal/years/2026.beancount"
     year.write_text(year.read_text() + "\n2026-01-01 open Assets:X USD\n2026-01-01 open Assets:X USD\n")
-    row = by_check(doctor.run(root, offline=True))["books"]
+    row = by_check(doctor.run(root))["books"]
     assert row["status"] == "fail" and "check.all" in row["fix"]
 
 
 def test_no_client_says_to_run_setup(books):
     root, _ = books
     (root / ".mcp.json").unlink()
-    row = by_check(doctor.run(root, offline=True))["client"]
+    row = by_check(doctor.run(root))["client"]
     assert row["status"] == "warn" and "bookbot mcp setup --client claude-code" in row["fix"]
 
 
 def test_outside_a_books_folder_it_checks_the_machine(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    out = doctor.run(None, offline=True)
+    out = doctor.run(None)
     rows = by_check(out)
     assert rows["books.yaml"]["status"] == "info" and "client" not in rows and out["root"] == ""
 
@@ -94,17 +94,38 @@ def test_each_row_says_what_to_do():
     assert doctor.python_row((3, 13, 2)).status == "ok"
     assert doctor.git_row(which=lambda name: None).status == "fail"
     assert "xcode-select --install" in doctor.git_row(which=lambda name: None).fix
-    newer = doctor.version_row(latest=lambda: "99.0.0")
+    newer = doctor.version_row(True, latest=lambda: "99.0.0")
     assert newer.status == "warn" and "@v99.0.0" in newer.fix
     # The upgrade line keeps fava, bean-check and bean-query: `uv tool install --force` drops what it does not name.
     assert "--with-executables-from beancount,beanquery,fava" in newer.fix
-    assert doctor.version_row(latest=lambda: "").status == "info"  # Offline: no error.
-    assert doctor.version_row(latest=lambda: "0.0.1").status == "ok"
+
+
+def test_doctor_is_offline_by_default_and_says_when_it_could_not_check(tmp_path, monkeypatch):
+    """By default doctor makes no network call. The live test said "the newest release is 0.3.0" for an unreleased
+    0.5.0 (the public repo had no newer tag): it now says that the version is not released yet."""
+    from bookbot import __version__
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    asked = []
+    monkeypatch.setattr(doctor, "newest_tag", lambda *a, **k: asked.append(1) or "0.0.1")
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=10: (asked.append(cmd), (0, ""))[1])
+    row = doctor.version_row(latest=lambda: asked.append(1) or "9.9.9")
+    assert asked == [] and row.status == "info" and "not checked" in row.detail and "--online" in row.detail
+    out = doctor.run(None)
+    assert not any("ls-remote" in str(c) for c in asked)
+    assert {r["check"]: r for r in out["checks"]}["version"]["detail"] == row.detail
+    gone = doctor.version_row(True, latest=lambda: "")
+    assert gone.status == "info" and "could not check the newest release" in gone.detail
+    older = doctor.version_row(True, latest=lambda: "0.3.0")
+    assert older.status == "info" and older.detail == f"bookbot {__version__}: not released yet (the newest release " \
+        "tag is v0.3.0)" and "the newest release is" not in older.detail
+    assert doctor.version_row(True, latest=lambda: __version__).status == "ok"
 
 
 def test_the_command(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    done = subprocess.run([sys.executable, "-m", "bookbot", "doctor", "--offline", "--json", "--root", str(tmp_path)],
+    done = subprocess.run([sys.executable, "-m", "bookbot", "doctor", "--json", "--root", str(tmp_path)],
                           capture_output=True, text=True, check=False, timeout=120, cwd=tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout)["checks"][0]["check"] == "python"
@@ -132,7 +153,7 @@ def test_a_client_that_starts_a_server_of_the_repo_is_fine(books, monkeypatch):
     """A repo server (bash scripts/mcp-books.sh) is not bookbot-mcp. doctor said "no MCP client starts the server"."""
     root, _ = books
     own_server(root, flag=False)
-    row = by_check(doctor.run(root, offline=True))["client"]
+    row = by_check(doctor.run(root))["client"]
     assert row["status"] == "ok", row
     assert row["detail"] == "Claude Code (project, .mcp.json: my-books): the repo's own server: bash scripts/mcp-books.sh"
     # A module of the repo is the repo's server too; a server of another package is not.
@@ -141,7 +162,7 @@ def test_a_client_that_starts_a_server_of_the_repo_is_fine(books, monkeypatch):
     other = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}
     assert doctor._of_repo(module, root) and not doctor._of_repo(other, root)
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"github": other}}))
-    row = by_check(doctor.run(root, offline=True))["client"]
+    row = by_check(doctor.run(root))["client"]
     assert row["status"] == "warn" and row["detail"] == "no MCP client starts the server of these books"
 
 
@@ -159,21 +180,21 @@ def test_mcp_server_own_names_each_server_of_the_repo_and_its_token_reference(bo
 
     monkeypatch.setattr(secrets, "resolve", resolve)
     monkeypatch.setenv("BOOKBOT_MCP_TOKEN", "books_bad_token")  # Read by bookbot-mcp only, not by the repo server.
-    out = doctor.run(root, offline=True)
+    out = doctor.run(root)
     rows = by_check(out)
     assert rows["client"]["status"] == "ok" and "the repo's own server: sh -c x" in rows["client"]["detail"]
     assert rows["mcp token"]["status"] == "ok" and "from keychain:my-books/MY_TOKEN is good" in rows["mcp token"][
         "detail"]
     assert asked == ["keychain:my-books/MY_TOKEN"]
     (root / ".mcp.json").unlink()
-    row = by_check(doctor.run(root, offline=True))["client"]
+    row = by_check(doctor.run(root))["client"]
     assert row["status"] == "warn" and "the repo's own server" in row["detail"] and "your server" in row["fix"]
 
 
 def test_a_repo_server_with_no_token_reference_is_an_info_row(books):
     root, _ = books
     own_server(root, ref="")
-    row = by_check(doctor.run(root, offline=True))["mcp token"]
+    row = by_check(doctor.run(root))["mcp token"]
     assert row["status"] == "info" and "doctor cannot check it" in row["detail"] and "token:" in row["fix"]
 
 
@@ -195,7 +216,7 @@ def test_any_server_entry_that_points_at_the_repo_is_its_own_server(books):
     assert [doctor._of_repo(s, root) for s in no] == [False] * 3
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"ledger": yes[0], "fs": no[0]}}))
     (home / ".claude.json").write_text(json.dumps({"projects": {str(root): {"mcpServers": {"mine": yes[1]}}}}))
-    rows = [r for r in doctor.run(root, offline=True)["checks"] if r["check"] == "client"]
+    rows = [r for r in doctor.run(root)["checks"] if r["check"] == "client"]
     assert [(r["status"], r["detail"].split(":")[0]) for r in rows] == [
         ("ok", "Claude Code (project, .mcp.json"), ("ok", "Claude Code (local, ~/.claude.json")]
     assert all("the repo's own server" in r["detail"] for r in rows) and "fs" not in rows[0]["detail"]

@@ -21,10 +21,10 @@ KIND_KEY = "bookbot/kind"
 INSTRUCTIONS = """The bookbot MCP server could not start, so it serves one tool only: setup_problem. Call it, then tell
 the person in plain words what went wrong and what to do. You cannot read or change the books through this server
 until the problem is fixed and the client starts the server again. Never ask the person for a token in the chat."""
-RESTART = ("Then start the server again: in Claude Code type /mcp and reconnect `books` (or quit Claude Code and start "
-           "it again); in Claude Desktop quit it fully and open it again.")
-MINT = ("In a terminal in the books folder, the owner runs: bookbot mcp token mint --name claude-code --keychain "
-        "(in Claude Code they can type ! and then the command). It stores a new token in the keychain and shows no "
+RESTART = ("Then start the server again: restart the MCP client (in Claude Code type /mcp and reconnect `books`, or "
+           "quit it and start it again; in Claude Desktop quit it fully and open it again).")
+MINT = ("In a terminal in the books folder, the owner runs: bookbot mcp token mint --name laptop --keychain "
+        "(in Claude Code they can type ! and then the command; with another agent, in a terminal window). It stores a new token in the keychain and shows no "
         "secret. Never paste a token in the chat.")
 
 # (words in the reason, the fix). The first match wins.
@@ -38,8 +38,8 @@ FIXES: list[tuple[tuple[str, ...], str]] = [
     (("needs an `owner:` and an `mcp:`",), "books.yaml has no `owner:` or no `mcp:` section. The owner adds them (see "
                                            "docs/mcp.md of bookbot): a new repo from `bookbot init` has both."),
     (("no books.yaml",), "The client starts the server in a folder with no books.yaml. In the books folder, run "
-                         "`bookbot mcp setup --client claude-code` (a dry run) to see the right setting, then run it "
-                         "with --no-dry-run."),
+                         "`bookbot mcp setup --client <client>` (claude-code, opencode, or generic for any other "
+                         "client; a dry run) to see the right setting, then run it with --no-dry-run."),
     (("books.yaml", "sources.yaml"), "A config file of the books has an error. The owner fixes the line that the "
                                      "error names. `bookbot check.all` in a terminal shows the same error."),
     (("PydanticInvalidForJsonSchema", "JsonSchema"),

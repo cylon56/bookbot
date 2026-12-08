@@ -44,7 +44,7 @@ def test_a_new_repo_with_no_token_says_how_to_make_one(books, monkeypatch):
     assert (files(root), files(home)) == before  # It reads only.
     rows = by_check(out)
     assert not out["ok"] and rows["mcp token"]["status"] == "fail"
-    assert "mint --name claude-code --keychain" in rows["mcp token"]["fix"]
+    assert "mint --name laptop --keychain" in rows["mcp token"]["fix"]
     assert rows["books"]["status"] == "ok" and rows["books.yaml"]["status"] == "ok"
     assert rows["version"]["status"] == "info" and "--online" in rows["version"]["detail"]
     assert rows["client"]["status"] == "ok" and "project, .mcp.json" in rows["client"]["detail"]

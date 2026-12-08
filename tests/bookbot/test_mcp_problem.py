@@ -36,7 +36,7 @@ def test_the_problem_server_has_one_read_tool_and_nothing_else():
     names, data, prompts, resources = asyncio.run(tools_and_problem(problem_server("no token. Set it", "/b")))
     assert names == ["setup_problem"] and prompts == [] and resources == []
     assert data["ok"] is False and data["problem"].endswith("no token. Set it") and data["books_folder"] == "/b"
-    assert "bookbot mcp token mint --name claude-code --keychain" in data["fix"] and "/mcp" in data["fix"]
+    assert "bookbot mcp token mint --name laptop --keychain" in data["fix"] and "/mcp" in data["fix"]
 
 
 @pytest.mark.parametrize("reason,words", [

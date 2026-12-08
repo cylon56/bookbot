@@ -5,7 +5,7 @@
   bookbot mcp token mint --name NAME [--days 90]      make an owner token. Only the token goes to stdout, one time.
   bookbot mcp token mint --name NAME --keychain [REF] make one and store it in the keychain (REF, default: books.yaml
                                                       mcp.token). It prints no secret: one JSON line.
-  bookbot mcp setup --client claude-code|claude-desktop [--scope project|local] [--no-dry-run]
+  bookbot mcp setup --client claude-code|claude-desktop|opencode|generic [--scope project|local] [--no-dry-run]
                                                       write the config of an MCP client (bookbot.mcp.setup). A dry
                                                       run by default: it shows the diff.
   bookbot mcp token list                              the tokens, never a secret (one JSON line). A token that ends
@@ -43,7 +43,7 @@ def _parser() -> argparse.ArgumentParser:
     u = sub.add_parser("setup", help="write the config of an MCP client for these books (a dry run by default)",
                        description=setup.__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
-    u.add_argument("--client", required=True, choices=["claude-code", "claude-desktop"])
+    u.add_argument("--client", required=True, choices=["claude-code", "claude-desktop", "opencode", "generic"])
     u.add_argument("--scope", default="project", choices=["project", "local"],
                    help="claude-code: project (.mcp.json of the books, the default) or local (~/.claude.json)")
     u.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")

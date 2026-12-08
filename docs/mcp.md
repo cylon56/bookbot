@@ -103,7 +103,7 @@ command): an agent must not make a token or change the client config.
 2. Write the config of your client. A dry run first: it shows each change as a diff.
 
    ```
-   bookbot mcp setup --client claude-code                 # or --client claude-desktop
+   bookbot mcp setup --client claude-code                 # or claude-desktop, opencode, generic (docs/agents.md)
    bookbot mcp setup --client claude-code --no-dry-run
    ```
 

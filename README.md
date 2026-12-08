@@ -21,8 +21,9 @@ Every change is saved with its history (in git), so any change can be undone.
   come from CSV or OFX downloads, a Rocket Money or Mint export, or a daily bank feed. Rules, dashboards, plugins and
   your own checks are text files that you can read and change.
 - **No AI lock-in.** bookbot calls no AI model. Use Claude, another AI app that speaks MCP (the open standard that
-  lets AI apps use tools), or no AI at all. Change your AI provider tomorrow: your books, rules and history stay the
-  same, and they outlive any app.
+  lets AI apps use tools), or no AI at all, or a model that runs on your computer, so nothing leaves it
+  ([docs/agents.md](docs/agents.md)). Change your AI provider tomorrow: your books, rules and history stay the same,
+  and they outlive any app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
@@ -40,8 +41,9 @@ the decisions, and you approve each change.
 
 **You need:** a Mac with macOS 13 or later, a paid [Claude](https://claude.com/pricing) plan (Pro or higher), and 30
 to 60 minutes. A file of your transactions helps (a CSV download from your bank, or a Rocket Money or Mint export),
-but you can start with the demo and add it later. (On Linux, the same steps work in your terminal; see also the
-[Quickstart](#quickstart-for-the-terminal-5-minutes).)
+but you can start with the demo and add it later. On Linux, the same steps work in your terminal. On Windows, use
+WSL (a short path, not tested yet, is in [docs/agents.md](docs/agents.md#windows)). Another agent than Claude, or a
+local model? See [docs/agents.md](docs/agents.md): the same one-line start works.
 
 **1. Open Terminal.** Press <kbd>⌘</kbd> <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>. A window with a
 line of text and a blinking cursor opens. That is where you paste the two lines below.
@@ -344,6 +346,7 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 | The MCP server: tokens, insert-only audit log, a typed word for each write, `--read-only` | since 0.4 |
 | The MCP token in the keychain, `bookbot mcp setup` for Claude Code and Claude Desktop, and `setup_problem` when the server cannot start ([docs/mcp.md](docs/mcp.md)) | new in 0.5 |
 | `bookbot doctor`: checks the machine and the books, and says what to fix | new in 0.5 |
+| Any agent: `bookbot mcp setup --client opencode` and `--client generic`, and a guide for other agents and local models ([docs/agents.md](docs/agents.md)) | new in 0.5 |
 | Six starter dashboards in Fava (fava-dashboards), written and turned on by `bookbot init` ([docs/dashboards.md](docs/dashboards.md)) | new in 0.5 |
 | Set up with Claude: a guide that Claude follows with a person who is new to this ([docs/setup-with-claude.md](docs/setup-with-claude.md)) | new in 0.5 |
 | Plugins: packages that add operations and connectors, turned on in `books.yaml`, with the command line as the default surface of a plugin of another package ([docs/plugins.md](docs/plugins.md)) | new in 0.5 |
@@ -373,6 +376,7 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 
 - [`docs/README.md`](docs/README.md): the list of all docs.
 - [`docs/concepts.md`](docs/concepts.md): operations, dry runs and words, surfaces, locks, the pipeline, checks.
+- [`docs/agents.md`](docs/agents.md): any AI agent, a local model, or none; Windows with WSL.
 - [`docs/setup-with-claude.md`](docs/setup-with-claude.md): the guide that Claude follows when it sets up your
   books with you.
 - [`docs/personal-finance-guide.md`](docs/personal-finance-guide.md): personal books, step by step.

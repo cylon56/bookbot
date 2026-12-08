@@ -239,7 +239,7 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
     try:
         import mcp  # noqa: F401
     except ImportError:
-        return [Row("mcp", "warn", "the MCP part is not installed: Claude cannot connect to the books",
+        return [Row("mcp", "warn", "the MCP part is not installed: no agent can connect to the books",
                     "Reinstall with the [mcp] extra (the install line of the README).")]
     if books is None:
         return [Row("mcp", "ok", "the MCP part is installed")]
@@ -263,7 +263,7 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
             token = secrets.resolve(ref, env=environ)
         except secrets.SecretError:
             token = ""
-    mint = "In a terminal in the books folder: bookbot mcp token mint --name claude-code --keychain"
+    mint = "In a terminal in the books folder: bookbot mcp token mint --name laptop --keychain"
     if not token and own and not ref:
         rows.append(Row("mcp token", "info", "the repo's own server finds its token in its own way, and books.yaml has "
                         "no mcp.token, so doctor cannot check it",
@@ -357,6 +357,14 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
             found.append((label, server, not _runs_bookbot(server) and (own or _of_repo(server, root))))
         elif own or _of_repo(server, root):
             found.append((label, server, True))
+    oc = load(root / "opencode.json").get("mcp")
+    for name, entry in ((oc.get("servers") if isinstance(oc, dict) else None) or {}).items():
+        cmd = entry.get("command") if isinstance(entry, dict) else None
+        if isinstance(cmd, list) and cmd:
+            server = {"command": cmd[0], "args": cmd[1:]}
+            if name == "books" or _runs_bookbot(server) or own or _of_repo(server, root):
+                found.append((f"OpenCode (project, opencode.json: {name})", server,
+                              not _runs_bookbot(server) and (own or _of_repo(server, root))))
     mine = (load(home / ".claude.json").get("projects") or {}).get(str(root)) or {}
     for name, server in servers(mine).items():
         if _runs_bookbot(server) or _of_repo(server, root):
@@ -371,10 +379,11 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
     if not found:
         if own:
             return [Row("client", "warn", "no MCP client starts the repo's own server (books.yaml: mcp.server: own)",
-                        "Add your server to .mcp.json of the repo (Claude Code) or to the config of your client. "
+                        "Add your server to the config of your MCP client (.mcp.json of the repo for Claude Code). "
                         "`bookbot mcp setup` writes bookbot-mcp, not your server.")]
         return [Row("client", "warn", "no MCP client starts the server of these books",
-                    "Run `bookbot mcp setup --client claude-code` (a dry run), then with --no-dry-run.")]
+                    "Run `bookbot mcp setup --client claude-code` (or opencode; generic prints the entry for any "
+                    "other client), a dry run, then with --no-dry-run.")]
     rows = []
     for label, server, repo_own in found:
         cmd = str(server.get("command", ""))

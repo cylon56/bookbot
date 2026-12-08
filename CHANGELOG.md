@@ -246,6 +246,11 @@ New, safer ingestion:
 
 Fixes (the connector ones are from a review before the release; the `csv` merge and the `NOT OPEN` lines are above):
 
+- bookbot is not tied to Claude: `bookbot mcp setup --client opencode` writes `opencode.json` (the form of
+  `opencode mcp add`), and `--client generic` writes nothing and gives the server entry for any MCP client.
+  `bookbot doctor` finds the server in `opencode.json`. The messages of `doctor`, `setup_problem` and `mcp setup`
+  name no client where any would do (`mint --name laptop`). New: docs/agents.md, for any agent, a local model
+  (Ollama), or none, and a short path for Windows with WSL (not tested).
 - The demo book (`bookbot init --demo`) opens `Expenses:Uncategorized` and `Income:Uncategorized`. A first
   connector step on the demo posts a line that no rule decides there, with the flag `!`, in place of a `NOT OPEN`
   alert.

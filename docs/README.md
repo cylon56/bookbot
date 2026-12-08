@@ -7,6 +7,8 @@ terminal, else the quickstart.
 
 - [`concepts.md`](concepts.md): operations, dry runs and confirm words, the surfaces (CLI, MCP, API, Fava),
   command-line-only operations, locks and the snapshot, the pipeline and the run log, checks.
+- [`agents.md`](agents.md): use bookbot with any AI agent (OpenCode, Codex, Copilot, ...), a local model, or none;
+  and a path for Windows (WSL).
 - [`setup-with-claude.md`](setup-with-claude.md): the guide for an agent that sets up the books with a person who is
   new to this. The paste-in prompt of the README fetches it.
 - [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.

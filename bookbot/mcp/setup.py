@@ -2,6 +2,8 @@
 
   bookbot mcp setup --client claude-code [--scope project|local] [--root DIR] [--no-dry-run] [--json]
   bookbot mcp setup --client claude-desktop [--read-only] [--root DIR] [--no-dry-run] [--json]
+  bookbot mcp setup --client opencode [--read-only] [--root DIR] [--no-dry-run] [--json]
+  bookbot mcp setup --client generic [--read-only] [--root DIR] [--json]
 
 A dry run by default: it shows each file that would change, as a diff, and changes nothing. With --no-dry-run it
 writes them. It keeps a copy of each file that it changes (`<file>.bookbot-backup-<time>`, mode 0600; the starter
@@ -23,6 +25,13 @@ token yet.
   claude-desktop
       claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Linux: ~/.config/Claude/): the server
       `bookbot`, with the full root. Other servers stay as they are.
+  opencode
+      opencode.json of the books: the server `books` (`mcp.servers.books`, the form that `opencode mcp add` writes),
+      a local server with the full path and `--root .`. An opencode.jsonc (JSON with comments) is not rewritten: the
+      result gives the entry to add by hand. The same commit note as .mcp.json.
+  generic
+      Writes nothing. It gives the server entry (the command and its arguments) for any MCP client that starts a
+      local (stdio) server: see docs/agents.md.
 
 The client reads its config when it starts: quit it and start it again.
 """
@@ -39,7 +48,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CLIENTS = ("claude-code", "claude-desktop")
+CLIENTS = ("claude-code", "claude-desktop", "opencode", "generic")
 SCOPES = ("project", "local")
 PROJECT_SERVER = "books"  # The name of the server in .mcp.json (bookbot init writes it).
 SERVER = "bookbot"  # The name of the server in a config of the person (local scope, Claude Desktop).
@@ -148,6 +157,19 @@ def plan(root: Path, client: str, scope: str = "project", *, home: Path | None =
     home = Path(home or Path.home())
     cmd = server_command(command)
     extra = ["--read-only"] if read_only else []
+    if client == "generic":
+        return []
+    if client == "opencode":
+        if (root / "opencode.jsonc").exists() and not (root / "opencode.json").exists():
+            entry = json.dumps({"books": {"type": "local", "command": [cmd, "--root", ".", *extra]}})
+            raise SetupError("opencode.jsonc is JSON with comments: bookbot does not rewrite it. Add this server under "
+                             f'"mcp": {{"servers": ...}} by hand: {entry}')
+        path = root / "opencode.json"
+        before = _read(path)
+        server = {"type": "local", "command": [cmd, "--root", ".", *extra]}
+        return [Change(path, before, _with(before, ["mcp", "servers", PROJECT_SERVER], server),
+                       view=["mcp", "servers"],
+                       what=f"OpenCode starts the server `{PROJECT_SERVER}` of this folder", server=server)]
     if client == "claude-desktop":
         path = desktop_config(home, platform)
         before = _read(path)
@@ -221,12 +243,12 @@ def token_state(root: Path) -> tuple[str, str]:
     if not ref:
         return "", ("books.yaml has no `mcp.token`, so the server needs BOOKBOT_MCP_TOKEN in its environment, and "
                     "this config does not give it. Add `token: keychain:bookbot-mcp` to the mcp: section of "
-                    "books.yaml, then run `bookbot mcp token mint --name claude-code --keychain`.")
+                    "books.yaml, then run `bookbot mcp token mint --name laptop --keychain`.")
     try:
         secrets.resolve(ref)
     except secrets.SecretError:
         return ref, (f"no token at {ref} yet. Make one (it prints no secret): bookbot mcp token mint --name "
-                     "claude-code --keychain")
+                     "laptop --keychain")
     return ref, ""
 
 
@@ -245,10 +267,15 @@ def in_git(path: Path) -> bool:
 def commit_note(changes: list[Change]) -> str:
     """The project scope writes the full path of bookbot-mcp on this machine into .mcp.json: a file of the repo. Say
     not to commit that change. Empty: no note."""
-    change = next((c for c in changes if c.path.name == ".mcp.json" and c.changed), None)
+    change = next((c for c in changes if c.path.name in (".mcp.json", "opencode.json") and c.changed), None)
     if change is None:
         return ""
+    name = change.path.name
     tracked = in_git(change.path)
+    if name == "opencode.json":
+        return ((f"{name} is in git. " if tracked else "")
+                + f"After this, {name} has the full path of bookbot-mcp on this machine. Do not commit that change: "
+                "another machine or another person has another path. Commit files by name, not with `git add -A`.")
     return ((".mcp.json is in git. " if tracked else "")
             + "After this, .mcp.json has the full path of bookbot-mcp on this machine. Do not commit that change: "
             "another machine, a cloud session or another person has another path. "
@@ -262,12 +289,23 @@ def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True
     """Plan the setup and, with dry_run false, write it. The result as data."""
     ref, note = token_state(Path(root))
     changes = plan(root, client, scope, home=home, command=command, read_only=read_only, keep_env=not ref)
+    if client == "generic":
+        server = {"command": server_command(command),
+                  "args": ["--root", str(Path(root).resolve()), *(["--read-only"] if read_only else [])]}
+        return {"ok": True, "dry_run": True, "client": client, "scope": "", "server": server, "changes": [],
+                "backups": [], "token": ref, "token_note": note, "commit_note": "",
+                "snippet": json.dumps({"mcpServers": {PROJECT_SERVER: server}}, indent=2),
+                "next": ("Add this server to the MCP config of your agent (a local, stdio server; the key names differ "
+                         "by agent: see docs/agents.md of bookbot), then start the agent again. No config needs the "
+                         "token: the server reads it from the keychain.")}
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     backups = []
     if not dry_run:
         backups = [b for c in changes if c.changed for b in [_write(c, stamp)] if b]
     restart = ("Quit Claude Desktop fully (Cmd-Q) and open it again. Its log: "
                "~/Library/Logs/Claude/mcp-server-bookbot.log." if client == "claude-desktop" else
+               f"Start OpenCode again in the books folder: it reads opencode.json when it starts. The server is "
+               f"`{PROJECT_SERVER}`." if client == "opencode" else
                "Quit Claude Code (/exit) and start it again in the books folder: `claude --continue`. Then /mcp shows "
                f"`{PROJECT_SERVER if scope == 'project' else SERVER}` as connected.")
     flags = f"--client {client}" + (f" --scope {scope}" if client == "claude-code" else "")
@@ -284,10 +322,12 @@ def text(out: dict) -> str:
     """The result for a person."""
     s = out["server"]
     lines = [f"bookbot mcp setup: {out['client']}{' (' + out['scope'] + ' scope)' if out['scope'] else ''}"
-             f"{': a dry run, nothing changed' if out['dry_run'] else ''}", "",
-             f"The server: {s['command']} {' '.join(s['args'])}",
+             f"{': a dry run, nothing changed' if out['dry_run'] and out['changes'] else ''}", "",
+             "The server: " + " ".join(s["command"] if isinstance(s["command"], list) else [s["command"], *s["args"]]),
              f"The token: {'from the keychain (' + out['token'] + ')' if out['token'] else 'not set up'}. No file "
              "gets the token.", ""]
+    if out.get("snippet"):
+        lines += ["The entry, for a client with an `mcpServers` file:", "", out["snippet"], ""]
     for i, c in enumerate(out["changes"], 1):
         state = "no change" if not c["changed"] else "a new file" if c["new_file"] else "changes"
         lines += [f"{i}. {c['file']} ({state}): {c['what']}."]

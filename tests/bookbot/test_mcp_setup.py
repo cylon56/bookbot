@@ -122,7 +122,7 @@ def test_it_says_when_the_token_is_not_there(books, monkeypatch, capsys):
     monkeypatch.setattr(secrets, "resolve", missing)
     assert cli(root, "--client", "claude-code", "--json") == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["token"] == "keychain:bookbot-mcp" and "mint --name claude-code --keychain" in out["token_note"]
+    assert out["token"] == "keychain:bookbot-mcp" and "mint --name laptop --keychain" in out["token_note"]
 
 
 def test_with_no_token_reference_the_env_of_the_project_server_stays(books, capsys):
@@ -164,3 +164,38 @@ def test_the_project_scope_says_not_to_commit_the_machine_path_of_mcp_json(books
     assert cli(root, "--client", "claude-code", "--no-dry-run") == 0
     capsys.readouterr()
     assert setup.run(root, "claude-code", command=CMD)["commit_note"] == ""  # Written: no change, no note.
+
+
+def test_opencode_gets_the_server_in_the_form_that_opencode_writes(books, capsys):
+    """`opencode mcp add books -- <cmd> --root .` (OpenCode 2.4) writes mcp.servers.books, a local server with the
+    command as one list. setup writes the same, and keeps the rest of opencode.json."""
+    root, _ = books
+    (root / "opencode.json").write_text(json.dumps({"model": "ollama/gpt-oss:20b"}))
+    before = files(root)
+    assert cli(root, "--client", "opencode") == 0
+    assert files(root) == before  # a dry run
+    assert cli(root, "--client", "opencode", "--no-dry-run") == 0
+    doc = json.loads((root / "opencode.json").read_text())
+    assert doc["model"] == "ollama/gpt-oss:20b"
+    assert doc["mcp"]["servers"]["books"] == {"type": "local", "command": [CMD, "--root", "."]}
+    assert "opencode.json" in capsys.readouterr().out
+
+
+def test_opencode_jsonc_is_not_rewritten(books, capsys):
+    root, _ = books
+    (root / "opencode.jsonc").write_text('{\n  // mine\n  "model": "x"\n}\n')
+    before = files(root)
+    assert cli(root, "--client", "opencode", "--no-dry-run") == 2
+    assert files(root) == before
+    assert "by hand" in capsys.readouterr().out
+
+
+def test_generic_writes_nothing_and_gives_the_entry(books, capsys):
+    root, home = books
+    before, before_home = files(root), files(home)
+    assert cli(root, "--client", "generic", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert files(root) == before and files(home) == before_home
+    assert out["server"] == {"command": CMD, "args": ["--root", str(root)]}
+    assert json.loads(out["snippet"]) == {"mcpServers": {"books": out["server"]}}
+    assert "token" not in json.dumps(out["server"]).lower()

@@ -200,15 +200,15 @@ def test_with_no_run_the_morning_and_the_plan_both_plan_for_cli(repo):
 
 
 def test_who_feeds_a_step_can_have_brackets_and_none_are_nested():
-    """The live test: "email-business (fed by Valet (docs/runbooks/ingestion.md step 2))"."""
-    s = morning.summarize([], TODAY, fed={"email-business": "Valet (docs/runbooks/ingestion.md step 2)",
+    """The live test: "mail-receipts (fed by an agent (docs/mail.md step 2))"."""
+    s = morning.summarize([], TODAY, fed={"mail-receipts": "an agent (docs/mail.md step 2)",
                                           "mail": "the mail agent"})
-    assert s.fed_elsewhere.items == ["email-business fed by Valet (docs/runbooks/ingestion.md step 2)",
+    assert s.fed_elsewhere.items == ["mail-receipts fed by an agent (docs/mail.md step 2)",
                                      "mail fed by the mail agent"]
     log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], not_due="")
-    text = morning.render(morning.summarize(parse(log), TODAY, fed={"email-business": "Valet (docs/x.md step 2)",
+    text = morning.render(morning.summarize(parse(log), TODAY, fed={"mail-receipts": "Valet (docs/x.md step 2)",
                                                                     "mail": "the mail agent"}), morning.OldSources())
-    assert ("Fed elsewhere, never due: email-business fed by Valet (docs/x.md step 2); mail fed by the mail agent"
+    assert ("Fed elsewhere, never due: mail-receipts fed by Valet (docs/x.md step 2); mail fed by the mail agent"
             in text.splitlines())
 
 

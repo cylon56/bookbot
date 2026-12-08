@@ -178,6 +178,13 @@ given is still checked. The default is `true`. A command line option or an env v
 - `--scope local`: the server `bookbot` in `~/.claude.json`, for this folder only, with the full root. The project
   server `books` is turned off (`disabledMcpjsonServers`), so that two servers do not start.
 
+Commit `.mcp.json`? Commit it as `bookbot init` wrote it (`bookbot-mcp` with no path, or `uv run bookbot-mcp`). Do
+not commit the change of the project scope: it is the full path of `bookbot-mcp` on your machine, and another
+machine, a cloud session or another person has another path (and it shows your home folder). `mcp setup` says so in
+a note (`commit_note` in `--json`). On one machine of your own, keep the change out of your commits. For a repo
+that more than one machine or person uses, use `--scope local`: it writes only your own `~/.claude.json`, and
+`.mcp.json` stays as it is in git.
+
 By hand, the project server is (the full path is what `command -v bookbot-mcp` prints; after `uv tool install`
 it is `.local/bin/bookbot-mcp` in your home folder):
 

@@ -141,3 +141,26 @@ def test_with_no_token_reference_the_env_of_the_project_server_stays(books, caps
 def test_outside_a_books_folder(tmp_path, capsys):
     assert mcp_cli(["setup", "--client", "claude-code", "--root", str(tmp_path)]) == 2
     assert "no books.yaml" in capsys.readouterr().out
+
+
+def test_the_project_scope_says_not_to_commit_the_machine_path_of_mcp_json(books, capsys):
+    """.mcp.json is a file of the repo, and the project scope puts the full path of this machine in it."""
+    import subprocess
+
+    root, home = books
+    out = setup.run(root, "claude-code", command=CMD)
+    assert out["commit_note"].startswith("After this, .mcp.json has the full path of bookbot-mcp on this machine. "
+                                         "Do not commit that change")
+    assert "--scope local" in out["commit_note"]
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", ".mcp.json"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    out = setup.run(root, "claude-code", command=CMD)
+    assert out["commit_note"].startswith(".mcp.json is in git. ") and "Keep the version in git" in out["commit_note"]
+    assert "Note: .mcp.json is in git." in setup.text(out)
+    assert setup.run(root, "claude-code", "local", command=CMD, home=home)["commit_note"] == ""
+    assert setup.run(root, "claude-desktop", command=CMD, home=home)["commit_note"] == ""
+    assert cli(root, "--client", "claude-code", "--no-dry-run") == 0
+    capsys.readouterr()
+    assert setup.run(root, "claude-code", command=CMD)["commit_note"] == ""  # Written: no change, no note.

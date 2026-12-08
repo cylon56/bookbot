@@ -347,7 +347,8 @@ password of its own, a token. You make it, and it goes straight into your Mac's 
    ```
 
    Explain the diff: the server `books` starts the full path of `bookbot-mcp`, with no token in the file, and Claude
-   Code will not ask to approve it. Then the person writes it:
+   Code will not ask to approve it. That path is of this Mac only: never commit this change of `.mcp.json` (the
+   setup says so in a note). Then the person writes it:
 
    ```sh
    ! ~/.local/bin/bookbot mcp setup --client claude-code --no-dry-run

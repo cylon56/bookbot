@@ -15,6 +15,8 @@ token yet.
   claude-code, project scope (the default)
       .mcp.json of the books: the server `books`, with the full path and `--root .`, no `env`.
       .claude/settings.local.json: `books` in `enabledMcpjsonServers`, so Claude Code does not ask to approve it.
+      The full path is of this machine: the result has `commit_note`, which says not to commit that change of
+      .mcp.json (another machine or a cloud session has another path). For a shared repo, use the local scope.
   claude-code, local scope (private to you; nothing in the repo's .mcp.json)
       ~/.claude.json: the server `bookbot` of this folder (`projects.<folder>.mcpServers`), with the full root.
       .claude/settings.local.json: `books` in `disabledMcpjsonServers`, so the project server does not start too.
@@ -228,6 +230,33 @@ def token_state(root: Path) -> tuple[str, str]:
     return ref, ""
 
 
+def in_git(path: Path) -> bool:
+    """True when git tracks the file."""
+    import subprocess
+
+    try:
+        done = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", path.name],
+                              capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def commit_note(changes: list[Change]) -> str:
+    """The project scope writes the full path of bookbot-mcp on this machine into .mcp.json: a file of the repo. Say
+    not to commit that change. Empty: no note."""
+    change = next((c for c in changes if c.path.name == ".mcp.json" and c.changed), None)
+    if change is None:
+        return ""
+    tracked = in_git(change.path)
+    return ((".mcp.json is in git. " if tracked else "")
+            + "After this, .mcp.json has the full path of bookbot-mcp on this machine. Do not commit that change: "
+            "another machine, a cloud session or another person has another path. "
+            + ("Keep the version in git (`bookbot-mcp` with no path, as bookbot init wrote it), or "
+               if tracked else "To keep the repo free of it, ")
+            + "use `--scope local`: it writes only your own ~/.claude.json and leaves .mcp.json as it is.")
+
+
 def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True, home: Path | None = None,
         command: str = "", read_only: bool = False) -> dict:
     """Plan the setup and, with dry_run false, write it. The result as data."""
@@ -246,7 +275,7 @@ def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True
             "server": changes[0].server,
             "changes": [{"file": str(c.path), "what": c.what, "changed": c.changed, "new_file": c.before is None,
                          "diff": c.diff()} for c in changes],
-            "backups": backups, "token": ref, "token_note": note,
+            "backups": backups, "token": ref, "token_note": note, "commit_note": commit_note(changes),
             "next": (f"This was a dry run: nothing changed. To write it, run: bookbot mcp setup {flags} --no-dry-run"
                      if dry_run else restart)}
 
@@ -268,6 +297,8 @@ def text(out: dict) -> str:
         lines += ["A copy of each old file: " + ", ".join(out["backups"]), ""]
     if out["token_note"]:
         lines += ["Note: " + out["token_note"], ""]
+    if out.get("commit_note"):
+        lines += ["Note: " + out["commit_note"], ""]
     lines.append(out["next"])
     return "\n".join(lines)
 

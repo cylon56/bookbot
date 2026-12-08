@@ -178,7 +178,9 @@ New, the setup:
 - `bookbot mcp setup --client claude-code [--scope project|local]` and `--client claude-desktop [--read-only]`:
   writes the config of the client, with the full path of `bookbot-mcp`, `--root` and no token. A dry run by default
   (a diff); `--no-dry-run` writes, after a copy of each old file (`<file>.bookbot-backup-<time>`, mode 0600).
-  `--json` for an agent. The project scope also approves the server in `.claude/settings.local.json`.
+  `--json` for an agent. The project scope also approves the server in `.claude/settings.local.json`. It puts the
+  path of this machine in `.mcp.json`, so it adds a note (`commit_note`): do not commit that change, and use
+  `--scope local` for a repo that more than one machine or person uses.
 - A server that cannot start says why. In place of its tools it serves one read tool, `setup_problem`, with the
   reason and the fix in plain words: no other tool, book, prompt or resource. Claude Code showed only "Failed to
   connect" before. `bookbot mcp serve --no-fallback` exits at once, as before.
@@ -263,7 +265,8 @@ Docs:
 - `docs/personal-finance-guide.md` imports with the connectors (a bank CSV, the Rocket Money preset, OFX, SimpleFIN)
   in place of an importer of its own, and connects Claude with the keychain token.
 - `docs/mcp.md`: the setup with `mcp token mint --keychain` and `mcp setup`, where the server finds its token, how to
-  renew it, `setup_problem`, `bookbot doctor`, and a repo with its own server. Fixed: the audit log of a repo of
+  renew it, `setup_problem`, `bookbot doctor`, whether to commit `.mcp.json` (the version of `bookbot init`, not the
+  full path of `mcp setup`), and a repo with its own server. Fixed: the audit log of a repo of
   `bookbot init` is `.ingest/mcp.db`, and `whoami` shows the token name and its expiry.
 - `docs/config-reference.md`: `plugins`, `mcp.token`, `connector`, `options`, `fed_by`, the step report fields, and
   `BOOKBOT_PLUGINS_STRICT`. The starter `categorize.yaml` says that a connector step reads it.

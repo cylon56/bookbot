@@ -115,3 +115,13 @@ def test_the_state_of_a_log_sorts_the_runs_by_their_start_and_leaves_out_partial
     s = {a.key: a for a in alerts.log_alert_state(entries)}
     assert {k: (a.state, a.first_seen, a.last_seen, a.count) for k, a in s.items()} == {
         "A": ("still", "r1", "r3", 3), "B": ("cleared", "r1", "r2", 2), "C": ("new", "r3", "r3", 1)}
+
+
+def test_shorten_cuts_at_the_end_of_a_word():
+    assert alerts.shorten("short text", 20) == "short text"
+    assert alerts.shorten("one two three four", 12) == "one two…"  # Not "one two thr…".
+    assert alerts.shorten("one two, three", 10) == "one two…"  # No comma before the mark.
+    assert alerts.shorten("one two three", 8) == "one two…"  # The cut falls on a space: the words before it stay.
+    assert alerts.shorten("x" * 30, 10) == "x" * 9 + "…"  # One long word: cut inside it.
+    for n in range(2, 40):
+        assert len(alerts.shorten("BALANCE OLD: Assets:Bank:Checking (balance date 2026-10-30)", n)) <= n

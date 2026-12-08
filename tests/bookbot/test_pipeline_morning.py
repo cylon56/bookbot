@@ -149,15 +149,15 @@ def test_a_step_fed_elsewhere_is_not_reported_as_skipped_or_not_due(repo):
               alerts="", not_due="prices,mail")
     s = morning.summarize(parse(log), TODAY, fed={"mail": "the mail agent"})
     assert s.skipped.count == 0 and s.not_due.items == ["prices"]
-    assert s.fed_elsewhere.items == ["mail (fed by the mail agent)"]
+    assert s.fed_elsewhere.items == ["mail fed by the mail agent"]
     text = morning.render(s, morning.OldSources())
-    assert "Skipped steps: none" in text and "Fed elsewhere, never due: mail (fed by the mail agent)" in text
+    assert "Skipped steps: none" in text and "Fed elsewhere, never due: mail fed by the mail agent" in text
     # The operation reads fed_by from sources.yaml; the source of the step still goes old.
     (repo / "sources.yaml").write_text(SOURCES.replace("  - {id: mail, run: [x]}",
                                                        "  - {id: mail, run: [x], fed_by: the mail agent, feeds: [bank-biz]}"))
     (repo / "log.beancount").write_text(log)
     out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
-    assert out["skipped"]["count"] == 0 and out["fed_elsewhere"]["items"] == ["mail (fed by the mail agent)"]
+    assert out["skipped"]["count"] == 0 and out["fed_elsewhere"]["items"] == ["mail fed by the mail agent"]
     assert [x["source"] for x in out["old_sources"]["items"]] == ["bank-biz"]
 
 
@@ -197,3 +197,24 @@ def test_with_no_run_the_morning_and_the_plan_both_plan_for_cli(repo):
     assert out["due_now"]["trigger"] == plan["trigger"] == "cli"
     assert out["due_now"]["steps"]["items"] == [d["step"] for d in plan["due"]] and "onchain" not in out["due_now"]["steps"]["items"]
     assert {"step": "onchain", "reason": "not on trigger cli", "fetch_days": 0} in plan["not_due_steps"]
+
+
+def test_who_feeds_a_step_can_have_brackets_and_none_are_nested():
+    """The live test: "email-business (fed by Valet (docs/runbooks/ingestion.md step 2))"."""
+    s = morning.summarize([], TODAY, fed={"email-business": "Valet (docs/runbooks/ingestion.md step 2)",
+                                          "mail": "the mail agent"})
+    assert s.fed_elsewhere.items == ["email-business fed by Valet (docs/runbooks/ingestion.md step 2)",
+                                     "mail fed by the mail agent"]
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], not_due="")
+    text = morning.render(morning.summarize(parse(log), TODAY, fed={"email-business": "Valet (docs/x.md step 2)",
+                                                                    "mail": "the mail agent"}), morning.OldSources())
+    assert ("Fed elsewhere, never due: email-business fed by Valet (docs/x.md step 2); mail fed by the mail agent"
+            in text.splitlines())
+
+
+def test_a_long_alert_is_cut_at_the_end_of_a_word():
+    long = "BALANCE DRIFT: " + " ".join(["Assets:Bank:Checking-Example"] * 20)
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok")], alerts=joined(long))
+    (row,) = morning.summarize(parse(log), TODAY).new.items
+    assert len(row.text) <= 300 and row.text.endswith("Assets:Bank:Checking-Example…")
+    assert long.startswith(row.text[:-1])

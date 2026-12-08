@@ -89,7 +89,8 @@ class Summary(BaseModel):
     not_due_logged: bool = Field(True, description="false: the newest run did not log the steps that were not due "
                                  "(bookbot's own runner does not), so `not_due` is empty because it is not known")
     fed_elsewhere: Names = Field(default_factory=Names, description="the steps whose data is gathered outside the "
-                                 "pipeline (`fed_by`), as \"<step> (fed by <who>)\". They are not in `skipped` or "
+                                 "pipeline (`fed_by`), as \"<step> fed by <who>\" (no brackets: <who> can have "
+                                 "its own). They are not in `skipped` or "
                                  "`not_due`: a run has nothing to do for them")
 
 
@@ -115,7 +116,7 @@ def alert_changes(entries: Iterable, patterns: Iterable = ()) -> dict[str, Alert
     states = alerts.log_alert_state(list(entries), patterns)
     out = {}
     for name in ("new", "still", "cleared"):
-        rows = [AlertRow(text=redact(a.text)[:300], first_seen=a.first_seen, last_seen=a.last_seen, runs=a.count)
+        rows = [AlertRow(text=alerts.shorten(redact(a.text), 300), first_seen=a.first_seen, last_seen=a.last_seen, runs=a.count)
                 for a in states if a.state == name]
         out[name] = Alerts(count=len(rows), items=rows[:MAX_ITEMS], more=max(0, len(rows) - MAX_ITEMS))
     return out
@@ -127,7 +128,7 @@ def summarize(entries: Iterable, today: dt.date, patterns: Iterable = (), fed: d
     entries = list(entries)
     fed = fed or {}
     runs = alerts.sorted_runs(entries)
-    out = Summary(today=str(today), fed_elsewhere=_names(f"{sid} (fed by {who})" for sid, who in fed.items()))
+    out = Summary(today=str(today), fed_elsewhere=_names(f"{sid} fed by {who}" for sid, who in fed.items()))
     if not runs:
         return out
     last: dict[str, RunRow] = {}
@@ -182,7 +183,7 @@ def render(s: Summary, old: OldSources, due: DueNow | None = None) -> str:
             continue
         lines.append(f"{title}: " + (", ".join(group.items) + (f" and {group.more} more" if group.more else "") if group.count else "none"))
     if s.fed_elsewhere.count:
-        lines.append("Fed elsewhere, never due: " + ", ".join(s.fed_elsewhere.items)
+        lines.append("Fed elsewhere, never due: " + "; ".join(s.fed_elsewhere.items)
                      + (f" and {s.fed_elsewhere.more} more" if s.fed_elsewhere.more else ""))
     if due is not None:
         lines.append(f"Due now for {due.trigger or 'any trigger'} (as pipeline.plan --trigger "

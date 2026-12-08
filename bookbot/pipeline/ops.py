@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from bookbot.config import find_root, names_of
 from bookbot.ops import OpError, op
 from bookbot.pipeline import status
+from bookbot.pipeline.alerts import shorten
 from bookbot.pipeline.due import plan
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, load_pipeline
 
@@ -132,7 +133,7 @@ def _from_log(folder: Path, pipeline: Pipeline) -> StatusOut:
     return StatusOut(ok=result.startswith("ok"), running=False, run=run, trigger=str(meta.get("trigger", "")),
                      started=started, phase="done", status=result, commit=commit,
                      steps=counts, failed=[str(s.get("step")) for s in steps if s.get("status") == "failed"],
-                     alerts=[a[:200] for a in (alerts.run_alerts(meta) or [])][:10], source="run log",
+                     alerts=[alerts.shorten(a, 200) for a in (alerts.run_alerts(meta) or [])][:10], source="run log",
                      note=f"no status file on this machine; the last run in the run log ({log}): {run} at {started}, "
                      f"{result or 'no status'}{unknown}")
 
@@ -154,7 +155,7 @@ def pipeline_status(inp: StatusIn) -> StatusOut:
                      trigger=str(state.get("trigger", "")), started=str(state.get("started", "")),
                      phase=str(state.get("phase", "")), status=result, commit=str(state.get("commit", "")),
                      steps=counts, failed=[s["id"] for s in state.get("steps", []) if s.get("status") == "failed"],
-                     alerts=[str(a)[:200] for a in state.get("alerts", [])][:10], source="state")
+                     alerts=[shorten(str(a), 200) for a in state.get("alerts", [])][:10], source="state")
 
 
 class RunIn(BaseModel):

@@ -4,6 +4,9 @@ The package `bookbot-ledger` goes to PyPI from GitHub Actions (`.github/workflow
 publishing. No PyPI token is stored anywhere. A tag `v<version>` starts the workflow. The upload waits until the
 maintainer approves it.
 
+The upload runs only when the repo variable `PYPI_PUBLISH` is `true`. Until then, a tag builds the package and makes
+the GitHub Release with the files, and nothing goes to PyPI. Set the variable after the steps of part 1.
+
 Part 1 is done one time, by the owner of the repo. Part 2 is the list for each release.
 
 ## Part 1: one-time setup
@@ -36,6 +39,8 @@ The names must match the workflow exactly. If you rename `release.yml` or the en
 3. Under "Deployment branches and tags", choose "Selected branches and tags". Add a rule of type "Tag" with the
    pattern `v*`. Then only a version tag can use the environment.
 4. Add no secret. Trusted publishing needs none.
+5. Open Settings, then "Secrets and variables", then "Actions", then "Variables". Add the repository variable
+   `PYPI_PUBLISH` with the value `true`. Or: `gh variable set PYPI_PUBLISH --body true -R cylon56/bookbot`.
 
 ### GitHub: security settings
 

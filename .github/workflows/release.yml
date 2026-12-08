@@ -94,6 +94,9 @@ jobs:
 
   publish:
     needs: build
+    # The upload runs only when the repo variable PYPI_PUBLISH is "true" (set it after the one-time PyPI steps in
+    # docs/releasing.md). With no variable, a tag makes the GitHub Release only.
+    if: vars.PYPI_PUBLISH == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The environment `pypi` has a required reviewer: the upload waits for the owner.
@@ -114,6 +117,8 @@ jobs:
 
   github-release:
     needs: [build, publish]
+    # After an upload, or with no upload (PYPI_PUBLISH not set). Never after a failed or cancelled upload.
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.publish.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

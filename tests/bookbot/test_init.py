@@ -204,3 +204,13 @@ def test_init_keeps_bank_files_out_of_git_and_has_an_imports_file(tmp_path):
     (root / "sources.yaml").write_text("pipeline:\n  run_at: \"06:37\"\nsteps:\n" + step + "\nsources:\n" + source + "\n")
     pipeline = load_pipeline(root / "sources.yaml")
     assert pipeline.steps[0].connector == "csv" and pipeline.steps[0].options["since"]
+
+
+def test_init_writes_the_setup_skill_pinned_to_this_version(tmp_path):
+    import bookbot
+
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    skill = (root / ".claude/skills/books-setup/SKILL.md").read_text()
+    assert skill.startswith("---\nname: books-setup\ndescription: ")
+    assert f"/cylon56/bookbot/v{bookbot.__version__}/docs/setup-with-claude.md" in skill and "{{" not in skill

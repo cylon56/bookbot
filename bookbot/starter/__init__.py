@@ -22,6 +22,8 @@ It writes these files. It refuses when one of them exists, and then it writes no
   .gitignore, .mcp.json, .pre-commit-config.yaml
   .claude/settings.json               Claude Code: deny rules, so an agent cannot run a real write, a lock, a
                                       snapshot or a token command, or edit the locks and the config files
+  .claude/skills/books-setup/SKILL.md a Claude Code skill: how to guide an owner who is new to this through a setup
+                                      task. It names docs/setup-with-claude.md of this version of bookbot
 
 The demo data comes from Beancount's own generator (`bean-example`, beancount.scripts.example) with a fixed seed and
 fixed dates, so it is the same on each run with the same Beancount version. It needs no network. Its names and
@@ -83,7 +85,9 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
 def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str]:
     """The files of a new repo with an empty book: path (from the repo root) -> text. uv: a uv project (_uv_files)."""
     book = f"books/{name}"
-    v = {"name": name, "title": title, "year": str(year)}
+    from bookbot import __version__
+
+    v = {"name": name, "title": title, "year": str(year), "version": __version__}
     from bookbot.periods.ops import HEADER  # The header that periods.lock writes in a new locks file.
 
     files = {
@@ -103,6 +107,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         ".mcp.json": _template("mcp.json", **v),
         ".pre-commit-config.yaml": _template("pre-commit-config.yaml", **v),
         ".claude/settings.json": _template("claude-settings.json", **v),
+        ".claude/skills/books-setup/SKILL.md": _template("books-setup-skill.md", **v),
     }
     return _uv_files(files) if uv else files
 

@@ -3,14 +3,17 @@
 This guide takes you from an empty folder to personal books in Beancount that import your bank files, ask you about
 the lines that no rule can decide, close each month, and let an agent help without letting it write alone.
 
-It uses bookbot 0.4. Each command here was run on invented data (the names, amounts and accounts are made up). Your
-dates will differ: the guide was run on 2026-12-07, so it closes October 2026 and the year 2025.
+It uses bookbot 0.5. Each command here was run on invented data (the names, amounts and accounts are made up). Your
+dates will differ: the guide was run on 2026-12-08, so it closes October 2026 and the year 2025.
+
+New to the terminal? Start with "Set up with Claude" in the README, or give an agent `docs/setup-with-claude.md`: it
+does these steps with you.
 
 Time: about one hour for the setup, plus the time to import your history.
 
 ## Contents
 
-1. [What bookbot 0.4 does, and what comes later](#1-what-bookbot-04-does-and-what-comes-later)
+1. [What bookbot 0.5 does, and what comes later](#1-what-bookbot-05-does-and-what-comes-later)
 2. [Install](#2-install)
 3. [Create your books repo](#3-create-your-books-repo)
 4. [The account tree](#4-the-account-tree)
@@ -31,7 +34,7 @@ Time: about one hour for the setup, plus the time to import your history.
 
 ---
 
-## 1. What bookbot 0.4 does, and what comes later
+## 1. What bookbot 0.5 does, and what comes later
 
 Your books are [Beancount](https://beancount.github.io/) text files in a private git repo. Beancount keeps the
 record. bookbot adds the guardrails: checks, locks for closed periods, a refresh pipeline that undoes a bad import,
@@ -42,14 +45,14 @@ and one set of operations that the command line, Fava and an agent all call. `co
 | A new repo in one command (`bookbot init`) | 0.4 |
 | Checks: load, locks, snapshot, your own commands (`check.all`) | 0.4 |
 | Month and year locks (`periods.lock`, `periods.list`, `snapshot.write`) | 0.4 |
-| The refresh pipeline: your importer as a step, checks, undo, commit, run log | 0.4 |
-| The rule engine (`bookbot.rules`), for your importer | 0.4 |
+| The refresh pipeline: steps, checks, undo, commit, run log | 0.4 |
 | The Bookbot page of Fava, and the MCP server for agents | 0.4 |
-| Built-in import of CSV and OFX files, and SimpleFIN bank sync | 0.5 (see `connectors.md`) |
+| Import of CSV files (with presets for Rocket Money and Mint) and OFX/QFX files, and SimpleFIN bank sync: connectors, with no code of your own | 0.5 (see `connectors.md`) |
+| The MCP token in the keychain, `bookbot mcp setup`, `bookbot doctor` | 0.5 |
 | A review queue: decide a waiting line, and add a rule, from any surface | later |
 
-In 0.4 you write a small importer of your own. Section 7 has one (65 lines). When 0.5 comes, you can replace it with
-a connector.
+You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `simplefin`) and its options in
+`sources.yaml` (section 7).
 
 ## 2. Install
 
@@ -58,19 +61,30 @@ You need macOS or Linux (on Windows, use WSL), [uv](https://docs.astral.sh/uv/) 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
 package is `bookbot-ledger`. The command and the import name are `bookbot`.
 
-Make the repo a uv project. Then `uv.lock` pins the version of bookbot, and your importer can import bookbot:
+The simple way: install bookbot as a tool. It puts `bookbot`, `bookbot-mcp`, `fava`, `bean-check` and `bean-query`
+on your PATH:
+
+```
+uv tool install --with-executables-from beancount,beanquery,fava \
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+```
+
+Then run each command of this guide with no `uv run` in front.
+
+This guide uses the other way: the repo is a uv project. Then `uv.lock` pins the version of bookbot in the repo, and
+your own operations (books.yaml `operations`) can import bookbot:
 
 ```
 mkdir ~/books && cd ~/books
 git init
 uv init --bare --name books
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.4.0"
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
 ```
 
 The extras: `fava` for the Bookbot page, `mcp` for the MCP server. In a uv project, run each command with `uv run`.
 
 Move the pin on purpose. Before you change the tag, read the part "Changes that a repo must act on" of the bookbot
-`CHANGELOG.md`.
+`CHANGELOG.md`. `uv run bookbot doctor` says when a newer version is out.
 
 ## 3. Create your books repo
 
@@ -81,7 +95,7 @@ uv run bookbot init .
 It writes the files and runs the checks. It prints one JSON line:
 
 ```
-{"book": "personal", "checks": ["personal load: 0 errors", "personal locks: no locks", "personal snapshot: closed years match"], "files": [".gitignore", ".mcp.json", ...], "ok": true, ...}
+{"book": "personal", "checks": ["personal load: 0 errors", "personal locks: no locks", "personal snapshot: closed years match"], "files": [".claude/settings.json", ".gitignore", ".mcp.json", ...], "ok": true, ...}
 ```
 
 The book id is `personal`. Give `--name home` for another id. `init` never overwrites a file. `init.md` lists each
@@ -92,25 +106,25 @@ The layout after this guide:
 | Path | What it holds |
 |---|---|
 | `books.yaml` | What bookbot reads: the book, its files, the owner, the MCP settings. |
-| `sources.yaml` | The refresh pipeline. |
+| `sources.yaml` | The refresh pipeline: the import steps (section 7). |
 | `books/personal/main.beancount` | Options, plugins and includes. Never an entry. |
 | `books/personal/accounts.beancount` | `open` entries and commodities. |
 | `books/personal/years/<year>.beancount` | Entries by hand and balance assertions, one file for each year. |
-| `books/personal/imports/<year>.beancount` | Lines from your importer, one file for each year (section 7). |
+| `books/personal/imports/<year>.beancount` | Lines that the import steps write, one file for each year. `init` makes the first one, empty, and the include. |
 | `books/personal/prices.beancount` | Prices. |
 | `books/personal/locks.beancount`, `locks/` | The locks of closed periods and their fingerprints. |
 | `books/personal/rules/categorize.yaml` | Categorization rules. |
 | `books/personal/runs.beancount` | The run log of the refresh (section 7). Written by bookbot. |
 | `books/snapshot.json` | Digests of the closed periods. |
-| `tools/import_csv.py` | Your importer (section 7). |
-| `inbox/` | Bank files that wait for the import. Not in git. |
+| `inbox/` | Bank files that wait for the import, one folder for each source. Not in git. |
 | `docs/decisions.md` | Your decisions, one dated row each. |
 | `AGENTS.md`, `CLAUDE.md` | The rules for an agent. |
 
-`init` writes `.mcp.json` and `.pre-commit-config.yaml` for a `bookbot` on the PATH. In a uv project, change them:
+`.gitignore` keeps the bank files out of git: `inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files, and
+`setup/` (the proposals of an agent during setup). Check `git status` before each commit all the same.
 
-- In `.mcp.json`: `"command": "uv"` and `"args": ["run", "bookbot-mcp", "--root", "."]`.
-- In `.pre-commit-config.yaml`: `entry: uv run bookbot check.all --no-commands`.
+In a uv project (a `pyproject.toml` or a `uv.lock` in the folder) `init` writes `.mcp.json` and
+`.pre-commit-config.yaml` with `uv run ...`. Give `--no-uv` if you installed bookbot as a tool.
 
 Then commit, and turn on the hook:
 
@@ -138,7 +152,8 @@ An account name has parts that `:` separates. The first part is one of `Assets`,
   category later.
 - Use a clearing account for money that moves between your own accounts (a card payment, for example). Each side
   posts to it, and it goes back to 0. A balance assertion of 0 finds a missing side.
-- Keep one account for the lines that wait for you: `Expenses:Uncategorized`.
+- Keep two accounts for the lines that wait for you: `Expenses:Uncategorized` and `Income:Uncategorized`. An import
+  step posts there a line that no rule and no category decides.
 
 The example tree, in `books/personal/accounts.beancount`:
 
@@ -149,6 +164,7 @@ The example tree, in `books/personal/accounts.beancount`:
 2025-10-01 open Assets:Transfers:Card-Payments    USD
 2025-10-01 open Income:Salary                     USD
 2025-10-01 open Income:Interest                   USD
+2025-10-01 open Income:Uncategorized              USD
 2025-10-01 open Expenses:Housing:Rent             USD
 2025-10-01 open Expenses:Utilities:Power          USD
 2025-10-01 open Expenses:Food:Groceries           USD
@@ -197,7 +213,8 @@ Choose a start date: the first day of a month or a year, after which you have ev
 
 1. Open each account on the start date (section 4).
 2. Write one opening entry with the balance of each account on that date, in the year file of the start date (here
-   `books/personal/years/2025.beancount`; make the file if it is not there):
+   `books/personal/years/2025.beancount`; make the file if it is not there: the include of `years/*.beancount`
+   takes it):
 
    ```beancount
    2025-10-01 * "Opening balances" "Balances on the first day of the book"
@@ -213,106 +230,35 @@ Choose a start date: the first day of a month or a year, after which you have ev
 
 ## 7. Import your history
 
-### Your importer, as a pipeline step
+### A CSV step
 
-In 0.4 a pipeline step is a command of your own. It reads the bank files, writes entries to the files of its
-`writes`, and prints a JSON report as its last line. bookbot runs it, runs the checks, puts back each file if a
-check fails, and commits the files that changed.
+A step of the pipeline names a connector. The `csv` connector reads the CSV download of a bank or a card, or the
+export of an app, with the columns that you name in `sources.yaml`. You write no Python. It reads files only: no
+network, no secret. `connectors/csv.md` has each option.
 
-Most banks give a CSV download. This example reads the CSV files of `inbox/checking/` and `inbox/card/`, with the
-columns `Date,Description,Amount` (negative is money out). Save it as `tools/import_csv.py`, and change `FILES` and
-the column names to fit your files:
+Two sources in this example: the checking account, from a CSV download of the bank, and the rewards card, from a
+Rocket Money export. **One source for one account on a given day.** Two sources for the same account give each line
+twice, because their ids differ. Here the Rocket Money export also has the checking account, so the step leaves it
+out (`ignore_accounts`).
 
-```python
-"""Import the CSV files of inbox/<name>/ into books/personal/imports/<year>.beancount. An example: change it to fit
-your bank files.
-
-- The first rule of rules/categorize.yaml that matches the text of a line decides its account. The entry gets the
-  flag "*" and `rule: "<id>"`. With no rule, the entry gets the flag "!" and Expenses:Uncategorized: it waits for you.
-- Each line gets an `import-id` from its file, date, amount, text and its number among equal lines. A line with an
-  id that is in the imports files already is skipped, so a second run, or an export that overlaps, adds nothing.
-- The last line of output is the JSON report that bookbot's pipeline reads.
-"""
-
-import csv
-import datetime as dt
-import hashlib
-import json
-import re
-from decimal import Decimal
-from pathlib import Path
-
-from bookbot.config import load_books
-from bookbot.rules import Candidate, Format, Profile, load_yaml
-
-# The CSV files: the folder in inbox/, the account, and the columns. Amounts: negative is money out.
-FILES = {"checking": "Assets:Bank:Checking", "card": "Liabilities:Card:Rewards"}
-DATE, TEXT, AMOUNT, DATE_FORMAT = "Date", "Description", "Amount", "%m/%d/%Y"
-REVIEW = "Expenses:Uncategorized"
-FORMAT = Format(name="categorize", match=("payee", "accounts", "amount"), required=("id", "payee", "to"))
-PROFILE = Profile(id="personal", money_out="positive")  # In a rule, `amount: {max: 20}` is money out up to 20.
-
-book = next(iter(load_books()))
-rules = load_yaml(book.rules_paths[0], FORMAT, PROFILE)
-imports = book.ledger_path / "imports"
-known = {m for f in imports.glob("*.beancount") for m in re.findall(r'import-id: "([^"]+)"', f.read_text())}
-
-new, posted, review, waiting = {}, 0, 0, []
-for folder, account in FILES.items():
-    for path in sorted(Path("inbox", folder).glob("*.csv")):
-        seen: dict[str, int] = {}
-        for row in csv.DictReader(path.open(newline="")):
-            date = dt.datetime.strptime(row[DATE], DATE_FORMAT).date()
-            amount, text = Decimal(row[AMOUNT]), " ".join(row[TEXT].split())
-            key = f"{folder}|{date}|{amount}|{text}"
-            seen[key] = seen.get(key, 0) + 1
-            import_id = f"csv:{folder}:" + hashlib.sha256(f"{key}|{seen[key]}".encode()).hexdigest()[:16]
-            if import_id in known:
-                continue
-            known.add(import_id)
-            line = Candidate(text={"payee": text}, account=account, amount=-amount, date=date)
-            rule = rules.first_match(line)
-            flag, other = ("*", rule.to) if rule else ("!", REVIEW)
-            meta = f'  import-id: "{import_id}"\n' + (f'  rule: "{rule.id}"\n' if rule else "")
-            if rule:
-                posted += 1
-            else:
-                review += 1
-                waiting.append({"kind": "category", "text": f"{date} {text} {amount} USD"})
-            text = text.replace('"', "'")
-            entry = f'{date} {flag} "{text}" ""\n{meta}  {account:<40} {amount:>10} USD\n  {other}\n'
-            new.setdefault(date.year, []).append(entry)
-
-for year, entries in sorted(new.items()):
-    path = imports / f"{year}.beancount"
-    old = path.read_text() if path.exists() else f"; Imported lines of {year}. Written by tools/import_csv.py.\n"
-    path.write_text(old + "".join("\n" + e for e in entries))
-
-print(json.dumps({"new": posted + review, "posted": posted, "review": review, "needs_decision": waiting}))
-```
-
-The importer does not check the locks. It does not need to: if it writes a line into a locked period, the checks
-of the run fail, and the run puts the files back (section 11 shows it).
-
-Then:
-
-1. Make one imports file for each year of your history, and include them in `books/personal/main.beancount`. A glob
-   that matches no file is an error in Beancount, so each file must be there before the first import:
+1. Make a folder in `inbox/` for each source, and put the files there. `inbox/` is not in git.
 
    ```
-   mkdir -p books/personal/imports inbox/checking inbox/card
-   printf '; Imported lines of 2025. Written by tools/import_csv.py.\n' > books/personal/imports/2025.beancount
-   printf '; Imported lines of 2026. Written by tools/import_csv.py.\n' > books/personal/imports/2026.beancount
+   mkdir -p inbox/checking inbox/rocket-money
    ```
 
-   ```beancount
-   ; Lines from the importer, one file for each year.
-   include "imports/*.beancount"
+   The bank download (`inbox/checking/Checking-Activity.CSV`) starts like this:
+
+   ```
+   Date,Description,Amount
+   10/01/2026,EXAMPLE CORP PAYROLL,2450.00
+   10/02/2026,MAPLE STREET APTS RENT,-1400.00
    ```
 
-2. Put the CSV exports in `inbox/checking/` and `inbox/card/`. `inbox/` is not in git (`.gitignore`).
+   Rocket Money: Settings, Transactions, Export. Mint: Transactions, Export. Their columns are known to bookbot (the
+   presets `rocket-money` and `mint`).
 
-3. Add the step and a source to `sources.yaml`:
+2. Add the steps and the sources to `sources.yaml`:
 
    ```yaml
    pipeline:
@@ -321,47 +267,117 @@ Then:
      writes: ["books/personal/runs.beancount"]  # a run may commit the run log too
 
    steps:
-     - id: bank-csv
-       name: Bank CSV files in the inbox
-       run: [uv, run, python, tools/import_csv.py]
-       schedule: daily
-       timeout: 120
-       feeds: [bank]
+     - id: checking-csv
+       name: Checking (CSV download of the bank)
+       connector: csv
+       schedule: manual
+       feeds: [checking]
        writes: ["books/personal/imports/*.beancount"]  # the only files that this step may change
+       options:
+         files: ["inbox/checking/*.csv", "inbox/checking/*.CSV"]  # banks use both cases
+         out: "books/personal/imports/{year}.beancount"
+         rules: "books/personal/rules/categorize.yaml"
+         date_format: "%m/%d/%Y"            # 10/01/2026
+         money_out: negative                # a purchase has a minus sign
+         columns: {date: Date, amount: Amount, description: Description}
+         accounts:
+           default: {account: "Assets:Bank:Checking"}
+
+     - id: rocket-money
+       name: Rocket Money export (the card)
+       connector: csv
+       schedule: manual
+       feeds: [card]
+       writes: ["books/personal/imports/*.beancount"]
+       options:
+         preset: rocket-money               # or mint
+         files: ["inbox/rocket-money/*.csv", "inbox/rocket-money/*.CSV"]
+         out: "books/personal/imports/{year}.beancount"
+         rules: "books/personal/rules/categorize.yaml"
+         since: 2025-10-01                  # the start date of the book: older lines stay out
+         categories:                        # the category of the app -> a book account
+           Groceries: Expenses:Food:Groceries
+           Dining & Drinks: Expenses:Food:Restaurants
+           Credit Card Payment: Assets:Transfers:Card-Payments
+         accounts:                          # "<Institution Name> - <Account Name>" of the export -> a book account
+           "Example Bank - Rewards Card": {account: "Liabilities:Card:Rewards"}
+         ignore_accounts: ["Example Bank - Everyday Checking"]  # the checking step feeds that account
 
    sources:
-     - id: bank
-       name: Bank and card exports
+     - id: checking
+       name: Checking CSV downloads
        book: personal
        files: ["books/personal/imports/*.beancount"]  # the age of the source: the newest date in these files
        schedule: manual
        stale_days: 35
-       how: "Put the CSV exports in inbox/checking and inbox/card, then run bookbot pipeline.execute --no-dry-run"
+       how: "Download the CSV of the checking account to inbox/checking/, then run the step"
+     - id: card
+       name: Rocket Money export
+       book: personal
+       files: ["books/personal/imports/*.beancount"]
+       schedule: manual
+       stale_days: 35
+       how: "Export from Rocket Money to inbox/rocket-money/, then run the step"
    ```
 
-4. Commit (a refresh must start from a clean work tree), then run the refresh:
+   - A bank CSV with no preset needs `columns` (`date`; `amount`, or `debit` and `credit`; `description`; an
+     optional `balance`), `date_format` (read it from the first row: `10/01/2026` is `"%m/%d/%Y"`) and `money_out`
+     (`negative` when a purchase has a minus sign).
+   - The category names of an app must be typed as the app writes them. A category that is not in `categories`
+     goes to `Expenses:Uncategorized` and waits for you.
+   - `since` leaves out the lines before the start date. A line dated before the `open` of its account makes the
+     book fail to load.
+
+3. Commit (a refresh must start from a clean work tree), then run the dry run. It writes nothing. It runs each step
+   on a temporary copy of the repo, runs the checks there, and shows the new lines:
 
    ```
-   uv run bookbot pipeline.plan                        # what is due: bank-csv, "never run"
-   uv run bookbot pipeline.execute                     # a dry run: the plan only
-   uv run bookbot pipeline.execute --no-dry-run --commit
+   uv run bookbot pipeline.plan                                  # both steps are manual: none is due
+   uv run bookbot pipeline.execute --only checking-csv rocket-money
    ```
 
-   The last command prints one JSON line. The parts to read:
+   The parts to read:
 
    ```
-   "steps": {"bank-csv": "ok"}
-   "checks": [{"name": "check.all", "ok": true, ...}]
-   "needs_decision": [{"kind": "category", "step": "bank-csv", "text": "2026-10-18 METRO TRANSIT FARE -47.70 USD"}, ...]
-   "result_line": "REFRESH RESULT: OK. Commit 75df494."
+   "ok": true
+   "summary": "Dry run: nothing changed. A real run would run checking-csv, rocket-money, then the checks, with no commit. checking-csv (csv): would add 8 new lines to books/personal/imports/2026.beancount; 1 line waits for your decision (flag !); the checks pass on a copy with them. rocket-money (csv): would add 6 new lines to books/personal/imports/2026.beancount; 2 lines wait for your decision (flag !); the checks pass on a copy with them."
+   "previews": [{"step": "checking-csv", "new": 8, "waits": 1, "would_fail": false, "alerts": [],
+                 "new_lines": "2026-10-01 * \"EXAMPLE CORP PAYROLL\"\n  import-id: \"csv:default/sha256:eb767b9e4d09ab05\"\n  rule: \"payroll\"\n ..."}, ...]
    ```
 
-A second run imports nothing: each line has its `import-id` in the book already. Two equal lines on one day in one
-file (two coffees) stay two lines. Run a step that is not due with `--only`:
+   The new lines of the card look like this:
 
-```
-uv run bookbot pipeline.execute --no-dry-run --only bank-csv
-```
+   ```beancount
+   2026-10-03 * "Corner Market" "CORNER MARKET #12"
+     import-id: "csv:Example Bank - Rewards Card/sha256:9b4728fe1a83024c"
+     rule: "category:Groceries"
+     Liabilities:Card:Rewards                       -42.10 USD
+     Expenses:Food:Groceries                         42.10 USD
+
+   2026-10-18 ! "Metro Transit" "METRO TRANSIT FARE"
+     import-id: "csv:Example Bank - Rewards Card/sha256:e1e32201c2fa9066"
+     Liabilities:Card:Rewards                       -47.70 USD
+     Expenses:Uncategorized                          47.70 USD
+   ```
+
+   Give `--only` the steps in one list: `--only a b`, not `--only a --only b`.
+
+4. When the dry run is right, run it:
+
+   ```
+   uv run bookbot pipeline.execute --only checking-csv rocket-money --no-dry-run --commit
+   ```
+
+   ```
+   "steps": {"checking-csv": "ok", "rocket-money": "ok"}
+   "checks": [{"message": "", "name": "check.all", "ok": true}]
+   "needs_decision": [{"kind": "categorize", "step": "rocket-money", "id": "csv:Example Bank - Rewards Card/sha256:e1e32201c2fa9066", "draft": "2026-10-18 ! \"Metro Transit\" ...", ...}, ...]
+   "result_line": "REFRESH RESULT: OK. Commit d1de7fd."
+   ```
+
+A second run imports nothing: each line has its `import-id` in the book already, and the dry run says
+`nothing new; 8 lines already in the book`. So you can leave old files in the folder, and two exports can overlap.
+Two equal lines on one day in one file (two coffees) stay two lines.
 
 Other commands:
 
@@ -369,6 +385,17 @@ Other commands:
 uv run bookbot pipeline.status       # the last run
 uv run bookbot pipeline.morning      # a short summary: runs, alerts, failed steps, old sources
 ```
+
+The alerts of a step, and what to do:
+
+| Alert | What to do |
+|---|---|
+| `NOT READ: inbox/checking/ has 1 file(s) that files does not match ...: Checking-Activity.CSV (the case of its name differs from *.csv: add "inbox/checking/*.CSV" to files)` | Add the glob that it names. A glob is exact about case. |
+| `NOT MAPPED: CSV account '...'` | Map the account of the file in `accounts`, or list it in `ignore_accounts`. |
+| `Invalid reference to inactive account '...'` (in `check_errors`, with `would_fail: true`) | A line is older than the `open` of its account. Set `since` to the start date, or open the account earlier. |
+| `BALANCE DRIFT` | The balance of the file and the book differ: a missing opening balance, or two sources for one account. |
+| `LATE LINE` | A new line is dated before a `balance` entry of the book, so that balance breaks. See "A late line" in `connectors.md`. |
+| `CSV COLUMNS`, `BAD ROWS` | The header or the date format does not fit. Check `columns`, `date_format` and `skip_lines`. |
 
 The order for a long history:
 
@@ -382,31 +409,51 @@ Start each refresh from a clean work tree. The runner puts back only the files t
 
 ### OFX and QFX files
 
-The example does not read OFX. Two ways in 0.4:
+Most banks also give an OFX, QFX or QBO download ("Quicken", "Money" or "Web Connect"). The `ofx` connector reads
+it. The bank gives each line an id that does not change, so overlapping downloads give no duplicate.
 
-- Convert the file to CSV with a tool that you trust, then use the CSV importer.
-- Run an OFX importer of your own (for example one built on [beangulp](https://github.com/beancount/beangulp)) as
-  another step. Give it its own `writes`, and make it print the JSON report line.
+```yaml
+  - id: bank-ofx
+    name: Bank downloads (OFX)
+    connector: ofx
+    schedule: manual
+    feeds: [checking]
+    writes: ["books/personal/imports/*.beancount"]
+    options:
+      files: ["inbox/ofx/*.ofx", "inbox/ofx/*.qfx", "inbox/ofx/*.OFX", "inbox/ofx/*.QFX"]
+      out: "books/personal/imports/{year}.beancount"
+      rules: "books/personal/rules/categorize.yaml"
+      accounts:
+        checking-1234: {account: "Assets:Bank:Checking"}   # the type and the last 4 digits of the number
+```
 
-0.5 adds a file import connector for CSV and OFX. See `connectors.md`.
+Run the dry run once with no `accounts`: each statement gives a `NOT MAPPED` alert with its account key. See
+`connectors/ofx.md`. Use OFX or CSV for an account, not both on the same days.
 
-### Exports of Mint, Rocket Money, Quicken and similar apps
+### Exports of Mint, Rocket Money and similar apps
 
-These apps export one CSV with many accounts and a category column. Change the importer: map the account column to
-your accounts, and give the old category to the rules (`Candidate(category=...)`, and `categories` in `FORMAT`).
-The column names and the signs are different in each app. Open the file and check them on a known line.
+These apps export one CSV with many accounts and a category column. The presets `rocket-money` and `mint` know their
+columns and signs. Map each account of the export (`accounts`), each category that you want (`categories`), and leave
+out an account that another source feeds (`ignore_accounts`). A move from an app is often a one-time step: keep it
+`schedule: manual`, and set `until` to the day before a bank feed of the same account starts. Other apps (Quicken,
+YNAB): give `columns`, as for a bank CSV.
 
 ### Bank sync with SimpleFIN
 
-**0.5. See `connectors.md`.** bookbot 0.4 has no bank connector. Until then, a step can run a sync script of your
-own. Give it its secret as a reference (`secret: keychain:NAME` or `secret: env:NAME`). bookbot refuses a value
-there, and the script reads the secret. Never put a bank access URL or a password in a file of the repo, a command
-line, or a message to an agent.
+SimpleFIN Bridge is a paid service (a few dollars a month) that connects to your banks and lets bookbot fetch the new
+lines each day. You sign up on its site and connect the banks there. bookbot never sees your bank password.
+
+The step names its secret by a reference: `secret: keychain:bookbot-simplefin`. You claim the setup token **in a
+terminal, not in a chat with an agent**: the claim reads it at a prompt that does not show it, and stores the access
+URL in the keychain. Never put a setup token, an access URL or a password in a file of the repo, a command line, or a
+message to an agent. `connectors.md`, "Set up SimpleFIN", has the steps. Set `until` on a CSV step of the same
+account to the day before the feed starts.
 
 ## 8. Categorization rules
 
-The example importer decides each line with `books/personal/rules/categorize.yaml`. The first rule that matches
-decides the line. If no rule matches, the line waits for you. Nothing guesses.
+Each import step reads `books/personal/rules/categorize.yaml` (the `rules:` option of the step). The first rule that
+matches decides the line. A rule wins over the category of an app. If no rule and no category matches, the line
+waits for you. Nothing guesses.
 
 ```yaml
 rules:
@@ -434,9 +481,10 @@ rules:
     to: Assets:Transfers:Card-Payments
 ```
 
-The keys of this format: `id`, `payee` and `to` (required), `accounts`, `amount: {min, max}`. The rule loader of
-bookbot checks each rule when the file loads. An unknown key, a bad regex or a duplicate id stops the import with
-the file and the rule id.
+The keys: `id`, `payee` and `to` (required), `accounts`, `amount: {min, max}` (money out is positive), `since`,
+`until` and `narration`. `payee` is searched in the payee and the bank text. The step checks each rule when the file
+loads. An unknown key, a bad regex or a duplicate id stops the import with the file and the rule id. A line that a
+rule decides gets `rule: "<id>"`; a line that a category decides gets `rule: "category:<name>"`.
 
 Good practice:
 
@@ -452,15 +500,15 @@ uv run bookbot report.determinism --year 2026
 ```
 
 ```
-{"months": [{"month": "2026-10", "rule": 8, "decided": 0, "waiting": 1, "share": 0.889, ...}, ...], "totals": [...]}
+{"months": [{"book": "personal", "decided": 0, "month": "2026-10", "rule": 8, "share": 0.889, "waiting": 1, ...}, ...], "totals": [...]}
 ```
 
 The share should rise over time.
 
 ## 9. Lines that wait for you
 
-A line that no rule decides has the flag `!` and the account `Expenses:Uncategorized`. The book still balances, so
-nothing blocks the import. But a month with a `!` line cannot be locked.
+A line that no rule decides has the flag `!` and the account `Expenses:Uncategorized` (or `Income:Uncategorized`).
+The book still balances, so nothing blocks the import. But a month with a `!` line cannot be locked.
 
 Find them:
 
@@ -469,21 +517,25 @@ uv run bean-query books/personal/main.beancount "SELECT date, payee, position, e
 ```
 
 ```
-   date             payee           position               id
-----------  ---------------------  ----------  -------------------------
-2026-10-18  METRO TRANSIT FARE      47.70 USD  csv:card:68a13d977613ecb3
-2026-11-06  DR. LEE FAMILY CLINIC   80.00 USD  csv:card:5f96e1e27a7abf0a
+   date         payee       position                              id
+----------  -------------  ----------  -------------------------------------------------------
+2026-10-18  Metro Transit   47.70 USD  csv:Example Bank - Rewards Card/sha256:e1e32201c2fa9066
+2026-11-06  Dr. Lee         80.00 USD  csv:Example Bank - Rewards Card/sha256:26e1a57db7330400
+2026-11-09                   3.00 USD  csv:default/sha256:559439e7689a05ee
 ```
 
+The import-id is `csv:<account of the file>/<id>` (`default` when the file has no account column). See
+`connectors/csv.md`.
+
 Decide each one in `books/personal/imports/<year>.beancount`: change `!` to `*`, change `Expenses:Uncategorized` to
-the right account, and add `decided: "<today>"`:
+the right account, and add `decided: "<today>"`. Keep the `import-id`: it keeps the line from coming back.
 
 ```beancount
-2026-10-18 * "METRO TRANSIT FARE" ""
-  import-id: "csv:card:68a13d977613ecb3"
-  decided: "2026-12-07"
-  Liabilities:Card:Rewards                     -47.70 USD
-  Expenses:Transport:Transit
+2026-10-18 * "Metro Transit" "METRO TRANSIT FARE"
+  import-id: "csv:Example Bank - Rewards Card/sha256:e1e32201c2fa9066"
+  decided: "2026-12-08"
+  Liabilities:Card:Rewards                       -47.70 USD
+  Expenses:Transport:Transit                      47.70 USD
 ```
 
 Then `uv run bookbot check.all`, a row in `docs/decisions.md`, and a commit.
@@ -544,10 +596,10 @@ Close each month in the first days of the next month.
 The dry run shows the two entries that the lock adds to `books/personal/locks.beancount`:
 
 ```
-2026-12-07 custom "period-close" "2026-10"
+2026-12-08 custom "period-close" "2026-10"
 2026-10-31 custom "month-lock" "2026-10" "f79e72ab45e0c9de166fb1f00164eaa72ff571b8af37c04ef09e1744c043ecf9"
   version: "1"
-  locked_on: "2026-12-07"
+  locked_on: "2026-12-08"
   entries: "9"
 ```
 
@@ -555,14 +607,14 @@ The dry run shows the two entries that the lock adds to `books/personal/locks.be
 
 ```
 {"ok": false, "error": "1 lines of 2026-10 wait for a decision (flag \"!\"). Decide them first"}
-{"ok": false, "error": "2026-12 has not ended: the lock date is 2026-12-07. Lock a period after its last day"}
+{"ok": false, "error": "2026-12 has not ended: the lock date is 2026-12-08. Lock a period after its last day"}
 ```
 
 From now on, the check fails if an entry of October changes. A refresh that adds a line to October is undone. For
 example, a late card line dated 2026-10-30:
 
 ```
-uv run bookbot pipeline.execute --no-dry-run --commit --only bank-csv
+uv run bookbot pipeline.execute --no-dry-run --commit --only rocket-money
 ```
 
 ```
@@ -632,10 +684,12 @@ The Bookbot page loads code, so `init` does not turn it on. Add this entry to `b
 Then:
 
 ```
-uv run fava --host 127.0.0.1 books/personal/main.beancount
+uv run fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
-Open <http://127.0.0.1:5000> and choose "Bookbot" in the sidebar. It has one button for each operation with a label:
+Fava's default port is 5000. On a Mac, AirPlay Receiver often holds it, so this uses 5077. Stop Fava with Ctrl-C.
+
+Open <http://127.0.0.1:5077> and choose "Bookbot" in the sidebar. It has one button for each operation with a label:
 Books, Run all checks, Locks, Refresh plan, Refresh, Refresh status, Automation share, Check closed years, Tasks, Run
 task, Audit commits. There is no button to lock a period or to write the snapshot: those are for the command line
 only.
@@ -649,31 +703,52 @@ Restart Fava after you change `books.yaml`.
 
 ## 14. Agents over MCP
 
-bookbot 0.4 has an MCP server: `bookbot mcp serve` (or `bookbot-mcp`). An MCP client (Claude Code, Claude Desktop,
-or another) starts it on stdio. `mcp.md` has the full setup. The short form for Claude Code:
+bookbot has an MCP server: `bookbot mcp serve` (or `bookbot-mcp`). An MCP client (Claude Code, Claude Desktop, or
+another) starts it on stdio. `mcp.md` has the full setup. The short form for Claude Code:
 
-1. `books.yaml` already has `owner:` and `mcp:` from `init`. Put your own name in `owner` (section 5).
-2. Make a token, and keep it in the environment of the client:
+1. `books.yaml` already has `owner:` and `mcp:` from `init`. Put your own name in `owner` (section 5). Its `mcp:`
+   section has `token: keychain:bookbot-mcp`: the server reads its token there.
+2. Make a token and store it in the keychain. Run this yourself, in a terminal in the books folder, not through an
+   agent. It prints no secret:
 
    ```
-   export BOOKBOT_MCP_TOKEN="$(uv run bookbot mcp token mint --name laptop)"
+   uv run bookbot mcp token mint --name laptop --keychain
    uv run bookbot mcp token list
    ```
 
-   The token goes to stdout one time. `config/mcp-tokens.yaml` gets its sha256 only: commit it. On macOS you can keep
-   the token in the Keychain (`mcp.md`).
-3. Start Claude Code in the repo. It reads `.mcp.json` (the server `books`, with `uv run bookbot-mcp --root .`) and
-   `CLAUDE.md` (the rules for the agent). Approve the server. `claude mcp get books` shows it.
+   `config/mcp-tokens.yaml` gets the sha256 of the token only: commit it. The token is good for 90 days.
+3. Write the config of the client. A dry run first: it shows the diff and changes nothing. Then write it:
+
+   ```
+   uv run bookbot mcp setup --client claude-code
+   uv run bookbot mcp setup --client claude-code --no-dry-run
+   ```
+
+   It sets the server `books` of `.mcp.json` to the full path of `bookbot-mcp` with `--root .` (no token in the
+   file), and approves it in `.claude/settings.local.json`. `--client claude-desktop` writes the config of Claude
+   Desktop.
+4. Quit Claude Code and start it again in the repo. `/mcp` shows `books` as connected. Ask the agent to call
+   `whoami`: it shows the token name, its expiry and the days left.
+
+From 14 days before the end, `whoami`, `check.all` and `bookbot mcp token list` warn. To renew, run step 2 again
+(the new token replaces the old one in the keychain), then revoke the old one: `uv run bookbot mcp token revoke
+<old id>`.
+
+If the server cannot start (no token, an ended token, a bad `books.yaml`), it serves one tool only, `setup_problem`,
+that says why and how to fix it. Ask the agent to call it. `uv run bookbot doctor` checks the whole setup and says
+what to fix.
 
 What the agent gets:
 
-- Each operation as a tool, except `periods.lock` and `snapshot.write`: `check_all`, `books_list`, `periods_list`,
-  `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `report_determinism`, `snapshot_check`, `task_list`,
-  `schedule_render`, `audit_commits`, `whoami`, and three that write: `task_run` (RUN), `pipeline_run` (REFRESH),
-  `pipeline_execute` (REFRESH).
-- A tool that writes is a dry run by default. With `dry_run: false` the server runs the dry run, shows it to **you**
-  through the client, and asks you to type the word. The agent cannot type it. If you type another word or decline,
-  nothing is written.
+- Each operation as a tool, except the ones for the terminal only (`periods.lock`, `snapshot.write`,
+  `simplefin.claim`, `simplefin.fetch_accounts`). Tools that read: `audit_commits`, `books_list`, `check_all`,
+  `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`,
+  `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `whoami`. Tools that
+  write: `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP),
+  `simplefin_replay` (REFRESH).
+- A tool that writes is a dry run by default. The dry run of `pipeline_execute` has the summary and the new lines
+  (section 7). With `dry_run: false` the server runs the dry run, shows it to **you** through the client, and asks
+  you to type the word. The agent cannot type it. If you type another word or decline, nothing is written.
 - A client that cannot ask you (no MCP form elicitation) gets a refusal, and nothing is written. Test your client
   before you rely on it: `mcp.md`, "Writes need a client that can ask".
 - The agent cannot point a tool at another folder, or name another trigger.
@@ -688,7 +763,8 @@ the person typed run:  The person did not type RUN. Nothing was written.
 the person typed RUN:  {"ok": true, "ran": true, "dry_run": false, ...}
 ```
 
-For Claude Desktop, see `mcp.md`: it needs full paths, and a token in its config file or a launcher script.
+For Claude Desktop, see `mcp.md`: `bookbot mcp setup --client claude-desktop`, then quit it fully and open it again.
+Whether it shows the form of the typed word is not tested: use it to read and ask until the check of `mcp.md` passes.
 
 ### What to ask
 
@@ -801,6 +877,8 @@ Read `SECURITY.md`. The short form:
 | `REFRESH RESULT: FAILED. checks failed: ... Not committed.` | The run put its files back. Run `uv run bookbot check.all` to see the cause. |
 | `... lines of 2026-10 wait for a decision (flag "!"). Decide them first` | Decide the waiting lines (section 9), then lock. |
 | `2026-10 is locked already.` | The month is closed. To change it, see section 12. |
-| A write over MCP: `this client cannot ask (it has no form elicitation)` | Use the command line or the Fava page for that write. |
+| A write over MCP: `this client cannot ask (it has no form elicitation)` | The client has no form for the typed word. Run the write on the command line (`--no-dry-run`) or on the Fava page. |
+| The client shows the server as failed, or it has one tool only, `setup_problem` | The server could not start. Call `setup_problem`, or run `uv run bookbot doctor`: each says what to fix. |
+| `NOT READ: inbox/... has 1 file(s) that files does not match` | A file of the inbox was not read. Add the glob that the alert names (often the `.CSV` case). |
+| `Invalid reference to inactive account '...'` | A line is older than the `open` of its account. Set `since` on the step, or open the account earlier. |
 | `Writes are off on the Fava surface.` | Expected. Set `fava: {writes: true}` only if that is safe on your machine. |
-| ``step s has a `connector`, and this version of bookbot cannot run a connector`` | In 0.4 a step needs `run:`. Connectors come in 0.5. |

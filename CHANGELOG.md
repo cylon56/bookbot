@@ -350,6 +350,27 @@ New:
 - A connector class can say `offline = True` (it reads local files only). `csv` and `ofx` do.
 - `run_step(..., save=False)`: do not keep the snapshot of the fetch.
 
+Docs for a person who is new to all of this, and for the agent that sets up the books with them.
+
+New:
+
+- README: "Set up with Claude (no experience needed)": one prompt to paste into Claude Code, the time it takes, what
+  happens, the typed word, and the words that the person will see. The quickstart installs `@v0.5.0`, runs
+  `bookbot doctor`, starts Fava on port 5077 (AirPlay takes 5000 on a Mac), and connects Claude Code with
+  `mcp token mint --keychain` and `mcp setup`.
+- `docs/setup-with-claude.md`: the guide that the agent follows, step by step, with checkpoints, the rules that it
+  never breaks (no secret in the chat, no real write, no typed word, no edit of the config files), a shape-only
+  CSV summary, and a table of failures and fixes.
+- `bookbot init` writes `.claude/skills/books-setup/SKILL.md`: a Claude Code skill for later setup tasks (add a
+  bank, import a file, connect Claude, the server that does not connect). It names the guide of its own version.
+- `docs/personal-finance-guide.md` imports with the 0.5 connectors (a bank CSV, the Rocket Money preset, OFX,
+  SimpleFIN) in place of the importer of 65 lines, and connects Claude with the keychain token.
+- `docs/mcp.md`: the setup with `mcp token mint --keychain` and `mcp setup`, where the server finds its token, how
+  to renew it, `setup_problem` and `bookbot doctor`. Fixed: the audit log of a repo of `bookbot init` is
+  `.ingest/mcp.db` (not `.bookbot/mcp.db`), `init` writes `owner:` and `mcp:` already, and `whoami` shows the
+  token name and its expiry (it has no owner field).
+- The starter `categorize.yaml` says that a connector step reads it, with each key.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

@@ -19,22 +19,26 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 | File | What it is |
 |---|---|
 | `books.yaml` | The facts of the repo: the book, its main file, its locks file, the snapshot file. |
-| `sources.yaml` | The refresh pipeline. It has no step yet, and one example step in comments. |
+| `sources.yaml` | The refresh pipeline. It has no step yet, and one example `csv` step in comments. |
 | `books/<name>/main.beancount` | Options, plugins and includes only. Never an entry. |
 | `books/<name>/accounts.beancount` | Open entries and commodities. |
 | `books/<name>/prices.beancount` | Prices. |
 | `books/<name>/locks.beancount` | The year and month locks. `bookbot periods.lock` writes them. |
 | `books/<name>/years/<year>.beancount` | One file for each year. |
-| `books/<name>/rules/categorize.yaml` | A rules stub for your importer. |
+| `books/<name>/imports/<year>.beancount` | The lines that a connector imports. Empty at first. |
+| `books/<name>/rules/categorize.yaml` | A rules stub. A connector step reads it (`rules:` in its options). |
 | `books/snapshot.json` | The digests of the closed periods. |
 | `docs/decisions.md` | The decisions of the owner, one dated row each. |
 | `AGENTS.md`, `CLAUDE.md` | The rules for agents. `CLAUDE.md` imports `AGENTS.md`. |
-| `.gitignore` | The state folder `.ingest/`, bank exports, the load cache, secrets. |
-| `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`. |
+| `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the load cache, secrets. |
+| `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`, with no token: the server reads it from the keychain (`books.yaml mcp.token`). `bookbot mcp setup` writes the full path of the command. |
 | `.pre-commit-config.yaml` | A hook that runs `bookbot check.all --no-commands` before each commit. |
 | `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token`, and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
+| `.claude/skills/books-setup/SKILL.md` | A Claude Code skill: how to guide an owner who is new to this through a setup task (add a bank, import a file, connect Claude). It names `docs/setup-with-claude.md` of this version. |
 
-The main file includes `years/*.beancount`. A new year needs no edit of the main file. A glob that matches no
+It also makes the folder `inbox/` (not in git): put each export of a bank or an app in `inbox/<source>/`.
+
+The main file includes `years/*.beancount` and `imports/*.beancount`. A new year needs no edit of the main file. A glob that matches no
 file is an error in Beancount, so `init` writes the file of the current year (`--year` picks another one).
 
 `init` never overwrites a file. If one of its files exists, it says which, and writes nothing. Other files in the

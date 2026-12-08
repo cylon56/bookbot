@@ -1,11 +1,14 @@
 # bookbot docs
 
-These docs are for bookbot 0.4. Start with the quickstart in the main `README.md`.
+These docs are for bookbot 0.5. Start with the main `README.md`: "Set up with Claude" if you are new to the
+terminal, else the quickstart.
 
 ## Start
 
 - [`concepts.md`](concepts.md): operations, dry runs and confirm words, the surfaces (CLI, MCP, API, Fava),
   command-line-only operations, locks and the snapshot, the pipeline and the run log, checks.
+- [`setup-with-claude.md`](setup-with-claude.md): the guide for an agent that sets up the books with a person who is
+  new to this. The paste-in prompt of the README fetches it.
 - [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.
 - [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step. The account tree, history
   from bank files, rules, balance assertions, the monthly close, the year lock, Fava, agents, scheduling, backups.
@@ -22,6 +25,7 @@ These docs are for bookbot 0.4. Start with the quickstart in the main `README.md
 - [`host-kit.md`](host-kit.md) (0.5): for a repo with its own MCP server or ingestion engine. The names in
   `bookbot.api.host`.
 - `bookbot help` and `bookbot help --json`: the operations of your repo, with their inputs.
+- `bookbot doctor`: checks the machine and the books, and says what to fix.
 
 ## Project
 

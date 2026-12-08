@@ -26,6 +26,10 @@ does not start if a tool has no kind.
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
 
+The dry run of `pipeline_execute` says what a real run would do: `summary` (plain words) and `previews` (for a step
+that reads local files, `csv` or `ofx`: the number of new lines, the files, the start of the new text, the lines that
+would wait, and whether the checks pass). Read it to the person before a real run.
+
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
 tools (see `docs/connectors.md`). `books.yaml` can keep them away from agents: `plugins: {simplefin: {surfaces: [cli]}}`.
@@ -64,43 +68,93 @@ from its caller. If a caller sends them, the server ignores them.
 
 ## Set it up
 
-1. Add `owner:` and `mcp:` to `books.yaml`:
+`bookbot init` writes what the server needs: `owner:` and `mcp:` in `books.yaml`, and `.mcp.json` with the server
+`books`. Put your own name and email in `owner:`. A repo from before 0.5 adds this to `books.yaml`:
 
-   ```yaml
-   owner:
-     name: Your Name
-     email: you@example.com
-   mcp:
-     token_prefix: books              # A token looks like books_<id>_<secret>. Letters and digits only.
-     tokens_file: config/mcp-tokens.yaml   # Hashes only. You can commit it.
-     audit_db: .bookbot/mcp.db        # The audit log (SQLite). Keep it out of git.
+```yaml
+owner:
+  name: Your Name
+  email: you@example.com
+mcp:
+  token_prefix: books                  # A token looks like books_<id>_<secret>. Letters and digits only.
+  tokens_file: config/mcp-tokens.yaml  # Hashes only. You can commit it.
+  audit_db: .ingest/mcp.db             # The audit log (SQLite). Keep it out of git: .ingest/ is in .gitignore.
+  token: keychain:bookbot-mcp          # Where the server finds its token. A reference, never the token.
+```
+
+Then three commands. You run them yourself, in a terminal in the books folder (in Claude Code, type `!` and then the
+command): an agent must not make a token or change the client config.
+
+1. Make a token. It goes into the keychain, and nothing shows it:
+
+   ```
+   bookbot mcp token mint --name claude-code --keychain
    ```
 
-2. Make a token:
+   It prints one JSON line with the id, the name and the end date of the token, never the token. On macOS it uses
+   the login keychain (`security`); on Linux the Secret Service (`secret-tool`). A token is good for 90 days
+   (`--days N` for another time). `config/mcp-tokens.yaml` gets its sha256 only: commit it.
+
+2. Write the config of your client. A dry run first: it shows each change as a diff.
 
    ```
-   bookbot mcp token mint --name laptop          # Valid 90 days. --days N for another time.
+   bookbot mcp setup --client claude-code                 # or --client claude-desktop
+   bookbot mcp setup --client claude-code --no-dry-run
    ```
 
-   The token goes to stdout, one time. The token file gets its sha256 only. Put the token in the env variable
-   `BOOKBOT_MCP_TOKEN` of the MCP client. Do not put it in git.
+   No config gets the token: the server reads it from the keychain. The config starts the full path of
+   `bookbot-mcp` (a client started from the Dock has no `~/.local/bin` on its PATH). Each old file is copied first to
+   `<file>.bookbot-backup-<time>`.
 
-3. Add the server to your client (below). Then ask the agent to call `whoami`.
+3. Quit the client and start it again. Ask the agent to call `whoami`. It shows the token name, `token_expires_at`,
+   `token_days_left`, `read_only`, the kind of each tool and the state of each plugin.
 
 Other token commands:
 
 ```
-bookbot mcp token list           # The tokens, with name, role and expiry. Never a secret.
+bookbot mcp token list           # The tokens, with name, role, expiry and days left. Never a secret.
 bookbot mcp token revoke <id>    # The token stops at its next call. No restart is needed.
 ```
 
 In this version each token is an owner token. The server refuses a token with another role.
 
+### Where the server finds its token
+
+1. The env variable `BOOKBOT_MCP_TOKEN`, when the client sets it. A value that the client did not expand
+   (`${BOOKBOT_MCP_TOKEN}`) counts as not set.
+2. Else `mcp.token` of `books.yaml`: `keychain:NAME` (macOS: the service NAME, the account `bookbot`; Linux:
+   `secret-tool` with service `bookbot` and name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`.
+
+A second books repo on the same machine needs another name: `token: keychain:bookbot-mcp-work`.
+
+### Renew a token
+
+A token ends after its days. 14 days before, `whoami`, `bookbot check.all` and `bookbot mcp token list` warn, with
+the commands. Renew it:
+
+```
+bookbot mcp token mint --name claude-code --keychain    # the new token replaces the old one in the keychain
+bookbot mcp token revoke <old id>
+```
+
+Then restart the server (Claude Code: `/mcp`, then reconnect; or quit and start again).
+
+### When the server does not start
+
+Claude Code shows a server that stops at start only as "Failed to connect". So when the server cannot start (no
+token, an ended token, a bad `books.yaml`, a Python that bookbot does not support yet), it serves one tool in its
+place: `setup_problem`. It gives the reason and the fix in plain words, and nothing else: no other tool, no book.
+Ask the agent to call it. The reason is also the first line on stderr: `bookbot MCP: refusing to start: <reason>`.
+`bookbot mcp serve --no-fallback` exits at once with code 1 instead.
+
+`bookbot doctor` in the books folder checks the rest: the token and its end date, the client configs, the Python,
+git and uv. Each problem has its fix.
+
 ### With no token
 
-The server starts only with a valid token in `BOOKBOT_MCP_TOKEN`. On stdio the client starts the server as you, so
-the token does not stop another user of the machine: the file permissions do that. The token names the client in
-the audit log, and you can revoke it.
+The server starts only with a valid token. On stdio the client starts the server as you, so the token does not stop
+another user of the machine: the file permissions do that. The token names the client in the audit log, and you can
+revoke it.
 
 If you do not want a token for local use, say so in `books.yaml`:
 
@@ -114,65 +168,52 @@ given is still checked. The default is `true`. A command line option or an env v
 
 ## Claude Code
 
-```
-claude mcp add --transport stdio --env BOOKBOT_MCP_TOKEN=<token> bookbot -- \
-  uv run --directory /path/to/books bookbot mcp serve --root /path/to/books
-```
+`bookbot mcp setup --client claude-code` has two scopes:
 
-This keeps the token in the config of Claude Code in your home folder (the local scope). For a `.mcp.json` in the repo, use a
-reference to an env variable, so that the token is not in git:
+- `--scope project` (the default): the server `books` in `.mcp.json` of the books, with the full path of
+  `bookbot-mcp` and `--root .`, and `books` in `enabledMcpjsonServers` of `.claude/settings.local.json` (git ignores
+  it), so Claude Code does not ask you to approve the server.
+- `--scope local`: the server `bookbot` in `~/.claude.json`, for this folder only, with the full root. The project
+  server `books` is turned off (`disabledMcpjsonServers`), so that two servers do not start.
+
+By hand, the project server is:
 
 ```json
 {
   "mcpServers": {
-    "bookbot": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/books", "bookbot", "mcp", "serve", "--root", "/path/to/books"],
-      "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}
-    }
+    "books": {"type": "stdio", "command": "/Users/you/.local/bin/bookbot-mcp", "args": ["--root", "."]}
   }
 }
 ```
 
-Use `uv run --directory <repo>` when the repo has its own `operations` modules or its own dependencies: the server
-then runs in the environment of the repo.
+In a uv project whose repo has its own `operations` modules or dependencies, run the server in the environment of
+the repo: `"command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]` (what `bookbot init` writes there).
+
+After a change, quit Claude Code and start it again in the books folder (`claude --continue` keeps the chat). `/mcp`
+shows `books` as connected.
 
 ## Claude Desktop
 
-Add the server to `claude_desktop_config.json`:
+```
+bookbot mcp setup --client claude-desktop --no-dry-run
+```
+
+It adds the server `bookbot` to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`; Linux:
+`~/.config/Claude/`), with the full path of `bookbot-mcp` and `--root <the books folder>`, and keeps your other
+servers. By hand:
 
 ```json
 {
   "mcpServers": {
-    "bookbot": {
-      "command": "/full/path/to/uvx",
-      "args": ["--from", "bookbot-ledger[mcp] @ git+https://github.com/cylon56/bookbot@v0.4.0",
-               "bookbot-mcp", "--root", "/path/to/books"],
-      "env": {"BOOKBOT_MCP_TOKEN": "<token>"}
-    }
+    "bookbot": {"command": "/Users/you/.local/bin/bookbot-mcp", "args": ["--root", "/Users/you/books"]}
   }
 }
 ```
 
-- bookbot is not on PyPI yet. When it is, the first two arguments are `"--from", "bookbot-ledger[mcp]"`.
-- Claude Desktop does not start the command from a shell, so give the full path of `uvx` (`which uvx`).
-- `uvx` runs bookbot in an environment of its own. If the repo has its own `operations` modules, use the command
-  of the Claude Code part (`uv run --directory ...`) instead.
-- The token is in this file as plain text. Only you should be able to read the file.
-
-On macOS you can keep the token in the Keychain and start the server from a small script:
-
-```sh
-#!/bin/sh
-# bookbot-mcp.sh: start the MCP server with the token from the Keychain.
-BOOKBOT_MCP_TOKEN="$(security find-generic-password -s bookbot-mcp -a "$USER" -w)" || exit 1
-export BOOKBOT_MCP_TOKEN
-exec uv run --directory /path/to/books bookbot mcp serve --root /path/to/books
-```
-
-Put the token there one time with
-`security add-generic-password -U -s bookbot-mcp -a "$USER" -w "$(bookbot mcp token mint --name laptop)"`.
-Then the client runs the script, with no `env`.
+- Quit Claude Desktop fully (Cmd-Q) and open it again. Its log of the server is
+  `~/Library/Logs/Claude/mcp-server-bookbot.log`.
+- Whether Claude Desktop shows the confirm form is not tested (see the table below). Until the check passes there,
+  use it to read and ask: `--read-only` serves the read tools only.
 
 ## Writes need a client that can ask
 
@@ -217,14 +258,15 @@ Do not let anything else answer the question:
 #### The check, for each client (in a copy of the books, not the real ones)
 
 1. Add a harmless task to `books.yaml`:
-   `tasks: [{id: mcp-check, run: [touch, .bookbot/mcp-check], help: "Touch a file.", writes: true}]`.
-   Mint a token for the check (`bookbot mcp token mint --name client-check`) and set `BOOKBOT_MCP_TOKEN`.
-2. Ask the agent to call `whoami`. You get the owner name.
+   `tasks: [{id: mcp-check, run: [touch, .ingest/mcp-check], help: "Touch a file.", writes: true}]`.
+   Make a token for the copy (`bookbot mcp token mint --name client-check --keychain keychain:bookbot-mcp-check`,
+   and `token: keychain:bookbot-mcp-check` in its `books.yaml`), then `bookbot mcp setup` for the copy.
+2. Ask the agent to call `whoami`. You get the token name (`client-check`) and its end date.
 3. Ask it to call `task_run` with `name: mcp-check`. You get a dry run. Nobody asks you, and no file is written.
 4. Ask it to call `task_run` with `name: mcp-check` and `dry_run: false`. The client (not the chat) must show a form
    that names the server, shows the arguments, the dry run, the digest and a request id, and asks for RUN. Type
-   `RUN`. The file `.bookbot/mcp-check` is there, and the audit log has rows `asked`, `pending` and `ok` with the
-   word: `sqlite3 .bookbot/mcp.db "select status, protocol, client, detail from mcp_audit order by id desc limit 3"`.
+   `RUN`. The file `.ingest/mcp-check` is there, and the audit log has rows `asked`, `pending` and `ok` with the
+   word: `sqlite3 .ingest/mcp.db "select status, protocol, client, detail from mcp_audit order by id desc limit 3"`.
 5. Delete the file. Do step 4 again and type `run`. Then again and decline, then again and cancel. Each time:
    "nothing was written", and no file.
 6. Do step 4 and ask the agent to fill in RUN itself if a form asks for a word. The form must still come to you. If
@@ -237,16 +279,17 @@ Do not let anything else answer the question:
 
 ### The token in each client
 
-The token goes in the env variable `BOOKBOT_MCP_TOKEN` of the server. Keep it out of git. Each client names an env
+With `mcp.token` in `books.yaml` (a keychain reference), no client needs the token: the server reads it. Without it,
+the token goes in the env variable `BOOKBOT_MCP_TOKEN` of the server. Keep it out of git. Each client names an env
 variable in its own way:
 
 | Client | How |
 |---|---|
-| Claude Code | `.mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}` (what `bookbot init` writes). |
+| Claude Code | `.mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}` (what `bookbot init` wrote before 0.5). |
 | Codex CLI | `~/.codex/config.toml`: `env_vars = ["BOOKBOT_MCP_TOKEN"]` in `[mcp_servers.bookbot]`. Codex does not expand `${...}`. |
 | VS Code | `.vscode/mcp.json`: `"env": {"BOOKBOT_MCP_TOKEN": "${env:BOOKBOT_MCP_TOKEN}"}`, or `${input:...}` with a password input. |
 | goose | `env_keys: [BOOKBOT_MCP_TOKEN]` in the extension. |
-| Claude Desktop | No `${...}`: the token is plain text in the config, or use the Keychain script above. |
+| Claude Desktop | No `${...}`: use `mcp.token` (the keychain). Do not put the token in the config. |
 
 ### Protocol versions
 

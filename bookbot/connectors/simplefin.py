@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -54,6 +54,7 @@ from bookbot.connectors import (
     ImportedTxn,
     PostingOptions,
     Snapshot,
+    amount_of,
     clean_text,
 )
 from bookbot.generated import write_generated
@@ -417,6 +418,12 @@ class SimpleFIN:
             batch.alerts.append(f"BALANCE OLD: {m.account}: the balance date is {balance_date}. The bank connection "
                                 "may need a new login at the server.")
         sign = Decimal(-1) if m.invert else Decimal(1)
+        amounts: dict[str, Decimal | None] = {}  # Each amount is parsed once. None: not a valid amount.
+        for tid in sorted(a["txns"]):
+            try:
+                amounts[tid] = amount_of(a["txns"][tid].get("amount")) * sign
+            except ValueError:
+                amounts[tid] = None
         for tid in sorted(a["txns"]):
             t = a["txns"][tid]
             pending = _is_pending(t)
@@ -425,9 +432,8 @@ class SimpleFIN:
             if not when:
                 batch.alerts.append(f"LINE WITH NO DATE: {m.account}: line {clean_text(tid, 60)} was not imported.")
                 continue
-            try:
-                amount = Decimal(str(t.get("amount"))) * sign
-            except InvalidOperation:
+            amount = amounts[tid]
+            if amount is None:
                 batch.alerts.append(f"BAD AMOUNT: {m.account}: line {clean_text(tid, 60)} was not imported.")
                 continue
             batch.txns.append(ImportedTxn(
@@ -437,17 +443,22 @@ class SimpleFIN:
                 transacted=day_of(t["transacted_at"], tz) if t.get("transacted_at") else None))
         if a.get("balance") not in (None, "") and a.get("balance-date"):
             try:
-                amount = Decimal(str(a["balance"])) * sign
-            except InvalidOperation:
+                amount = amount_of(a["balance"]) * sign
+            except ValueError:
+                batch.alerts.append(f"BAD AMOUNT: {m.account}: the balance was not read.")
                 return
             stamp = int(a["balance-date"])
             day = day_of(stamp, tz)
             # The balance at the start of the balance day: the balance less the lines of that day that it holds
             # (posted at or before the balance time). As csv, ofx and evm do. A line of that day that comes in a later
             # fetch (a bank that posts late) then does not make the balance entry wrong.
-            earlier = sum((Decimal(str(t["amount"])) * sign for t in a["txns"].values()
-                           if not _is_pending(t) and int(t.get("posted") or 0) <= stamp
-                           and day_of(t["posted"], tz) == day), Decimal(0))
+            held = [tid for tid, t in a["txns"].items() if not _is_pending(t) and int(t.get("posted") or 0) <= stamp
+                    and day_of(t["posted"], tz) == day]
+            if any(amounts[tid] is None for tid in held):
+                batch.alerts.append(f"BAD AMOUNT: {m.account}: a line of the balance day has no valid amount, so the "
+                                    "balance is not checked this run.")
+                return
+            earlier = sum((amounts[tid] for tid in held), Decimal(0))
             batch.balances.append(BalanceObs(account_ref=aid, on=day, amount=amount - earlier,
                                              currency=cur, reported_at=dt.datetime.fromtimestamp(stamp, dt.UTC)))
 

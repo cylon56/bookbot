@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         days = min(args.days or step.window.days, step.window.catch_up_max)
         result = run_step(root, pipeline, step, days, raw=Path(args.replay) if args.replay else None,
                           dry_run=args.dry_run, reuse_since=args.reuse_since)
-    except (ConnectorError, secret_refs.SecretError, OSError, ValueError) as e:
+    except (ConnectorError, secret_refs.SecretError, OSError, ValueError, ArithmeticError) as e:
         print(redact(f"error: {e}"))
         print(json.dumps({"alerts": [redact(f"{args.step}: {e}")]}))
         return 1

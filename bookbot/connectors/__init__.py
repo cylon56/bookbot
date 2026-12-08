@@ -316,6 +316,21 @@ def check_options(name: str, options: dict, root: Path | str | None = None) -> P
 # Small shared helpers.
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+MAX_DIGITS = 15  # Digits before the point of an amount. More is not a real amount (and Beancount rounds it).
+
+
+def amount_of(value: object) -> Decimal:
+    """An amount of a service ("12.34", 12.34, "1E-7"). Raise ValueError for text that is not a number, for NaN and
+    Infinity, and for more than MAX_DIGITS digits before the point."""
+    try:
+        n = Decimal(str(value).strip())
+    except (ArithmeticError, ValueError):
+        raise ValueError("not a number") from None
+    if not n.is_finite():
+        raise ValueError("not a finite number")
+    if n and n.adjusted() >= MAX_DIGITS:
+        raise ValueError("too big")
+    return n
 
 
 def clean_text(value: object, limit: int = 200) -> str:

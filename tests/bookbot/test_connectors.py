@@ -166,6 +166,38 @@ def test_a_fixed_snapshot_gives_exactly_this_text(repo):
     assert checks_pass(repo)
 
 
+def with_line(amount: str, on_balance_day: bool = False) -> str:
+    """The day 1 body with one more card line of this amount."""
+    body = json.loads((SF / "v2_day1.json").read_text())
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    line = dict(card["transactions"][0], id="TRN-BAD", amount=amount)
+    if on_balance_day:
+        line["posted"] = int(card["balance-date"]) - 60  # Before the balance time: in the start-of-day sum.
+    card["transactions"].append(line)
+    return json.dumps(body)
+
+
+@pytest.mark.parametrize("amount, on_balance_day", [("12,34", True), ("NaN", False), ("-Infinity", True),
+                                                    ("1E+40", False)])
+def test_a_bad_amount_skips_its_line_and_the_other_lines_are_posted(repo, amount, on_balance_day):
+    """Review 0.5, L1: one bad amount stopped the whole step (a traceback, or the write guard), and the retry replayed
+    it and failed again."""
+    for _ in range(2):  # The retry replays the same answer: the same alert, no failure.
+        r = replay(repo, "v2_day1", 7, text=with_line(amount, on_balance_day))
+        assert "BAD AMOUNT: Liabilities:Card:Example: line TRN-BAD was not imported." in r.report["alerts"]
+        assert ("balance is not checked" in " ".join(r.report["alerts"])) is on_balance_day
+    text = (repo / OUT).read_text()
+    assert "TRN-BAD" not in text and text.count("import-id: \"simplefin:") == 8
+    assert checks_pass(repo)
+
+
+def test_an_amount_with_an_exponent_is_written_in_plain_digits(repo):
+    r = replay(repo, "v2_day1", 7, text=with_line("1E-7"))
+    assert r.report["new"] == 9
+    text = (repo / OUT).read_text()
+    assert "1E-7" not in text and "0.0000001 USD" in text and checks_pass(repo)
+
+
 def test_the_same_snapshot_twice_gives_no_new_entry_and_no_diff(repo):
     replay(repo, "v2_day1", 7)
     before = (repo / OUT).read_bytes()

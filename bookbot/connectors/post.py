@@ -44,7 +44,7 @@ from beancount.parser import parser
 
 from bookbot.bean import quote
 from bookbot.config import Book
-from bookbot.connectors import Batch, ConnectorError, ImportedTxn, PostingOptions, clean_text
+from bookbot.connectors import Batch, ConnectorError, ImportedTxn, PostingOptions, amount_of, clean_text
 from bookbot.periods.closed import last_closed_year
 from bookbot.periods.month_close import closed_months
 from bookbot.rules import Candidate, Format, Profile, RuleSet, load_yaml
@@ -245,7 +245,8 @@ def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: lis
 
 
 def _amount(n: Decimal) -> str:
-    return str(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n)
+    """Plain digits, at least two after the point: never an exponent ("1E-7"), which Beancount cannot read."""
+    return format(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n, "f")
 
 
 def inactive(idx: Index, account: str, day: dt.date) -> str:
@@ -257,6 +258,15 @@ def inactive(idx: Index, account: str, day: dt.date) -> str:
     if closes is not None and day > closes:
         return f"{account} was closed on {closes}"
     return ""
+
+
+def _good(n: Decimal) -> bool:
+    """A finite amount that is not too big for the ledger (a connector of a plugin may skip amount_of)."""
+    try:
+        amount_of(n)
+    except ValueError:
+        return False
+    return True
 
 
 def _closed(idx: Index, day: dt.date) -> bool:
@@ -413,6 +423,9 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             alerted.add(t.account_ref)
             continue
         iid = remaps.id(t.import_id)
+        if not _good(t.amount):
+            res.alerts.append(f"BAD AMOUNT: {m.account}: line {t.import_id} was not imported.")
+            continue
         if iid in taken:
             counts["dupes"] += 1
             continue
@@ -485,6 +498,9 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     for b in sorted(batch.balances, key=lambda b: (b.on, b.account_ref)):
         m = opts.accounts.get(b.account_ref)
         if m is None or not m.balances or opts.balances == "off" or m.account not in idx.opened:
+            continue
+        if not _good(b.amount):
+            res.alerts.append(f"BAD AMOUNT: {m.account}: the balance of {b.on} was not read.")
             continue
         if b.account_ref in pending_refs:
             counts["balances_held"] += 1  # A pending line may be in the balance of the service.

@@ -10,7 +10,7 @@ import yaml
 from bookbot import ops
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, Snapshot, check_options
-from bookbot.connectors.ofx import Ofx, ofx_date, parse
+from bookbot.connectors.ofx import Ofx, ofx_amount, ofx_date, parse
 from bookbot.connectors.run import load_step, run_step
 from bookbot.testing import copy_repo
 
@@ -215,3 +215,10 @@ def test_the_parser_reads_both_forms_and_the_options_are_checked():
     assert check_options("ofx", {"files": ["x"], "out": "x/{year}.beancount"}).account_digits == 4
     with pytest.raises(ConnectorError):
         check_options("ofx", {"files": ["x"], "out": "x/{year}.beancount", "id": "name"})
+
+
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "sNaN", "1E+40", "abc"])
+def test_an_amount_that_is_not_a_finite_number_is_refused(text):
+    with pytest.raises(ValueError):
+        ofx_amount(text)
+    assert ofx_amount("1,50") == ofx_amount("1.50")

@@ -39,6 +39,7 @@ from bookbot.connectors import (
     ImportedTxn,
     PostingOptions,
     Snapshot,
+    amount_of,
     clean_text,
 )
 from bookbot.connectors.csvfile import read_files
@@ -112,10 +113,11 @@ def ofx_date(text: str) -> dt.date:
 
 
 def ofx_amount(text: str) -> Decimal:
+    """An OFX amount. Raise ValueError for text that is not a finite number (NaN, Infinity)."""
     s = text.strip()
     if "," in s and "." not in s:
         s = s.replace(",", ".")  # OFX allows a comma as the decimal sign.
-    return Decimal(s)
+    return amount_of(s)
 
 
 # The connector.

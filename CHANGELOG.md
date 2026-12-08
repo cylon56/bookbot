@@ -170,6 +170,12 @@ Fixes:
   the other leg of a new line (a rule that books a checking line to the card of the same step). `check.all` failed
   and each run was undone. The test now counts both, as Beancount does. When the sum differs the step writes an
   `observed-balance` entry and a `BALANCE DRIFT` alert.
+- One bad amount from a feed stopped the whole step, and the retry failed the same way: `12,34` on the balance day
+  (a traceback), `NaN` (an error in the rules) or `1E-7` (refused by the write guard, so no account got a line). Now
+  `bookbot.connectors.amount_of` parses an amount once and refuses NaN, Infinity and more than 15 digits before the
+  point. That line is skipped with a `BAD AMOUNT` alert, and the others are posted. When a line of the balance day is
+  bad, the balance is not checked that run. An amount is always written in plain digits. The shared posting skips a
+  bad amount of any connector, and `python -m bookbot.connectors.run` reports an `ArithmeticError` as an error line.
 
 ## 0.4.0 (2026-12-07)
 

@@ -157,3 +157,16 @@ def test_schedule_render_gives_the_full_path_of_the_program_and_a_log_folder_tha
     out = ops.run("schedule.render", {"root": str(repo), "log": "/var/log/books.log"})
     assert "&& sh -c " in out["crontab"] and "not on the PATH here" in out["notes"][0]
     assert plistlib.loads(out["launchd"].encode())["StandardOutPath"] == "/var/log/books.log"
+
+
+def test_the_plan_lists_a_step_fed_elsewhere_as_not_due_and_its_source_still_goes_old(repo):
+    sources = repo / "sources.yaml"
+    sources.write_text(SOURCES.replace("  - {id: prices, run: [x], schedule: weekly}\n",
+                                       "  - {id: prices, run: [x], schedule: weekly}\n"
+                                       "  - {id: mail, run: [x], fed_by: an agent that reads the mailbox, feeds: [note]}\n"))
+    out = ops.run("pipeline.plan", {"root": str(repo), "today": "2026-11-30"})
+    assert [d["step"] for d in out["due"]] == ["bank", "prices"] and out["not_due"] == 1
+    assert out["not_due_steps"] == [{"step": "mail", "reason": "fed by an agent that reads the mailbox", "fetch_days": 0}]
+    assert "note" in [s["source"] for s in out["stale"]]
+    dry = ops.run("pipeline.execute", {"root": str(repo)})
+    assert "mail" not in [d["step"] for d in dry["plan"]["due"]]

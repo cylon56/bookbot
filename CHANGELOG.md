@@ -120,6 +120,18 @@ New:
   end. A real file is never opened for writing. The book of the copy loads with no pickle cache.
 - `checks.check_book(..., load=...)`: the function that loads the main file.
 
+A step can be fed elsewhere. A step that only records data that an agent or a person gathers outside the pipeline
+skipped at each run, and the plan listed it as due each day. Give it `fed_by: "<who>"` in `sources.yaml`.
+
+New:
+
+- `steps[].fed_by`: the step is never due (reason `fed by <who>`), also not with `everything` or as a `needs`. It runs
+  when asked by name. Its sources still go old after their `stale_days`, and the plan and the morning summary list
+  them.
+- `pipeline.plan` has `not_due_steps`: each step that is not due, with the reason.
+- `pipeline.morning` has `fed_elsewhere`, and its text a line "Fed elsewhere, never due". A step fed elsewhere is not
+  in its `skipped` or `not_due` lists. `morning.summarize(..., fed=...)` takes the steps and who feeds them.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

@@ -157,3 +157,16 @@ def test_the_routine_prompt_gives_a_command_that_parses_and_the_prefix_of_the_re
     ops._parser(spec).parse_args(command[4:])  # Exits (SystemExit) when an argument is bad.
     assert "BOOKS DONE:" in prompt and "REFRESH RESULT:" not in prompt
     assert "result_line" in prompt
+
+
+def test_a_step_fed_elsewhere_is_never_due_but_runs_when_asked(pipe):
+    raw = {**RAW, "steps": [*RAW["steps"], {"id": "inbox", "run": ["x"], "fed_by": "the mail agent", "feeds": ["export"]},
+                            {"id": "report", "run": ["x"], "needs": ["inbox"]}]}
+    p = Pipeline.model_validate(raw)
+    assert is_due(p.step("inbox"), None, MON) == (False, "fed by the mail agent")
+    rows = {r.step: (r.due, r.reason) for r in plan(p, {}, MON)}
+    assert rows["inbox"] == (False, "fed by the mail agent") and rows["report"] == (True, "never run")  # Not pulled in.
+    assert not {r.step: r.due for r in plan(p, {}, MON, everything=True)}["inbox"]
+    assert {r.step: r.due for r in plan(p, {}, MON, only=["inbox"])}["inbox"]
+    # Its source still goes old.
+    assert stale(p, {"export": MON - dt.timedelta(41)}, MON) == [("export", 41)]

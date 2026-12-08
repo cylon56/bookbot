@@ -3,7 +3,8 @@
   the last run of each trigger (id, start, status), and the days since the last cloud run
   the alerts that are new, that stay, and that are cleared (bookbot.pipeline.alerts)
   the steps that failed, were skipped or were not due in the newest run
-  the sources with old data
+  the steps that are fed elsewhere (`fed_by`): they are never due, so they are not in the lists above
+  the sources with old data (a source of a step that is fed elsewhere too)
 
 Some values come only from a run log that another runner wrote (`engine: external`): the steps that were not due
 (`not_due`), a `cloud...` trigger, and `partial`. bookbot's own runner does not log them, so the summary says
@@ -85,6 +86,9 @@ class Summary(BaseModel):
     not_due: Names = Field(default_factory=Names)
     not_due_logged: bool = Field(True, description="false: the newest run did not log the steps that were not due "
                                  "(bookbot's own runner does not), so `not_due` is empty because it is not known")
+    fed_elsewhere: Names = Field(default_factory=Names, description="the steps whose data is gathered outside the "
+                                 "pipeline (`fed_by`), as \"<step> (fed by <who>)\". They are not in `skipped` or "
+                                 "`not_due`: a run has nothing to do for them")
 
 
 def _names(items: Iterable[str]) -> Names:
@@ -108,11 +112,13 @@ def alert_changes(entries: Iterable, patterns: Iterable = ()) -> dict[str, Alert
     return out
 
 
-def summarize(entries: Iterable, today: dt.date, patterns: Iterable = ()) -> Summary:
-    """The summary of a run log (the entries of bookbot.pipeline.status.log_entries). Pure."""
+def summarize(entries: Iterable, today: dt.date, patterns: Iterable = (), fed: dict[str, str] | None = None) -> Summary:
+    """The summary of a run log (the entries of bookbot.pipeline.status.log_entries). Pure. fed: step id -> who
+    feeds it (`fed_by`). Such a step is listed in `fed_elsewhere`, and not as skipped or not due."""
     entries = list(entries)
+    fed = fed or {}
     runs = alerts.sorted_runs(entries)
-    out = Summary(today=str(today))
+    out = Summary(today=str(today), fed_elsewhere=_names(f"{sid} (fed by {who})" for sid, who in fed.items()))
     if not runs:
         return out
     last: dict[str, RunRow] = {}
@@ -132,8 +138,9 @@ def summarize(entries: Iterable, today: dt.date, patterns: Iterable = ()) -> Sum
     out.new, out.still, out.cleared = changes["new"], changes["still"], changes["cleared"]
     steps = [e for e in entries if e.meta.get("kind") == "ingest-step" and e.meta.get("run") == newest.meta.get("run")]
     out.failed = _names(str(e.meta.get("step")) for e in steps if e.meta.get("status") == "failed")
-    out.skipped = _names(str(e.meta.get("step")) for e in steps if e.meta.get("status") == "skipped")
-    out.not_due = _names(x for x in str(newest.meta.get("not_due", "")).split(",") if x)
+    out.skipped = _names(str(e.meta.get("step")) for e in steps
+                         if e.meta.get("status") == "skipped" and str(e.meta.get("step")) not in fed)
+    out.not_due = _names(x for x in str(newest.meta.get("not_due", "")).split(",") if x and x.strip() not in fed)
     out.not_due_logged = "not_due" in newest.meta
     return out
 
@@ -165,6 +172,9 @@ def render(s: Summary, old: OldSources) -> str:
             lines.append(f"{title}: not in the run log")
             continue
         lines.append(f"{title}: " + (", ".join(group.items) + (f" and {group.more} more" if group.more else "") if group.count else "none"))
+    if s.fed_elsewhere.count:
+        lines.append("Fed elsewhere, never due: " + ", ".join(s.fed_elsewhere.items)
+                     + (f" and {s.fed_elsewhere.more} more" if s.fed_elsewhere.more else ""))
     lines += _listed("Old sources", old, lambda x: f"{x.name} (last {x.last}, {x.age} days, limit {x.stale_days})")
     if not old.count:
         lines.append("Old sources: none")
@@ -188,7 +198,8 @@ def pipeline_morning(inp: MorningIn) -> MorningOut:
     folder, pipeline = _load(inp.root)
     today = dt.date.fromisoformat(inp.today) if inp.today else dt.date.today()
     log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
-    summary = summarize(status.log_entries(log) if log else [], today)
+    summary = summarize(status.log_entries(log) if log else [], today,
+                        fed={s.id: s.fed_by for s in pipeline.steps if s.fed_by})
     rows = [OldSource(source=s.id, name=s.name, last=s.last, age=s.age or 0, stale_days=s.stale_days or 0)
             for s in status.source_status(pipeline, folder, today) if s.state == "old"]
     old = OldSources(count=len(rows), items=rows[:MAX_ITEMS], more=max(0, len(rows) - MAX_ITEMS))

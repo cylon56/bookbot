@@ -47,6 +47,8 @@ class PlanOut(BaseModel):
     today: str
     due: list[DueStep]
     not_due: int
+    not_due_steps: list[DueStep] = Field(default_factory=list, description="the steps that are not due, with the "
+                                         "reason (for example \"fed by the mail agent\")")
     gaps: list[str]
     stale: list[StaleSource]
     running: bool
@@ -65,7 +67,8 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
             for r in rows if r.gap]
     return PlanOut(ok=True, today=str(today), due=[DueStep(step=r.step, reason=r.reason, fetch_days=r.fetch_days)
                                                    for r in rows if r.due],
-                   not_due=sum(1 for r in rows if not r.due), gaps=gaps, stale=old,
+                   not_due=sum(1 for r in rows if not r.due),
+                   not_due_steps=[DueStep(step=r.step, reason=r.reason) for r in rows if not r.due], gaps=gaps, stale=old,
                    running=status.running(status.read_state(pipeline, folder)))
 
 

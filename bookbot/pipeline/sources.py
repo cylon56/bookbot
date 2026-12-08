@@ -34,6 +34,15 @@ A connector step with no `window.days` asks for the days of its connector (`wind
 
 A step is a unit of work. A source is a unit of data. A step can feed several sources, and a source can have no
 step (a person or an agent refreshes it: `how` says how).
+
+A step whose data is gathered outside the pipeline (an agent that reads a mailbox, a person) says who in `fed_by`.
+It is never due: a run does not run it, and the plan says "fed by <who>". It runs only when asked by name (`only`).
+The sources that it feeds still go old after their `stale_days`:
+
+    - id: mail
+      run: [uv, run, python, tools/mail.py, record]
+      fed_by: "the mail agent"
+      feeds: [mail-home]
 """
 
 import fnmatch
@@ -78,6 +87,9 @@ class Step(BaseModel):
     secret: str = ""  # A reference (keychain:name or env:NAME). Never the value.
     profile: Literal["auto-post", "staged", ""] = ""
     triggers: list[str] = Field(default_factory=list)  # The triggers that may run it (for example the local ones). Empty: all.
+    # Who gathers the data of the step outside the pipeline (an agent, a person). Set: the step is never due, and a
+    # run does not run it; it runs only when asked by name. Its sources still go old after their stale_days.
+    fed_by: str = ""
 
     def runs_on(self, trigger: str | None) -> bool:
         """True when a run with this trigger may run the step. No trigger, or no list: yes."""

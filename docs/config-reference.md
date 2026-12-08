@@ -231,6 +231,12 @@ An item of `preflight` or `checks`.
 | `secret` | `str` | `""` | no | A reference: `keychain:NAME` or `env:NAME`. A value is refused at load. bookbot reads nothing from it in 0.4: your step reads the secret. In 0.5 a connector step reads it in the connector process. |
 | `profile` | `auto-post`, `staged`, `""` | `""` | no | Not used by bookbot 0.4. |
 | `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`). |
+| `fed_by` | `str` | `""` | no | 0.5. Who gathers the data of the step outside the pipeline: an agent, a person (for example `"the mail agent"`). Set: the step is never due, also not with `everything` or as a `needs` of a due step. `pipeline.plan` lists it in `not_due_steps` with the reason `fed by <who>`, and `pipeline.morning` lists it under "Fed elsewhere", not as skipped or not due. It runs only when asked by name (`--only ID`). The sources that it feeds still go old after their `stale_days`. |
+
+A step that only records data that someone else gathers (an agent reads a mailbox, a person types a statement) skipped
+at each run and was always due. Give it `fed_by`. Why a name and not `schedule: manual` or `due: never`: the plan and
+the morning summary can say who feeds the step, and a reader of `sources.yaml` sees where the data comes from.
+`manual` stays for a step that the pipeline runs when a person asks.
 
 ### window
 

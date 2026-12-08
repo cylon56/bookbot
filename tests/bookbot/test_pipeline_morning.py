@@ -142,3 +142,20 @@ def test_a_log_of_the_bookbot_runner_does_not_claim_that_every_step_was_due():
     logged = morning.summarize(parse(run("r1", "2026-12-02", "09:00:00", "cli", not_due="")), TODAY)
     assert logged.not_due_logged is True
     assert "Steps not due: none" in morning.render(logged, morning.OldSources())
+
+
+def test_a_step_fed_elsewhere_is_not_reported_as_skipped_or_not_due(repo):
+    log = run("r1", "2026-12-02", "06:30:00", "cloud-daily", steps=[("bank", "ok"), ("mail", "skipped")],
+              alerts="", not_due="prices,mail")
+    s = morning.summarize(parse(log), TODAY, fed={"mail": "the mail agent"})
+    assert s.skipped.count == 0 and s.not_due.items == ["prices"]
+    assert s.fed_elsewhere.items == ["mail (fed by the mail agent)"]
+    text = morning.render(s, morning.OldSources())
+    assert "Skipped steps: none" in text and "Fed elsewhere, never due: mail (fed by the mail agent)" in text
+    # The operation reads fed_by from sources.yaml; the source of the step still goes old.
+    (repo / "sources.yaml").write_text(SOURCES.replace("  - {id: mail, run: [x]}",
+                                                       "  - {id: mail, run: [x], fed_by: the mail agent, feeds: [bank-biz]}"))
+    (repo / "log.beancount").write_text(log)
+    out = ops.run("pipeline.morning", {"root": str(repo), "today": str(TODAY)})
+    assert out["skipped"]["count"] == 0 and out["fed_elsewhere"]["items"] == ["mail (fed by the mail agent)"]
+    assert [x["source"] for x in out["old_sources"]["items"]] == ["bank-biz"]

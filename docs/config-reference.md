@@ -273,6 +273,11 @@ The runner reads the last output line of a step, if it is a JSON object:
 - `skipped: true`: the step did not do its work (for example, it has no credentials). The run goes on.
 - `alerts`: texts for a person. They go through `bookbot.security.redact`. A step must not print a secret.
 - `needs_decision`: objects for a person or an agent, for example `{kind, text}`. The run adds the step id.
+- `late_lines` (a connector step, 0.5): the new lines dated before a `balance` entry of the book, as objects
+  (`import_id`, `date`, `text`, `account`, `side`, `amount`, `currency`, `balance_account`, `balance_date`, `later`).
+  When `check.all` fails on such a balance, the runner adds a `LIKELY CAUSE` alert to the step. See "A late line" in
+  `connectors.md`.
+- `would_fail` (a dry run of a connector step, 0.5): `true` when the checks fail on a temporary copy with the new text.
 - An exit code that is not 0: the step failed. It runs one more time after `retry_wait`.
 
 ---

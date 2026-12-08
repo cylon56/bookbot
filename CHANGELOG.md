@@ -132,6 +132,22 @@ New:
 - `pipeline.morning` has `fed_elsewhere`, and its text a line "Fed elsewhere, never due". A step fed elsewhere is not
   in its `skipped` or `not_due` lists. `morning.summarize(..., fed=...)` takes the steps and who feeds them.
 
+A late line is named. A bank line dated before a `balance` entry that the book has already (from a statement or a
+snapshot) breaks that balance, and the run was undone with only "Balance failed". See "A late line" in
+`docs/connectors.md`.
+
+New:
+
+- Before it writes, a connector step gives a `LATE LINE` alert for each new line dated before a `balance` entry of the
+  book on one of its two accounts (or a parent), with the date of that entry, and lists the lines in `late_lines` of
+  its report. A `pad` that takes the change gives no alert.
+- When `check.all` fails on such a balance, the runner, `simplefin.replay` and a dry run add a `LIKELY CAUSE` alert:
+  the line, and what to do (a rule that books it to another account, a decision on the line, or a check of the source
+  of the balance). The run is undone as before. bookbot does not change the book to make the balance hold.
+- The `load` row of `check.all` has `data: {"balance_failed": [{"account", "date"}, ...]}` when a balance entry fails.
+- The run log gains no field and no existing text changes: the `LIKELY CAUSE` alert is in the `summary` of the run
+  and the `message` of the step, as any alert. The lock digests and the month digests do not change.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

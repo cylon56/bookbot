@@ -777,3 +777,98 @@ def test_the_dry_run_of_a_remap_is_checked(repo, temp_dirs):
     replay(repo, "v2_day1", 7)
     out = remap(repo, "ACT-CRD-0002", "ACT-CRD-0009")
     assert out["ok"] and not out["would_fail"] and len(temp_dirs) == 1 and not temp_dirs[0].exists()
+
+
+# A late line: a new line dated before a balance entry of the book. All data is invented.
+
+EXCHANGE_LINE = "simplefin:ACT-CRD-0002/TRN-C0"
+
+
+def with_exchange(root: Path, pad: bool = False) -> str:
+    """A crypto account whose balance comes from a snapshot (a balance entry of 2026-12-02 on its parent account, or a
+    pad and a balance entry on the account), and a rule that books the card line COIN EXCHANGE to it. Returns the
+    body of a fetch that brings that line, dated 2026-11-30: late."""
+    rules = root / "home" / "rules" / "simplefin.yaml"
+    rules.write_text(rules.read_text() + '  - {id: exchange, payee: "coin exchange", to: Assets:Crypto:Exchange}\n')
+    opens = "2026-11-01 open Assets:Crypto USD\n2026-11-01 open Assets:Crypto:Exchange USD\n"
+    if pad:
+        with_balance(root, opens + "2026-11-15 pad Assets:Crypto:Exchange Equity:Opening-Balances\n"
+                           "2026-12-02 balance Assets:Crypto:Exchange  100.00 USD\n")
+    else:
+        with_balance(root, opens + '2026-11-15 * "Opening"\n  Assets:Crypto:Exchange  100.00 USD\n'
+                           "  Equity:Opening-Balances\n2026-12-02 balance Assets:Crypto  100.00 USD\n")
+    body = json.loads((SF / "v2_day1.json").read_text())
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    posted = int(dt.datetime(2026, 11, 30, 12, tzinfo=dt.UTC).timestamp())
+    card["transactions"].append({"id": "TRN-C0", "posted": posted, "amount": "-25.00", "description": "COIN EXCHANGE"})
+    return json.dumps(body)
+
+
+def test_a_late_line_before_a_balance_of_the_book_is_named_before_the_write(repo):
+    body = with_exchange(repo)
+    r = replay(repo, "v2_day1", 7, text=body, dry_run=True)
+    assert r.report["late_lines"] == [{
+        "import_id": EXCHANGE_LINE, "date": "2026-11-30", "text": "COIN EXCHANGE", "account": "Assets:Crypto:Exchange",
+        "side": "other", "amount": "25.00", "currency": "USD", "balance_account": "Assets:Crypto",
+        "balance_date": "2026-12-02", "later": 0}]
+    assert ('LATE LINE: Assets:Crypto:Exchange: 2026-11-30 "COIN EXCHANGE" 25.00 USD (simplefin:ACT-CRD-0002/TRN-C0) is '
+            "dated before the balance entry of 2026-12-02 on Assets:Crypto. Posting it changes that balance."
+            ) in r.report["alerts"]
+    # The dry run fails its checks on that balance, and names the late line as the likely cause.
+    assert r.would_fail
+    (cause,) = [a for a in r.report["alerts"] if a.startswith("LIKELY CAUSE")]
+    assert cause.startswith('LIKELY CAUSE: the balance of Assets:Crypto on 2026-12-02 fails. The late line 2026-11-30 '
+                            '"COIN EXCHANGE" 25.00 USD (simplefin:ACT-CRD-0002/TRN-C0) of step bank is dated before it.')
+    assert "a rule that books the line to another account than Assets:Crypto:Exchange" in cause
+    assert f'custom "import-ignore" "{EXCHANGE_LINE}"' in cause and "a check of the source of the balance" in cause
+
+
+def test_a_real_run_that_a_late_line_breaks_is_undone_and_names_the_likely_cause(repo):
+    body = with_exchange(repo)
+    before = tree(repo)
+    snapshot(repo, "v2_day1", 7, text=body)
+    out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank", "dry_run": False})
+    assert not out["ok"] and "put back" in out["message"] and "LIKELY CAUSE: the balance of Assets:Crypto" in out["message"]
+    assert any(a.startswith("LATE LINE: Assets:Crypto:Exchange") for a in out["alerts"])
+    assert tree(repo) == before  # The book is not changed to make the balance hold.
+
+
+def test_the_runner_names_the_late_line_when_check_all_fails_on_its_balance(repo):
+    body = with_exchange(repo)
+    init_git(repo)
+
+    def sh(cmd, cwd, timeout=120, **kw):
+        if "bookbot.connectors.run" in cmd:
+            pipeline, step = load_step(Path(cwd), "bank")
+            r = run_step(Path(cwd), pipeline, step, 14, connector=SimpleFIN(lambda req: HttpResponse(200, body.encode())),
+                         now=at(7), resolve=lambda ref: ACCESS)
+            return 0, "\n".join([*r.lines, json.dumps(r.report)])
+        return proc.sh(cmd, cwd, timeout, **kw)
+
+    pipeline, _ = load_step(repo, "bank")
+    report = runner.run(repo, pipeline, runner.Options(now=at(7), commit=True), sh=sh, say=lambda s: None,
+                        sleep=lambda s: None)
+    assert not report.ok and report.status == "checks failed" and not report.commit
+    (step,) = report.steps
+    assert step["status"] == "ok" and step["late_lines"][0]["import_id"] == EXCHANGE_LINE
+    causes = [a for a in report.alerts if a.startswith("LIKELY CAUSE")]
+    assert len(causes) == 1 and "of step bank" in causes[0] and causes[0] in step["alerts"]
+    assert step["message"].startswith("LIKELY CAUSE: the balance of Assets:Crypto")
+    assert "COIN EXCHANGE" not in (repo / OUT).read_text()  # Undone.
+    assert git(repo, "status", "--porcelain", "--", "home") == ""
+    assert "LIKELY CAUSE: the balance of Assets:Crypto on 2026-12-02 fails" in (repo / "log.beancount").read_text()
+
+
+def test_a_line_before_a_pad_or_on_the_day_of_the_balance_is_not_late(repo):
+    body = with_exchange(repo, pad=True)
+    r = replay(repo, "v2_day1", 7, text=body, dry_run=True)
+    assert "late_lines" not in r.report and not r.would_fail  # The pad takes the change.
+    assert not any(a.startswith("LATE LINE") for a in r.report["alerts"])
+    # The card balance of 2026-12-02: only the line of 2026-12-01 is before it, not the one of 2026-12-02.
+    (repo / STATEMENT).write_text((repo / STATEMENT).read_text() + "2026-12-02 balance Liabilities:Card:Example  0.00 USD\n")
+    r = replay(repo, "v2_day1", 7, text=body, dry_run=True)
+    assert [(x["import_id"], x["side"]) for x in r.report["late_lines"]] == [("simplefin:ACT-CRD-0002/TRN-C0", "account"),
+                                                                             ("simplefin:ACT-CRD-0002/TRN-C1", "account")]
+    causes = [a for a in r.report["alerts"] if a.startswith("LIKELY CAUSE: the balance of Liabilities:Card:Example")]
+    assert r.would_fail and len(causes) == 2  # A line on the account of the step: no rule can move it.
+    assert all("a rule that books" not in a and "a decision on the line" in a for a in causes)

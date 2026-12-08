@@ -22,6 +22,7 @@ from pathlib import Path
 
 from beancount import loader
 from beancount.core import data
+from beancount.core.interpolate import BalanceError
 from pydantic import BaseModel, Field
 
 import bookbot
@@ -112,6 +113,17 @@ def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
     return digest(entries, lock.date)[0] == expected
 
 
+def balance_failures(errors) -> list[dict]:
+    """The balance entries that fail, as {"account", "date"}: for a caller that names the cause."""
+    out = []
+    for e in errors:
+        entry = getattr(e, "entry", None)
+        if (isinstance(e, BalanceError) and isinstance(entry, data.Balance)
+                and str(e.message).startswith("Balance failed")):
+            out.append({"account": entry.account, "date": str(entry.date)})
+    return out
+
+
 def _load_uncached(path: str):
     """Load a book with no pickle cache. A temporary copy must not read or write the cache of the real book: with
     BEANCOUNT_LOAD_CACHE_FILENAME the cache can be one file for both."""
@@ -123,13 +135,15 @@ def _load_uncached(path: str):
 
 
 def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[CheckResult]:
-    """The built-in checks of one book. load: the function that loads the main file."""
+    """The built-in checks of one book. load: the function that loads the main file. The load row has `data`
+    {"balance_failed": [{"account", "date"}, ...]} when a balance entry fails."""
     start = time.perf_counter()
     entries, errors, options = load(str(book.main_path))
+    failed = balance_failures(errors)
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
         detail="0 errors" if not errors else _short(f"{len(errors)} errors. " + " | ".join(
-            str(e.message) for e in errors[:3])))]
+            str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
     config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)

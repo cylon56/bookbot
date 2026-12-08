@@ -16,6 +16,10 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
   3. Balances: a `balance` entry only when it holds on the book plus the new lines. Else an `observed-balance`
      custom entry and a BALANCE DRIFT alert. A wrong balance entry would fail check.all and undo the whole run.
   4. Pending lines (`pending: file`): notes in one file that each run writes again. A note changes no balance.
+  5. Late lines: a new line dated before a `balance` entry of the book on one of its accounts (or a parent account)
+     changes that balance. A LATE LINE alert names the line and the balance date, and the step report lists it in
+     `late_lines`. If check.all then fails on that balance, late_line_causes() names the line as the likely cause.
+     Nothing in the book is changed to make the balance hold: a person decides.
 
 New entries go at the end of the generated file of their year, in a fixed order (date, account, import-id). An entry
 that a person changed is never written again: its id is in the book. The same input gives the same text.
@@ -145,6 +149,7 @@ class Result:
     counts: dict[str, int] = field(default_factory=dict)
     alerts: list[str] = field(default_factory=list)
     needs_decision: list[dict] = field(default_factory=list)
+    late_lines: list[dict] = field(default_factory=list)  # See late_lines().
 
 
 def _key(text: str) -> str:
@@ -253,6 +258,73 @@ def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = 
     return "\n".join(lines) + "\n"
 
 
+def _parents(account: str) -> list[str]:
+    """The account and each parent account: a balance entry of a parent counts the lines of its children."""
+    parts = account.split(":")
+    return [":".join(parts[:n]) for n in range(len(parts), 0, -1)]
+
+
+def late_lines(idx: Index, posted: list[tuple[ImportedTxn, str, str]]) -> list[dict]:
+    """The new lines dated before a balance entry of the book on one of their two accounts (or a parent), in the
+    same currency. posted: (line, its account, the other account). The book loaded with no error, so each such entry
+    holds now, and the line changes its amount. A pad between the balance entry before it and it takes the change, so
+    that entry does not count. One item for each line and account: the first balance entry after the line, and the
+    number of later ones."""
+    balances: dict[str, list[tuple[dt.date, str]]] = defaultdict(list)
+    pads: dict[str, list[dt.date]] = defaultdict(list)
+    for e in idx.entries:
+        if isinstance(e, data.Balance):
+            balances[e.account].append((e.date, e.amount.currency))
+        elif isinstance(e, data.Pad):
+            pads[e.account].append(e.date)
+    out = []
+    for t, account, other in posted:
+        for leg, amount, side in ((account, t.amount, "account"), (other, -t.amount, "other")):
+            for owner in _parents(leg):
+                dates = sorted(d for d, cur in balances.get(owner, []) if cur == t.currency)
+                after = [d for d in dates if d > t.date]  # A balance entry is checked at the start of its day.
+                if not after:
+                    continue
+                before = max((d for d in dates if d < after[0]), default=None)
+                if any((before is None or p >= before) and p < after[0] for p in pads.get(owner, [])):
+                    continue
+                out.append({"import_id": t.import_id, "date": str(t.date),
+                            "text": clean_text(t.payee or t.narration, 60), "account": leg, "side": side,
+                            "amount": _amount(amount), "currency": t.currency, "balance_account": owner,
+                            "balance_date": str(after[0]), "later": len(after) - 1})
+                break
+    return out
+
+
+def late_line_alert(x: dict) -> str:
+    more = f" (and {x['later']} later one{'s' if x['later'] > 1 else ''})" if x["later"] else ""
+    return (f"LATE LINE: {x['account']}: {x['date']} \"{x['text']}\" {x['amount']} {x['currency']} ({x['import_id']}) is "
+            f"dated before the balance entry of {x['balance_date']} on {x['balance_account']}{more}. Posting it "
+            "changes that balance.")
+
+
+def late_line_causes(late: list[dict], failed: list[dict], step: str = "") -> list[str]:
+    """For each balance entry that fails ({"account", "date"}, from the load row of check.all) and a late line before
+    it on that account: a text that names the line as the likely cause and what the owner can do. Nothing is
+    changed in the book."""
+    out = []
+    for f in failed:
+        for x in late:
+            if x["balance_account"] != f["account"] or x["date"] >= f["date"]:
+                continue
+            fix = ([f"a rule that books the line to another account than {x['account']}"] if x["side"] == "other"
+                   else [])
+            fix += [f'a decision on the line (post it by hand, or add custom "import-ignore" "{x["import_id"]}")',
+                    f"a check of the source of the balance of {f['date']} (a statement or a snapshot that missed it)"]
+            of = f" of step {step}" if step else ""
+            text = (f"LIKELY CAUSE: the balance of {f['account']} on {f['date']} fails. The late line {x['date']} "
+                    f"\"{x['text']}\" {x['amount']} {x['currency']} ({x['import_id']}){of} is dated before it. What to "
+                    "do: " + "; or ".join(fix) + ".")
+            if text not in out:
+                out.append(text)
+    return out
+
+
 def load_rules(root: Path, opts: PostingOptions) -> RuleSet | None:
     return load_yaml(root / opts.rules, RULE_FORMAT, RULE_PROFILE) if opts.rules else None
 
@@ -328,6 +400,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
                           "A person must add them.")
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
     entries: list[tuple[tuple, str, ImportedTxn]] = []
+    posted: list[tuple[ImportedTxn, str, str]] = []
     new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)  # (account, currency)
     for t, account in fresh:
         if t.import_id in rotated:
@@ -355,6 +428,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         text = render_txn(t, account, other, flag, rule.id if rule else why,
                           str(rule.extra.get("narration") or "") if rule else "")
         entries.append(((t.date, account, t.import_id), text, t))
+        posted.append((t, account, other))
         new_lines[(account, t.currency)].append((t.date, t.amount))
         counts["new"] += 1
         if rule is None and not hint:
@@ -362,6 +436,9 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             if len(res.needs_decision) < 50:
                 res.needs_decision.append({"id": t.import_id, "kind": "categorize", "basis": [],
                                            "draft": text.rstrip("\n")})
+    # Late lines: before the balance entries, which hold with the new lines.
+    res.late_lines = late_lines(idx, posted)
+    res.alerts += [late_line_alert(x) for x in res.late_lines]
     # 2. Balances.
     pending_refs = {t.account_ref for t in batch.txns if t.pending}
     for b in sorted(batch.balances, key=lambda b: (b.on, b.account_ref)):

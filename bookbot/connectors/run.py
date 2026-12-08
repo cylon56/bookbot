@@ -10,8 +10,9 @@ glob, a book that does not load) does not spend the request budget twice. With n
 
 The step comes from ROOT/sources.yaml. The secret is read here, in this process: it is never in argv or in the
 environment of the runner. The output is a few plain lines and, last, the JSON step report (see
-bookbot.pipeline.runner.step_report): counts, `skipped`, `alerts` and `needs_decision`. Exit 0 when the step did its
-work or was skipped, 1 on an error.
+bookbot.pipeline.runner.step_report): counts, `skipped`, `alerts`, `needs_decision` and, when there are any,
+`late_lines` (new lines dated before a balance entry of the book: bookbot.connectors.post.late_lines). Exit 0 when
+the step did its work or was skipped, 1 on an error.
 
 It writes only files that match the `writes` of the step. It takes the ledger lock (a run of the runner holds it
 already). It does not run check.all: the runner does, and it undoes the files if a check fails.
@@ -36,7 +37,7 @@ from bookbot.checks import CheckResult, check_changes
 from bookbot.config import Book, load_books, names_of
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector, write_private
 from bookbot.connectors import secrets as secret_refs
-from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, post
+from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, late_line_causes, post
 from bookbot.generated import write_generated
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, Step, load_pipeline
 from bookbot.security import redact
@@ -208,8 +209,12 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     counts["requests"] = 0 if raw is not None else len(snap.responses)
     skipped = batch.skipped and not res.files
     alerts = [*res.alerts, *([would_fail_alert(failed)] if failed else [])]
+    alerts += late_line_causes(res.late_lines, [b for r in failed for b in (r.data or {}).get("balance_failed", [])],
+                               step.id)
     out.report = {**counts, "skipped": skipped, "alerts": [redact(a) for a in alerts],
                   "needs_decision": res.needs_decision}
+    if res.late_lines:
+        out.report["late_lines"] = res.late_lines
     if out.would_fail is not None:
         out.report["would_fail"] = out.would_fail
         if out.check_errors:

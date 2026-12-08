@@ -153,3 +153,12 @@ def test_a_json_last_line_of_a_command_check_is_kept_as_data(repo):
     assert len(by["months"]["detail"]) == 200 and by["months"]["detail"].startswith('{"ok": false')
     assert by["plain"]["data"] is None and by["plain"]["detail"] == "[1, 2]"  # Only an object is kept.
     assert by["broken"]["data"] is None and by["broken"]["ok"]
+
+
+def test_the_load_row_names_each_balance_entry_that_fails(repo):
+    path = repo / "home" / "ledger" / "2025.beancount"
+    path.write_text(path.read_text() + "\n2026-01-02 balance Assets:Bank:Checking  1.00 USD\n")
+    out = check(repo, books=["home"], commands=False)
+    load = next(r for r in out["results"] if r["check"] == "load")
+    assert not load["ok"] and load["data"] == {"balance_failed": [{"account": "Assets:Bank:Checking", "date": "2026-01-02"}]}
+    assert next(r for r in check(repo, books=["biz"])["results"] if r["check"] == "load")["data"] is None

@@ -115,6 +115,21 @@ the entry wrong.
 - An account with a pending line gets no balance entry that run.
 - At most one entry for an account in `balance_every_days` (7).
 
+### A late line
+
+A feed can bring a line late, dated before a `balance` entry that the book has already, for example a balance from a
+statement or a crypto snapshot. Posting the line changes that balance, and `check.all` fails on it.
+
+- Before it writes, the step checks each new line and its other account. A line dated before a `balance` entry of the
+  book on one of its two accounts (or a parent account), in the same currency, gives a `LATE LINE` alert: the account,
+  the date, the text and the amount of the line, and the date of the balance entry. The step report lists it in
+  `late_lines`. A `pad` between the balance entry before and that one takes the change: no alert.
+- If `check.all` then fails on that balance (the runner, `simplefin.replay`, or the check of a dry run), a `LIKELY
+  CAUSE` alert of the step names the line and says what to do: a rule that books the line to another account (when
+  the balance is on its other account); a decision on the line (post it by hand, or add `custom "import-ignore"
+  "<import-id>"`); or a check of the source of the balance. The run is undone as before.
+- bookbot does not change the book to make the balance hold. A person decides.
+
 ## The book
 
 The main file of the book must include the generated files and open the accounts:
@@ -244,7 +259,8 @@ affects. The mapping of the old id is still the one place that says which book a
 - HTTP 402: the subscription has lapsed. HTTP 403: the access is refused. Run `simplefin.claim` with a new token.
   Both end the step as skipped.
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
-  say what to fix.
+  say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
+  would write".
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
   mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
   only.

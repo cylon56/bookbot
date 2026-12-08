@@ -26,7 +26,16 @@ from pydantic import BaseModel, Field
 from bookbot.config import find_root
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options
 from bookbot.connectors import secrets as secret_refs
-from bookbot.connectors.post import HEADER, REMAP_SUFFIX, Remaps, apply_remaps, check_path, generated_files, index_book
+from bookbot.connectors.post import (
+    HEADER,
+    REMAP_SUFFIX,
+    Remaps,
+    apply_remaps,
+    check_path,
+    generated_files,
+    index_book,
+    late_line_causes,
+)
 from bookbot.connectors.run import (
     book_of,
     dry_check,
@@ -69,11 +78,14 @@ def _step(root: str | None, step_id: str):
     return folder, pipeline, step, check_options(step.connector, step.options, folder)
 
 
-def _check_all(folder: Path, book_id: str):
+def _check_all(folder: Path, book_id: str, failed: list[dict] | None = None):
+    """check.all of the book, for guarded_write. failed: a list that gets the balance entries that fail."""
     from bookbot import ops
 
     def check() -> str:
         out = ops.run("check.all", {"root": str(folder), "books": [book_id], "commands": True})
+        if failed is not None:
+            failed.extend(b for r in out["results"] if not r["ok"] for b in (r.get("data") or {}).get("balance_failed", []))
         return "; ".join(f"{r['book']} {r['check']}: {r['detail']}" for r in out["results"] if not r["ok"])
 
     return check
@@ -385,6 +397,7 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
     if where.resolve() not in path.resolve().parents:
         raise OpError(f"the snapshot must be in {where.relative_to(folder)}")
     book = book_of(folder, pipeline, step, opts)
+    failed: list[dict] = []  # The balance entries that fail in the check of a real run.
     try:
         with ledger_lock(folder, wait=0, purpose="simplefin.replay"):
             preview = run_step(folder, pipeline, step, 0, raw=path, dry_run=True, check=inp.dry_run)
@@ -393,11 +406,13 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
             else:
                 paths = [folder / f for f in preview.files]
                 result = guarded_write(paths, lambda: run_step(folder, pipeline, step, 0, raw=path),
-                                       _check_all(folder, book.id))
+                                       _check_all(folder, book.id, failed))
     except LedgerBusy as e:
         return ReplayOut(ok=False, message=str(e))
     except WriteRejected as e:
-        return ReplayOut(ok=False, raw=preview.snapshot, message=f"checks failed, every file was put back: {e}")
+        causes = late_line_causes(preview.report.get("late_lines", []), failed, step.id)
+        return ReplayOut(ok=False, raw=preview.snapshot, alerts=[*preview.report["alerts"], *causes],
+                         message=" ".join([f"checks failed, every file was put back: {e}", *causes]))
     except ConnectorError as e:
         return ReplayOut(ok=False, message=str(e))
     text = "\n".join(result.added.values())

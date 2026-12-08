@@ -576,3 +576,23 @@ def test_plugins_doctor_is_not_an_mcp_tool():
 
     spec = {o.name: o for o in ops.operations()}["plugins.doctor"]
     assert not spec.on("mcp") and spec.on("cli") and spec.on("api")
+
+
+def test_the_default_grant_is_the_manifest_for_a_plugin_of_bookbot_and_cli_for_another_and_the_docs_say_so(
+        tmp_path, site):
+    """The CHANGELOG said "The default grant is `[cli]`", but the plugins of bookbot have the surfaces of their
+    manifests. Each doc that names the default grant says both."""
+    make_plugin(site)
+    cat = plugins.load_catalog(repo_with(tmp_path, {"hello": {}, "simplefin": {}}))
+    assert cat.states["hello"].surfaces == ["cli"]
+    assert cat.states["simplefin"].surfaces == ["api", "cli", "mcp", "ui"]
+    assert cat.registry["simplefin.status"].surfaces == {"api", "cli", "mcp", "ui"}
+    unlisted = plugins.load_catalog(make_repo(tmp_path / "plain"))
+    assert unlisted.states["simplefin"].surfaces == ["api", "cli", "mcp", "ui"]
+    top = Path(__file__).resolve().parents[2]
+    for name in ("CHANGELOG.md", "SECURITY.md", "docs/plugins.md", "docs/connectors.md", "docs/concepts.md"):
+        text = " ".join((top / name).read_text().split())
+        assert "The default grant is `[cli]`" not in text, name
+        if "default grant" in text:
+            assert "default grant of a plugin of another package is `[cli]`" in text, name
+    assert "surfaces of their manifests" in " ".join((top / "docs/connectors.md").read_text().split())

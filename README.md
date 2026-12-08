@@ -251,7 +251,7 @@ A repo gives its facts in a `books.yaml` at its root. `bookbot help` lists the o
 | The MCP token in the keychain, `bookbot mcp setup` for Claude Code and Claude Desktop, and `setup_problem` when the server cannot start ([docs/mcp.md](docs/mcp.md)) | new in 0.5 |
 | `bookbot doctor`: checks the machine and the books, and says what to fix | new in 0.5 |
 | Set up with Claude: a guide that Claude follows with a person who is new to this ([docs/setup-with-claude.md](docs/setup-with-claude.md)) | new in 0.5 |
-| Plugins: packages that add operations and connectors, turned on in `books.yaml`, with the command line as the default surface ([docs/plugins.md](docs/plugins.md)) | new in 0.5 |
+| Plugins: packages that add operations and connectors, turned on in `books.yaml`, with the command line as the default surface of a plugin of another package ([docs/plugins.md](docs/plugins.md)) | new in 0.5 |
 | The host kit: public names for a repo with its own MCP server or engine ([docs/host-kit.md](docs/host-kit.md)) | new in 0.5 |
 | The Bookbot page of Fava, with a localhost guard. Writes off by default. | since 0.4 |
 | The rule engine (`bookbot.rules`), used by the connectors and as a library | since 0.4 |

@@ -99,7 +99,9 @@ New, plugins (`docs/plugins.md`):
 
 - A package adds operations and connectors through one manifest in the entry point group `bookbot.plugins`. It does
   nothing until `books.yaml plugins: {<name>: {enabled, version, surfaces, config}}` turns it on. The default grant
-  is `[cli]`. The config is checked by the plugin's model; an error marks that plugin only. A YAML boolean key
+  of a plugin of another package is `[cli]`. The plugins of bookbot have the surfaces of their manifests (all four
+  for the read and write operations of `simplefin`) unless `surfaces:` narrows them. The config is checked by the
+  plugin's model; an error marks that plugin only. A YAML boolean key
   (`off:`) loads as `false`, and `plugins.doctor` says to quote it.
 - `Op.surfaces` and `op(..., surfaces=...)`: some of `cli`, `mcp`, `api`, `ui`. Each surface asks `spec.on(surface)`.
   `cli_only=True` is short for `surfaces=("cli",)`. `describe()` and `help --json` have two more fields per
@@ -239,7 +241,8 @@ Security:
 - A keychain name goes into the command that stores the secret, so it is checked: letters, digits and `. _ @ + -`.
 - `csv` and `ofx` check the size of a file before they read it (`max_file_mb`). `ofx` refuses a file nested more than
   64 deep, with no recursion.
-- Plugins: off until `books.yaml` lists them, the command line only by default, writes declared, names kept. A
+- Plugins of other packages: off until `books.yaml` lists them, the command line only by default, writes declared,
+  names kept (the plugins of bookbot are on, with the surfaces of their manifests: see above). A
   plugin runs with your rights: bookbot controls its exposure, not its code. `plugins.doctor --deep` imports each
   module in a new process and reports files written, network and programs. See "Plugins" in `SECURITY.md`.
 - The question of a confirming tool shows the dry run after `redact` (before, only the arguments were redacted). A

@@ -18,7 +18,7 @@ Install the package in the environment of bookbot (for example `uv add bookbot-h
 plugins:
   hello:
     version: ">=0.1,<0.2"          # optional: the versions of the package that this repo accepts
-    surfaces: [cli, api, ui]       # optional: default [cli]
+    surfaces: [cli, api, ui]       # optional: default [cli] (a plugin of bookbot: its manifest's surfaces)
     config:                        # optional: checked by the plugin's own model
       greeting: Good morning
   email-facts:
@@ -28,9 +28,10 @@ plugins:
 The rules:
 
 - A plugin that is installed but not listed is never imported. `bookbot plugins.list` shows it as `available`.
-- The default grant is `[cli]`: the command line only. Installing a package (also as a dependency of another one, or
-  in a tool environment that more than one repo uses) never adds an MCP tool or a Fava button. Add `mcp` to give an
-  agent its operations as tools; add `api` and `ui` for the Fava page.
+- The default grant of a plugin of another package is `[cli]`: the command line only. Installing a package (also
+  as a dependency of another one, or in a tool environment that more than one repo uses) never adds an MCP tool or a
+  Fava button. Add `mcp` to give an agent its operations as tools; add `api` and `ui` for the Fava page. The plugins
+  of bookbot are different: they have the surfaces of their manifests (see below).
 - An operation runs on a surface when the operation, the plugin's manifest and this grant all allow it.
 - `config` is checked by the plugin's model when it loads. An error marks that plugin only, with the path:
   `plugins.hello.config: greetng: Extra inputs are not permitted`. The rest of `books.yaml` still works.
@@ -296,7 +297,7 @@ cannot sandbox code in the same process, and installing a package is already tru
 
 | Risk | What bookbot does |
 |---|---|
-| A package (or a dependency of one) adds agent tools or Fava buttons | Nothing is imported until `books.yaml` lists it; the default grant is `[cli]` |
+| A package (or a dependency of one) adds agent tools or Fava buttons | Nothing is imported until `books.yaml` lists it; the default grant of a plugin of another package is `[cli]` |
 | A plugin hides a write | An operation that writes needs `capabilities.writes` and a dry run by default; the word is needed on every surface but the command line; on MCP it is a confirming tool that shows the arguments |
 | A plugin takes the name of a core operation | Refused, that operation only. Core keeps reserved namespaces, so a new bookbot never takes a plugin's name |
 | Secrets in `books.yaml` | `SecretRef` fields take `keychain:`/`env:` references only |

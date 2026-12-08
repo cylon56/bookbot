@@ -79,7 +79,8 @@ to SimpleFIN outside a run of the pipeline. On the command line, `bookbot init` 
 Do not let an agent run `--no-dry-run` with no prompt.
 
 An operation of a plugin runs on a surface only when its manifest and the grant in `books.yaml` allow it. The
-default grant is `[cli]`. See `plugins.md`.
+default grant of a plugin of another package is `[cli]`. The plugins of bookbot (`simplefin`, `csv`, `ofx`) are on,
+with the surfaces of their manifests, unless `books.yaml` narrows them. See `plugins.md`.
 
 ## Locks and the snapshot
 

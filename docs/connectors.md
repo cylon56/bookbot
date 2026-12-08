@@ -10,8 +10,10 @@ from a public API. bookbot has four connectors. Each one is in a plugin that boo
 | `ofx` | OFX and QFX statement files of a bank or a card. | none | yes | [ofx](connectors/ofx.md) |
 | `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | no | [evm](connectors/evm.md) |
 
-A plugin that is on by default needs no line in `books.yaml`; `plugins: {csv: {enabled: false}}` turns one off. `evm`
-is experimental, so it is off until `books.yaml` lists it:
+A plugin that is on by default needs no line in `books.yaml`; `plugins: {csv: {enabled: false}}` turns one off. These
+plugins have all the surfaces of their manifests, so the operations of `simplefin` are MCP tools and Fava endpoints
+too; `plugins: {simplefin: {surfaces: [cli]}}` narrows them. (A plugin of another package gets only `[cli]` by
+default: see `plugins.md`.) `evm` is experimental, so it is off until `books.yaml` lists it:
 
 ```yaml
 plugins:

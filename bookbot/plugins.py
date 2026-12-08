@@ -10,7 +10,7 @@ Discovery reads the entry points and imports nothing. A plugin loads only when b
   plugins:
     invoicing:
       version: ">=0.3,<0.4"       # optional: a range of the package version
-      surfaces: [cli, api, ui]    # default [cli]: an agent gets no tool of a plugin unless mcp is listed
+      surfaces: [cli, api, ui]    # default [cli]: an agent gets no tool of the plugin unless mcp is listed
       config: {ar_account: Assets:Receivable}   # checked by the plugin's own model
 
 The operations of a plugin are named `<plugin>.<op>`. Their surfaces are the ones of the operation, of the manifest

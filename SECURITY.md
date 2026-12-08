@@ -273,7 +273,8 @@ cannot sandbox it. What bookbot controls is exposure:
 
 - **Off until listed.** An installed plugin is never imported until `books.yaml plugins:` lists it. Installing a
   package, also as a dependency of another one, changes nothing.
-- **Surfaces are granted.** The default grant is `[cli]`. A plugin's operations become MCP tools only with `mcp` in
+- **Surfaces are granted.** The default grant of a plugin of another package is `[cli]` (the plugins of bookbot have
+  the surfaces of their manifests: see below). A plugin's operations become MCP tools only with `mcp` in
   its `surfaces`, and Fava buttons only with `api` and `ui`. The manifest can allow fewer surfaces; never more. On
   the command line a write of a plugin is like each write: `--no-dry-run` writes (see "The command line").
 - **Writes are declared.** An operation that writes needs `capabilities.writes` in the manifest, and it goes through

@@ -15,7 +15,9 @@ file can stay in the folder, and two exports can overlap.
 The import-id is `csv:<account>/<id>`. <account> is the value of the account column, or `account_ref` (default
 "default") when the file has no account column. <id> is the id column of the file, or else `sha256:` and 16 hex
 digits of the date, the amount cells and the description. The n-th line with the same id in one file gets "-n" (n of 2
-or more): three equal charges on one day stay three, and the same three in a second export are the same three.
+or more): three equal charges on one day stay three, and the same three in a second export are the same three. The
+files of one run are merged by id, as in the ofx connector: a line that two files hold is taken once. So two exports
+that overlap give each line once, also when they come in the same run.
 
 A category column and a `categories` map suggest the other account (`extra["to"]`). A rule of the step wins over it.
 The file text is saved in the snapshot (mode 0600, not in git), so a replay needs no file.
@@ -260,6 +262,7 @@ class CsvFile:
         unmapped: set[str] = set()
         cats = {k.casefold(): v for k, v in opts.categories.items()}
         first_day: dt.date | None = None
+        taken: set[str] = set()  # The ids of the files before: a line in two files (two exports that overlap).
         for number, r in enumerate(snap.responses):
             if r.get("what") != "file" or not isinstance(r.get("body"), str):
                 continue
@@ -295,9 +298,11 @@ class CsvFile:
                     continue
                 sign = Decimal(-1) if m.invert else Decimal(1)
                 cur = m.currency or txn.currency
-                batch.txns.append(ImportedTxn(
-                    import_id=txn.import_id, account_ref=ref, date=day, amount=txn.amount * sign, currency=cur,
-                    narration=txn.narration, payee=txn.payee, pending=txn.pending, extra=txn.extra))
+                if txn.import_id not in taken:  # The balance of this file still counts the line (below).
+                    taken.add(txn.import_id)
+                    batch.txns.append(ImportedTxn(
+                        import_id=txn.import_id, account_ref=ref, date=day, amount=txn.amount * sign, currency=cur,
+                        narration=txn.narration, payee=txn.payee, pending=txn.pending, extra=txn.extra))
                 if not txn.pending:
                     day_sum[(ref, day)] = day_sum.get((ref, day), Decimal(0)) + txn.amount * sign
                     if balance is not None and (ref not in newest or day >= newest[ref][0]):

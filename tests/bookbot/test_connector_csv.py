@@ -152,6 +152,42 @@ def test_the_same_file_twice_and_an_overlapping_export_give_no_duplicate(repo):
     assert (repo / OUT).read_text().count('"TRANSIT FARE"') == 3
 
 
+def test_two_overlapping_exports_in_one_run_give_each_line_once(repo):
+    """Review 0.5, H1: the two files came in one run, and the shared line was posted twice with one import-id."""
+    drop(repo, "nov-dec.csv", "Date,Description,Amount\n12/01/2026,CORNER MARKET,-42.10\n12/02/2026,BEAN CART,-5.00\n")
+    drop(repo, "dec.csv", "Date,Description,Amount\n12/02/2026,BEAN CART,-5.00\n12/03/2026,TRANSIT,-2.75\n")
+    r = run(repo)
+    ids = ids_of((repo / OUT).read_text())
+    assert r.report["new"] == 3 and len(ids) == len(set(ids)) == 3
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
+def test_two_exports_with_the_same_two_equal_charges_give_two_lines_not_four(repo):
+    two = "Date,Description,Amount\n12/03/2026,TRANSIT FARE,-2.75\n12/03/2026,TRANSIT FARE,-2.75\n"
+    drop(repo, "a.csv", two)
+    drop(repo, "b.csv", two + "12/04/2026,SNACK BAR,-3.00\n")
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    assert r.report["new"] == 3 and text.count('"TRANSIT FARE"') == 2
+    assert sorted(i.rsplit("-", 1)[-1] for i in ids_of(text) if "-" in i.rsplit("/", 1)[1]) == ["2"]
+
+
+def test_a_batch_with_one_id_twice_posts_it_once(repo, monkeypatch):
+    """The shared posting takes an id once per batch, whatever the connector (a plugin connector too)."""
+    real = CsvFile.normalize
+
+    def twice(self, snap, opts):
+        batch = real(self, snap, opts)
+        batch.txns = batch.txns + batch.txns
+        return batch
+    monkeypatch.setattr(CsvFile, "normalize", twice)
+    drop(repo, "card.csv", CARD)
+    r = run(repo)
+    assert r.report["new"] == 6 and r.report["dupes"] == 6
+    assert len(set(ids_of((repo / OUT).read_text()))) == len(ids_of((repo / OUT).read_text()))
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+
+
 def test_a_balance_that_does_not_hold_is_an_observation(repo):
     drop(repo, "card.csv", CARD.replace("944.65", "900.00"))
     r = run(repo)

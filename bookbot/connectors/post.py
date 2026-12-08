@@ -7,7 +7,7 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
      balance entry of each account, and the account remaps (`custom "<source>-remap" "<old>" "<new>"`). The generated
      files are read too, so a file that the book does not load yet still counts. A remap makes an old account ref and
      its new ref one account: each id is compared in its newest form (Remaps.id).
-  2. For each posted line with a new id:
+  2. For each posted line with a new id (a line whose id is twice in the batch is taken once):
      - in a closed year or a closed month: not posted, an alert;
      - the same account, amount and text as an entry whose id is gone from the response, within `rotation_days`:
        a possible duplicate (a service can change the ids of lines that it sent before). Not posted. A person decides;
@@ -380,6 +380,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     # 1. Lines.
     fresh: list[tuple[ImportedTxn, str]] = []
     alerted: set[str] = set()
+    taken: set[str] = set()  # The ids of this batch so far: a line twice in one batch is posted once.
     for t in batch.txns:
         if t.pending:
             continue
@@ -387,9 +388,14 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if m is None:
             alerted.add(t.account_ref)
             continue
-        if remaps.id(t.import_id) in ignored:
+        iid = remaps.id(t.import_id)
+        if iid in taken:
+            counts["dupes"] += 1
+            continue
+        taken.add(iid)
+        if iid in ignored:
             counts["ignored"] += 1
-        elif remaps.id(t.import_id) in known_ids:
+        elif iid in known_ids:
             counts["dupes"] += 1
         elif _closed(idx, t.date):
             counts["closed"] += 1

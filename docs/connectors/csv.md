@@ -99,6 +99,7 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
   not in it either.
 - The n-th equal line in one file gets `-n`. Three equal charges on one day stay three, and the same three in a later
   export are the same three.
+- The files of one run are merged by id. Two exports that overlap, dropped before the same run, give each line once.
 - A bank that changes the text of a line gives a new id. If the old line is in the window and missing from the file,
   the step holds the new line as `possible-duplicate`.
 - A CSV step does not find a line that another feed (for example SimpleFIN) already booked for the same account,

@@ -148,6 +148,15 @@ New:
 - The run log gains no field and no existing text changes: the `LIKELY CAUSE` alert is in the `summary` of the run
   and the `message` of the step, as any alert. The lock digests and the month digests do not change.
 
+Fixes from a review of the connectors.
+
+Fixes:
+
+- Two CSV exports that overlap, dropped before the same run, posted the shared lines twice with one import-id. The
+  `csv` connector now merges the files of a run by id, as `ofx` does. Two exports with the same two equal charges
+  give two lines, not four. The shared posting also takes an id once per batch (the repeat counts as `dupes`), for
+  every connector.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

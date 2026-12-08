@@ -199,3 +199,27 @@ def test_any_server_entry_that_points_at_the_repo_is_its_own_server(books):
     assert [(r["status"], r["detail"].split(":")[0]) for r in rows] == [
         ("ok", "Claude Code (project, .mcp.json"), ("ok", "Claude Code (local, ~/.claude.json")]
     assert all("the repo's own server" in r["detail"] for r in rows) and "fs" not in rows[0]["detail"]
+
+
+def test_the_port_row_says_what_listens_and_blames_airplay_only_when_it_is_airplay(tmp_path):
+    import socket
+
+    root = tmp_path.resolve()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+
+        def row(cmd, cwd=""):
+            return doctor.port_row(port, root, who=lambda p: (cmd, cwd) if p == port else None)
+
+        mine = row(f"python -m fava {root}/books/personal/main.beancount")
+        assert (mine.status, mine.detail) == ("ok", f"a Fava of these books listens on port {port}")
+        assert row("python scripts/fava_service.py", str(root)).status == "ok"
+        other = row("fava /elsewhere/main.beancount --password-file x", "/elsewhere")
+        assert other.status == "info" and other.detail.startswith("another Fava") and "password" not in other.detail
+        airplay = row("/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter")
+        assert "AirPlay Receiver" in airplay.detail
+        for unknown in (row("node server.js"), doctor.port_row(port, root, who=lambda p: None)):
+            assert unknown.detail == f"port {port} is taken: something listens on it" and "AirPlay" not in unknown.fix
+    assert doctor.port_row(port, root, who=lambda p: None).status == "ok"  # Free again.

@@ -9,7 +9,8 @@ whether the token is there).
 The checks: the Python of bookbot, uv, git (and Apple's developer tools), ~/.local/bin on the PATH, the version of
 bookbot against the newest tag (git ls-remote, 5 seconds at most; offline is fine), books.yaml, the books load (the
 built-in checks of check.all), the MCP part (the SDK, owner: and mcp:, the token in the keychain or the env, its
-expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (AirPlay on a Mac), and the plugins.
+expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (and what listens on it: a Fava of
+these books is fine), and the plugins.
 A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
 client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
@@ -132,14 +133,46 @@ def version_row(offline: bool = False, latest: Callable[[], str] = newest_tag) -
     return Row("version", "ok", f"bookbot {here} (the newest release is {tag})")
 
 
-def port_row(port: int = 5000) -> Row:
+def listener(port: int) -> tuple[str, str] | None:
+    """(command line, working folder) of the process that listens on the port of 127.0.0.1, or None when it cannot
+    tell (no lsof, a process of another user)."""
+    if not shutil.which("lsof"):
+        return None
+    code, out = _run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], timeout=5)
+    pid = out.split()[0] if code == 0 and out.split() else ""
+    if not pid.isdigit():
+        return None
+    code, cmd = _run(["ps", "-o", "command=", "-p", pid], timeout=5)
+    if code != 0 or not cmd:
+        return None
+    code, out = _run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], timeout=5)
+    cwd = next((line[1:] for line in out.splitlines() if line.startswith("n")), "") if code == 0 else ""
+    return cmd, cwd
+
+
+def port_row(port: int = 5000, root: Path | None = None,
+             who: Callable[[int], tuple[str, str] | None] = listener) -> Row:
+    """Is the port of Fava free? When it is taken, say by what: a Fava of these books (fine), another Fava, AirPlay
+    Receiver (macOS), or something else. The command line of that process is never shown."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
             s.bind(("127.0.0.1", port))
         except OSError:
-            return Row("port", "info", f"port {port} is taken (on a Mac often by AirPlay Receiver)",
-                       "Start Fava on another port: fava -p 5077 books/<book>/main.beancount")
-    return Row("port", "ok", f"port {port} is free for Fava")
+            pass
+        else:
+            return Row("port", "ok", f"port {port} is free for Fava")
+    other = "Start Fava on another port: fava -p 5077 books/<book>/main.beancount"
+    found = who(port)
+    cmd, cwd = found if found else ("", "")
+    if "fava" in cmd.lower():
+        root = Path(root).resolve() if root else None
+        if root and (str(root) in cmd or (cwd and _in(Path(cwd), root))):
+            return Row("port", "ok", f"a Fava of these books listens on port {port}")
+        return Row("port", "info", f"another Fava (not of these books) listens on port {port}", other)
+    if "ControlCenter" in cmd or "AirPlay" in cmd:
+        return Row("port", "info", f"port {port} is taken by AirPlay Receiver (macOS)",
+                   other + ". Or turn off AirPlay Receiver (System Settings, General, AirDrop & Handoff).")
+    return Row("port", "info", f"port {port} is taken: something listens on it", other)
 
 
 def fava_row() -> Row:
@@ -353,7 +386,7 @@ def run(root: Path | str | None = None, offline: bool = False) -> dict:
     rows += mcp_rows(books)
     own = books is not None and books.mcp is not None and books.mcp.server == "own"
     rows += client_rows(books.root if books is not None else None, own=own)
-    rows += [fava_row(), port_row()]
+    rows += [fava_row(), port_row(root=books.root if books is not None else None)]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}
 

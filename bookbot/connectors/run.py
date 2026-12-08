@@ -50,6 +50,7 @@ from bookbot.connectors import (
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, late_line_causes, post
 from bookbot.generated import write_generated
+from bookbot.pipeline.alerts import shorten
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, Step, load_pipeline
 from bookbot.security import redact
 from bookbot.write.lock import ledger_lock
@@ -325,13 +326,14 @@ def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
     if known:
         text += f"; {_n(known, 'line')} already in the book"
     if out.would_fail:
-        text += "; the checks would FAIL with them, so a real run would be undone: " + "; ".join(out.check_errors)[:300]
+        text += ("; the checks would FAIL with them, so a real run would be undone: "
+                 + shorten("; ".join(out.check_errors), 300))
     elif out.would_fail is False and out.files:
         text += "; the checks pass on a copy with them"
     alerts = [a for a in counts.get("alerts") or [] if not a.startswith("WOULD FAIL")]
     if alerts:
-        text += f". {_n(len(alerts), 'alert')}: {alerts[0][:200].rstrip('.')}"
-    return text + "."
+        text += f". {_n(len(alerts), 'alert')}: {shorten(alerts[0], 200).rstrip('.')}"
+    return text if text.endswith("…") else text + "."
 
 
 def _rel(path: Path, root: Path) -> str:

@@ -337,6 +337,33 @@ def test_rocket_money_preset_maps_accounts_signs_and_categories(repo):
     assert r.report.get("unmatched", 0) == 0 and not r.report["needs_decision"]
 
 
+def test_a_category_that_the_map_does_not_have_stays_on_the_line_that_waits(repo):
+    """A `!` line keeps the app's category as metadata (and as the basis of its decision), so that the person can
+    decide without the bank file. A line that a rule or the map placed gets none. The import id does not change."""
+    write_sources(repo, files=["data/inbox/rm/*.csv"], preset="rocket-money",
+                  categories={"Coffee Shops": "Expenses:Dining"},
+                  accounts={"Example Bank - Rewards Card": {"account": "Liabilities:Card:Example"}})
+    export = ("Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,"
+              "Description,Category,Note,Ignored From,Tax Deductible\n"
+              "2026-12-02,2026-12-02,Credit Card,Rewards Card,0000,Example Bank,Daily Grind,,5.00,DAILY GRIND 0042,"
+              "Coffee Shops,,,\n"
+              "2026-12-03,2026-12-03,Credit Card,Rewards Card,0000,Example Bank,Dr. Lee,,80.00,DR LEE DENTAL,"
+              "Medical,,,\n")
+    drop(repo, "export.csv", export, folder="data/inbox/rm")
+    r = run(repo)
+    text = (repo / OUT).read_text()
+    waits = text[text.index('2026-12-03 ! "Dr. Lee"'):]
+    assert waits.splitlines()[2] == '  category: "Medical"' and "Expenses:Uncategorized" in waits
+    assert text.count("category:") == 2 and 'rule: "category:Coffee Shops"' in text  # Only the line that waits.
+    assert [d["basis"] for d in r.report["needs_decision"]] == [["app category: Medical"]]
+    assert len(ids_of(text)) == 2 and all("sha256:" in i for i in ids_of(text))
+    # The same export again: the import ids find both lines, and nothing new comes.
+    again = run(repo)
+    assert again.report.get("new", 0) == 0 and (repo / OUT).read_text() == text
+    loaded, errors, _ = loader.load_file(str(repo / "home" / "main.beancount"))
+    assert not errors and any(getattr(e, "meta", {}).get("category") == "Medical" for e in loaded)
+
+
 def test_mint_preset_reads_the_direction_column(repo):
     write_sources(repo, files=["data/inbox/mint/*.csv"], preset="mint",
                   accounts={"Rewards Card": {"account": "Liabilities:Card:Example"}})
@@ -523,3 +550,15 @@ def test_a_dry_run_of_a_step_that_fetches_does_not_run_it(repo):
     out = ops.run("pipeline.execute", {"root": str(repo), "only": ["cmd"]})
     assert out["previews"] == [] and "cmd: not previewed (a command, not run in a dry run)." in out["summary"]
     assert not (repo / "RAN").exists()
+
+
+def test_the_summary_cuts_a_long_alert_at_the_end_of_a_word():
+    from bookbot.connectors.run import StepRun, summary
+
+    alert = ("NOT READ: inbox/rocket-money has 1 file(s) that files does not match (the case of its name differs "
+             'from *.csv: add "inbox/rocket-money/*.CSV" to files). ' + "More words here. " * 10)
+    text = summary("rm", "csv", StepRun(report={"new": 0, "alerts": [alert]}), dry_run=True)
+    assert text.startswith("rm (csv): nothing new. 1 alert: NOT READ: ") and text.endswith("…")
+    cut = text.split("1 alert: ")[1][:-1]
+    assert alert.startswith(cut) and alert[len(cut)] == " " and len(cut) < 200
+    assert summary("rm", "csv", StepRun(report={"new": 0, "alerts": ["SHORT."]}), True) == "rm (csv): nothing new. 1 alert: SHORT."

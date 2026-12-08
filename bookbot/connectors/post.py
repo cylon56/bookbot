@@ -274,8 +274,10 @@ def _closed(idx: Index, day: dt.date) -> bool:
     return (idx.closed_year is not None and day.year <= idx.closed_year) or day.strftime("%Y-%m") in idx.closed_months
 
 
-def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = "", narration: str = "") -> str:
-    """The ledger text of one imported line. The text of the service is quoted on one line."""
+def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = "", narration: str = "",
+               category: str = "") -> str:
+    """The ledger text of one imported line. The text of the service is quoted on one line. category: the category
+    of the app (a csv preset) that the category map did not have, kept as metadata for the person who decides."""
     head = f"{t.date} {flag}"
     if t.payee:
         head += f" {quote(clean_text(t.payee), oneline=True)}"
@@ -287,6 +289,8 @@ def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = 
         lines.append(f"  raw-description: {quote(clean_text(t.narration), oneline=True)}")
     if t.transacted and t.transacted != t.date:
         lines.append(f"  transacted: {t.transacted}")
+    if category:
+        lines.append(f"  category: {quote(clean_text(category, 80), oneline=True)}")
     amount = _amount(t.amount)
     neg = _amount(-t.amount)
     lines += [f"  {account:<40} {amount:>12} {t.currency}", f"  {other:<40} {neg:>12} {t.currency}"]
@@ -533,8 +537,11 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
                               "imported. Change the open date, or post the line by hand.")
             continue
         flag = "*" if (rule or hint) and profile != "staged" else "!"
+        # A category of the app that neither a rule nor the category map placed: keep it on the line, so that the
+        # person (or the agent) can decide without opening the bank file again.
+        category = str(t.extra.get("category") or "") if rule is None and not hint else ""
         text = render_txn(t, account, other, flag, rule.id if rule else why,
-                          str(rule.extra.get("narration") or "") if rule else "")
+                          str(rule.extra.get("narration") or "") if rule else "", category)
         entries.append(((t.date, account, t.import_id), text, t))
         posted.append((t, account, other))
         new_lines[(account, t.currency)].append((t.date, t.amount))
@@ -543,7 +550,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if rule is None and not hint:
             counts["unmatched"] += 1
             if len(res.needs_decision) < 50:
-                res.needs_decision.append({"id": t.import_id, "kind": "categorize", "basis": [],
+                res.needs_decision.append({"id": t.import_id, "kind": "categorize",
+                                           "basis": [f"app category: {category}"] if category else [],
                                            "draft": text.rstrip("\n")})
     # Late lines: before the balance entries, which hold with the new lines.
     res.late_lines = late_lines(idx, posted)

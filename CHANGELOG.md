@@ -295,6 +295,20 @@ New:
 - Claude Desktop: the server `bookbot` in `claude_desktop_config.json` (macOS and Linux). `--read-only` for a client
   that has not passed the check of the confirm form.
 
+`bookbot doctor` checks the setup and says what to fix. A person who is new to the terminal could not tell why a step
+failed: git missing, `bookbot` not on the PATH of this window, a token that ended, a client that starts nothing.
+
+New:
+
+- `bookbot doctor [--root DIR] [--offline] [--json]`: one line per check (ok, WARN, FAIL, info), with the fix of each
+  problem. It checks the Python of bookbot, uv, git (and Apple's developer tools), `~/.local/bin` on the PATH, the
+  version against the newest tag of the repo (`git ls-remote`, 5 seconds at most; offline is fine), `books.yaml`,
+  the built-in checks of the books, the plugins, the MCP part (the SDK, the token in the keychain or the env, its
+  expiry), the clients that start the server of the books (Claude Code project and local scope, Claude Desktop),
+  Fava, and port 5000 (AirPlay on a Mac). It reads only, and never shows a secret. It works outside a books folder:
+  then it checks the machine. Exit 1 when a check fails.
+- `bookbot --version` (and `bookbot version`).
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

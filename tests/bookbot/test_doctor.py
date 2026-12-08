@@ -1,0 +1,110 @@
+"""`bookbot doctor`: plain checks of the machine and the books. It reads only."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from bookbot import doctor
+from bookbot.connectors import secrets
+from bookbot.mcp import auth
+from bookbot.mcp.server import settings_for
+from bookbot.starter import init
+
+
+@pytest.fixture
+def books(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("BOOKBOT_MCP_TOKEN", raising=False)
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    return root.resolve(), home
+
+
+def by_check(out):
+    return {r["check"]: r for r in out["checks"]}
+
+
+def files(folder):
+    return {str(p): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_a_new_repo_with_no_token_says_how_to_make_one(books, monkeypatch):
+    root, home = books
+
+    def missing(ref, **kw):
+        raise secrets.SecretError("no secret")
+
+    monkeypatch.setattr(secrets, "resolve", missing)
+    before = files(root), files(home)
+    out = doctor.run(root, offline=True)
+    assert (files(root), files(home)) == before  # It reads only.
+    rows = by_check(out)
+    assert not out["ok"] and rows["mcp token"]["status"] == "fail"
+    assert "mint --name claude-code --keychain" in rows["mcp token"]["fix"]
+    assert rows["books"]["status"] == "ok" and rows["books.yaml"]["status"] == "ok"
+    assert rows["version"]["status"] == "info" and "offline" in rows["version"]["detail"]
+    assert rows["client"]["status"] == "ok" and "project, .mcp.json" in rows["client"]["detail"]
+
+
+def test_a_token_that_ends_soon_is_a_warning(books, monkeypatch):
+    root, _ = books
+    _, settings = settings_for(root)
+    _, token = auth.mint(settings, "laptop", days=3)
+    monkeypatch.setattr(secrets, "resolve", lambda ref, **kw: token)
+    row = by_check(doctor.run(root, offline=True))["mcp token"]
+    assert row["status"] == "warn" and "from keychain:bookbot-mcp is good" in row["detail"]
+    assert "ends in" in row["fix"]
+    _, token = auth.mint(settings, "laptop", days=90)
+    out = doctor.run(root, offline=True)
+    assert by_check(out)["mcp token"]["status"] == "ok"
+    auth.revoke(settings, token.split("_")[1])
+    assert "revoked" in by_check(doctor.run(root, offline=True))["mcp token"]["detail"]
+
+
+def test_a_broken_lock_fails(books):
+    root, _ = books
+    year = root / "books/personal/years/2026.beancount"
+    year.write_text(year.read_text() + "\n2026-01-01 open Assets:X USD\n2026-01-01 open Assets:X USD\n")
+    row = by_check(doctor.run(root, offline=True))["books"]
+    assert row["status"] == "fail" and "check.all" in row["fix"]
+
+
+def test_no_client_says_to_run_setup(books):
+    root, _ = books
+    (root / ".mcp.json").unlink()
+    row = by_check(doctor.run(root, offline=True))["client"]
+    assert row["status"] == "warn" and "bookbot mcp setup --client claude-code" in row["fix"]
+
+
+def test_outside_a_books_folder_it_checks_the_machine(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    out = doctor.run(None, offline=True)
+    rows = by_check(out)
+    assert rows["books.yaml"]["status"] == "info" and "client" not in rows and out["root"] == ""
+
+
+def test_each_row_says_what_to_do():
+    assert doctor.python_row((3, 10, 1)).status == "fail"
+    assert doctor.python_row((3, 16, 0)).status == "warn"
+    assert doctor.python_row((3, 13, 2)).status == "ok"
+    assert doctor.git_row(which=lambda name: None).status == "fail"
+    assert "xcode-select --install" in doctor.git_row(which=lambda name: None).fix
+    newer = doctor.version_row(latest=lambda: "99.0.0")
+    assert newer.status == "warn" and "@v99.0.0" in newer.fix
+    assert doctor.version_row(latest=lambda: "").status == "info"  # Offline: no error.
+    assert doctor.version_row(latest=lambda: "0.0.1").status == "ok"
+
+
+def test_the_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    done = subprocess.run([sys.executable, "-m", "bookbot", "doctor", "--offline", "--json", "--root", str(tmp_path)],
+                          capture_output=True, text=True, check=False, timeout=120, cwd=tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout)["checks"][0]["check"] == "python"
+    done = subprocess.run([sys.executable, "-m", "bookbot", "--version"], capture_output=True, text=True, check=True)
+    assert done.stdout.startswith("bookbot ")

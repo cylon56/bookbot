@@ -15,7 +15,8 @@ def main() -> int:
     line with `ok: false` and exit code 2, as an OpError is. So is a lock on a system with no POSIX locks.
     A plugin (or a module of books.yaml `operations`) that does not load is one line on stderr; the other operations
     work. With BOOKBOT_PLUGINS_STRICT=1 it is an error: one JSON line, exit 2 (for CI and the pre-commit hook).
-    `bookbot init DIR` makes a new repo (bookbot.starter): it needs no books.yaml."""
+    `bookbot init DIR` makes a new repo (bookbot.starter), and `bookbot doctor` checks the setup (bookbot.doctor):
+    they need no books.yaml. `bookbot --version` prints the version."""
     if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
         from bookbot.mcp.cli import main as mcp_main
 
@@ -24,6 +25,15 @@ def main() -> int:
         from bookbot.starter import main as init
 
         return init(sys.argv[2:])
+    if sys.argv[1:2] == ["doctor"]:  # `bookbot doctor`: it needs no books.yaml (bookbot.doctor).
+        from bookbot.doctor import main as doctor
+
+        return doctor(sys.argv[2:])
+    if sys.argv[1:2] in (["--version"], ["version"]):
+        from bookbot import __version__
+
+        print(f"bookbot {__version__}")
+        return 0
     try:
         load_operations()
         for line in problems():  # stderr: stdout stays one JSON line.

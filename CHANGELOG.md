@@ -165,7 +165,9 @@ New, the setup:
   folder too. Exit 1 when a check fails. Also `bookbot --version`.
 - `books.yaml mcp.server: own` says that the clients start a server of the repo, not `bookbot-mcp`. `bookbot doctor`
   then names each server of the repo's `.mcp.json` as "the repo's own server" (ok), and checks the token at
-  `mcp.token` only. A client that runs a file or a module of the repo is the repo's own server also with no key.
+  `mcp.token` only. Any server entry (of `.mcp.json`, `~/.claude.json` or Claude Desktop, whatever its name) that
+  points at the repo is the repo's own server also with no key: it runs a file, a module or the venv Python of the
+  repo, names its folder, or has it as its `cwd`.
   Before, doctor warned "no MCP client starts the server of these books" for such a repo.
 - `books.yaml mcp.token`: where the server finds its token when `BOOKBOT_MCP_TOKEN` is not set. A reference
   (`keychain:NAME`, `keychain:SERVICE/ACCOUNT`, `env:NAME`), never a token. An unexpanded `${BOOKBOT_MCP_TOKEN}`

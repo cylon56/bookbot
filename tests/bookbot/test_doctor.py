@@ -175,3 +175,27 @@ def test_a_repo_server_with_no_token_reference_is_an_info_row(books):
     own_server(root, ref="")
     row = by_check(doctor.run(root, offline=True))["mcp token"]
     assert row["status"] == "info" and "doctor cannot check it" in row["detail"] and "token:" in row["fix"]
+
+
+def test_any_server_entry_that_points_at_the_repo_is_its_own_server(books):
+    """Not only a server named `books`: an entry of .mcp.json, ~/.claude.json or Claude Desktop that runs a file of
+    the repo, its venv Python, `uv run --directory <root>`, or has the repo as its cwd."""
+    root, home = books
+    (root / ".venv/bin").mkdir(parents=True)
+    (root / ".venv/bin/python").symlink_to(sys.executable)
+    (root / "srv.py").write_text("")
+    yes = [{"command": str(root / ".venv/bin/python"), "args": ["srv.py"]},
+           {"command": "uv", "args": ["run", "--directory", str(root), "python", "-c", "x"]},
+           {"command": "node", "args": ["server.js"], "cwd": str(root)},
+           {"command": "python", "args": ["srv.py"]}]
+    no = [{"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]},
+          {"command": "python", "args": ["-c", "x"], "cwd": str(home)},
+          {"command": sys.executable, "args": ["-m", "json.tool"]}]
+    assert [doctor._of_repo(s, root) for s in yes] == [True] * 4
+    assert [doctor._of_repo(s, root) for s in no] == [False] * 3
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"ledger": yes[0], "fs": no[0]}}))
+    (home / ".claude.json").write_text(json.dumps({"projects": {str(root): {"mcpServers": {"mine": yes[1]}}}}))
+    rows = [r for r in doctor.run(root, offline=True)["checks"] if r["check"] == "client"]
+    assert [(r["status"], r["detail"].split(":")[0]) for r in rows] == [
+        ("ok", "Claude Code (project, .mcp.json"), ("ok", "Claude Code (local, ~/.claude.json")]
+    assert all("the repo's own server" in r["detail"] for r in rows) and "fs" not in rows[0]["detail"]

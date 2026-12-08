@@ -373,8 +373,9 @@ A repo can run its own MCP server with tools of its own and the operations of bo
 
   Then doctor reports each server of the repo's `.mcp.json` (and a server of `~/.claude.json` or Claude Desktop for
   this folder) as "the repo's own server", and checks the token at `mcp.token`, not `BOOKBOT_MCP_TOKEN`. With no
-  `server: own`, a server that runs a file or a module of the repo (`bash scripts/mcp.sh`, `python -m
-  mybooks.mcp.server`) is also named as the repo's own server.
+  `server: own`, any server entry that points at the repo is also named as the repo's own server, whatever its
+  name: it runs a file or a module of the repo (`bash scripts/mcp.sh`, `python -m mybooks.mcp.server`,
+  `<repo>/.venv/bin/python`), names the folder (`uv run --directory <repo> ...`), or has it as its `cwd`.
 - The token store and the audit log: `mcp_settings`, `verify_token`, `audit_row` and the other names of the host kit.
   They use the files of the `mcp:` section, so `bookbot mcp token mint --keychain` makes a token for your server too.
 

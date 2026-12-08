@@ -246,23 +246,35 @@ def _runs_bookbot(server: dict) -> bool:
     return "bookbot-mcp" in str(server.get("command", "")) + " " + " ".join(map(str, server.get("args", [])))
 
 
+def _in(path: Path, root: Path) -> bool:
+    """True when path is root or in it: as written (a link of the repo, such as .venv/bin/python) or resolved."""
+    try:
+        return any(p == root or p.is_relative_to(root) for p in (Path(os.path.abspath(path)), path.resolve()))
+    except OSError:
+        return False
+
+
 def _of_repo(server: dict, root: Path) -> bool:
-    """True when the server runs a file or a Python module of the repo (`bash scripts/mcp.sh`,
-    `python -m mybooks.mcp.server`): the repo's own server."""
+    """True when a server entry points at the repo: it runs a file or a Python module of the repo (`bash
+    scripts/mcp.sh`, `python -m mybooks.mcp.server`, `<root>/.venv/bin/python`), names the folder of the repo
+    (`uv run --directory <root> ...`), or has the repo as its `cwd`. Then it is the repo's own server."""
+    cwd = str(server.get("cwd") or "")
+    if cwd and Path(cwd).expanduser().is_absolute() and _in(Path(cwd).expanduser(), root):
+        return True
     words = [str(server.get("command", "")), *map(str, server.get("args", []))]
     for i, word in enumerate(words):
         module = words[i + 1] if word == "-m" and i + 1 < len(words) else ""
         if module and ((root / module.split(".")[0]).is_dir() or (root / f"{module.split('.')[0]}.py").is_file()):
             return True
-        if word.startswith("-") or ("/" not in word and not word.endswith((".sh", ".py"))):
-            continue
         path = Path(word).expanduser()
-        path = path if path.is_absolute() else root / path
-        try:
-            if path.is_file() and path.resolve().is_relative_to(root):
+        if path.is_absolute():
+            if path.exists() and _in(path, root):
                 return True
-        except OSError:
             continue
+        if word.startswith("-") or ("/" not in word and not word.endswith((".sh", ".py"))):
+            continue  # A bare word (`.`, `run`, a package name) does not say which folder.
+        if (root / path).is_file() and _in(root / path, root):
+            return True
     return False
 
 

@@ -19,7 +19,8 @@ books.yaml `operations`) as tools:
   `bookbot/plugin: "<name>@<version>"`. A plugin that fails to load is a line on stderr and a row of `whoami`; the
   server starts without it. With BOOKBOT_PLUGINS_STRICT=1 the server does not start.
 
-The server needs `owner:` and `mcp:` in books.yaml. It takes the token from the env variable BOOKBOT_MCP_TOKEN and
+The server needs `owner:` and `mcp:` in books.yaml. It takes the token from the env variable BOOKBOT_MCP_TOKEN, or,
+when that is not set, from books.yaml `mcp.token` (a reference such as keychain:bookbot-mcp: see token_from), and
 checks it against the token store (bookbot.mcp.auth). In this version a token must be an owner token. A token that
 is revoked or expires stops working at the next call. With `mcp: {require_token: false}` the server also starts with
 no token. Each call, refusals too, goes into the insert-only audit log (`mcp.audit_db`), with the arguments after
@@ -159,10 +160,30 @@ def login(settings: auth.McpSettings, token: str | None, require_token: bool = T
             caller = Caller(settings, _owner_only(auth.verify(settings, token)), token, _stamp(settings.tokens_path))
     except auth.AuthError as e:
         auth.audit(settings, token_id="", surface=SURFACE, tool="login", args={}, ok=False, error=str(e))
-        raise StartError(f"{e}. Make a token with `bookbot mcp token mint --name <device>`; see docs/mcp.md.") from None
+        raise StartError(f"{e}. Make a token: run `bookbot mcp token mint --name <device> --keychain` in a terminal, "
+                         "in the books folder; see docs/mcp.md.") from None
     auth.audit(settings, token_id=caller.token_id, surface=SURFACE, tool="login", args={}, ok=True,
                detail="" if caller.token else "no token: books.yaml has mcp.require_token false")
     return caller
+
+
+def token_from(books, environ: Mapping[str, str]) -> str | None:
+    """The token of this process: the env variable BOOKBOT_MCP_TOKEN, else the reference of books.yaml `mcp.token`
+    (keychain:NAME or env:NAME). A value that a client did not expand (`${BOOKBOT_MCP_TOKEN}`) counts as not set.
+    StartError when the reference gives nothing."""
+    from bookbot.connectors import secrets
+
+    raw = (environ.get(TOKEN_ENV) or "").strip()
+    if raw and not raw.startswith("${"):
+        return raw
+    ref = books.mcp.token
+    if not ref:
+        return None
+    try:
+        return secrets.resolve(ref, env=environ, hint="in a terminal, in the books folder, run `bookbot mcp token "
+                                                       "mint --name <device> --keychain`")
+    except secrets.SecretError as e:
+        raise StartError(f"no token: books.yaml mcp.token is {ref}, and {e}") from None
 
 
 # The guard: token, audit, errors
@@ -380,11 +401,14 @@ def build_server(root: Path | str, caller: Caller, read_only: bool = False,
                fixed={"root": str(root)}, confirm=ask_person(caller), context_type=Context)
 
     def whoami() -> dict:
-        """Who this server acts for: the token name and its expiry, read-only mode, the kind of each tool, and the
-        state of each plugin that books.yaml turns on."""
+        """Who this server acts for: the token name, its expiry and the days left (a warning when it ends within 14
+        days), read-only mode, the kind of each tool, and the state of each plugin that books.yaml turns on."""
         t = caller.token
+        warning = auth.expiry_warning({"id": t.id, "name": t.name, "expires_at": t.expires_at}) if t else ""
         return {"ok": True, "token_id": caller.token_id, "token_name": t.name if t else "",
-                "token_expires_at": t.expires_at if t else "", "read_only": read_only,
+                "token_expires_at": t.expires_at if t else "",
+                "token_days_left": auth.days_left(t.expires_at) if t else None,
+                "warnings": [warning] if warning else [], "read_only": read_only,
                 "bookbot_version": __version__, "tools": dict(sorted(reg.kinds.items())), "plugins": states}
 
     reg.add_tool(guarded(whoami, caller), name="whoami", kind="read")
@@ -433,7 +457,7 @@ def serve(root: str | Path | None = None, read_only: bool = False, environ: Mapp
     try:
         folder = repo_root(root)
         books, settings = settings_for(folder)
-        caller = login(settings, environ.get(TOKEN_ENV), books.mcp.require_token)
+        caller = login(settings, token_from(books, environ), books.mcp.require_token)
         server = build_server(folder, caller, read_only)
         asyncio.run(check_kinds(server, read_only))
     except (StartError, ConfigError, ImportError, OSError, ValueError) as e:  # OSError: also UntrustedRoot.

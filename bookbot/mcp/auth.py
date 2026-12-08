@@ -274,6 +274,47 @@ def list_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
     return [{k: v for k, v in r.items() if k != "secret_sha256"} for r in load_tokens(s, path)]
 
 
+EXPIRY_WARN_DAYS = 14  # A token that ends in fewer days than this gets a warning.
+RENEW = ("Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder), "
+         "then revoke the old one: `bookbot mcp token revoke {id}`.")
+
+
+def days_left(expires_at: str | None, now: dt.datetime | None = None) -> int | None:
+    """Whole days until a token ends (0: it ends today, negative: it ended). None: no valid expiry."""
+    try:
+        end = dt.datetime.fromisoformat(expires_at or "")
+    except ValueError:
+        return None
+    end = end if end.tzinfo else end.replace(tzinfo=dt.UTC)
+    return (end - (now or _now())).days
+
+
+def expiry_warning(row: dict, now: dt.datetime | None = None) -> str:
+    """A warning for an active token that ends within EXPIRY_WARN_DAYS. Empty: no warning."""
+    if row.get("revoked_at"):
+        return ""
+    left = days_left(row.get("expires_at"), now)
+    if left is None or left < 0 or left >= EXPIRY_WARN_DAYS:
+        return ""
+    when = "today" if left == 0 else "tomorrow" if left == 1 else f"in {left} days"
+    return (f"The MCP token {row.get('id')} ({row.get('name')}) ends {when} ({str(row.get('expires_at'))[:10]}). "
+            + RENEW.format(name=row.get("name") or "laptop", id=row.get("id")))
+
+
+def expiry_warnings(s: McpSettings, path: Path | None = None, now: dt.datetime | None = None) -> list[str]:
+    """The warnings of the token store: each active token that ends soon, and one line when every token has ended
+    (the server then refuses each token). No tokens: no warning."""
+    now = now or _now()
+    rows = load_tokens(s, path)
+    out = [w for w in (expiry_warning(r, now) for r in rows) if w]
+    alive = [r for r in rows if not r["revoked_at"] and (days_left(r["expires_at"], now) or 0) >= 0
+             and days_left(r["expires_at"], now) is not None]
+    if rows and not alive:
+        out.append("Every MCP token has ended or is revoked, so the MCP server refuses to start. "
+                   + RENEW.format(name="laptop", id="<id>").split(", then")[0] + ".")
+    return out
+
+
 def revoke(s: McpSettings, token_id: str, path: Path | None = None) -> bool:
     """Revoke a token. Return False when the id is unknown or already revoked."""
     with store_lock(s, path):

@@ -15,12 +15,14 @@ owner:
   name: Your Name
   email: you@example.com
 
-# The MCP server (`bookbot-mcp`, docs/mcp.md of bookbot). Make a token with `bookbot mcp token mint --name laptop`
-# and give it to the MCP client in BOOKBOT_MCP_TOKEN. The tokens file holds hashes only: you can commit it.
+# The MCP server (`bookbot-mcp`, docs/mcp.md of bookbot). Make a token and store it in the keychain, in one command
+# that you run yourself, in a terminal: `bookbot mcp token mint --name laptop --keychain`. It prints no secret. The
+# server reads the token from `token` below. The tokens file holds hashes only: you can commit it.
 mcp:
   token_prefix: books
   tokens_file: config/mcp-tokens.yaml
   audit_db: .ingest/mcp.db  # The audit log (SQLite). .ingest/ is not in git.
+  token: keychain:bookbot-mcp  # Where the token is: a reference, never the token. A second books repo: another name.
 
 names:
   snapshot_file: books/snapshot.json  # the digests of the closed years and months (bookbot snapshot.write)

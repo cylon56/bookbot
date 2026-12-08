@@ -86,6 +86,20 @@ def agent_settings_warnings(root) -> list[str]:
     return out
 
 
+def mcp_token_warnings(books) -> list[str]:
+    """A warning for each MCP token that ends within 14 days, and when every token has ended (bookbot.mcp.auth)."""
+    if books.mcp is None or books.owner is None:
+        return []
+    import yaml
+
+    from bookbot.mcp import auth  # No MCP SDK import.
+
+    try:
+        return auth.expiry_warnings(auth.settings_from_config(books))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        return [f"cannot read the MCP token store: {e}"]
+
+
 def _seconds(start: float) -> float:
     return round(time.perf_counter() - start, 3)
 
@@ -240,4 +254,4 @@ def check_all(inp: CheckIn) -> CheckOut:
     results += plugin_check(books)
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
                     at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
-                    warnings=agent_settings_warnings(books.root))
+                    warnings=agent_settings_warnings(books.root) + mcp_token_warnings(books))

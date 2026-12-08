@@ -239,6 +239,31 @@ New:
 Python 3.15. The tests run on 3.11, 3.13, 3.14 and 3.15 in CI. `bookbot-mcp` starts on 3.14 and 3.15 (the fix of
 the tool signatures for 3.14 is on this branch). So no install line needs `--python 3.13` any more.
 
+The MCP token can live in the keychain. Before, the client had to give the token in the env variable
+`BOOKBOT_MCP_TOKEN`: an `export` that a new Terminal window forgets, or the token in plain text in a client config.
+
+Changes that a repo must act on:
+
+- None. `BOOKBOT_MCP_TOKEN` works as before, and wins when it is set. To move a token to the keychain: add
+  `token: keychain:bookbot-mcp` to the `mcp:` section of `books.yaml`, run `bookbot mcp token mint --name laptop
+  --keychain`, remove the `env` of the server from the client config, and revoke the old token.
+
+New:
+
+- `books.yaml mcp.token`: a reference (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never a token.
+  The server reads it when `BOOKBOT_MCP_TOKEN` is not set. A value that the client did not expand
+  (`${BOOKBOT_MCP_TOKEN}`) counts as not set.
+- `bookbot mcp token mint --name X --keychain [REF]`: stores the new token in the keychain (macOS `security`, through
+  stdin; Linux `secret-tool`) and prints one JSON line with no secret. If the keychain refuses it, the new token is
+  revoked at once.
+- A secret reference can name the service and the account: `keychain:SERVICE/ACCOUNT`. A keychain name is letters,
+  digits and `. _ @ + -`. On macOS `BOOKBOT_KEYCHAIN_FILE` names a keychain file in place of the default one (for a
+  test or a sandbox).
+- A token that ends within 14 days gets a warning, with the commands that renew it: in `whoami` (`warnings`, and
+  `token_days_left`), in the `warnings` of `check.all`, and in `bookbot mcp token list` (`warnings`, and `days_left`
+  for each token). `check.all` also warns when every token has ended.
+- `bookbot init` writes `token: keychain:bookbot-mcp` in `books.yaml`, and its `.mcp.json` has no `env` any more.
+
 ## 0.4.0 (2026-12-07)
 
 Fixes of bugs that a new user meets first, and safer defaults. Read "Changes that a repo must act on" before you

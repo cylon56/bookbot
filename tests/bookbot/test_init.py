@@ -43,11 +43,11 @@ def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
     assert pipeline.steps == [] and pipeline.sources == []
     assert ops.run("pipeline.plan", {"root": str(root)})["ok"]
     assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
-        "type": "stdio", "command": "bookbot-mcp", "args": ["--root", "."],
-        "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}}
+        "type": "stdio", "command": "bookbot-mcp", "args": ["--root", "."]}  # The token: books.yaml mcp.token.
     # The MCP server needs owner: and mcp:, so `bookbot mcp token mint` works in a new repo.
     conf = yaml.safe_load((root / "books.yaml").read_text())
     assert set(conf["owner"]) == {"name", "email"} and conf["mcp"]["tokens_file"] == "config/mcp-tokens.yaml"
+    assert conf["mcp"]["token"] == "keychain:bookbot-mcp"  # A reference: the server reads the token there.
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
     assert hooks[0]["entry"] == "bookbot check.all --no-commands"
     ignore = (root / ".gitignore").read_text().splitlines()
@@ -151,8 +151,7 @@ def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     out = init(root, year=2026, uv=True if how == "flag" else None)
     assert out["ok"] and out["uv"] is True
     assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
-        "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."],
-        "env": {"BOOKBOT_MCP_TOKEN": "${BOOKBOT_MCP_TOKEN}"}}
+        "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]}
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
     assert hooks[0]["entry"] == "uv run bookbot check.all --no-commands"
 

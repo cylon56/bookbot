@@ -52,6 +52,22 @@ class McpConfig(BaseModel):
     config_file: str | None = None  # Server settings of the repo (for example push). Optional.
     # False: `bookbot mcp serve` also starts with no token (stdio, one person, one machine). See docs/mcp.md.
     require_token: bool = True
+    # Where the server finds its token when the env variable BOOKBOT_MCP_TOKEN is not set: a reference, never the
+    # token. keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME (bookbot.connectors.secrets).
+    # `bookbot mcp token mint --name X --keychain` stores a new token there.
+    token: str | None = None
+
+    @field_validator("token")
+    @classmethod
+    def _token_ref(cls, value: str | None) -> str | None:
+        from bookbot.connectors.secrets import SecretError, check_ref
+
+        if value is None:
+            return None
+        try:
+            return check_ref(value)
+        except SecretError as e:
+            raise ValueError(f"{e}. Never put the token itself in books.yaml") from None
 
     @field_validator("token_prefix")
     @classmethod

@@ -2,7 +2,10 @@
 
   bookbot mcp serve [--root DIR] [--read-only]        serve on stdio (the MCP client starts this)
   bookbot mcp token mint --name NAME [--days 90]      make an owner token. Only the token goes to stdout, one time.
-  bookbot mcp token list                              the tokens, never a secret (one JSON line)
+  bookbot mcp token mint --name NAME --keychain [REF] make one and store it in the keychain (REF, default: books.yaml
+                                                      mcp.token). It prints no secret: one JSON line.
+  bookbot mcp token list                              the tokens, never a secret (one JSON line). A token that ends
+                                                      within 14 days gets a warning.
   bookbot mcp token revoke ID                         revoke a token (one JSON line)
 
 `bookbot-mcp` is the same command. With no command, or with options only, it serves: `bookbot-mcp --root DIR`.
@@ -34,6 +37,9 @@ def _parser() -> argparse.ArgumentParser:
     m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
     m.add_argument("--name", required=True, help="the device or the client, for example laptop")
     m.add_argument("--days", type=int, default=90, help="valid for this many days (default: %(default)s)")
+    m.add_argument("--keychain", nargs="?", const="", default=None, metavar="REF",
+                   help="store the token in the keychain and print no secret. REF: keychain:NAME (default: "
+                        "books.yaml mcp.token)")
     tsub.add_parser("list", help="the tokens, never a secret")
     r = tsub.add_parser("revoke", help="revoke a token")
     r.add_argument("id", help="the id of the token (see list)")
@@ -48,11 +54,13 @@ def _token(args) -> int:
 
     try:
         books = load_books(args.root) if args.root else load_books(find_root())
-        settings = auth.settings_from_config(books)
+        settings = auth.settings_from_config(books)  # Also refuses books.yaml with no mcp: section.
     except (ConfigError, FileNotFoundError, PermissionError, ValueError) as e:
         print(json.dumps({"ok": False, "error": f"{e}. See docs/mcp.md."}))
         return 2
     try:
+        if args.token_command == "mint" and args.keychain is not None:
+            return _mint_to_keychain(books, settings, args)
         if args.token_command == "mint":
             token_id, token = auth.mint(settings, args.name, days=args.days)
             print(f"Token {token_id} ({args.name}), owner, valid {args.days} days. It is shown one time, on stdout. "
@@ -61,7 +69,8 @@ def _token(args) -> int:
             print(token)
             return 0
         if args.token_command == "list":
-            print(json.dumps({"ok": True, "tokens": auth.list_tokens(settings)}, sort_keys=True))
+            rows = [r | {"days_left": auth.days_left(r["expires_at"])} for r in auth.list_tokens(settings)]
+            print(json.dumps({"ok": True, "tokens": rows, "warnings": auth.expiry_warnings(settings)}, sort_keys=True))
             return 0
         ok = auth.revoke(settings, args.id)
         print(json.dumps({"ok": ok, "id": args.id} | ({} if ok else {"error": f"no active token {args.id!r}"})))
@@ -69,6 +78,43 @@ def _token(args) -> int:
     except ValueError as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
+
+
+def _mint_to_keychain(books, settings, args) -> int:
+    """Mint a token and store it at a keychain reference. The token is never printed. If the keychain refuses it,
+    the new token is revoked at once."""
+    from bookbot.connectors import secrets
+    from bookbot.mcp import auth
+
+    configured = books.mcp.token or ""
+    ref = args.keychain or configured
+    if not ref.startswith("keychain:"):
+        print(json.dumps({"ok": False, "error": "where in the keychain? Give --keychain keychain:bookbot-mcp, or set "
+                          "`token: keychain:bookbot-mcp` in the mcp: section of books.yaml. Nothing was made."}))
+        return 2
+    try:
+        secrets.check_ref(ref)
+    except secrets.SecretError as e:
+        print(json.dumps({"ok": False, "error": f"{e}. Nothing was made."}))
+        return 2
+    token_id, token = auth.mint(settings, args.name, days=args.days)
+    try:
+        secrets.store(ref, token)
+        if secrets.resolve(ref) != token:
+            raise secrets.SecretError("the keychain does not give back the stored token")
+    except secrets.SecretError as e:
+        auth.revoke(settings, token_id)
+        print(json.dumps({"ok": False, "error": f"{e}. The new token {token_id} was revoked: nothing works with it."}))
+        return 2
+    expires = next((r["expires_at"] for r in auth.list_tokens(settings) if r["id"] == token_id), "")
+    notes = [f"The token {token_id} ({args.name}) is in the keychain at {ref}. It was not shown. It ends on "
+             f"{expires[:10]}. {settings.tokens_path.name} holds its hash only: commit it."]
+    if configured != ref:
+        notes.append(f"books.yaml mcp.token is {configured or 'not set'}: set it to {ref}, so that the server finds "
+                     "the token.")
+    print(json.dumps({"ok": True, "id": token_id, "name": args.name, "expires_at": expires, "stored": ref,
+                      "message": " ".join(notes)}, sort_keys=True))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

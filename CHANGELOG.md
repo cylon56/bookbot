@@ -201,7 +201,7 @@ New, safer ingestion:
 - One bad amount from a feed skips its line, not the step: a `BAD AMOUNT` alert for a non-number, NaN, Infinity or
   more than 15 digits before the point. An amount is always written in plain digits (never `1E-7`).
 
-Fixes (from a review of the connectors before the release; the `csv` merge and the `NOT OPEN` lines are above):
+Fixes (the connector ones are from a review before the release; the `csv` merge and the `NOT OPEN` lines are above):
 
 - `evm`: a swap kept one token leg (each leg got the id `t0` when the explorer gave no log index), and the internal
   transfers of a Blockscout window were one line. A token leg is now `t<n>`, its number in the transaction, and the
@@ -211,6 +211,7 @@ Fixes (from a review of the connectors before the release; the `csv` merge and t
 - One bad amount (`12,34`, `NaN`, `1E-7`) stopped the whole step, and the retry failed the same way. Now it gives
   `BAD AMOUNT` (above).
 - `ofx`: an empty leaf in an OFX 1 file (`<DTUSER>` with no value) hid the fields after it, and the line was dropped.
+- The sdist holds only the package, the docs and the top files. A pattern of its list also took `tests/bookbot/`.
 
 Security:
 

@@ -365,8 +365,7 @@ def test_a_keychain_reference_can_name_the_service_and_the_account():
     secret_refs.resolve("keychain:sf-home", run=run, platform="darwin")
     assert run.calls[-1][0] == ["security", "find-generic-password", "-s", "sf-home", "-a", "bookbot", "-w"]
     secret_refs.resolve("keychain:ccl-books-simplefin/access-url", run=run, platform="linux")
-    assert run.calls[-1][0] == ["secret-tool", "lookup", "service", "bookbot", "name",
-                                "ccl-books-simplefin/access-url"]
+    assert run.calls[-1][0] == ["secret-tool", "lookup", "service", "ccl-books-simplefin", "account", "access-url"]
     store = FakeRun()
     secret_refs.store("keychain:svc/acct", ACCESS, run=store, platform="darwin")
     assert store.calls[0][1].startswith('add-generic-password -U -s "svc" -a "acct" -w ')

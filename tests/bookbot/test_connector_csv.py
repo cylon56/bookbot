@@ -503,7 +503,12 @@ def test_a_dry_run_of_the_pipeline_shows_the_new_lines_in_plain_words(repo):
 
 
 def test_a_dry_run_that_would_fail_is_not_ok(repo):
-    drop(repo, "card.csv", CARD.replace("12/01/2026,CORNER", "12/01/2025,CORNER"))
+    """A balance of the book on 2026-12-02 holds now. The CSV has a late line of 2026-12-01, so the checks fail on a
+    copy with the new lines: the dry run says so and is not ok. (A line dated before the open of its account is
+    held with an alert, so it does not make a dry run fail.)"""
+    accounts = repo / "home" / "ledger" / "csv-accounts.beancount"
+    accounts.write_text(accounts.read_text() + "2026-12-02 balance Liabilities:Card:Example  0.00 USD\n")
+    drop(repo, "card.csv", CARD)
     out = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"]})
     (p,) = out["previews"]
     assert not out["ok"] and p["would_fail"] is True and "would FAIL" in p["summary"]

@@ -159,7 +159,7 @@ secret: keychain:my-books-simplefin/access-url
 
 - macOS: `security find-generic-password -s my-books-simplefin -a access-url -w`. The item is used as it is; nothing
   is stored again.
-- Linux (`secret-tool`): attributes `service=bookbot name=my-books-simplefin/access-url`, as `store` writes them.
+- Linux (`secret-tool`): attributes `service=my-books-simplefin account=access-url`, as `store` writes them.
 - The first `/` splits the service and the account. A name with a quote, a backslash or a control character is
   refused. `keychain:NAME` works as before.
 

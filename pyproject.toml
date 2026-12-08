@@ -91,6 +91,9 @@ extend-include = ["scripts/hooks/pre-push"]  # A Python script with no .py suffi
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 
+[tool.ruff.lint.per-file-ignores]
+"docs/img/src/*.py" = ["E501"]  # SVG text in f-strings: an alt text is one long line.
+
 [tool.ruff.lint.pycodestyle]
 max-line-length = 170           # E501 only. Some lines (mostly test data) are longer than 120. Do not make it worse.
 

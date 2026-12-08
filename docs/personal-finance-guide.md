@@ -440,7 +440,7 @@ YNAB): give `columns`, as for a bank CSV.
 
 ### Bank sync with SimpleFIN
 
-SimpleFIN Bridge is a paid service (a few dollars a month) that connects to your banks and lets bookbot fetch the new
+SimpleFIN Bridge is a paid service (about $15 a year) that connects to your banks and lets bookbot fetch the new
 lines each day. You sign up on its site and connect the banks there. bookbot never sees your bank password.
 
 The step names its secret by a reference: `secret: keychain:bookbot-simplefin`. You claim the setup token **in a

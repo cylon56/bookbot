@@ -3,6 +3,11 @@
   bookbot init mybooks                 an empty book "personal": books.yaml, the ledger files, the agent rules
   bookbot init mybooks --demo          the same, with two years of invented data, 2024 locked, and a snapshot
   bookbot init mybooks --name home     the book id is "home"
+  bookbot init mybooks --household     a household starter kit: ~19 plain everyday accounts opened on 1 January of
+                                       this year, the MCP server with no token (books.yaml mcp.require_token false:
+                                       one person, one computer, stdio), and plain-words Claude Code skills
+                                       (.claude/skills/books-household, books-import, books-review, books-edit,
+                                       books-month, books-undo). Not with --demo
   bookbot init mybooks --uv            .mcp.json and the pre-commit hook run `uv run ...` (a uv project). The default
                                        is --uv when the folder has a uv.lock or a pyproject.toml; --no-uv turns it off
 
@@ -85,8 +90,27 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
     return {**files, ".mcp.json": json.dumps(mcp, indent=2) + "\n", ".pre-commit-config.yaml": hook}
 
 
-def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str]:
-    """The files of a new repo with an empty book: path (from the repo root) -> text. uv: a uv project (_uv_files)."""
+HOUSEHOLD = FILES / "household"
+HOUSEHOLD_SKILLS = ("books-household", "books-import", "books-review", "books-edit", "books-month", "books-undo")
+MCP_BLOCK = re.compile(r"^# The MCP server .*?^  token: [^\n]*\n", re.M | re.S)  # The mcp: section of books.yaml.
+
+
+def _household(files: dict[str, str], name: str, v: dict[str, str]) -> dict[str, str]:
+    """The files of --household: the starter accounts of a household, the MCP server with no token (one person, one
+    computer, stdio: mcp.require_token false), and the plain-words skills of Claude Code."""
+    book = f"books/{name}"
+    books_yaml, n = MCP_BLOCK.subn(_template("household/mcp.yaml", **v).replace("\\", "\\\\"), files["books.yaml"])
+    if n != 1:
+        raise InitError("the books.yaml template has no mcp: section to replace (a bug of bookbot)")
+    out = {**files, "books.yaml": books_yaml, f"{book}/accounts.beancount": _template("household/accounts.beancount", **v)}
+    for skill in HOUSEHOLD_SKILLS:
+        out[f".claude/skills/{skill}/SKILL.md"] = _template(f"household/{skill}.md", **v)
+    return out
+
+
+def plan(name: str, *, year: int, title: str, uv: bool = False, household: bool = False) -> dict[str, str]:
+    """The files of a new repo with an empty book: path (from the repo root) -> text. uv: a uv project (_uv_files).
+    household: the household starter kit (_household)."""
     book = f"books/{name}"
     from bookbot import __version__
 
@@ -114,6 +138,8 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         ".claude/settings.json": _template("claude-settings.json", **v),
         ".claude/skills/books-setup/SKILL.md": _template("books-setup-skill.md", **v),
     }
+    if household:
+        files = _household(files, name, v)
     return _uv_files(files) if uv else files
 
 
@@ -176,10 +202,13 @@ def demo_files(name: str, uv: bool = False) -> dict[str, str]:
 
 
 def init(target: Path | str, *, name: str = "personal", demo: bool = False, year: int | None = None,
-         dry_run: bool = False, uv: bool | None = None) -> dict:
+         dry_run: bool = False, uv: bool | None = None, household: bool = False) -> dict:
     """Write a new repo in target (a new or an existing folder). Return the result as data. Raise InitError when the
     name is bad or a file exists (then nothing is written). uv: run bookbot with `uv run` in .mcp.json and the
-    pre-commit hook; None: when target is a uv project (uv_project)."""
+    pre-commit hook; None: when target is a uv project (uv_project). household: the household starter kit (not with
+    demo: the demo has its own accounts)."""
+    if demo and household:
+        raise InitError("--household and --demo do not go together: the demo has its own invented accounts. Use one")
     if not NAME.match(name):
         raise InitError(f"the book name is lower case letters, digits, '-' and '_', and starts with a letter: "
                         f"not {name!r}")
@@ -188,15 +217,16 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
         raise InitError(f"{target} exists and is not a folder")
     title = DEMO_TITLE if demo else f"The {name} book"
     uv = uv_project(target) if uv is None else uv
-    files = demo_files(name, uv) if demo else plan(name, year=year or dt.date.today().year, title=title, uv=uv)
+    files = demo_files(name, uv) if demo else plan(name, year=year or dt.date.today().year, title=title, uv=uv,
+                                                   household=household)
     snapshot_rel = "books/snapshot.json"
     there = sorted(p for p in [*files, snapshot_rel] if (target / p).exists() or (target / p).is_symlink())
     if there:
         raise InitError(f"{target} has {len(there)} of the files already ({', '.join(there[:5])}"
                         f"{', ...' if len(there) > 5 else ''}). bookbot init does not overwrite a file. Use a new "
                         "folder, or move those files away")
-    out = {"ok": True, "root": str(target), "book": name, "demo": demo, "dry_run": dry_run, "uv": uv,
-           "files": sorted([*files, snapshot_rel]), "locked": [], "checks": None}
+    out = {"ok": True, "root": str(target), "book": name, "demo": demo, "household": household, "dry_run": dry_run,
+           "uv": uv, "files": sorted([*files, snapshot_rel]), "locked": [], "checks": None}
     if dry_run:
         return out
     for rel, text in files.items():
@@ -205,12 +235,20 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
         with open(path, "x", encoding="utf-8", newline="\n") as f:  # "x": never over a file that came between the check and the write.
             f.write(text)
     (target / "inbox").mkdir(exist_ok=True)  # Where the exports of banks and apps go. Not in git (.gitignore).
-    return {**out, **_finish(target.resolve(), name, demo, out["files"])}
+    done = {**out, **_finish(target.resolve(), name, demo, out["files"])}
+    return {**done, "next": [*done["next"], *HOUSEHOLD_NEXT]} if household and "next" in done else done
 
 
 NEXT = ["git init (if this folder is not a repo yet), then commit the files", "bookbot check.all",
         "pre-commit install (optional: it runs bookbot check.all before each commit)",
         "read AGENTS.md: the rules for an agent in this repo"]
+HOUSEHOLD_NEXT = [
+    "bookbot mcp setup --client claude-code --no-dry-run (no token needed: books.yaml has mcp.require_token false)",
+    "bookbot shortcut (a dry run), then bookbot shortcut --no-dry-run: double-click launchers for Claude and the "
+    "dashboards",
+    "after the setup: bookbot mcp lock-household (a dry run), then --no-dry-run: Claude Code in this folder can then no "
+    "longer run commands, edit files, use the web or make worktrees (its read tools, and other MCP servers or "
+    "connectors that you turned on, are not covered)"]
 
 
 def _finish(root: Path, name: str, demo: bool, files: list[str]) -> dict:
@@ -238,7 +276,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bookbot init", description=__doc__.splitlines()[0],
                                  epilog="It prints one JSON line. Exit 0, 1 (a check failed) or 2 (nothing written).")
     ap.add_argument("dir", help="the folder of the new repo (new, or one without these files)")
-    ap.add_argument("--demo", action="store_true", help="fill the book with invented data, lock 2024, write a snapshot")
+    kind = ap.add_mutually_exclusive_group()
+    kind.add_argument("--demo", action="store_true", help="fill the book with invented data, lock 2024, write a "
+                      "snapshot")
+    kind.add_argument("--household", action="store_true", help="a household starter kit: plain everyday accounts, "
+                      "the MCP server with no token (one person, one computer), and plain-words Claude Code skills")
     ap.add_argument("--name", default="personal", help="the book id (default: personal)")
     ap.add_argument("--year", type=int, default=None, help="the first year file (default: this year; not with --demo)")
     ap.add_argument("--dry-run", action="store_true", help="list the files and write nothing")
@@ -247,7 +289,8 @@ def main(argv: list[str] | None = None) -> int:
                          "pyproject.toml)")
     args = ap.parse_args(argv)
     try:
-        out = init(args.dir, name=args.name, demo=args.demo, year=args.year, dry_run=args.dry_run, uv=args.uv)
+        out = init(args.dir, name=args.name, demo=args.demo, year=args.year, dry_run=args.dry_run, uv=args.uv,
+                   household=args.household)
     except InitError as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2

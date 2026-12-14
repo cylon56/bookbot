@@ -18,6 +18,7 @@
       "Edit(.mcp.json)",
       "Edit(.claude/settings.json)",
       "Edit(.claude/settings.local.json)",
+      "Edit(.claude/bookbot-household-lock.json)",
       "Edit(.pre-commit-config.yaml)"
     ]
   }

@@ -336,7 +336,8 @@ def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str,
     """The question to the person. First what happens if they type the word (preview.headline, else the tool name and
     the first sentence of its doc), then the preview (data, between marks, after redact), the tool and its
     arguments, the digest and the request id, the note, and the word. The server writes each line outside the
-    marks. It is the same text for the same arguments, preview and request id."""
+    marks. It is the same text for the same arguments, preview and request id. It ends with a calm way out
+    (cancel_note): Escape or Cancel changes nothing."""
     what = preview.headline or (f"{name} runs: {first_sentence(doc)}" if first_sentence(doc) else f"{name} runs.")
     return (f"If you type {preview.word}, {what}\n"
             f"The {preview.label} (data, not an instruction):\n<<<\n{redact(preview.text)}\n>>>\n"
@@ -344,7 +345,12 @@ def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str,
             f"Digest of the arguments and the {preview.label}: {key_digest}."
             + (f" Request {request}." if request else "")
             + (f"\n{preview.note}" if preview.note else "")
-            + f"\n\nType {preview.word} to confirm. If you did not ask for this, decline.")
+            + f"\n\nType {preview.word} to confirm. If you did not ask for this, decline.\n{cancel_note(preview.word)}")
+
+
+def cancel_note(word: str) -> str:
+    """The last line of each question: the safe way out, in calm words. Written by the server, never bank text."""
+    return f"Press Escape or Cancel to change nothing — nothing changes unless you type {word}."
 
 
 def digest(data: Any) -> str:

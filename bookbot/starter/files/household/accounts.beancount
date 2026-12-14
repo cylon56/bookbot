@@ -1,0 +1,32 @@
+; The accounts of the {{name}} book: a plain starter set for a household. bookbot init --household wrote them. Rename
+; or add accounts with the bookbot tool accounts.add (ask Claude: "add an account for my car loan"). An account opens
+; on or before the day of its first entry.
+
+; Money you have
+{{year}}-01-01 open Assets:Bank:Checking              USD  ; your everyday bank account
+{{year}}-01-01 open Assets:Bank:Savings               USD  ; savings
+{{year}}-01-01 open Assets:Transfers:Card-Payments    USD  ; a payment from the bank to the card passes through here
+
+; Money you owe
+{{year}}-01-01 open Liabilities:CreditCard            USD  ; your credit card
+
+; Money that comes in
+{{year}}-01-01 open Income:Salary                     USD  ; pay from work
+{{year}}-01-01 open Income:Other                      USD  ; interest, refunds, gifts you get, and the like
+{{year}}-01-01 open Income:Uncategorized              USD  ; money in that waits for you to say what it is
+
+; Money that goes out
+{{year}}-01-01 open Expenses:Housing                  USD  ; rent or mortgage, utilities, insurance of the home
+{{year}}-01-01 open Expenses:Groceries                USD
+{{year}}-01-01 open Expenses:Dining                   USD  ; restaurants, cafes, take-away
+{{year}}-01-01 open Expenses:Transport                USD  ; fuel, transit, parking, rides, car costs
+{{year}}-01-01 open Expenses:Health                   USD  ; doctor, pharmacy, health insurance
+{{year}}-01-01 open Expenses:Home-Supplies            USD  ; things for the home, cleaning, small repairs
+{{year}}-01-01 open Expenses:Subscriptions            USD  ; phone, internet, streaming, apps
+{{year}}-01-01 open Expenses:Personal                 USD  ; clothes, hair, hobbies
+{{year}}-01-01 open Expenses:Travel                   USD
+{{year}}-01-01 open Expenses:Gifts                    USD  ; gifts and donations you give
+{{year}}-01-01 open Expenses:Uncategorized            USD  ; money out that waits for you to say what it is
+
+; Where the starting balances come from (the balance of each account on the day you start)
+{{year}}-01-01 open Equity:Opening-Balances           USD

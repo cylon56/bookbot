@@ -34,6 +34,66 @@ Changes that a repo should act on:
 - On Windows, a books folder outside the user's profile is refused (there is no owner id to check). Move the books
   into the profile, or set `BOOKBOT_TRUST_ROOT=1` if you trust the folder. Before, Windows trusted every folder.
 
+New for a household, and for an owner who does not use a terminal:
+
+- `bookbot init --household`: plain starter accounts (Checking, Savings, a credit card, a card-payments transfer
+  account, Salary, Other income, Housing, Groceries, Dining, Transport, Health, Home supplies, Subscriptions,
+  Personal, Travel, Gifts, Uncategorized in and out, Opening balances) opened on 1 January; `mcp: {require_token:
+  false}` (one person, one computer, stdio: no token that ends after 90 days; a comment says how to turn tokens on);
+  and six Claude Code skills (`books-household`, `/books-import`, `/books-review`, `/books-edit`, `/books-month`,
+  `/books-undo`) that speak plain personal-finance English and use only the bounded MCP tools. Not with `--demo`.
+  `bookbot mcp setup` no longer asks for a token when books.yaml has `require_token: false` and no `mcp.token`.
+- `bookbot mcp lock-household [--unlock] [--no-dry-run]` (a dry run by default; terminal only, never an MCP tool):
+  after the setup, `.claude/settings.json` denies the whole tools `Bash`, `PowerShell`, `Write`, `Edit`,
+  `NotebookEdit`, `WebFetch`, `WebSearch` and `EnterWorktree` (a deny rule is a real block in Claude Code; an allow
+  rule only skips a question), and pre-approves only the bookbot tools that read, for the servers `books` and
+  `bookbot`. The write tools still ask for their word. It does not cover Claude Code's read tools, or other MCP
+  servers and connectors that the owner turned on. What it added goes to `.claude/bookbot-household-lock.json`;
+  `--unlock` takes away only those rules, never one of the owner's (no record: no change). It is not an OS
+  boundary: the output says so. The starter settings deny `Edit(.claude/bookbot-household-lock.json)`.
+- `bookbot mcp token renew --name NAME [--keychain [REF]] [--days 90]`: a new token for the name, then each older
+  active token of that name is revoked, in one step (`auth.renew`, `auth.revoke_named`). A name with no active token
+  is refused, with the names that are there. With `--keychain` it prints no secret; when the keychain refuses, the
+  new token is revoked, the secret that was in the keychain goes back (`token mint --keychain` does the same now), and
+  the old tokens still work. The expiry warning now names this command.
+- With `mcp.require_token: false`, `bookbot doctor` says `mcp token: not required (require_token: false)` (ok), and
+  `bookbot mcp setup` says the token is not required, with no note to make one.
+- The MCP server tells a client that reads no `AGENTS.md` (Claude Desktop) how to behave: new `instructions` (plain
+  personal-finance English, no raw JSON, the bounded tools instead of file edits, never a password, a token or the
+  word in the chat), six prompts (`import_statement`, `review_waiting`, `edit_transaction`, `monthly_summary`,
+  `undo_last`, `help_books`) and the resource `bookbot://glossary` (`bookbot.mcp.guide`). They read no data and
+  change nothing.
+- `bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]`: Fava on `127.0.0.1` only, on
+  the port (1024 to 65535) or the next free one, with a plain message, and the Dashboards page in the browser
+  (`bookbot.launch`). Ctrl+C, a SIGTERM or an error stops Fava too: it is never left running alone. `--read-only`
+  passes Fava's own `--read-only` (no editor, and the Bookbot page runs nothing). A book with no
+  transaction opens Fava's main page with "No transactions yet — import your first statement to see your
+  dashboards": fava-dashboards 2.1.0 refuses an empty book in its own Python endpoint, before `dashboards.tsx` runs,
+  so the starter pages cannot catch it. Only this command opens a browser; the MCP server never does.
+- `bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run]` (a dry run by
+  default; `--book` is needed when books.yaml has more than one book, and goes to the Dashboards launcher): two
+  double-click launchers, "My Books (Claude)" and "My Books (Dashboards)" (macOS `.command`, Linux `.desktop`,
+  Windows `.cmd` with CRLF, delayed expansion off and a pause on an error). They never pass a flag that skips Claude
+  Code's questions. Each path is quoted for its platform; a path with a control character (and on Windows a `"`,
+  `%` or `^`) is refused. An existing launcher is never overwritten.
+- The Bookbot page in Fava: two groups, "Check & view" and "Make changes" (labelled "preview only" while writes are
+  off, the default: SECURITY.md is unchanged), plain-English labels ("Check my books", "Review waiting", "Recent
+  changes", "Refresh plan", ...), a visible `<label>` for each required box and a visible hint for each button, the
+  result in plain words first (summary, what it found for each read button, changes, warnings, problems) with the
+  JSON in "Technical details (JSON)" (open when there are no plain words), and a polite live region
+  (`role="status"`, no `aria-busy`). The buttons are off while a run or a question is open, and an answer of an
+  older click is never shown. With writes on, `window.prompt` is gone: an inline form under the result asks for the
+  word, with Cancel first (Escape cancels too); Confirm is `aria-disabled` until the word is right, and a wrong word
+  is said out loud (`role="alert"`).
+
+Changes that a repo should act on, from these:
+
+- The question of a confirming MCP tool has one more last line: `Press Escape or Cancel to change nothing — nothing
+  changes unless you type <WORD>.` A test that checks the end of the question (as the host kit's do) needs it. The
+  first line is as before: written by the server, never bank text.
+- The Bookbot page of Fava uses the boxes `bookbot-read`, `bookbot-write`, `bookbot-confirm` and `bookbot-result`
+  (a `div`, no longer a `pre`). A copy of the old template (one `bookbot-buttons` box) still works.
+
 New: typed, dry-run-first edits of the books (`bookbot.edit`), so an agent never edits a `.beancount` file by hand.
 Each write refuses a locked year or month, checks that every account exists and is open on the day, never changes
 the date of an entry or its bank or card posting, runs `check.all` after the write (no pickle cache) and puts every

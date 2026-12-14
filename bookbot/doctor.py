@@ -366,8 +366,11 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
                         "no mcp.token, so doctor cannot check it",
                         "Add `token: <reference>` (keychain:SERVICE/ACCOUNT or env:NAME: where your server reads it) "
                         "to the mcp: section of books.yaml."))
+    elif not token and not books.mcp.require_token:
+        rows.append(Row("mcp token", "ok", "not required (require_token: false): the server starts with no token "
+                        "(one person, one computer, stdio)"))
     elif not token:
-        rows.append(Row("mcp token", "fail" if books.mcp.require_token else "info",
+        rows.append(Row("mcp token", "fail",
                         f"no token at {where}" if ref or raw else
                         "no token: books.yaml has no mcp.token, and BOOKBOT_MCP_TOKEN is not set",
                         mint if ref else "Add `token: keychain:bookbot-mcp` to the mcp: section of books.yaml, then: "

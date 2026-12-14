@@ -88,7 +88,7 @@ def test_a_bad_request_is_a_400_with_a_message(client):
 
 def test_the_page_and_its_script_are_served(client):
     page = client.get(f"{client.base}/", headers=LOCAL)
-    assert page.status_code == 200 and b"bookbot-buttons" in page.data
+    assert page.status_code == 200 and b'id="bookbot-result" role="status" aria-live="polite"' in page.data and b"bookbot-write" in page.data
     script = client.get(client.base.replace("/extension/", "/extension_js_module/") + ".js", headers=LOCAL)
     assert script.status_code == 200 and b"onExtensionPageLoad" in script.data
 

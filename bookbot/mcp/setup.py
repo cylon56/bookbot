@@ -253,6 +253,9 @@ def _write(change: Change, stamp: str) -> str:
     return backup
 
 
+NOT_REQUIRED = "not required (require_token: false)"  # The token state when books.yaml turns the token off.
+
+
 def token_state(root: Path) -> tuple[str, str]:
     """(where the server finds its token, a note when it is not there yet). It never shows a token."""
     from bookbot.config import ConfigError, load_books
@@ -265,6 +268,8 @@ def token_state(root: Path) -> tuple[str, str]:
     if books.mcp is None or books.owner is None:
         return "", "books.yaml has no `owner:` or no `mcp:` section: the server will not start (see docs/mcp.md)."
     ref = books.mcp.token or ""
+    if not ref and not books.mcp.require_token:
+        return "", NOT_REQUIRED  # Household mode (bookbot init --household): stdio, one person, no token to find.
     if not ref:
         return "", ("books.yaml has no `mcp.token`, so the server needs BOOKBOT_MCP_TOKEN in its environment, and "
                     "this config does not give it. Add `token: keychain:bookbot-mcp` to the mcp: section of "
@@ -364,8 +369,9 @@ def text(out: dict) -> str:
     lines = [f"bookbot mcp setup: {out['client']}{' (' + out['scope'] + ' scope)' if out['scope'] else ''}"
              f"{': a dry run, nothing changed' if out['dry_run'] and out['changes'] else ''}", "",
              "The server: " + " ".join(s["command"] if isinstance(s["command"], list) else [s["command"], *s["args"]]),
-             f"The token: {'from the keychain (' + out['token'] + ')' if out['token'] else 'not set up'}. No file "
-             "gets the token.", ""]
+             ("The token: " + ("from the keychain (" + out["token"] + ")" if out["token"] else
+                               NOT_REQUIRED if out["token_note"] == NOT_REQUIRED else "not set up")
+              + ". No file gets the token."), ""]
     if out.get("snippet"):
         lines += ["The entry, for a client with an `mcpServers` file:", "", out["snippet"], ""]
     for i, c in enumerate(out["changes"], 1):
@@ -375,7 +381,7 @@ def text(out: dict) -> str:
             lines += ["", c["diff"], ""]
     if out["backups"]:
         lines += ["A copy of each old file: " + ", ".join(out["backups"]), ""]
-    if out["token_note"]:
+    if out["token_note"] and out["token_note"] != NOT_REQUIRED:
         lines += ["Note: " + out["token_note"], ""]
     if out.get("commit_note"):
         lines += ["Note: " + out["commit_note"], ""]

@@ -44,7 +44,8 @@ def test_the_form_says_first_what_the_word_does_then_the_counts_the_entries_and_
     after = text.split(">>>\n")[1]
     assert after.startswith('Tool: pipeline.execute. Arguments: {"commit": true, "only": ["card"]}\n')
     assert "Digest of the arguments and the dry run: 0000000000000000. Request 1a2b3c4d." in after
-    assert text.endswith("\n\nType REFRESH to confirm. If you did not ask for this, decline.")
+    assert text.endswith("\n\nType REFRESH to confirm. If you did not ask for this, decline.\n"
+                         "Press Escape or Cancel to change nothing — nothing changes unless you type REFRESH.")
     assert text == form(result())  # The same result, the same text.
 
 

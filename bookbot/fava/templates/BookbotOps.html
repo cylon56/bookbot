@@ -7,7 +7,18 @@
   {% for problem in extension.load_problems %}
   <p><strong>Not loaded:</strong> {{ problem }} Run <code>bookbot plugins.doctor</code> to see more.</p>
   {% endfor %}
-  <p>Each button runs one operation. The CLI (<code>bookbot</code>) and the MCP tools run the same code.</p>
-  <div id="bookbot-buttons"></div>
-  <pre id="bookbot-result" style="white-space: pre-wrap"></pre>
+  <p>Check your books and see what bookbot would do. Claude, the <code>bookbot</code> command and these buttons run
+    the same code.</p>
+  <section aria-labelledby="bookbot-read-title">
+    <h3 id="bookbot-read-title">Check &amp; view</h3>
+    <p class="bookbot-hint">These change nothing.</p>
+    <div id="bookbot-read"></div>
+  </section>
+  <section aria-labelledby="bookbot-write-title">
+    <h3 id="bookbot-write-title">Make changes</h3>
+    <p class="bookbot-hint" id="bookbot-write-hint">Each change shows a preview first.</p>
+    <div id="bookbot-write"></div>
+  </section>
+  <div id="bookbot-result" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></div>
+  <div id="bookbot-confirm"></div>
 </div>

@@ -8,9 +8,16 @@
   bookbot mcp setup --client claude-code|claude-desktop|opencode|generic [--scope project|local] [--no-dry-run]
                                                       write the config of an MCP client (bookbot.mcp.setup). A dry
                                                       run by default: it shows the diff.
+  bookbot mcp token renew --name NAME [--keychain [REF]] [--days 90]
+                                                      make a fresh token for NAME and revoke each older active token
+                                                      of that name, in one step. With --keychain: no secret printed.
   bookbot mcp token list                              the tokens, never a secret (one JSON line). A token that ends
                                                       within 14 days gets a warning.
   bookbot mcp token revoke ID                         revoke a token (one JSON line)
+  bookbot mcp lock-household [--unlock] [--no-dry-run]
+                                                      after the setup: deny Claude Code the tools that run commands
+                                                      or edit files in the books folder (bookbot.mcp.household). A
+                                                      dry run by default.
 
 `bookbot-mcp` is the same command. With no command, or with options only, it serves: `bookbot-mcp --root DIR`.
 The token commands need no MCP SDK. They take --root too. The token store is books.yaml `mcp.tokens_file`: it
@@ -25,7 +32,7 @@ import sys
 
 from bookbot.config import ConfigError
 
-COMMANDS = ("serve", "setup", "token")
+COMMANDS = ("serve", "setup", "token", "lock-household")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -51,7 +58,16 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("--command", dest="server_command", default="", help="the full path of bookbot-mcp (default: the one of this install)")
     u.add_argument("--no-dry-run", action="store_true", help="write the files. Default: show the diff only")
     u.add_argument("--json", action="store_true", help="one JSON line, for an agent")
-    t = sub.add_parser("token", help="make, list or revoke a token")
+    from bookbot.mcp import household
+
+    h = sub.add_parser("lock-household", help="after the setup: deny Claude Code the tools that run commands or edit "
+                       "files here (a dry run by default)", description=household.__doc__,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    h.add_argument("--unlock", action="store_true", help="take the rules of the lock away again (for a setup task)")
+    h.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
+    h.add_argument("--no-dry-run", action="store_true", help="write the file. Default: show the diff only")
+    h.add_argument("--json", action="store_true", help="one JSON line, for an agent")
+    t = sub.add_parser("token", help="make, renew, list or revoke a token")
     tsub = t.add_subparsers(dest="token_command", required=True)
     m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
     m.add_argument("--name", required=True, help="the device or the client, for example laptop")
@@ -59,10 +75,16 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("--keychain", nargs="?", const="", default=None, metavar="REF",
                    help="store the token in the keychain and print no secret. REF: keychain:NAME (default: "
                         "books.yaml mcp.token)")
+    n = tsub.add_parser("renew", help="a fresh token for NAME; each older active token of that name is revoked")
+    n.add_argument("--name", required=True, help="the name of the token to renew, for example laptop")
+    n.add_argument("--days", type=int, default=90, help="the new one is valid for this many days (default: %(default)s)")
+    n.add_argument("--keychain", nargs="?", const="", default=None, metavar="REF",
+                   help="store the new token in the keychain and print no secret. REF: keychain:NAME (default: "
+                        "books.yaml mcp.token)")
     tsub.add_parser("list", help="the tokens, never a secret")
     r = tsub.add_parser("revoke", help="revoke a token")
     r.add_argument("id", help="the id of the token (see list)")
-    for p in (m, tsub.choices["list"], r):
+    for p in (m, n, tsub.choices["list"], r):
         p.add_argument("--root", default=None, help="the repo root (a folder with books.yaml)")
     return ap
 
@@ -78,8 +100,16 @@ def _token(args) -> int:
         print(json.dumps({"ok": False, "error": f"{e}. See docs/mcp.md."}))
         return 2
     try:
-        if args.token_command == "mint" and args.keychain is not None:
-            return _mint_to_keychain(books, settings, args)
+        if args.token_command in ("mint", "renew") and args.keychain is not None:
+            return _mint_to_keychain(books, settings, args, renew=args.token_command == "renew")
+        if args.token_command == "renew":
+            token_id, token, revoked = auth.renew(settings, args.name, days=args.days)
+            gone = f"It revoked {', '.join(revoked)}." if revoked else f"There was no active token named {args.name}."
+            print(f"Token {token_id} ({args.name}), valid {args.days} days. {gone} The new token is shown one time, "
+                  f"on stdout: put it where the MCP client reads it (BOOKBOT_MCP_TOKEN), never in git. "
+                  f"{settings.tokens_path.name} holds its hash only.", file=sys.stderr)
+            print(token)
+            return 0
         if args.token_command == "mint":
             token_id, token = auth.mint(settings, args.name, days=args.days)
             print(f"Token {token_id} ({args.name}), owner, valid {args.days} days. It is shown one time, on stdout. "
@@ -99,9 +129,25 @@ def _token(args) -> int:
         return 2
 
 
-def _mint_to_keychain(books, settings, args) -> int:
+def _restore(secrets, ref: str, previous: str | None) -> str:
+    """Put the secret that was at ref before back, after a failed store. A sentence that says what happened."""
+    if previous is None:
+        return ""
+    try:
+        secrets.store(ref, previous)
+        if secrets.resolve(ref) != previous:
+            raise secrets.SecretError("the keychain does not give it back")
+    except secrets.SecretError as e:
+        return (f"The keychain could not get its old token back at {ref} either ({e}): the server will not start "
+                "until you make a new token with `bookbot mcp token mint --name <name> --keychain`.")
+    return f"The old token is back in the keychain at {ref}."
+
+
+def _mint_to_keychain(books, settings, args, renew: bool = False) -> int:
     """Mint a token and store it at a keychain reference. The token is never printed. If the keychain refuses it,
-    the new token is revoked at once."""
+    the new token is revoked at once and the secret that was there before goes back (and with renew, the old tokens
+    stay as they were). With renew, once the keychain holds the new token, each older active token of the same name is
+    revoked; renew refuses a name with no active token."""
     from bookbot.connectors import secrets
     from bookbot.mcp import auth
 
@@ -116,23 +162,35 @@ def _mint_to_keychain(books, settings, args) -> int:
     except secrets.SecretError as e:
         print(json.dumps({"ok": False, "error": f"{e}. Nothing was made."}))
         return 2
-    token_id, token = auth.mint(settings, args.name, days=args.days)
+    role = auth.renew_role(settings, args.name) if renew else None  # ValueError: no active token by that name.
+    try:
+        previous = secrets.resolve(ref)  # The secret that is there now: it goes back if the new one fails.
+    except secrets.SecretError:
+        previous = None
+    token_id, token = auth.mint(settings, args.name, days=args.days, role=role)
     try:
         secrets.store(ref, token)
         if secrets.resolve(ref) != token:
             raise secrets.SecretError("the keychain does not give back the stored token")
     except secrets.SecretError as e:
         auth.revoke(settings, token_id)
-        print(json.dumps({"ok": False, "error": f"{e}. The new token {token_id} was revoked: nothing works with it."}))
+        back = _restore(secrets, ref, previous)
+        kept = " The old tokens still work." if renew else ""
+        print(json.dumps({"ok": False, "error": f"{e}. The new token {token_id} was revoked: nothing works with it."
+                                                f"{kept} {back}".rstrip()}))
         return 2
+    revoked = auth.revoke_named(settings, args.name, keep=token_id) if renew else []
     expires = next((r["expires_at"] for r in auth.list_tokens(settings) if r["id"] == token_id), "")
     notes = [f"The token {token_id} ({args.name}) is in the keychain at {ref}. It was not shown. It ends on "
              f"{expires[:10]}. {settings.tokens_path.name} holds its hash only: commit it."]
+    if renew:
+        notes.append(f"It revoked {', '.join(revoked)}.")
+        notes.append("Quit your MCP client and start it again, so that the server reads the new token.")
     if configured != ref:
         notes.append(f"books.yaml mcp.token is {configured or 'not set'}: set it to {ref}, so that the server finds "
                      "the token.")
     print(json.dumps({"ok": True, "id": token_id, "name": args.name, "expires_at": expires, "stored": ref,
-                      "message": " ".join(notes)}, sort_keys=True))
+                      **({"revoked": revoked} if renew else {}), "message": " ".join(notes)}, sort_keys=True))
     return 0
 
 
@@ -150,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
         from bookbot.mcp.setup import main as setup
 
         return setup(args)
+    if args.command == "lock-household":
+        from bookbot.mcp.household import main as lock
+
+        return lock(args)
     try:
         from bookbot.mcp.server import serve
     except ImportError as e:

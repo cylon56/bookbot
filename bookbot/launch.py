@@ -1,0 +1,418 @@
+"""Open the books with no terminal skills: `bookbot fava` starts Fava and opens the browser, and `bookbot shortcut`
+writes two double-click launchers.
+
+  bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]
+      Start Fava for the book on 127.0.0.1 only (never another address), on the port (1024 to 65535) or the next free
+      one, print where it is, and open the Dashboards page in the browser. Ctrl+C (or a SIGTERM) stops it, and Fava
+      with it. A book with no transaction yet opens the main page of Fava: fava-dashboards (2.x) refuses a book with
+      no transaction ("no transactions found"), before the dashboards run. --read-only starts Fava with --read-only:
+      no change through Fava at all (its editor, and the Bookbot page, which then runs nothing).
+  bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run] [--root DIR] [--json]
+      Two launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
+      `bookbot fava` (with --book ID when given; books.yaml with more than one book needs it). A dry run by default: it
+      shows each file and writes nothing. macOS: two .command files;
+      Linux: two .desktop files; Windows: two .cmd files. The default folder is the Desktop.
+
+The launchers start Claude Code as a person would in a terminal: they never pass a flag that skips its questions
+(no --dangerously-skip-permissions, no --permission-mode). A path with a control character (a new line, a tab) is
+refused, so a launcher can never run a second command; on Windows a `"`, `%` or `^` is refused too, and the .cmd
+file turns delayed expansion off (`!` stays a plain character). This module opens the browser only from `bookbot fava`, a
+command that the person runs: the MCP server never does.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.parse
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
+
+HOST = "127.0.0.1"  # Fava listens here only.
+PORT = 5077
+PORTS_TRIED = 20  # The port and the next ones, until one is free.
+WAIT = 20.0  # Seconds to wait for Fava to listen before the browser opens anyway.
+EMPTY = "No transactions yet — import your first statement to see your dashboards."
+PLATFORMS = ("darwin", "linux", "win32")
+FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--permission-mode", "--allow-dangerously-skip-permissions")
+PORTS = (1024, 65535)  # --port: no port below 1024 (they need root).
+TITLE = re.compile(r'^option\s+"title"\s+"((?:[^"\\]|\\.)*)"', re.M)
+TXN = re.compile(r"^\d{4}-\d{2}-\d{2}\s+(?:\*|!|txn)(?:\s|$)", re.M)
+DASHBOARDS_LINE = re.compile(r'^\d{4}-\d{2}-\d{2}\s+custom\s+"fava-extension"\s+"fava_dashboards"', re.M)
+
+
+class LaunchError(Exception):
+    """The command cannot go on. The message says why and what to do. Nothing was started or written."""
+
+
+# bookbot fava
+
+
+def slugify(text: str) -> str:
+    """The part of the URL that Fava gives a book: its title, the way fava.util.slugify makes it."""
+    text = re.sub(r"[^\s\w-]", "", unicodedata.normalize("NFKC", text)).strip().lower()
+    return re.sub(r"[-\s]+", "-", text)
+
+
+def free_port(start: int, taken: Callable[[int], bool] | None = None) -> int:
+    """The first port from start that nothing listens on (bookbot.doctor.port_taken), on 127.0.0.1."""
+    if taken is None:
+        from bookbot.doctor import port_taken as taken
+    for port in range(start, min(start + PORTS_TRIED, 65536)):
+        if not taken(port):
+            return port
+    raise LaunchError(f"the ports {start} to {start + PORTS_TRIED - 1} are all taken. Close another Fava, or give "
+                      "--port with another number")
+
+
+def fava_command(which: Callable[[str], str | None] = shutil.which, executable: str | None = None) -> str | None:
+    """The full path of fava: the one next to this Python (the same install as bookbot), else the one on the PATH."""
+    here = Path(executable or sys.executable).parent
+    for name in ("fava.exe", "fava") if sys.platform == "win32" else ("fava", "fava.exe"):
+        if (here / name).is_file():
+            return str(here / name)
+    found = which("fava")
+    return str(Path(found).absolute()) if found else None
+
+
+def has_transactions(*folders: Path) -> bool:
+    """True when a .beancount file in one of the folders (or below it) has a transaction. A text search, so a book of
+    any size is checked fast. A file in two of the folders is read once."""
+    paths = sorted({p.resolve() for folder in folders if folder.is_dir() for p in folder.rglob("*.beancount")})
+    for path in paths:
+        try:
+            if TXN.search(path.read_text(encoding="utf-8", errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def pick_book(root: Path | str, book: str = ""):
+    """The book of books.yaml: the one named, or the only one. LaunchError for an unknown name, for no book, and for
+    more than one book with no name."""
+    from bookbot.config import load_books
+
+    books = load_books(root)
+    ids = list(books.books)
+    if not ids:
+        raise LaunchError("books.yaml has no book")
+    if book and book not in books.books:
+        raise LaunchError(f"no book {book!r} in books.yaml (books: {', '.join(ids)})")
+    if not book and len(ids) > 1:
+        raise LaunchError(f"books.yaml has more than one book: give --book ({', '.join(ids)})")
+    return books.books[book or ids[0]]
+
+
+def fava_plan(root: Path | str, book: str = "", port: int = PORT, *, taken: Callable[[int], bool] | None = None,
+              fava: str | None = None, browser: bool = True, read_only: bool = False) -> dict:
+    """What `bookbot fava` runs, as data: the command, the port, the URL to open and the message. Starts nothing."""
+    if not PORTS[0] <= port <= PORTS[1]:
+        raise LaunchError(f"--port is a number from {PORTS[0]} to {PORTS[1]}, not {port}")
+    b = pick_book(root, book)
+    main = b.main_path
+    if not main.is_file():
+        raise LaunchError(f"the main file of the book {b.id} is not there: {main}")
+    text = main.read_text(encoding="utf-8", errors="replace")
+    found = TITLE.search(text)
+    slug = urllib.parse.quote(slugify(found.group(1))) if found else ""  # A title with é or a space: a safe URL.
+    chosen = free_port(port, taken)
+    base = f"http://{HOST}:{chosen}/"
+    empty = not has_transactions(b.ledger_path, main.parent)
+    page = base + (f"{slug}/" if slug else "")
+    if slug and not empty and DASHBOARDS_LINE.search(text):
+        page = f"{base}{slug}/extension/FavaDashboards/"
+    lines = [f"Opening your books in your browser at {page}" if browser else f"Your books are at {page}"]
+    if chosen != port:
+        lines.append(f"(The port {port} is taken, so this Fava uses {chosen}.)")
+    if empty:
+        lines.append(EMPTY)
+    lines.append("Press Ctrl+C when you're done.")
+    if read_only:
+        lines.insert(-1, "Read-only: nothing can change through Fava (its editor and the Bookbot page are off).")
+    command = [fava, "--host", HOST, "--port", str(chosen), *(["--read-only"] if read_only else []), str(main)] \
+        if fava else []
+    return {"ok": True, "book": b.id, "main": str(main), "port": chosen, "url": page, "empty": empty,
+            "command": command, "message": "\n".join(lines)}
+
+
+def _listening(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        try:
+            s.connect((HOST, port))
+        except OSError:
+            return False
+    return True
+
+
+def fava_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Popen,
+              opener: Callable[[str], object] = webbrowser.open, listening: Callable[[int], bool] = _listening,
+              fava: str | None = None) -> int:
+    """`bookbot fava`. popen, opener, listening and fava: for a test."""
+    ap = argparse.ArgumentParser(prog="bookbot fava", description=__doc__.splitlines()[0])
+    ap.add_argument("--book", default="", help="the book id (default: the only book of books.yaml)")
+    ap.add_argument("--port", type=int, default=PORT, help=f"the port to try first, {PORTS[0]} to {PORTS[1]} "
+                    "(default: %(default)s)")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    ap.add_argument("--read-only", action="store_true", help="start Fava with --read-only: no change through Fava "
+                    "(its editor and the Bookbot page are off)")
+    ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
+    args = ap.parse_args(argv)
+    from bookbot.config import ConfigError, find_root
+
+    try:
+        root = Path(args.root).expanduser() if args.root else find_root()
+        plan = fava_plan(root, args.book, args.port, fava=fava or fava_command(), browser=not args.no_browser,
+                         read_only=args.read_only)
+    except (LaunchError, ConfigError, FileNotFoundError, OSError) as e:
+        print(f"bookbot fava: {e}", file=sys.stderr)
+        return 2
+    if not plan["command"]:
+        print("bookbot fava: Fava is not installed. Install bookbot with the fava extra: "
+              "uv tool install 'bookbot-ledger[fava,mcp]' (see the README of bookbot), then try again.",
+              file=sys.stderr)
+        return 2
+    print(plan["message"], flush=True)
+    process = popen(plan["command"])
+    stopped = False
+    previous = None
+
+    def on_term(signum, frame):  # SIGTERM (a closed window, a service stop): stop as Ctrl+C does.
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError):  # Not the main thread: Ctrl+C and the finally still stop Fava.
+        previous = None
+    try:
+        if not args.no_browser:
+            end = time.monotonic() + WAIT
+            while time.monotonic() < end and process.poll() is None and not listening(plan["port"]):
+                time.sleep(0.25)
+            if process.poll() is None:
+                opener(plan["url"])
+        code = process.wait()
+        stopped = True
+        return code
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if not stopped:  # Ctrl+C, a SIGTERM or an error: Fava is never left running alone.
+            _stop(process)
+            print("\nFava stopped. Your books are saved.")
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _stop(process) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+# bookbot shortcut
+
+
+NAMES = {
+    "darwin": ("My Books (Claude).command", "My Books (Dashboards).command"),
+    "linux": ("my-books-claude.desktop", "my-books-dashboards.desktop"),
+    "win32": ("My Books (Claude).cmd", "My Books (Dashboards).cmd"),
+}
+
+
+def platform_of(given: str = "auto", current: str | None = None) -> str:
+    current = current or sys.platform
+    p = current if given == "auto" else given
+    p = "linux" if p.startswith("linux") else p
+    if p not in PLATFORMS:
+        raise LaunchError(f"launchers are for macOS (darwin), Linux and Windows (win32), not {p}")
+    return p
+
+
+def safe_path(text: str, what: str, platform: str) -> str:
+    """A path for a launcher. A control character (a new line, a tab, ...) is refused: in a launcher it could end
+    the line and start another command. On Windows a `"` or a `%` is refused too (cmd.exe reads them)."""
+    if any(unicodedata.category(c) == "Cc" for c in text):
+        raise LaunchError(f"{what} has a control character (a new line or a tab): {text!r}. A launcher cannot use it")
+    if platform == "win32" and any(c in text for c in '"%^'):
+        raise LaunchError(f'{what} has a ", a % or a ^: {text!r}. A Windows launcher cannot use it safely')
+    return text
+
+
+def sh_quote(text: str) -> str:
+    """A word for sh, in single quotes (a ' becomes '\\'')."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def desktop_value(text: str) -> str:
+    """A string value of a .desktop file (freedesktop Desktop Entry): a backslash is written \\\\."""
+    return text.replace("\\", "\\\\")
+
+
+def desktop_arg(text: str) -> str:
+    """One argument of the Exec key of a .desktop file: in double quotes, with " ` $ \\ escaped by a backslash, then
+    the string escape of the value (desktop_value), and % written %%."""
+    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", text) + '"'
+    return desktop_value(quoted).replace("%", "%%")
+
+
+def _command_of(name: str, which: Callable[[str], str | None]) -> str:
+    found = which(name)
+    return str(Path(found).absolute()) if found else name
+
+
+def bookbot_command(which: Callable[[str], str | None] = shutil.which, executable: str | None = None) -> str:
+    """The full path of bookbot: the one next to this Python, else the one on the PATH, else `bookbot`."""
+    here = Path(executable or sys.executable).parent
+    for name in ("bookbot", "bookbot.exe"):
+        if (here / name).is_file():
+            return str(here / name)
+    return _command_of("bookbot", which)
+
+
+def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, book: str = "") -> dict[str, str]:
+    """The two launchers for a platform: file name -> text. Each path is checked (safe_path) and quoted for that
+    platform. No launcher passes a flag that skips the questions of Claude Code: the arguments of each command are
+    checked (FORBIDDEN_FLAGS), not the names of folders."""
+    root = safe_path(str(Path(root)), "the books folder", platform)
+    claude = safe_path(claude, "the claude command", platform)
+    bookbot = safe_path(bookbot, "the bookbot command", platform)
+    book = safe_path(book, "the book id", platform)
+    claude_args: list[str] = []  # Claude Code as a person starts it: no argument at all.
+    dash_args = ["fava", "--root", root, *(["--book", book] if book else [])]
+    plain = {"fava", "--root", "--book", book}  # Words of bookbot (a book id is [a-z0-9_-]): no quotes needed.
+
+    def words(quote: Callable[[str], str], args: list[str]) -> str:
+        return " ".join(a if a in plain else quote(a) for a in args)
+
+    flags = [a.split("=")[0] for a in [*claude_args, *dash_args] if a.startswith("--")]  # Not a folder name.
+    if any(flag in FORBIDDEN_FLAGS for flag in flags):
+        raise LaunchError("a launcher would skip the questions of Claude Code: refused (a bug of bookbot)")
+    claude_name, dash_name = NAMES[platform]
+    from bookbot import __version__
+
+    by = f"Written by `bookbot shortcut` (bookbot {__version__})."
+    if platform == "darwin":
+        def command(title: str, run: str, what: str) -> str:
+            return (f"#!/bin/sh\n# {title}: {what} {by}\n"
+                    f"cd {sh_quote(root)} || {{ echo 'The books folder is not there.'; read -r _; exit 1; }}\n"
+                    f"{run} || {{ echo; echo 'Something went wrong (see above). Press Return to close this "
+                    "window.'; read -r _; }\n")
+
+        return {claude_name: command("My Books (Claude)", sh_quote(claude),
+                                     "opens Claude Code in your books folder. It asks you before each change."),
+                dash_name: command("My Books (Dashboards)", words(sh_quote, [bookbot, *dash_args]),
+                                   "opens your dashboards in the browser (Fava on this computer only).")}
+    if platform == "linux":
+        def entry(title: str, exec_: str, what: str) -> str:
+            return ("[Desktop Entry]\nType=Application\nVersion=1.0\n"
+                    f"Name={title}\nComment={what} {by}\n"
+                    f"Path={desktop_value(root)}\nExec={exec_}\nTerminal=true\nCategories=Office;Finance;\n")
+
+        return {claude_name: entry("My Books (Claude)", desktop_arg(claude),
+                                   "Opens Claude Code in your books folder. It asks you before each change."),
+                dash_name: entry("My Books (Dashboards)",
+                                 words(desktop_arg, [bookbot, *dash_args]),
+                                 "Opens your dashboards in the browser (Fava on this computer only).")}
+
+    def cmd(title: str, run: str, what: str) -> str:
+        return (f"@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {title}: {what} {by}\r\nchcp 65001 >nul\r\n"
+                f'cd /d "{root}" || goto failed\r\n'
+                f"call {run}\r\nif errorlevel 1 goto failed\r\nexit /b 0\r\n"
+                ":failed\r\necho.\r\necho Something went wrong (see above). Press any key to close this window.\r\n"
+                "pause >nul\r\nexit /b 1\r\n")
+
+    return {claude_name: cmd("My Books (Claude)", f'"{claude}"',
+                             "opens Claude Code in your books folder. It asks you before each change."),
+            dash_name: cmd("My Books (Dashboards)", words(lambda a: f'"{a}"', [bookbot, *dash_args]),
+                           "opens your dashboards in the browser (Fava on this computer only).")}
+
+
+def shortcut_plan(root: Path | str, dest: Path | str, platform: str, *, book: str = "",
+                  which: Callable[[str], str | None] = shutil.which) -> dict:
+    """The launchers as data: where each goes, its text, and whether a file is there already. Writes nothing.
+    LaunchError when books.yaml has more than one book and no book is given (pick_book)."""
+    root = Path(root).resolve()
+    if not (root / "books.yaml").is_file():
+        raise LaunchError(f"no books.yaml in {root}. Run it in the books folder, or give --root")
+    chosen = pick_book(root, book)
+    dest = Path(dest).expanduser()
+    safe_path(str(dest), "the folder of the launchers", platform)
+    files = launchers(root, platform, claude=_command_of("claude", which), bookbot=bookbot_command(which),
+                      book=chosen.id if book else "")
+    return {"ok": True, "platform": platform, "root": str(root), "dest": str(dest), "book": chosen.id,
+            "files": [{"path": str(dest / name), "text": text, "exists": (dest / name).exists()}
+                      for name, text in files.items()]}
+
+
+def write_launchers(plan: dict) -> list[str]:
+    """Write the launchers of a plan (mode 0755). Refuse when one is there already: nothing is written then."""
+    there = [f["path"] for f in plan["files"] if Path(f["path"]).exists()]
+    if there:
+        raise LaunchError(f"{', '.join(there)} is there already. bookbot does not overwrite it: move it away first")
+    Path(plan["dest"]).mkdir(parents=True, exist_ok=True)
+    written = []
+    for f in plan["files"]:
+        windows = plan["platform"] == "win32"  # A .cmd file keeps its CRLF line ends (the text has them).
+        with open(f["path"], "x", encoding="utf-8", newline="" if windows else "\n") as out:
+            out.write(f["text"])
+        os.chmod(f["path"], 0o755)
+        written.append(f["path"])
+    return written
+
+
+def default_dest(home: Path | None = None) -> Path:
+    home = home or Path.home()
+    return home / "Desktop" if (home / "Desktop").is_dir() else home
+
+
+def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str | None] = shutil.which) -> int:
+    """`bookbot shortcut`."""
+    ap = argparse.ArgumentParser(prog="bookbot shortcut", description="Write two double-click launchers for the "
+                                 "books: Claude Code, and the dashboards. A dry run by default.")
+    ap.add_argument("--book", default="", help="the book of the Dashboards launcher (needed when books.yaml has more "
+                    "than one book)")
+    ap.add_argument("--dest", default=None, help="the folder of the launchers (default: the Desktop)")
+    ap.add_argument("--platform", default="auto", choices=["auto", *PLATFORMS])
+    ap.add_argument("--no-dry-run", action="store_true", help="write the launchers. Default: show them only")
+    ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
+    ap.add_argument("--json", action="store_true", help="one JSON line")
+    args = ap.parse_args(argv)
+    from bookbot.config import ConfigError, find_root
+
+    try:
+        root = Path(args.root).expanduser() if args.root else find_root()
+        plan = shortcut_plan(root, args.dest or default_dest(), platform_of(args.platform), book=args.book,
+                             which=which)
+        written = write_launchers(plan) if args.no_dry_run else []
+    except (LaunchError, ConfigError, FileNotFoundError, OSError) as e:
+        print(json.dumps({"ok": False, "error": str(e)}) if args.json else f"bookbot shortcut: {e}")
+        return 2
+    out = {**plan, "dry_run": not args.no_dry_run, "written": written}
+    if args.json:
+        print(json.dumps(out, sort_keys=True))
+        return 0
+    lines = [f"bookbot shortcut: {'a dry run, nothing written' if out['dry_run'] else 'written'} "
+             f"({plan['platform']})", ""]
+    for f in plan["files"]:
+        lines += [f"{f['path']}{' (there already: it will not be overwritten)' if f['exists'] else ''}", "",
+                  f["text"].replace("\r\n", "\n").rstrip("\n"), ""]
+    lines.append("To write them, run: bookbot shortcut --no-dry-run" if out["dry_run"] else
+                 "Double-click a launcher to open your books. They ask before each change, as Claude Code always does.")
+    print("\n".join(lines))
+    return 0

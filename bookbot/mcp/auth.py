@@ -275,8 +275,9 @@ def list_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
 
 
 EXPIRY_WARN_DAYS = 14  # A token that ends in fewer days than this gets a warning.
-RENEW = ("Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder), "
-         "then revoke the old one: `bookbot mcp token revoke {id}`.")
+RENEW = ("Renew it in one step, in a terminal in the books folder: `bookbot mcp token renew --name {name} --keychain`. "
+         "It makes a new token, puts it in the keychain and revokes {id}.")
+MINT = "Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder)."
 
 
 def days_left(expires_at: str | None, now: dt.datetime | None = None) -> int | None:
@@ -314,7 +315,7 @@ def expiry_warnings(s: McpSettings, path: Path | None = None, now: dt.datetime |
              and days_left(r["expires_at"], now) is not None]
     if rows and not alive:
         out.append("Every MCP token has ended or is revoked, so the MCP server refuses to start. "
-                   + RENEW.format(name="laptop", id="<id>").split(", then")[0] + ".")
+                   + MINT.format(name="laptop"))
     return out
 
 
@@ -328,6 +329,48 @@ def revoke(s: McpSettings, token_id: str, path: Path | None = None) -> bool:
                 save_tokens(s, rows, path)
                 return True
     return False
+
+
+def revoke_named(s: McpSettings, name: str, keep: str = "", path: Path | None = None) -> list[str]:
+    """Revoke each active token with this name, except the id `keep`. Return the ids that it revoked, in store
+    order. Under one lock of the store, in one save."""
+    name = (name or "").strip()
+    with store_lock(s, path):
+        rows = load_tokens(s, path)
+        now = _now().isoformat()
+        done = []
+        for r in rows:
+            if r["name"] == name and r["id"] != keep and not r["revoked_at"]:
+                r["revoked_at"] = now
+                done.append(r["id"])
+        if done:
+            save_tokens(s, rows, path)
+    return done
+
+
+def renew_role(s: McpSettings, name: str, path: Path | None = None) -> str:
+    """The role of the newest active token with this name: the role that its renewal gets. ValueError when no active
+    token has the name (a typo must not make a new token and leave the old one working): the message lists the names
+    that are there."""
+    name = (name or "").strip()
+    rows = load_tokens(s, path)
+    alive = [r for r in rows if not r["revoked_at"]]
+    mine = [r for r in alive if r["name"] == name]
+    if not mine:
+        names = sorted({r["name"] for r in alive})
+        raise ValueError(f"no active token is named {name!r}, so there is nothing to renew. Active token names: "
+                         f"{', '.join(names) or 'none'}. Check the name, or make a new token with `bookbot mcp token "
+                         "mint --name <name> --keychain`. Nothing was made or revoked.")
+    return mine[-1].get("role") or OWNER
+
+
+def renew(s: McpSettings, name: str, days: int = 90, path: Path | None = None) -> tuple[str, str, list[str]]:
+    """A fresh token for a name, and each older active token of that name revoked. Return (new id, token, the ids
+    that it revoked). ValueError when no active token has the name (renew_role). The new token has the role of the
+    newest active token of that name. The new one is made first, so a failure in between leaves a token that works."""
+    role = renew_role(s, name, path)
+    token_id, token = mint(s, name, days=days, path=path, role=role)
+    return token_id, token, revoke_named(s, name, keep=token_id, path=path)
 
 
 def migrate_from_db(s: McpSettings, db: Path, path: Path | None = None) -> list[str]:

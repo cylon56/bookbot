@@ -41,7 +41,8 @@ def main() -> int:
     work. With BOOKBOT_PLUGINS_STRICT=1 (or `bookbot --strict-plugins ...`) it is an error: one JSON line, exit 2
     (for CI and the pre-commit hook).
     `bookbot init DIR` makes a new repo (bookbot.starter), and `bookbot doctor` checks the setup (bookbot.doctor):
-    they need no books.yaml. `bookbot --version` prints the version."""
+    they need no books.yaml. `bookbot fava` and `bookbot shortcut` open the books with no terminal skills
+    (bookbot.launch). `bookbot --version` prints the version."""
     utf8_stdio()
     sys.argv[1:] = strict_flag(sys.argv[1:])
     if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
@@ -56,6 +57,14 @@ def main() -> int:
         from bookbot.doctor import main as doctor
 
         return doctor(sys.argv[2:])
+    if sys.argv[1:2] == ["fava"]:  # `bookbot fava`: Fava on 127.0.0.1, and the browser (bookbot.launch).
+        from bookbot.launch import fava_main
+
+        return fava_main(sys.argv[2:])
+    if sys.argv[1:2] == ["shortcut"]:  # `bookbot shortcut`: double-click launchers (bookbot.launch).
+        from bookbot.launch import shortcut_main
+
+        return shortcut_main(sys.argv[2:])
     if sys.argv[1:2] in (["--version"], ["version"]):
         from bookbot import __version__
 

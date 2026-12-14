@@ -15,6 +15,14 @@ sidebar:
 fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
+Or, in the books folder, `bookbot fava`: it starts Fava on `127.0.0.1` only (port 5077, or the next free one; a
+`--port` from 1024 to 65535), prints where, and opens the Dashboards page in your browser (`--no-browser` does not).
+Ctrl+C stops it, and Fava with it (a SIGTERM too). `--book ID` picks the book when books.yaml has more than one.
+`bookbot fava --read-only` starts Fava with its own `--read-only`: then nothing can change through Fava at all. That
+turns off Fava's built-in editor (and its other ways to change a file) and the Bookbot page (its buttons run
+nothing, not even a dry run). `bookbot shortcut --no-dry-run` puts a double-click launcher for it on the Desktop
+(`docs/init.md`).
+
 <p align="center"><img src="img/dashboard-overview.png" alt="The Overview dashboard of the demo book: number cards, net worth by month, income and expenses, spending by category, the largest expenses" width="880"></p>
 
 ## The pages
@@ -44,7 +52,10 @@ filter keeps.
   its own date. A line in a commodity with no price is left out.
 - A new book with no transaction yet: the Dashboards page shows an error of fava-dashboards ("no transactions
   found"), and the render check (`python -m bookbot.dashboards.render`) cannot run. That is expected: it goes away
-  with the first import. After that, a panel with no data shows "No entries yet" (or the like).
+  with the first import. After that, a panel with no data shows "No entries yet" (or the like). The error comes from
+  fava-dashboards itself (2.1.0: its `v2_ledger` endpoint, `get_ledger_duration`, in Python), before
+  `dashboards.tsx` runs, so the starter pages cannot catch it. `bookbot fava` sees an empty book: it opens the main
+  page of Fava instead and says "No transactions yet — import your first statement to see your dashboards."
 
 ## Change them
 

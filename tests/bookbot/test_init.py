@@ -241,3 +241,61 @@ def test_the_demo_opens_the_accounts_of_the_waiting_lines():
     opens = [line.split()[2] for line in demo_files("personal")["books/personal/accounts.beancount"].splitlines()
              if " open " in line and not line.startswith(";")]
     assert "Expenses:Uncategorized" in opens and "Income:Uncategorized" in opens
+
+
+# bookbot init --household
+
+
+def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path):
+    from bookbot.config import load_books
+    from bookbot.starter import HOUSEHOLD_SKILLS
+
+    root = tmp_path / "books"
+    out = init(root, year=2026, household=True)
+    assert out["ok"] and out["household"] and any("lock-household" in step for step in out["next"])
+    for rel in out["files"]:
+        assert "{{" not in (root / rel).read_text(encoding="utf-8"), rel
+    load_operations(root)
+    assert check_all(root)["ok"]
+    opens = [line.split()[2] for line in (root / "books/personal/accounts.beancount").read_text().splitlines()
+             if line.startswith("2026-01-01 open ")]
+    assert 15 <= len(opens) <= 20 and len(set(opens)) == len(opens)
+    for account in ("Assets:Bank:Checking", "Assets:Bank:Savings", "Liabilities:CreditCard",
+                    "Assets:Transfers:Card-Payments", "Income:Salary", "Income:Other", "Expenses:Housing",
+                    "Expenses:Groceries", "Expenses:Dining", "Expenses:Transport", "Expenses:Health",
+                    "Expenses:Home-Supplies", "Expenses:Subscriptions", "Expenses:Personal", "Expenses:Travel",
+                    "Expenses:Gifts", "Expenses:Uncategorized", "Income:Uncategorized", "Equity:Opening-Balances"):
+        assert account in opens
+    entries, errors, _ = loader.load_file(str(root / "books/personal/main.beancount"))
+    assert errors == []
+    conf = yaml.safe_load((root / "books.yaml").read_text())
+    assert conf["mcp"]["require_token"] is False and "token" not in conf["mcp"]
+    assert "require_token: true" in (root / "books.yaml").read_text()  # The comment says how to turn tokens on.
+    assert load_books(root).mcp.require_token is False
+    for skill in HOUSEHOLD_SKILLS:
+        text = (root / f".claude/skills/{skill}/SKILL.md").read_text()
+        assert text.startswith(f"---\nname: {skill}\ndescription: ")
+        assert "no commands, no file edits" in text or skill == "books-household"
+    guide = (root / ".claude/skills/books-household/SKILL.md").read_text()
+    for tool in ("review_list", "review_decide", "tx_find", "tx_edit", "tx_add", "accounts_add", "rules_add",
+                 "changes_undo", "history_list", "pipeline_execute"):
+        assert f"`{tool}`" in guide
+    assert "Never ask for a password, a bank login, a token or the confirmation word" in guide
+    # The settings of Claude Code are those of a plain init: the setup can still run. The lock comes after it.
+    plain = tmp_path / "plain"
+    assert init(plain, year=2026)["ok"]
+    assert (root / ".claude/settings.json").read_text() == (plain / ".claude/settings.json").read_text()
+
+
+def test_household_and_demo_do_not_go_together(tmp_path):
+    with pytest.raises(InitError, match="do not go together"):
+        init(tmp_path / "x", demo=True, household=True)
+    assert not (tmp_path / "x").exists()
+    done = subprocess.run([sys.executable, "-m", "bookbot", "init", str(tmp_path / "y"), "--demo", "--household"],
+                          capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 2 and "not allowed with argument" in done.stderr and not (tmp_path / "y").exists()
+
+
+def test_household_init_on_the_command_line(tmp_path):
+    code, out = bookbot(tmp_path, "init", str(tmp_path / "home"), "--household", "--year", "2026")
+    assert code == 0 and out["household"] is True and ".claude/skills/books-review/SKILL.md" in out["files"]

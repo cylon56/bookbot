@@ -52,8 +52,10 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from bookbot import bean
+
 GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin manifest is the way now.
-ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
+ACCOUNT = bean.ACCOUNT  # The one account rule of bookbot (bookbot.bean): use fullmatch.
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 META_KEY = re.compile(r"^[a-z][a-zA-Z0-9_-]*$")
 # The `mappings` option: a relative POSIX path inside the repo to a .yaml or .yml file, each part plain (no "..", no
@@ -182,7 +184,7 @@ class AccountMap(BaseModel):
     @field_validator("account")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
         return v
 
@@ -252,7 +254,7 @@ class PostingOptions(BaseModel):
     @field_validator("unmatched_out", "unmatched_in")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
         return v
 

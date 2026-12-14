@@ -110,8 +110,8 @@ def undo_last() -> str:
     """Show the recent changes with history_list and preview an undo of the last one with changes_undo."""
     return ("Help me undo the last change to my books.\n"
             "1. Call history_list and tell me the last few changes in plain words (when, what).\n"
-            "2. Only the newest change can be undone. Call changes_undo with dry_run true and tell me what would go "
-            "back.\n"
+            "2. Only the newest change can be undone, and only that one: a second undo takes back the undo. Call "
+            "changes_undo with dry_run true and tell me what would go back.\n"
             "3. When I say yes, the same call with dry_run false. I type the word in the confirmation box.\n"
             "4. A change in a closed month cannot be undone: say so plainly.")
 
@@ -194,7 +194,8 @@ the preview looks right. Press Escape or Cancel to change nothing.
 **Locked (closed) month or year.** A period you have finished, for example after your tax return. Its transactions
 cannot change, so the numbers you relied on stay the same.
 
-**Undo.** Takes back the last change. It shows a preview first, like every change.
+**Undo.** Takes back the last change, and only that one (a second undo brings the change back). It shows a preview
+first, like every change.
 
 **Import.** Reading a statement file from your bank or card (CSV or OFX) into the books. Put the file in the inbox
 folder of your books; a preview shows the new transactions before anything is saved.

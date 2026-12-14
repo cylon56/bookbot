@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from bookbot.config import find_root, names_of
+from bookbot.dates import date_of
 from bookbot.ops import OpError, op
 from bookbot.pipeline import status
 from bookbot.pipeline.alerts import shorten
@@ -82,7 +83,7 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
 def pipeline_plan(inp: PlanIn) -> PlanOut:
     """Show the steps that are due and the sources with old data. It reads files only: no fetch, no write."""
     folder, pipeline = _load(inp.root)
-    return _plan(folder, pipeline, dt.date.fromisoformat(inp.today) if inp.today else dt.date.today(),
+    return _plan(folder, pipeline, date_of(inp.today, "today") if inp.today else dt.date.today(),
                  trigger=inp.trigger or None)  # "": any trigger.
 
 
@@ -226,7 +227,8 @@ class ExecuteOut(BaseModel):
     result_line: str = ""
     plan: PlanOut | None = None
     would_commit: bool = Field(False, description="a dry run: the real run commits after the checks pass")
-    summary: str = Field("", description="a dry run: what the real run would do, in plain words")
+    summary: str = Field("", description="in plain words: a dry run, what the real run would do; a real run, the "
+                                         "new lines, the lines that wait and the commit")
     previews: list[StepPreview] = Field(default_factory=list, description="a dry run: the new lines of each due "
                                         "step that reads local files (csv, ofx). The summary names the other steps")
 
@@ -261,7 +263,25 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
                                                     everything=inp.everything), say=lines.append)
     return ExecuteOut(ok=r.ok, run=r.run, status=r.status, steps={s["id"]: s["status"] for s in r.steps},
                       checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50], commit=r.commit,
-                      result_line=r.result_line)
+                      result_line=r.result_line, summary=run_summary(r))
+
+
+def run_summary(r) -> str:
+    """A real run in plain words: the steps, the new lines, the lines that wait, the checks and the commit. Pure."""
+    if not r.steps:
+        return f"No step was due, so none ran ({r.status})."
+    new = sum(int(s.get("counts", {}).get("new", 0) or 0) for s in r.steps)
+    failed = [s["id"] for s in r.steps if s.get("status") == "failed"]
+    text = (f"Ran {len(r.steps)} step{'s' if len(r.steps) != 1 else ''} ({r.status}): "
+            f"{new} new line{'s' if new != 1 else ''} added")
+    waiting = len(r.needs_decision)
+    text += f", {waiting} waiting for a decision (review.list)" if waiting else ", none waiting for a decision"
+    if failed:
+        text += f". Failed: {', '.join(failed)}"
+    bad = [c.get("check", c.get("name", "?")) for c in r.checks if not c.get("ok", True)]
+    text += f". The checks fail ({', '.join(map(str, bad[:3]))}): nothing was kept" if bad else ""
+    text += f". Commit {r.commit}." if r.commit else (". No commit." if r.ok else ".")
+    return text
 
 
 def _preview(folder: Path, pipeline: Pipeline, due: DueStep) -> StepPreview | str:

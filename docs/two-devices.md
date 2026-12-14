@@ -69,8 +69,8 @@ To see your books on the second device, take a page that cannot change anything:
   bookbot view --no-browser --out ~/my-books.html
   ```
 
-- **`bookbot export --year 2026 --out ~/books-2026`** on the primary device writes four CSV files and a printable
-  `summary.html` for a year: the same numbers your CPA gets.
+- **`bookbot export --year 2026 --out ~/books-2026`** on the primary device writes CSV files, a printable
+  `summary.html` and a `manifest.json` for a year: the same numbers your CPA gets.
 
 Both are snapshots: they do not update by themselves. Make a new one after the next import. And both hold your
 money: treat the copy as you would a bank statement. See [export-and-view.md](export-and-view.md).

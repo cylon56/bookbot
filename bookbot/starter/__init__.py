@@ -3,7 +3,7 @@
   bookbot init mybooks                 an empty book "personal": books.yaml, the ledger files, the agent rules
   bookbot init mybooks --demo          the same, with two years of invented data, 2024 locked, and a snapshot
   bookbot init mybooks --name home     the book id is "home"
-  bookbot init mybooks --household     a household starter kit: ~19 plain everyday accounts opened on 1 January of
+  bookbot init mybooks --household     a household starter kit: ~20 plain everyday accounts opened on 1 January of
                                        this year, the MCP server with no token (books.yaml mcp.require_token false:
                                        one person, one computer, stdio), and plain-words Claude Code skills
                                        (.claude/skills/books-household, books-import, books-review, books-edit,

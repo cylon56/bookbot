@@ -63,7 +63,8 @@ def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
                   "docs/decisions.md", "--no-dry-run", "bookbot check.all"):
         assert words in rules
     snap = json.loads((root / "books/snapshot.json").read_text())
-    assert snapshot.books_of(snap) == {"personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+    # A new snapshot seals the prices too: none yet, so a price added later to a closed period is a change.
+    assert snapshot.books_of(snap) == {"personal": {"closed_upto": 0, "errors": 0, "years": {}, "prices": {}}}
     assert snap["bookbot_version"] == BOOKBOT_VERSION and snap["beancount_version"]
 
 
@@ -278,7 +279,7 @@ def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path)
     opens = [line.split()[2] for line in (root / "books/personal/accounts.beancount").read_text().splitlines()
              if line.startswith("2026-01-01 open ")]
     assert 15 <= len(opens) <= 20 and len(set(opens)) == len(opens)
-    for account in ("Assets:Bank:Checking", "Assets:Bank:Savings", "Liabilities:CreditCard",
+    for account in ("Assets:Bank:Checking", "Assets:Bank:Savings", "Assets:Cash", "Liabilities:CreditCard",
                     "Assets:Transfers:Card-Payments", "Income:Salary", "Income:Other", "Expenses:Housing",
                     "Expenses:Groceries", "Expenses:Dining", "Expenses:Transport", "Expenses:Health",
                     "Expenses:Home-Supplies", "Expenses:Subscriptions", "Expenses:Personal", "Expenses:Travel",

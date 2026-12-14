@@ -212,12 +212,12 @@ def test_a_bank_file_gives_lines_splits_ids_and_category_hints():
     assert not batch.alerts
     rows = [(str(t.date), format(t.amount, "f"), t.narration, t.payee, t.extra.get("to")) for t in batch.txns]
     assert rows == [
-        ("2026-12-01", "-42.10", "CORNER MARKET #12", None, "Expenses:Groceries"),
+        ("2026-12-01", "-42.10", "", "CORNER MARKET #12", "Expenses:Groceries"),
         ("2026-12-02", "-900.00", "Rent", "EXAMPLE PROPERTIES", "Expenses:Rent"),
         ("2026-12-02", "-100.00", "Power", "EXAMPLE PROPERTIES", None),
-        ("2026-12-03", "2.75", "TRANSIT REFUND", None, None),
-        ("2026-12-03", "2.75", "TRANSIT REFUND", None, None),
-        ("2026-12-04", "-250.00", "Transfer to savings", None, None)]
+        ("2026-12-03", "2.75", "", "TRANSIT REFUND", None),
+        ("2026-12-03", "2.75", "", "TRANSIT REFUND", None),
+        ("2026-12-04", "-250.00", "", "Transfer to savings", None)]
     ids = [t.import_id for t in batch.txns]
     assert ids[1].endswith("/s1") and ids[2].endswith("/s2") and ids[1][:-3] == ids[2][:-3]
     assert ids[4] == ids[3] + "-2"  # Two equal lines of one file stay two.
@@ -405,12 +405,12 @@ def test_a_transfer_sent_straight_to_an_account_of_the_step_is_refused():
 
 def test_the_opening_balance_is_never_sent_to_the_transfer_account():
     batch = batch_of(TRANSFER, accounts=BOTH, transfer_account="Equity:Transfers")
-    (opening,) = [t for t in batch.txns if t.narration == "Opening Balance"]
+    (opening,) = [t for t in batch.txns if t.payee == "Opening Balance"]
     assert "to" not in opening.extra and opening.extra["category"] == "[Checking]"
     assert [a for a in batch.alerts if a.startswith("QIF OPENING: Checking: a line transfers to its own account")]
     mapped = batch_of(TRANSFER, accounts=BOTH, transfer_account="Equity:Transfers",
                       categories={"[Checking]": "Equity:Opening-Balances"})
-    (opening,) = [t for t in mapped.txns if t.narration == "Opening Balance"]
+    (opening,) = [t for t in mapped.txns if t.payee == "Opening Balance"]
     assert opening.extra["to"] == "Equity:Opening-Balances" and not mapped.alerts
     # In Savings, [Checking] is a transfer to an account of the step, not an opening balance: the map entry for the
     # opening balance does not take it, the clearing account does.
@@ -447,3 +447,39 @@ def test_the_account_list_of_autoswitch_names_no_account_and_open_records_are_ke
     text = "!Account\nNChecking\n!Type:Bank\nD12/01/2026\nT-1.00\nPA\n!Account\nNSavings\n^\n" \
            "!Type:Bank\nD12/02/2026\nT2.00\nPB\n^\n"
     assert [(s.account, len(s.records)) for s in parse(text).sections] == [("Checking", 1), ("Savings", 1)]
+
+
+# Iteration 10: the QIF payee (P) is the payee of the entry, so a rule for the payee and review.list see it.
+
+
+def test_the_qif_payee_is_the_payee_a_rule_matches_and_review_list_shows(repo):
+    rules = repo / "home" / "rules" / "qif.yaml"
+    rules.write_text('rules:\n  - {id: corner, payee_exact: "CORNER MARKET #12", to: Expenses:Groceries}\n'
+                     '  - {id: transit, payee: "transit", to: Expenses:Uncategorized}\n', encoding="utf-8")
+    drop(repo, "bank.qif", BANK)
+    assert run(repo).report["new"] == 6
+    text = (repo / OUT).read_text(encoding="utf-8")
+    assert '2026-12-01 * "CORNER MARKET #12" ""' in text and 'rule: "corner"' in text
+    listed = ops.run("review.list", {"root": str(repo), "book": "home"})
+    transit = [i for i in listed["items"] if i["payee"] == "TRANSIT REFUND"]
+    assert len(transit) == 2 and all(i["narration"] == "" for i in transit)
+    (repo / "home" / "ledger" / "rules").mkdir(parents=True, exist_ok=True)
+    (repo / "home" / "ledger" / "rules" / "categorize.yaml").write_text("rules: []\n", encoding="utf-8")
+    out = ops.run("rules.add", {"root": str(repo), "book": "home", "payee": "TRANSIT REFUND",
+                                "account": "Expenses:Groceries"})
+    assert out["matched_count"] == 2 and out["waiting_count"] == 2
+
+
+def test_a_qif_line_with_no_payee_and_no_memo_reads_qif_entry():
+    batch = batch_of("!Type:Bank\nD12/1'26\nT-1.00\n^\n!Type:Bank\nD12/2'26\nT-2.00\nMjust a memo\n^\n")
+    assert [(t.payee, t.narration) for t in batch.txns] == [(None, "QIF entry"), (None, "just a memo")]
+
+
+def test_a_category_that_sends_a_line_to_its_own_account_leaves_it_waiting(repo):
+    write_sources(repo, categories={"Food:Groceries": "Assets:Bank:Checking"})  # By hand in sources.yaml: a mistake.
+    drop(repo, "bank.qif", BANK)
+    r = run(repo)
+    text = (repo / OUT).read_text(encoding="utf-8")
+    assert '2026-12-01 ! "CORNER MARKET #12" ""' in text  # Never a silent * entry to its own account.
+    assert posting("Assets:Bank:Checking", "-42.10") + "\n" + posting("Expenses:Uncategorized", "42.10") in text
+    assert any(a.startswith("SELF POSTING: the category map") for a in r.report["alerts"])

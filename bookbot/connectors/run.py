@@ -317,13 +317,23 @@ def _n(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+NOT_MAPPED = re.compile(r"^NOT MAPPED: CSV account '(.+?)': \d+ rows? not read")
+
+
 def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
     """One sentence on a run of a step, in plain words. Pure."""
     counts = out.report
     new, waits = counts.get("new", 0), len(counts.get("needs_decision") or [])
     verb = "would add" if dry_run else "added"
     head = f"{step_id} ({connector}): "
-    if not new:
+    unread = counts.get("unmapped_rows", 0)
+    keys = [m.group(1) for a in counts.get("alerts") or [] if (m := NOT_MAPPED.match(a))]
+    if not new and unread and keys:
+        example = json.dumps({"step": step_id, "accounts": {keys[0]: "Assets:Bank:Checking"}})
+        text = (head + f"nothing read: {_n(unread, 'row')} of {_n(len(keys), 'account')} not mapped yet "
+                f"({', '.join(repr(k) for k in keys[:3])}). Map each one with mapping.set, for example "
+                f"bookbot mapping.set --json '{example}' (a dry run first)")
+    elif not new:
         text = head + "nothing new"
     else:
         text = head + f"{verb} {_n(new, 'new line')}"

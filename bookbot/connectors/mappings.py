@@ -11,8 +11,10 @@ The file (for example books/personal/rules/mappings.yaml):
     card:                                   # the id of a step of sources.yaml
       accounts:
         "Example Checking": Assets:Bank:Checking      # or {account: Assets:Bank:Checking}
-      categories:                                     # csv steps only (a category column)
+      categories:                                     # steps whose connector reads a category (csv, qif)
         Groceries: Expenses:Food:Groceries
+        Credit Card Payment: Assets:Transfers:Card-Payments   # a transfer (Assets:Transfers:...)
+        ATM Withdrawal: Assets:Cash                            # or cash; never another bank or card account
       ignore_accounts: ["Old Savings"]
 
 Nothing else: every model forbids unknown keys, so a mappings file cannot name a command, a file, a connector, a
@@ -80,9 +82,14 @@ def funding_account(v) -> str:
 
 
 def category_account(v) -> str:
-    if not isinstance(v, str) or not core.ACCOUNT.fullmatch(v) or not v.startswith(CATEGORY):
-        raise ValueError(f"{str(v)[:80]!r} is not an Expenses or Income account name (for example "
-                         "Expenses:Food:Groceries)")
+    """The target of a category of an export: the same set as review.decide. An Expenses or Income account, or a
+    transfer: Assets:Transfers:... (a card payment) or Assets:Cash (an ATM withdrawal). Never another bank, card or
+    equity account (a category could then book a line to its own bank side)."""
+    if (not isinstance(v, str) or not core.ACCOUNT.fullmatch(v)
+            or not (v.startswith(CATEGORY) or core.is_transfer_target(v))):
+        raise ValueError(f"{str(v)[:80]!r} is not a category (an Expenses or Income account) or a transfer account "
+                         "(Assets:Transfers:..., or Assets:Cash). For example Expenses:Food:Groceries, or "
+                         "Assets:Transfers:Card-Payments for a card payment")
     if UNCATEGORIZED.match(v):
         raise ValueError(f"{v} is the account of lines that wait: map the category to a real category")
     return v
@@ -307,6 +314,7 @@ def _inline(step) -> tuple[dict[str, str], dict[str, str], list[str]]:
 
 
 class ListIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     root: str | None = Field(None, description=ROOT_HELP)
 
 
@@ -384,7 +392,9 @@ class SetIn(BaseModel):
     accounts: dict[str, str] = Field(default_factory=dict, description="bank or export account label -> an open "
                                      "Assets or Liabilities account of the book; an empty value removes the mapping")
     categories: dict[str, str] = Field(default_factory=dict, description="category label of the export -> an open "
-                                       "Expenses or Income account; an empty value removes the mapping (csv only)")
+                                       "Expenses or Income account, or a transfer account (Assets:Transfers:..., "
+                                       "Assets:Cash); never another bank, card or equity account. An empty value "
+                                       "removes the mapping (steps that read a category: csv, qif)")
     ignore_accounts: list[str] | None = Field(None, description="bank or export account labels to skip")
     unignore_accounts: list[str] | None = Field(None, description="labels to take off the skip list")
     commit: bool = Field(False, description=COMMIT_HELP)
@@ -521,6 +531,11 @@ def _set_plan(ledger: Ledger, inp: SetIn) -> Plan:
         except ValueError as e:
             raise OpError(f"category {label!r}: {e}") from None
         _open(ledger, account, label, "category")
+        own = sorted({*inline_accounts.values(), *accounts.values()})
+        if account in own:
+            raise OpError(f"category {label!r}: {account} is a bank or card account of the step {sid} itself, so a "
+                          "line would be booked to its own account. Choose a category or another transfer account. "
+                          "Nothing was written")
         was = cats.pop(key) if key is not None else None
         if was == account and key == label:
             cats[label] = account

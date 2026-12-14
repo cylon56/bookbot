@@ -4,9 +4,13 @@
       Read only (an MCP tool, a button of the Bookbot page): the income statement, spending by category and month,
       the balance sheet at the end of the period, the tagged lines, and whether the period is locked.
   bookbot export --out DIR [--book ID] [--year 2025 | --since DATE --until DATE] [--tag medical ...] [--json]
-      The command line only: writes income-statement.csv, monthly-spending.csv, balance-sheet.csv, tagged-items.csv
-      and summary.html (print it to PDF) into DIR. It is not an MCP tool: an agent can read the summary, but it can
-      never make bookbot write a file where it chooses.
+      The command line only: writes income-statement.csv, monthly-spending.csv, balance-sheet.csv, tagged-items.csv,
+      summary.html (print it to PDF) and manifest.json (the period, its status, the commit, the lock and price
+      digests, and the sha256 of each file) into DIR, and excluded-lines.csv and waiting-lines.csv when they have a
+      line. It refuses (exit 1) when the lock check failed or the book has load errors, unless --allow-unverified
+      (then summary.html and manifest.json say NOT VERIFIED; the CSV files stay plain data, with no banner row). An
+      unlocked period is a DRAFT in summary.html and manifest.json. It is not an MCP tool: an agent can read the
+      summary, but it can never make bookbot write a file where it chooses.
 
 The numbers follow the starter dashboards (docs/dashboards.md):
 - An income or expense line is converted to the operating currency at the price of its own date (as BQL
@@ -17,8 +21,14 @@ The numbers follow the starter dashboards (docs/dashboards.md):
 - The balance sheet is at the last day of the period: each Assets and Liabilities account, valued at the last price
   on or before that day. What you owe is positive. A holding with no price is never dropped: it is listed in
   unpriced_holdings, and it is not in the totals.
-- Every amount is exact: plain digits with a point and no thousands separator ("1234.50"), so a spreadsheet reads it
-  as a number.
+- Every amount of money has two places, rounded half to even: plain digits with a point and no thousands separator
+  ("1234.50"), so a spreadsheet reads it as a number. When the rounded lines of a total do not add up to it, a
+  "Rounding / FX translation" line takes the cent, so the CSV files, the page and the summary agree to the penny.
+- A holding with no market price but a cost in the operating currency is valued at cost ("at cost (no market
+  price)", with a cost_basis column); one with neither is "n/p", never 0.00. A net worth rollforward (opening net
+  worth + net income + revaluation, FX and other = closing net worth) ties the balance sheet to the income statement.
+- A period that is locked but has lines that wait is a draft ("Locked (draft: N waiting)"), never verified. When a
+  snapshot seals the prices (its "prices" key), a changed price of a sealed year fails the check.
 
 The files are written with each text cell of a CSV made safe for a spreadsheet: a cell that starts with = + - @, a
 tab or a carriage return gets a leading ' (so a payee such as `=HYPERLINK(...)` from a bank file stays text). The
@@ -38,7 +48,7 @@ import re
 import sys
 import tempfile
 import unicodedata
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
 from beancount.core import convert, data, inventory, prices
@@ -50,7 +60,13 @@ from bookbot.edit import core
 from bookbot.edit.core import BOOK_HELP, ROOT_HELP, Ledger
 from bookbot.ops import OpError, op
 
-FILES = ("income-statement.csv", "monthly-spending.csv", "balance-sheet.csv", "tagged-items.csv", "summary.html")
+FILES = ("income-statement.csv", "monthly-spending.csv", "balance-sheet.csv", "tagged-items.csv", "summary.html",
+         "manifest.json")
+OPTIONAL_FILES = ("excluded-lines.csv", "waiting-lines.csv")  # Written when they have a line.
+CENT = Decimal("0.01")
+ROUNDING = "Rounding / FX translation"  # The line that makes rounded lines add up to the rounded total.
+AT_COST = "at cost (no market price)"
+NOT_PRICED = "n/p"  # No market price and no cost in the operating currency: never shown as 0.00.
 TAXES = "Expenses:Taxes"
 MAX_TAGS = 20
 UNSAFE_START = ("=", "+", "-", "@", "\t", "\r")  # A spreadsheet reads a cell that starts so as a formula.
@@ -65,6 +81,7 @@ PARTLY = "Partly locked (draft — some months are open)"
 CLOSED = "Closed (not fingerprinted — run bookbot periods.lock to seal)"
 PARTLY_VERIFIED = "Partly verified (some months are only period-close markers)"
 FAILED = "Lock check failed (not verified — run bookbot check.all)"
+PRICES_UNSEALED = "Locked (prices not sealed — run bookbot snapshot.write)"
 BASIS = ("Balances are market value at the last price on or before {as_of} (an unrealized gain shows in net worth, "
          "not in net income). Income and expenses in another currency are converted at the price of their own date.")
 
@@ -79,6 +96,22 @@ def amt(value: Decimal) -> str:
     out = cent if cent == value else value.normalize()
     text = format(out, "f")
     return "0.00" if out == 0 else text
+
+
+def cents(value: Decimal) -> str:
+    """A reported amount of money: two places, rounded half to even ("1234.50", "0.00"; never "-0.00")."""
+    q = Decimal(value).quantize(CENT, rounding=ROUND_HALF_EVEN)
+    return "0.00" if q == 0 else format(q, "f")
+
+
+def footed(lines: list[tuple[str, Decimal]], exact_total: Decimal, key: str) -> list[dict]:
+    """Rows {"account", key: cents} that add up to cents(exact_total) to the penny: when the rounded lines do not, a
+    ROUNDING line takes the difference (so a CSV, the page and the summary agree)."""
+    rows = [{"account": a, key: cents(v)} for a, v in lines]
+    gap = Decimal(cents(exact_total)) - total(Decimal(r[key]) for r in rows)
+    if gap:
+        rows.append({"account": ROUNDING, key: cents(gap)})
+    return rows
 
 
 def is_taxes(account: str) -> bool:
@@ -116,11 +149,8 @@ def total(values) -> Decimal:
     return sum(values, Decimal(0))
 
 
-def balances(entries: list, currency: str, as_of: dt.date, price_map=None) -> dict:
-    """The Assets and Liabilities accounts on a day (the end of it): each account with its value in the currency at
-    the last price on or before the day (natural sign: what you owe is positive), the totals, the net worth, and each
-    holding with no such price (never dropped: listed, and left out of the totals)."""
-    price_map = prices.build_price_map(entries) if price_map is None else price_map
+def holdings(entries: list, as_of: dt.date) -> dict[str, inventory.Inventory]:
+    """The Assets and Liabilities accounts with their positions at the end of a day."""
     held: dict[str, inventory.Inventory] = {}
     for e in entries:
         if not isinstance(e, data.Transaction) or e.date > as_of:
@@ -129,29 +159,110 @@ def balances(entries: list, currency: str, as_of: dt.date, price_map=None) -> di
             if root_of(p.account) in ("Assets", "Liabilities") and isinstance(getattr(p.units, "number", None),
                                                                                 Decimal):
                 held.setdefault(p.account, inventory.Inventory()).add_position(p)
-    sides: dict[str, list[dict]] = {"Assets": [], "Liabilities": []}
+    return held
+
+
+def value_of(inv: inventory.Inventory, currency: str, price_map, as_of: dt.date) -> dict:
+    """The value of the positions of one account in the currency: at the last market price on or before the day; a
+    lot with no price but a cost in the currency at that cost (AT_COST); any other position is not priced (listed,
+    never counted as 0). Exact numbers: value, cost basis (None: no lot has a cost in the currency), unpriced units by
+    commodity, the kinds of value ("market", "cash", "cost", "np"), and whether a price converted something."""
+    value, basis, unpriced, kinds, converted = Decimal(0), None, {}, set(), False
+    for pos in inv:
+        units, cost = pos.units, pos.cost
+        has_cost = cost is not None and cost.currency == currency and isinstance(cost.number, Decimal)
+        if has_cost:
+            basis = (basis or Decimal(0)) + units.number * cost.number
+        amount = convert.convert_position(pos, currency, price_map, as_of)
+        if amount.currency == currency and isinstance(amount.number, Decimal):
+            value += amount.number
+            kinds.add("cash" if units.currency == currency else "market")
+            converted = converted or units.currency != currency
+        elif has_cost:
+            value += units.number * cost.number
+            kinds.add("cost")
+        else:
+            unpriced[units.currency] = unpriced.get(units.currency, Decimal(0)) + units.number
+            kinds.add("np")
+    return {"value": value, "basis": basis, "unpriced": unpriced, "kinds": kinds, "converted": converted}
+
+
+def _valuation(kinds: set[str]) -> str:
+    if kinds == {"np"}:
+        return NOT_PRICED
+    if "np" in kinds:
+        return "partly n/p (the unpriced part is not counted)"
+    if "cost" in kinds:
+        return AT_COST
+    return "market price" if "market" in kinds else ""
+
+
+def balance_series(entries: list, currency: str, days: list[dt.date], price_map=None) -> dict[dt.date, dict]:
+    """balances() on each of the days, in one pass over the entries (bookbot view: the net worth of 12 month ends).
+    The same result as calling balances() for each day."""
+    price_map = prices.build_price_map(entries) if price_map is None else price_map
+    held: dict[str, inventory.Inventory] = {}
+    out: dict[dt.date, dict] = {}
+    todo = sorted(set(days))
+    txns = sorted((e for e in entries if isinstance(e, data.Transaction)), key=lambda e: e.date)
+    i = 0
+    for day in todo:
+        while i < len(txns) and txns[i].date <= day:
+            for p in txns[i].postings:
+                if root_of(p.account) in ("Assets", "Liabilities") and isinstance(getattr(p.units, "number", None),
+                                                                                    Decimal):
+                    held.setdefault(p.account, inventory.Inventory()).add_position(p)
+            i += 1
+        out[day] = sheet_of(held, currency, day, price_map)
+    return out
+
+
+def balances(entries: list, currency: str, as_of: dt.date, price_map=None) -> dict:
+    """The Assets and Liabilities accounts on a day (the end of it): each account with its value in the currency at
+    the last price on or before the day (natural sign: what you owe is positive), the totals, the net worth, and each
+    holding with no such price (never dropped: listed, and left out of the totals).
+
+    A lot with no market price but a cost in the currency counts at its cost (valuation AT_COST, with cost_basis). An
+    account that holds only positions with neither shows "n/p", never 0.00. Amounts have two places (cents); a
+    ROUNDING line keeps each side adding up to its total."""
+    price_map = prices.build_price_map(entries) if price_map is None else price_map
+    return sheet_of(holdings(entries, as_of), currency, as_of, price_map)
+
+
+def sheet_of(held: dict[str, inventory.Inventory], currency: str, as_of: dt.date, price_map) -> dict:
+    """The balance sheet (balances) of the positions of each account on a day."""
+    lines: dict[str, list[tuple[str, Decimal]]] = {"Assets": [], "Liabilities": []}
+    shown: dict[str, list[dict]] = {"Assets": [], "Liabilities": []}
+    sums = {"Assets": Decimal(0), "Liabilities": Decimal(0)}
     unpriced: dict[tuple[str, str], Decimal] = {}
+    converted = False
     for account in sorted(held):
         inv = held[account]
         if inv.is_empty():
             continue
-        value = Decimal(0)
-        for pos in inv:
-            amount = convert.convert_position(pos, currency, price_map, as_of)
-            if amount.currency == currency and isinstance(amount.number, Decimal):
-                value += amount.number
-            else:
-                key = (account, pos.units.currency)
-                unpriced[key] = unpriced.get(key, Decimal(0)) + pos.units.number
-        sign = Decimal(-1) if root_of(account) == "Liabilities" else Decimal(1)
-        sides[root_of(account)].append({"account": account, "balance": amt(value * sign)})
-    assets = total(Decimal(r["balance"]) for r in sides["Assets"])
-    owed = total(Decimal(r["balance"]) for r in sides["Liabilities"])
-    return {"as_of": as_of.isoformat(), "assets": sides["Assets"], "liabilities": sides["Liabilities"],
-            "assets_total": amt(assets), "liabilities_total": amt(owed),
-            "net_worth": amt(assets - owed), "basis": BASIS.format(as_of=as_of.isoformat()),
+        v = value_of(inv, currency, price_map, as_of)
+        converted = converted or v["converted"]
+        for commodity, n in v["unpriced"].items():
+            unpriced[(account, commodity)] = unpriced.get((account, commodity), Decimal(0)) + n
+        side = root_of(account)
+        sign = Decimal(-1) if side == "Liabilities" else Decimal(1)
+        row = {"account": account, "balance": NOT_PRICED if v["kinds"] == {"np"} else cents(v["value"] * sign),
+               "cost_basis": cents(v["basis"] * sign) if v["basis"] is not None else "",
+               "valuation": _valuation(v["kinds"])}
+        shown[side].append(row)
+        if v["kinds"] != {"np"}:
+            lines[side].append((account, v["value"] * sign))
+            sums[side] += v["value"] * sign
+    for side in shown:  # A rounding line, when the cents of the lines do not add up to the cents of the total.
+        extra = [r for r in footed(lines[side], sums[side], "balance") if r["account"] == ROUNDING]
+        shown[side] += [{**r, "cost_basis": "", "valuation": ""} for r in extra]
+    assets, owed = Decimal(cents(sums["Assets"])), Decimal(cents(sums["Liabilities"]))
+    return {"as_of": as_of.isoformat(), "assets": shown["Assets"], "liabilities": shown["Liabilities"],
+            "assets_total": cents(assets), "liabilities_total": cents(owed),
+            "net_worth": cents(assets - owed), "basis": BASIS.format(as_of=as_of.isoformat()),
             "unpriced_holdings": [{"account": a, "commodity": c, "units": custom.number(n)}
-                                  for (a, c), n in sorted(unpriced.items()) if n]}
+                                  for (a, c), n in sorted(unpriced.items()) if n],
+            "price_converted": converted}
 
 
 def income_statement(rows: list[custom.Row]) -> dict:
@@ -160,13 +271,13 @@ def income_statement(rows: list[custom.Row]) -> dict:
     for r in rows:
         if root_of(r.account) in ("Income", "Expenses"):
             sums[r.account] = sums.get(r.account, Decimal(0)) + r.value
-    income = [{"account": a, "total": amt(v)} for a, v in sorted(sums.items()) if root_of(a) == "Income"]
-    expenses = [{"account": a, "total": amt(v)} for a, v in sorted(sums.items())
-                if root_of(a) == "Expenses"]
     t_in = total(v for a, v in sums.items() if root_of(a) == "Income")
     t_out = total(v for a, v in sums.items() if root_of(a) == "Expenses")
-    return {"income": income, "expenses": expenses, "income_total": amt(t_in),
-            "expenses_total": amt(t_out), "net_income": amt(t_in - t_out)}
+    income = footed([(a, v) for a, v in sorted(sums.items()) if root_of(a) == "Income"], t_in, "total")
+    expenses = footed([(a, v) for a, v in sorted(sums.items()) if root_of(a) == "Expenses"], t_out, "total")
+    t_in, t_out = Decimal(cents(t_in)), Decimal(cents(t_out))  # The totals as shown: net income agrees to the cent.
+    return {"income": income, "expenses": expenses, "income_total": cents(t_in),
+            "expenses_total": cents(t_out), "net_income": cents(t_in - t_out)}
 
 
 def monthly_spending(rows: list[custom.Row], months: list[tuple[int, int]]) -> dict:
@@ -186,14 +297,17 @@ def monthly_spending(rows: list[custom.Row], months: list[tuple[int, int]]) -> d
         cat = by.setdefault(category(r.account), {k: Decimal(0) for k in keys})
         cat[key] += r.value
     cats = sorted(by.items(), key=lambda kv: (-total(kv[1].values()), kv[0]))
-    month_totals = {k: total(v[k] for v in by.values()) for k in keys}
+    # Each cell in cents; the totals add the cells as shown, so every row and column of the table foots.
+    cells = {c: {k: Decimal(cents(v[k])) for k in keys} for c, v in cats}
+    month_totals = {k: total(cells[c][k] for c in cells) for k in keys}
+    tax_cells = {k: Decimal(cents(v)) for k, v in taxes.items()}
     return {"months": keys,
-            "categories": [{"category": c, "months": {k: amt(v[k]) for k in keys},
-                            "total": amt(total(v.values()))} for c, v in cats],
-            "month_totals": {k: amt(v) for k, v in month_totals.items()},
-            "grand_total": amt(total(month_totals.values())),
-            "taxes_months": {k: amt(v) for k, v in taxes.items()},
-            "taxes_total": amt(total(taxes.values()))}
+            "categories": [{"category": c, "months": {k: cents(cells[c][k]) for k in keys},
+                            "total": cents(total(cells[c].values()))} for c, _ in cats],
+            "month_totals": {k: cents(v) for k, v in month_totals.items()},
+            "grand_total": cents(total(month_totals.values())),
+            "taxes_months": {k: cents(v) for k, v in tax_cells.items()},
+            "taxes_total": cents(total(tax_cells.values()))}
 
 
 # export.summary
@@ -236,7 +350,9 @@ class Line(BaseModel):
 
 class Balance(BaseModel):
     account: str
-    balance: str
+    balance: str  # Two places; "n/p" when no position has a market price or a cost in the currency.
+    cost_basis: str = ""  # The cost of the lots that have a cost in the currency ("": none has).
+    valuation: str = ""  # "market price", "at cost (no market price)", "n/p", ... ("": money in the currency).
 
 
 class Holding(BaseModel):
@@ -266,6 +382,7 @@ class Spending(BaseModel):
     grand_total: str  # Spending: all Expenses except taxes.
     taxes_months: dict[str, str]
     taxes_total: str
+    rounding: str = "0.00"  # Total expenses of the income statement less spending and taxes (cents of rounding).
 
 
 class BalanceSheet(BaseModel):
@@ -277,6 +394,7 @@ class BalanceSheet(BaseModel):
     net_worth: str
     unpriced_holdings: list[Holding]
     basis: str = ""  # How the balances are valued, in words.
+    price_converted: bool = False  # A balance was converted with a price entry.
 
 
 class TaggedItem(BaseModel):
@@ -287,6 +405,39 @@ class TaggedItem(BaseModel):
     amount: str  # Natural sign (an expense and money earned are positive).
     currency: str
     tags: list[str]
+    file: str
+    line: int
+    converted_amount: str = ""  # In the operating currency at the price of the date ("": no price).
+    price_used: str = ""  # The price that converted it ("1.10 USD per EUR on 2026-03-01"), "" in the currency.
+
+
+class TagTotal(BaseModel):
+    tag: str
+    total: str  # The converted amounts of the lines with the tag, in the operating currency.
+    currency: str
+    lines: int
+    unpriced_lines: int = 0  # Lines with no price: not in the total.
+    rounding: str = "0.00"  # The total less the sum of the lines as shown (in cents): a Rounding / FX translation.
+
+
+class Rollforward(BaseModel):
+    opening_net_worth: str  # The day before the period.
+    net_income: str
+    equity: str = "0.00"  # Exact: the Equity postings of the period (opening balances, contributions, draws).
+    other: str  # Computed: revaluation, FX, unpriced holdings (closing - opening - net income - equity).
+    closing_net_worth: str
+    opening_date: str
+    closing_date: str
+
+
+class ListedLine(BaseModel):
+    date: str
+    payee: str
+    narration: str
+    account: str
+    amount: str
+    currency: str
+    why: str
     file: str
     line: int
 
@@ -310,6 +461,18 @@ class SummaryOut(BaseModel):
     unpriced_currencies: list[str]
     summary: str
     warnings: list[str] = Field(default_factory=list)
+    entity: str = ""
+    generated_at: str = ""  # UTC, when the summary was made.
+    bookbot_version: str = ""
+    git_head: str = ""  # The commit of the books ("" with no git repo).
+    lock_digests: dict[str, str] = Field(default_factory=dict)  # Lock of the period (year or month) -> its digest.
+    prices_digest: str = ""  # The digest of the price entries on or before `until` ("" with none).
+    prices_sealed: bool = False  # A snapshot seals the prices of the period, and they match it.
+    prices_used: bool = False  # A price entry converted an amount of the summary.
+    rollforward: Rollforward | None = None
+    tag_totals: list[TagTotal] = Field(default_factory=list)
+    excluded_lines: list[ListedLine] = Field(default_factory=list)  # Left out of the numbers (no price).
+    waiting_lines: list[ListedLine] = Field(default_factory=list)  # Wait for a decision.
 
 
 def period_of(ledger: Ledger, inp: SummaryIn) -> tuple[dt.date, dt.date, str]:
@@ -378,11 +541,27 @@ def lock_status(ledger: Ledger, since: dt.date, until: dt.date) -> tuple[bool, s
                            "periods.lock"]
 
 
-def tagged(ledger: Ledger, since: dt.date, until: dt.date, wanted: list[str]) -> tuple[list[dict], list[str]]:
+def converted(number: Decimal, currency: str, ccy: str, day: dt.date, price_map) -> tuple[str, str, Decimal | None]:
+    """(the amount in ccy at the price of the day in cents, the price used, the exact amount): ("", "n/p", None) with
+    no price, (amount, "", amount) in ccy."""
+    if currency == ccy:
+        return cents(number), "", number
+    found_day, rate = prices.get_price(price_map, (currency, ccy), day)
+    if rate is None:
+        return "", NOT_PRICED, None
+    return cents(number * rate), f"{custom.number(rate)} {ccy} per {currency} on {found_day}", number * rate
+
+
+def tagged(ledger: Ledger, since: dt.date, until: dt.date, wanted: list[str],
+           price_map=None) -> tuple[list[dict], list[str], list[Decimal | None]]:
     """The lines of the tagged transactions of the period (with one of the wanted tags; no wanted tag: any tag), and
     every tag of the period. A line is each Income or Expenses posting (the category side); a transaction with none
-    gives each of its postings."""
-    items, seen = [], set()
+    gives each of its postings. Each line has its amount in the operating currency at the price of its date
+    (converted_amount, in cents) and the price used. The third list: the exact converted amount of each line (None:
+    no price), for the subtotals (tag_totals)."""
+    ccy = ledger.currency()
+    price_map = prices.build_price_map(ledger.entries) if price_map is None else price_map
+    items, seen, exact = [], set(), []
     for e in sorted(ledger.transactions(), key=lambda x: (x.date, x.meta.get("lineno", 0))):
         if not since <= e.date <= until or not e.tags:
             continue
@@ -396,40 +575,171 @@ def tagged(ledger: Ledger, since: dt.date, until: dt.date, wanted: list[str]) ->
             if not isinstance(number, Decimal):
                 continue
             sign = Decimal(-1) if root_of(p.account) in custom.CREDIT_ROOTS else Decimal(1)
+            value, price, value_exact = converted(number * sign, str(p.units.currency), ccy, e.date, price_map)
+            exact.append(value_exact)
             items.append({"date": e.date.isoformat(), "payee": e.payee or "", "narration": e.narration or "",
                           "account": p.account, "amount": amt(number * sign),
                           "currency": str(p.units.currency), "tags": sorted(e.tags),
                           "file": core.rel_path(ledger.root, meta.get("filename")),
-                          "line": int(meta.get("lineno") or 0)})
-    return items, sorted(seen)
+                          "line": int(meta.get("lineno") or 0), "converted_amount": value, "price_used": price})
+    return items, sorted(seen), exact
+
+
+def tag_totals(items: list[dict], ccy: str, exact: list[Decimal | None] | None = None) -> list[dict]:
+    """The converted total of the lines of each tag (a line with two tags counts in both): the exact sum in cents,
+    and `rounding`, the cents between it and the sum of the rounded lines as shown (a Rounding / FX translation row)."""
+    exact = exact if exact is not None else [Decimal(i["converted_amount"]) if i["converted_amount"] else None
+                                             for i in items]
+    out = {}
+    for i, value in zip(items, exact, strict=True):
+        for t in i["tags"]:
+            row = out.setdefault(t, {"tag": t, "total": Decimal(0), "shown": Decimal(0), "currency": ccy, "lines": 0,
+                                     "unpriced_lines": 0})
+            row["lines"] += 1
+            if value is not None:
+                row["total"] += value
+                row["shown"] += Decimal(i["converted_amount"])
+            else:
+                row["unpriced_lines"] += 1
+    return [{"tag": r["tag"], "total": cents(r["total"]), "currency": ccy, "lines": r["lines"],
+             "unpriced_lines": r["unpriced_lines"], "rounding": cents(Decimal(cents(r["total"])) - r["shown"])}
+            for _, r in sorted(out.items())]
+
+
+def lock_digests(ledger: Ledger, since: dt.date, until: dt.date) -> dict[str, str]:
+    """The digest of each year lock and month lock that covers a part of the period."""
+    from bookbot.periods import month_lock
+
+    out = {}
+    for e in ledger.entries:
+        if isinstance(e, data.Custom) and e.type == "year-lock" and len(e.values) >= 2:
+            year = str(e.values[0].value)
+            if year.isdigit() and since.year <= int(year) <= until.year:
+                out[year] = str(e.values[1].value)
+    for lock in month_lock.locks_of(ledger.entries):
+        month = str(lock.values[0].value)
+        if f"{since:%Y-%m}" <= month <= f"{until:%Y-%m}" and len(lock.values) >= 2:
+            out[month] = str(lock.values[1].value)
+    return dict(sorted(out.items()))
+
+
+def price_check(ledger: Ledger, until: dt.date) -> tuple[bool, list[str]]:
+    """(a snapshot seals the prices up to `until` and they match it, the sealed years and months whose prices
+    changed). The rule of snapshot.check (snapshot.price_differences): the closed years and the closed months only,
+    never an open month of the same year. A snapshot with no "prices" key (bookbot 0.5.0 and older) or no snapshot
+    seals nothing: (False, [])."""
+    from bookbot import snapshot
+
+    path = ledger.books.root / ledger.books.names.snapshot_file
+    try:
+        old = snapshot.books_of(json.loads(path.read_text(encoding="utf-8"))).get(ledger.book.id) \
+            if path.is_file() else None
+    except (OSError, ValueError):
+        return False, []
+    if not old or "prices" not in old:
+        return False, []
+    now = snapshot.of_book(ledger.entries, [], ledger.options, core_only=True, upto=0, prices=True, seal_all=True)
+    changed = [period for period, _ in snapshot.price_differences(old, now, until=until)]
+    return (not changed and snapshot.prices_sealed(old, until)), changed
+
+
+def _listed(ledger: Ledger, e, p, why: str) -> dict:
+    meta = e.meta or {}
+    number, currency = core._units(p) if p is not None else ("", "")
+    return {"date": e.date.isoformat(), "payee": e.payee or "", "narration": e.narration or "",
+            "account": p.account if p is not None else "", "amount": number, "currency": currency, "why": why,
+            "file": core.rel_path(ledger.root, meta.get("filename")), "line": int(meta.get("lineno") or 0)}
+
+
+def listed_lines(ledger: Ledger, since: dt.date, until: dt.date, ccy: str, price_map) -> tuple[list, list, bool]:
+    """(the income and expense postings left out of the numbers: no price in ccy; the lines that wait for a decision;
+    whether a price converted an income or expense posting of the period)."""
+    excluded, waiting, foreign = [], [], False
+    for e in sorted(ledger.transactions(), key=lambda x: (x.date, x.meta.get("lineno", 0))):
+        if not since <= e.date <= until:
+            continue
+        if core.waiting(e):
+            c = core.counter(e) or next(iter(core.funding(e)), None) or (e.postings[0] if e.postings else None)
+            waiting.append(_listed(ledger, e, c, "flag !" if e.flag == "!" else "Uncategorized"))
+        for p in e.postings:
+            currency = getattr(p.units, "currency", None)
+            if root_of(p.account) not in ("Income", "Expenses") or not isinstance(currency, str) or currency == ccy:
+                continue
+            if prices.get_price(price_map, (currency, ccy), e.date)[1] is None:
+                excluded.append(_listed(ledger, e, p, f"no price in {ccy} on {e.date}"))
+            else:
+                foreign = True
+    return excluded, waiting, foreign
+
+
+def git_head(root: Path) -> str:
+    """The commit of the books folder, or "" when it is not a git repo (or has no commit)."""
+    try:
+        if not core.is_git_repo(root):
+            return ""
+        r = core.git(root, "rev-parse", "-q", "--verify", "HEAD")
+    except OSError:
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def summary_of(ledger: Ledger, inp: SummaryIn) -> dict:
+    from bookbot import __version__, snapshot
+
     ccy = ledger.currency()
     if not ccy:
         raise OpError(custom.NO_CURRENCY)
     since, until, label = period_of(ledger, inp)
+    price_map = prices.build_price_map(ledger.entries)
     facts = custom.facts_of(ledger.entries, ccy)
     rows = in_period(facts.rows, since, until)
     left_out = [r for r in in_period(facts.unpriced, since, until) if root_of(r.account) in ("Income", "Expenses")]
     locked, status, lock_warnings = lock_status(ledger, since, until)
-    waiting = sum(1 for e in ledger.transactions() if since <= e.date <= until and core.waiting(e))
+    excluded, waiting_lines, foreign = listed_lines(ledger, since, until, ccy, price_map)
+    waiting = len(waiting_lines)
+    sealed, price_changes = price_check(ledger, until)
     statement = income_statement(rows)
     spending = monthly_spending(rows, months_between(since, until))
-    sheet = balances(ledger.entries, ccy, until)
-    items, available = tagged(ledger, since, until, inp.tags)
+    # Each cell of the spending table is in cents: the cents between its totals and the total expenses of the income
+    # statement are a row of their own, so spending + taxes + rounding = total expenses, to the penny.
+    spending["rounding"] = cents(Decimal(statement["expenses_total"]) - Decimal(spending["grand_total"])
+                                 - Decimal(spending["taxes_total"]))
+    sheet = balances(ledger.entries, ccy, until, price_map)
+    opening = balances(ledger.entries, ccy, since - dt.timedelta(days=1), price_map)
+    items, available, exact = tagged(ledger, since, until, inp.tags, price_map)
     warnings = []
+    if price_changes:  # A price of a sealed year changed: the converted numbers are not verified.
+        locked, status = False, FAILED
+        lock_warnings = [f"lock check failed: the price entries of {', '.join(price_changes)} changed since the "
+                         "snapshot sealed them. These numbers are not verified: run bookbot check.all", *lock_warnings]
+    if waiting and locked:  # A lock (an old one) over lines that still wait: never "verified".
+        locked, status = False, f"Locked (draft: {waiting} waiting)"
+        lock_warnings = [f"the period is locked, but {custom.plural(waiting, 'line', 'lines')} of it still "
+                         f"{'waits' if waiting == 1 else 'wait'} for a decision: the numbers are a draft, not "
+                         "verified. The owner decides them, then relocks the period", *lock_warnings]
     if waiting:
         warnings.append(f"{custom.plural(waiting, 'line', 'lines')} of this period "
                         f"{'waits' if waiting == 1 else 'wait'} for a decision (flag ! or Uncategorized): the numbers "
                         "are a draft until they are decided (review.list)")
     warnings += lock_warnings
+    used_prices = bool(foreign or sheet["price_converted"])
+    if used_prices and locked and not sealed:  # Locked, but a price that converted a number is sealed by nothing.
+        locked, status = False, PRICES_UNSEALED
+        warnings.append(f"the period is locked, but its amounts were converted to {ccy} with price entries that no "
+                        "snapshot seals yet: write the snapshot (bookbot snapshot.write --no-dry-run) to seal them")
+    elif used_prices and not sealed and not price_changes:
+        warnings.append(f"some amounts were converted to {ccy} with price entries that no snapshot seals: a later "
+                        "change of a price would change these numbers and not be caught (lock the period, then "
+                        "bookbot snapshot.write --no-dry-run)")
     if left_out:
         warnings.append("income or expense lines left out (no price in " + ccy + "): "
                         + custom.unpriced_note(len(left_out), sorted({r.currency for r in left_out}), ccy))
     if sheet["unpriced_holdings"]:
         names = ", ".join(f"{h['units']} {h['commodity']} in {h['account']}" for h in sheet["unpriced_holdings"])
-        warnings.append(f"holdings with no price in {ccy} on {until}, not in the totals: {names}")
+        warnings.append(f"holdings with no price in {ccy} on {until}, not in the totals (shown as n/p): {names}")
+    at_cost = [r["account"] for r in [*sheet["assets"], *sheet["liabilities"]] if r["valuation"] == AT_COST]
+    if at_cost:
+        warnings.append(f"no market price on {until} for {', '.join(at_cost)}: valued at cost (no market price)")
     missing = [t for t in inp.tags if t not in available]
     if missing:
         warnings.append(f"no line of this period has the tag {', '.join(missing)}")
@@ -443,11 +753,26 @@ def summary_of(ledger: Ledger, inp: SummaryIn) -> dict:
                f"{custom.money(Decimal(sheet['net_worth']), ccy)} on {until}. "
                f"{custom.plural(len(items), 'tagged line', 'tagged lines')}"
                + (f" ({', '.join('#' + t for t in inp.tags)})" if inp.tags else "") + ".")
+    closing, start = Decimal(sheet["net_worth"]), Decimal(opening["net_worth"])
+    # Equity postings of the period (opening balances, owner contributions and draws) are exact; the rest of the
+    # change of net worth is computed: revaluation, FX, and holdings with no price.
+    equity = Decimal(cents(total(r.value for r in rows if root_of(r.account) == "Equity")))
+    rollforward = {"opening_net_worth": cents(start), "net_income": statement["net_income"], "equity": cents(equity),
+                   "other": cents(closing - start - Decimal(statement["net_income"]) - equity),
+                   "closing_net_worth": cents(closing), "opening_date": opening["as_of"],
+                   "closing_date": until.isoformat()}
     return {"ok": True, "book": ledger.book.id, "currency": ccy, "period_label": label, "since": since.isoformat(),
             "until": until.isoformat(), "period_locked": locked, "period_status": status, "waiting_count": waiting,
             "income_statement": statement, "monthly_spending": spending, "balance_sheet": sheet,
             "tagged_items": items, "available_tags": available, "unpriced_postings_count": len(left_out),
-            "unpriced_currencies": sorted({r.currency for r in left_out}), "summary": summary, "warnings": warnings}
+            "unpriced_currencies": sorted({r.currency for r in left_out}), "summary": summary, "warnings": warnings,
+            "entity": ledger.book.entity, "generated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "bookbot_version": __version__, "git_head": git_head(ledger.root),
+            "lock_digests": lock_digests(ledger, since, until),
+            "prices_digest": snapshot.prices_digest(ledger.entries, until), "prices_sealed": sealed,
+            "prices_used": used_prices,
+            "rollforward": rollforward, "tag_totals": tag_totals(items, ccy, exact), "excluded_lines": excluded,
+            "waiting_lines": waiting_lines}
 
 
 @op("export.summary", SummaryIn, SummaryOut, ui="Tax & CPA summary", surfaces=("cli", "mcp", "api", "ui"))
@@ -518,23 +843,56 @@ def files_of(s: dict) -> dict[str, str]:
                         [[c["category"], *(c["months"][m] for m in months), c["total"]] for c in sp["categories"]]
                         + [["Total spending (taxes apart)", *(sp["month_totals"][m] for m in months),
                             sp["grand_total"]],
-                           ["Taxes", *(sp["taxes_months"][m] for m in months), sp["taxes_total"]]],
+                           ["Taxes", *(sp["taxes_months"][m] for m in months), sp["taxes_total"]]]
+                        + ([[ROUNDING, *("" for _ in months), sp["rounding"]]] if _nonzero(sp.get("rounding")) else [])
+                        + [["Total expenses (income-statement.csv)", *("" for _ in months),
+                            st["expenses_total"]]],
                         set(range(1, n + 2)))
-    sheet = csv_text(["section", "account", "balance", "currency"],
-                     [["Assets", r["account"], r["balance"], s["currency"]] for r in bs["assets"]]
-                     + [["Assets", "Total assets", bs["assets_total"], s["currency"]]]
-                     + [["Liabilities", r["account"], r["balance"], s["currency"]] for r in bs["liabilities"]]
-                     + [["Liabilities", "Total liabilities", bs["liabilities_total"], s["currency"]],
-                        ["Net worth", "Assets less liabilities", bs["net_worth"], s["currency"]]]
-                     + [["Not priced", h["account"], h["units"], h["commodity"]] for h in bs["unpriced_holdings"]]
-                     + [["Note", bs["basis"], "", ""]],
-                     {2})
-    items = csv_text(["date", "payee", "narration", "account", "amount", "currency", "tags", "file", "line"],
+    ccy = s["currency"]
+
+    def acct(section: str, r: dict) -> list:
+        return [section, r["account"], r["balance"], ccy, r.get("cost_basis", ""), r.get("valuation", "")]
+
+    rf = s.get("rollforward")
+    roll = ([["Net worth rollforward", f"Opening net worth ({rf['opening_date']})", rf["opening_net_worth"], ccy, "",
+              ""],
+             ["Net worth rollforward", "Net income", rf["net_income"], ccy, "", ""],
+             ["Net worth rollforward", "Equity postings (opening balances, contributions, draws)",
+              rf.get("equity", "0.00"), ccy, "", ""],
+             ["Net worth rollforward", "Revaluation / FX / unpriced residual (computed)", rf["other"], ccy, "", ""],
+             ["Net worth rollforward", f"Closing net worth ({rf['closing_date']})", rf["closing_net_worth"], ccy, "",
+              ""]] if rf else [])
+    sheet = csv_text(["section", "account", "balance", "currency", "cost_basis", "valuation"],
+                     [acct("Assets", r) for r in bs["assets"]]
+                     + [["Assets", "Total assets", bs["assets_total"], ccy, "", ""]]
+                     + [acct("Liabilities", r) for r in bs["liabilities"]]
+                     + [["Liabilities", "Total liabilities", bs["liabilities_total"], ccy, "", ""],
+                        ["Net worth", "Assets less liabilities", bs["net_worth"], ccy, "", ""]]
+                     + roll
+                     + [["Not priced", h["account"], h["units"], h["commodity"], "", NOT_PRICED]
+                        for h in bs["unpriced_holdings"]]
+                     + [["Note", bs["basis"], "", "", "", ""]],
+                     {2, 4})
+    items = csv_text(["date", "payee", "narration", "account", "amount", "currency", "converted_amount",
+                      "price_used", "tags", "file", "line"],
                      [[i["date"], i["payee"], i["narration"], i["account"], i["amount"], i["currency"],
-                       " ".join("#" + t for t in i["tags"]), i["file"], i["line"]] for i in s["tagged_items"]],
-                     {4, 8})
-    return {"income-statement.csv": income, "monthly-spending.csv": spending, "balance-sheet.csv": sheet,
-            "tagged-items.csv": items, "summary.html": summary_html(s)}
+                       i.get("converted_amount", ""), i.get("price_used", ""),
+                       " ".join("#" + t for t in i["tags"]), i["file"], i["line"]] for i in s["tagged_items"]]
+                     + [["Subtotal", f"#{t['tag']}", custom.plural(t["lines"], "line", "lines")
+                         + (f" ({t['unpriced_lines']} with no price, not in the total)" if t["unpriced_lines"] else ""),
+                         "", "", ccy, t["total"], "", f"#{t['tag']}", "", ""] for t in s.get("tag_totals", [])]
+                     + [[ROUNDING, f"#{t['tag']}", "the subtotal less the lines as shown (cents)", "", "", ccy,
+                         t["rounding"], "", f"#{t['tag']}", "", ""] for t in s.get("tag_totals", [])
+                        if _nonzero(t.get("rounding"))],
+                     {4, 6, 10})
+    out = {"income-statement.csv": income, "monthly-spending.csv": spending, "balance-sheet.csv": sheet,
+           "tagged-items.csv": items}
+    head = ["date", "payee", "narration", "account", "amount", "currency", "why", "file", "line"]
+    for name, key in (("excluded-lines.csv", "excluded_lines"), ("waiting-lines.csv", "waiting_lines")):
+        if s.get(key):
+            out[name] = csv_text(head, [[x[h] for h in head] for x in s[key]], {4, 8})
+    out["summary.html"] = summary_html(s)
+    return out
 
 
 def esc(value) -> str:
@@ -543,6 +901,15 @@ def esc(value) -> str:
 
 def _money(value: str, ccy: str) -> str:
     return esc(custom.money(Decimal(value), ccy))
+
+
+def _nonzero(value) -> bool:
+    return bool(value) and Decimal(value) != 0
+
+
+def _money_or(value: str, ccy: str) -> str:
+    """An amount, or the text as it is ("n/p", ""): an unpriced holding is never shown as 0.00."""
+    return _money(value, ccy) if PLAIN_NUMBER.fullmatch(str(value)) else esc(value)
 
 
 def _table(caption: str, head: list[str], rows: list[list[str]], foot: list[list[str]] = (),
@@ -578,6 +945,9 @@ th, td { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align:
 .num { text-align: right; white-space: nowrap; } tfoot td { font-weight: 600; }
 .warn { background: var(--warnbg); color: var(--warn); border-radius: 6px; padding: .75rem 1rem; }
 .basis { font-style: italic; }
+.banner { border: 3px solid var(--warn); color: var(--warn); background: var(--warnbg); font-weight: 700;
+  font-size: 1.2rem; text-align: center; padding: .6rem; border-radius: 6px; letter-spacing: .05em; }
+.prov { font-size: .85rem; } .prov code { word-break: break-all; }
 @media print { :root { color-scheme: light; --fg: #111111; --bg: #ffffff; --muted: #444444; --line: #888888;
   --warn: #111111; --warnbg: #ffffff; }
   body { max-width: none; padding: 0; font-size: 11pt; color: var(--fg); background: var(--bg); }
@@ -589,10 +959,22 @@ def summary_html(s: dict) -> str:
     """The printable page of an export: no script, nothing from the network, every value escaped."""
     ccy = s["currency"]
     st, sp, bs = s["income_statement"], s["monthly_spending"], s["balance_sheet"]
-    parts = [f"<h1>Tax &amp; CPA summary: {esc(s['period_label'])}</h1>",
-             f'<p class="muted">Book {esc(s["book"])}, {esc(s["since"])} to {esc(s["until"])}, in {esc(ccy)}. '
-             f'Status: <span class="status">{esc(s["period_status"])}</span>.</p>',
-             f"<p>{esc(s['summary'])}</p>"]
+    parts = []
+    if s.get("not_verified"):
+        parts.append('<p class="banner" role="alert">NOT VERIFIED: the lock check failed or the book has load errors. '
+                     "Written with --allow-unverified. Do not file from these numbers.</p>")
+    elif not s["period_locked"]:
+        parts.append('<p class="banner" role="note">DRAFT: the period is not locked and verified, so these numbers '
+                     "can still change.</p>")
+    parts += [f"<h1>Tax &amp; CPA summary: {esc(s['period_label'])}</h1>",
+              f'<p class="muted">{esc(s.get("entity") or "")}{" — " if s.get("entity") else ""}Book '
+              f'{esc(s["book"])}, {esc(s["since"])} to {esc(s["until"])}, in {esc(ccy)}. '
+              f'Status: <span class="status">{esc(s["period_status"])}</span>.</p>',
+              f'<p class="muted prov">Generated {esc(s.get("generated_at", ""))} by bookbot '
+              f'{esc(s.get("bookbot_version", ""))}. Git commit <code>{esc(s.get("git_head") or "none")}</code>. '
+              f'Prices digest <code>{esc(s.get("prices_digest") or "none")}</code>'
+              f'{" (sealed by the snapshot)" if s.get("prices_sealed") else ""}.</p>',
+              f"<p>{esc(s['summary'])}</p>"]
     if s["warnings"]:
         parts.append('<div class="warn" role="note"><h2>Before you rely on these numbers</h2><ul>'
                      + "".join(f"<li>{esc(w)}</li>" for w in s["warnings"]) + "</ul></div>")
@@ -614,15 +996,33 @@ def summary_html(s: dict) -> str:
                         [["Total spending", *(_money(sp["month_totals"][m], ccy) for m in months),
                           _money(sp["grand_total"], ccy)],
                          ["Taxes", *(_money(sp["taxes_months"][m], ccy) for m in months),
-                          _money(sp["taxes_total"], ccy)]], set(range(1, len(months) + 2))))
+                          _money(sp["taxes_total"], ccy)]]
+                        + ([[esc(ROUNDING), *("" for _ in months), _money(sp["rounding"], ccy)]]
+                           if _nonzero(sp.get("rounding")) else [])
+                        + [["Total expenses (as in the income statement)", *("" for _ in months),
+                            _money(st["expenses_total"], ccy)]], set(range(1, len(months) + 2))))
     parts.append(f"<h2>Balance sheet on {esc(bs['as_of'])}</h2><p class=\"basis\">{esc(bs['basis'])}</p>")
-    parts.append(_table("Assets", ["Account", "Balance"],
-                        [[esc(r["account"]), _money(r["balance"], ccy)] for r in bs["assets"]],
-                        [["Total assets", _money(bs["assets_total"], ccy)]], {1}))
-    parts.append(_table("Liabilities (what you owe)", ["Account", "Balance"],
-                        [[esc(r["account"]), _money(r["balance"], ccy)] for r in bs["liabilities"]],
-                        [["Total liabilities", _money(bs["liabilities_total"], ccy)],
-                         ["Net worth (assets less liabilities)", _money(bs["net_worth"], ccy)]], {1}))
+
+    def acct(r: dict) -> list[str]:
+        return [esc(r["account"]), _money_or(r["balance"], ccy), _money_or(r.get("cost_basis", ""), ccy),
+                esc(r.get("valuation", ""))]
+
+    head = ["Account", "Balance", "Cost basis", "Valuation"]
+    parts.append(_table("Assets", head, [acct(r) for r in bs["assets"]],
+                        [["Total assets", _money(bs["assets_total"], ccy), "", ""]], {1, 2}))
+    parts.append(_table("Liabilities (what you owe)", head, [acct(r) for r in bs["liabilities"]],
+                        [["Total liabilities", _money(bs["liabilities_total"], ccy), "", ""],
+                         ["Net worth (assets less liabilities)", _money(bs["net_worth"], ccy), "", ""]], {1, 2}))
+    rf = s.get("rollforward")
+    if rf:
+        parts.append(_table("Net worth rollforward", ["", "Amount"],
+                            [[f"Opening net worth ({esc(rf['opening_date'])})", _money(rf["opening_net_worth"], ccy)],
+                             ["Net income", _money(rf["net_income"], ccy)],
+                             ["Equity postings (opening balances, contributions, draws)",
+                              _money(rf.get("equity", "0.00"), ccy)],
+                             ["Revaluation / FX / unpriced residual (computed)", _money(rf["other"], ccy)]],
+                            [[f"Closing net worth ({esc(rf['closing_date'])})", _money(rf["closing_net_worth"], ccy)]],
+                            {1}))
     if bs["unpriced_holdings"]:
         parts.append(_table("Holdings with no price (not in the totals)", ["Account", "Commodity", "Units"],
                             [[esc(h["account"]), esc(h["commodity"]), esc(h["units"])]
@@ -631,10 +1031,26 @@ def summary_html(s: dict) -> str:
     if s["available_tags"]:
         parts.append(f'<p class="muted">Tags in this period: '
                      f'{esc(", ".join("#" + t for t in s["available_tags"]))}.</p>')
-    parts.append(_table("Tagged lines", ["Date", "Payee", "Narration", "Account", "Amount", "Tags"],
+    parts.append(_table("Tagged lines", ["Date", "Payee", "Narration", "Account", "Amount", f"In {ccy}", "Price used",
+                                         "Tags"],
                         [[esc(i["date"]), esc(i["payee"]), esc(i["narration"]), esc(i["account"]),
-                          esc(f"{i['amount']} {i['currency']}"), esc(" ".join("#" + t for t in i["tags"]))]
-                         for i in s["tagged_items"]], numeric={4}))
+                          esc(f"{i['amount']} {i['currency']}"), _money_or(i.get("converted_amount", ""), ccy),
+                          esc(i.get("price_used", "")), esc(" ".join("#" + t for t in i["tags"]))]
+                         for i in s["tagged_items"]], numeric={4, 5}))
+    if s.get("tag_totals"):
+        parts.append(_table("Subtotal of each tag", ["Tag", "Lines", f"Total in {ccy}", ROUNDING],
+                            [[esc("#" + t["tag"]), esc(t["lines"]) + (f" ({esc(t['unpriced_lines'])} with no price)"
+                                                                       if t["unpriced_lines"] else ""),
+                              _money(t["total"], ccy), _money(t.get("rounding", "0.00"), ccy)]
+                             for t in s["tag_totals"]], numeric={1, 2, 3}))
+    for key, title in (("excluded_lines", "Lines left out of the numbers (no price)"),
+                       ("waiting_lines", "Lines that wait for a decision")):
+        if s.get(key):
+            parts.append(f"<h2>{esc(title)}</h2>")
+            parts.append(_table(title, ["Date", "Payee", "Account", "Amount", "Why"],
+                                [[esc(x["date"]), esc(x["payee"] or x["narration"]), esc(x["account"]),
+                                  esc(f"{x['amount']} {x['currency']}"), esc(x["why"])] for x in s[key]],
+                                numeric={3}))
     parts.append('<p class="muted">Made by bookbot export from the plain-text books. Not tax advice: your CPA '
                  "decides what counts.</p>")
     return page(f"Tax & CPA summary {s['period_label']}", REPORT_CSS, "<main>" + "".join(parts) + "</main>")
@@ -693,7 +1109,7 @@ def out_problem(out: Path, books) -> str:
     out = out.resolve()
     if out.exists() and not out.is_dir():
         return f"{out} is a file, not a folder"
-    for name in FILES:
+    for name in (*FILES, *OPTIONAL_FILES):
         target = out / name
         if target.is_symlink():
             return f"{target} is a link: refused (move it away first)"
@@ -719,6 +1135,28 @@ IN_REPO = ("this export folder is inside your git repo and not gitignored — do
            "intend to (add it to .gitignore, or export outside the books folder)")
 
 
+MANIFEST_KEYS = ("entity", "book", "since", "until", "period_status", "period_locked", "generated_at",
+                 "bookbot_version", "git_head", "lock_digests", "prices_digest")
+
+
+def manifest(s: dict, texts: dict[str, str]) -> str:
+    """manifest.json of a workpaper folder: what was exported, from which commit, and the sha256 of each file."""
+    import hashlib
+
+    doc = {k: s.get(k) for k in MANIFEST_KEYS}
+    doc["checks_passed"] = not s.get("not_verified", False)  # The lock check, and no load error.
+    # Verified: the checks pass, the period is locked, and every price that converted a number is sealed. A draft is
+    # never verified.
+    doc["verified"] = bool(doc["checks_passed"] and s.get("period_locked")
+                           and (not s.get("prices_used") or s.get("prices_sealed")))
+    if s.get("not_verified"):
+        doc["stamp"] = "NOT VERIFIED"
+    elif not s.get("period_locked"):
+        doc["stamp"] = "DRAFT"
+    doc["files"] = {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in sorted(texts.items())}
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
 def write_export(s: dict, out: Path, books) -> list[str]:
     why = out_problem(out, books)
     if why:
@@ -726,11 +1164,26 @@ def write_export(s: dict, out: Path, books) -> list[str]:
     out = out.resolve()
     if not out.exists():
         out.mkdir(parents=True, mode=0o700)
+    texts = files_of(s)
+    texts["manifest.json"] = manifest(s, texts)
     written = []
-    for name, text in files_of(s).items():
+    for name, text in texts.items():
         write_private(out / name, text)
         written.append(str(out / name))
+    for name in OPTIONAL_FILES:  # A list of an older export that has no line now: gone, so it cannot mislead.
+        old = out / name
+        if name not in texts and old.is_file() and not old.is_symlink():
+            old.unlink()
     return written
+
+
+def unverified(s: dict, ledger: Ledger) -> str:
+    """Why the numbers of an export are not verified (the lock check failed, or the book has load errors), or ""."""
+    if ledger.errors:
+        return f"the book has {custom.plural(len(ledger.errors), 'load error', 'load errors')}"
+    if s["period_status"] == FAILED:
+        return "the lock check failed (an entry or a price of a locked period changed)"
+    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -745,6 +1198,9 @@ def main(argv: list[str] | None = None) -> int:
                     "more. None: every tagged line")
     ap.add_argument("--out", required=True, help="the folder to write (made if it is not there)")
     ap.add_argument("--root", default=None, help=ROOT_HELP)
+    ap.add_argument("--allow-unverified", action="store_true", help="write the files even when the lock check failed "
+                    "or the book has load errors (summary.html and manifest.json say NOT VERIFIED). Default: refuse "
+                    "and exit 1")
     ap.add_argument("--json", action="store_true", help="one JSON line")
     args = ap.parse_args(argv)
     from bookbot.config import ConfigError
@@ -753,21 +1209,38 @@ def main(argv: list[str] | None = None) -> int:
         inp = SummaryIn(book=args.book, year=args.year, since=args.since, until=args.until, tags=args.tag,
                         root=args.root)
         books = core.load_books(inp.root)
-        s = summary_of(core.load_ledger(books, inp.book), inp)
+        ledger = core.load_ledger(books, inp.book)
+        s = summary_of(ledger, inp)
         SummaryOut.model_validate(s)
+        why = unverified(s, ledger)
+        if why and not args.allow_unverified:
+            print(json.dumps({"ok": False, "verified": False, "error": f"not verified: {why}. Nothing was written. Run "
+                              "bookbot check.all and fix it, or give --allow-unverified for a copy whose "
+                              "summary.html and manifest.json say NOT VERIFIED"}) if args.json else
+                  f"bookbot export: not verified: {why}. Nothing was written. Run bookbot check.all and fix it, or "
+                  "give --allow-unverified for a copy whose summary.html and manifest.json say NOT VERIFIED.",
+                  file=sys.stdout if args.json else sys.stderr)
+            return 1
+        s = {**s, "not_verified": bool(why)}
         written = write_export(s, Path(args.out).expanduser(), books)
-        placement = [IN_REPO] if not_ignored_in_repo(Path(args.out).expanduser() / FILES[-1], books.root) else []
+        placement = [IN_REPO] if not_ignored_in_repo(Path(args.out).expanduser() / "summary.html", books.root) else []
     except ValidationError as e:
         return _fail(args.json, "bad input: " + custom.errors_of(e))
     except (OpError, ConfigError, FileNotFoundError, OSError) as e:
         return _fail(args.json, str(e))
     out = {"ok": True, "book": s["book"], "period_label": s["period_label"], "period_status": s["period_status"],
            "out": str(Path(args.out).expanduser().resolve()), "files": written, "summary": s["summary"],
+           "checks_passed": not s["not_verified"],
+           "verified": bool(not s["not_verified"] and s["period_locked"]
+                            and (not s["prices_used"] or s["prices_sealed"])),
            "warnings": [*placement, *s["warnings"]]}
     if args.json:
         print(json.dumps(out, sort_keys=True))
         return 0
-    lines = [f"bookbot export: {s['summary']}", "", f"Wrote {len(written)} files to {out['out']}:"]
+    lines = [*(["NOT VERIFIED: " + unverified(s, ledger) + ". summary.html and manifest.json say NOT VERIFIED (the "
+                "CSV files have no stamp: check manifest.json before you use them).", ""]
+               if s["not_verified"] else []),
+             f"bookbot export: {s['summary']}", "", f"Wrote {len(written)} files to {out['out']}:"]
     lines += [f"  {Path(p).name}" for p in written]
     lines += ["", "Open summary.html in a browser and print it to PDF for your CPA. The CSV files open in any "
               "spreadsheet."]

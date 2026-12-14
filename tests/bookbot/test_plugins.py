@@ -16,6 +16,9 @@ from pydantic import BaseModel, ValidationError
 from bookbot import config, ops, plugins
 from bookbot.testing import OpHarness, fake_dist, make_repo
 
+# A plugin of another package installed here must not change these tests (conftest.hermetic_plugins).
+pytestmark = pytest.mark.usefixtures("hermetic_plugins")
+
 
 def _pkg() -> str:
     return "bbp_" + uuid.uuid4().hex[:8]  # A new package name per test: sys.modules keeps imported modules.

@@ -4,13 +4,8 @@ import json
 import os
 import sys
 
-from bookbot import plugins
-from bookbot.catalog import load_operations, problems
-from bookbot.config import ConfigError, UntrustedRoot
-from bookbot.ops import cli
-from bookbot.posix import NoPosixLocks
-
 STRICT_FLAG = "--strict-plugins"  # `bookbot --strict-plugins check.all`: BOOKBOT_PLUGINS_STRICT=1 without `env`.
+# The modules of the operations load only when an operation runs: `bookbot --version` imports nothing heavy.
 
 
 def utf8_stdio() -> None:
@@ -29,6 +24,8 @@ def strict_flag(argv: list[str]) -> list[str]:
     """Take --strict-plugins from the front of argv and set BOOKBOT_PLUGINS_STRICT=1 (also for the commands that
     check.all starts). The same as `env BOOKBOT_PLUGINS_STRICT=1 bookbot ...`, which needs a Unix shell."""
     while argv[:1] == [STRICT_FLAG]:
+        from bookbot import plugins
+
         argv = argv[1:]
         os.environ[plugins.STRICT_ENV] = "1"
     return argv
@@ -45,6 +42,11 @@ def main() -> int:
     (bookbot.launch). `bookbot export` writes the files of a CPA summary (bookbot.export), and `bookbot view` writes a
     read-only HTML page of the books and opens it (bookbot.view). `bookbot --version` prints the version."""
     utf8_stdio()
+    if sys.argv[1:2] in (["--version"], ["version"]):  # Before any import of Beancount or of the operations.
+        from bookbot import __version__
+
+        print(f"bookbot {__version__}")
+        return 0
     sys.argv[1:] = strict_flag(sys.argv[1:])
     if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
         from bookbot.mcp.cli import main as mcp_main
@@ -79,6 +81,12 @@ def main() -> int:
 
         print(f"bookbot {__version__}")
         return 0
+    from bookbot import plugins
+    from bookbot.catalog import load_operations, problems
+    from bookbot.config import ConfigError, UntrustedRoot
+    from bookbot.ops import cli
+    from bookbot.posix import NoPosixLocks
+
     try:
         load_operations()
         for line in problems():  # stderr: stdout stays one JSON line.
@@ -91,6 +99,13 @@ def main() -> int:
     except (UntrustedRoot, ConfigError, FileNotFoundError, NoPosixLocks) as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as e:  # noqa: BLE001  An error that bookbot did not foresee: one JSON line, never a traceback.
+        detail = " ".join(str(e).split())[:500]
+        print(json.dumps({"ok": False, "error": f"unexpected error ({type(e).__name__}): {detail or 'no detail'}. "
+                          "Nothing more was done; run it again, and report it if it stays"}))
+        return 1
 
 
 if __name__ == "__main__":

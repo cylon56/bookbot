@@ -5,7 +5,7 @@ Two read-only ways to see the books without Fava. Neither changes a book.
 | What | Where it runs | What you get |
 |---|---|---|
 | `export.summary` | every surface: `bookbot export.summary`, the MCP tool `export_summary`, the "Tax & CPA summary" button of the Bookbot page | the numbers of a year or a period, as data |
-| `bookbot export --out DIR` | the command line only | four CSV files and a printable `summary.html` in a folder |
+| `bookbot export --out DIR` | the command line only | CSV files, a printable `summary.html` and `manifest.json` |
 | `bookbot view` | the command line only | one HTML page of the books, opened in your browser |
 
 ## export.summary
@@ -34,7 +34,13 @@ What it gives, for the book and the period:
   | `Partly locked (draft — some months are open)` | false | some months are open |
   | `Open (draft — not locked)` | false | no month is closed |
 - `waiting_count`: the lines of the period that wait for a decision (flag `!` or an Uncategorized account). While it
-  is not 0 the numbers are a draft (a warning says so).
+  is not 0 the numbers are a draft (a warning says so), and a locked period is `Locked (draft: N waiting)`, never
+  verified (`waiting_lines` lists them, `excluded_lines` the income and expense lines with no price).
+- `rollforward`: opening net worth (the day before the period) + net income + Equity postings (exact: opening
+  balances, contributions, draws) + the computed revaluation, FX and unpriced residual = closing net worth. A locked
+  period whose amounts a price converted, with no snapshot that seals those prices, is
+  `Locked (prices not sealed — run bookbot snapshot.write)`, not verified. `tag_totals`: the converted total of each tag. `generated_at`, `git_head`, `lock_digests` and
+  `prices_digest` say what the numbers come from; `prices_sealed` is true when a snapshot seals the prices.
 - `income_statement`: each Income and Expenses account, with the totals and `net_income` (income less expenses).
 - `monthly_spending`: spending by category (the second part of the account: `Expenses:Food:Groceries` is "Food")
   and month, the month totals and `grand_total`. Taxes (`Expenses:Taxes` and below) are not spending: they are a row of
@@ -48,9 +54,11 @@ What it gives, for the book and the period:
 - `unpriced_postings_count`, `unpriced_currencies`: income and expense lines with no price, left out of the totals.
 
 The numbers follow the starter dashboards (`docs/dashboards.md`): a line is converted at the price of its own date, a
-balance at the last price on or before the day; money earned and money spent are both positive. Every amount is exact,
-plain digits with a point and at least two places (`1234.50`): no digit is rounded away, and a spreadsheet reads it as
-a number.
+balance at the last price on or before the day; money earned and money spent are both positive. Every amount of money
+has two places, rounded half to even (`1234.50`), and a spreadsheet reads it as a number; when the rounded lines of a
+total do not add up to it, a `Rounding / FX translation` line takes the cent. A lot with no market price but a cost in
+the operating currency is valued at cost (`valuation: at cost (no market price)`, with `cost_basis`); a holding with
+neither is `n/p`, never `0.00`.
 
 ## bookbot export
 
@@ -58,8 +66,18 @@ a number.
 bookbot export --year 2025 --tag medical --tag charity --out ~/Documents/cpa-2025
 ```
 
-It writes `income-statement.csv`, `monthly-spending.csv`, `balance-sheet.csv`, `tagged-items.csv` and `summary.html`.
-Open `summary.html` in a browser and print it to PDF. The rules:
+It writes `income-statement.csv`, `monthly-spending.csv`, `balance-sheet.csv` (with `cost_basis`, `valuation` and the
+net worth rollforward), `tagged-items.csv` (with `converted_amount`, `price_used` and a subtotal per tag),
+`summary.html` and `manifest.json` (entity, book, period, status, `generated_at`, version, `git_head`, lock and price
+digests, and the sha256 of each file), and `excluded-lines.csv` and `waiting-lines.csv` when they have lines. Open
+`summary.html` in a browser and print it to PDF. The rules:
+
+- It refuses (exit 1, nothing written) when the lock check failed or the book has load errors. `--allow-unverified`
+  writes anyway, with NOT VERIFIED on the page and in the manifest (the CSV files have no stamp). An unlocked period
+  has a DRAFT banner. The manifest's `verified` is true only for a locked period with sealed prices whose checks
+  pass (`checks_passed`).
+- `monthly-spending.csv` ends with the total expenses of `income-statement.csv`, with a `Rounding / FX translation`
+  row between them when the cents differ; a tag subtotal of `tagged-items.csv` names its rounding the same way.
 
 - A text cell of a CSV that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, or whose first visible
   character (after spaces, a no-break space, a BOM, a zero-width space, a new line) is one of `=`, `+`, `-`, `@` or

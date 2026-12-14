@@ -22,6 +22,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel, Field
 
+from bookbot.dates import date_of
 from bookbot.ops import op
 from bookbot.pipeline import alerts, status
 from bookbot.pipeline.ops import _load, _plan
@@ -213,7 +214,7 @@ class MorningOut(Summary):
 def pipeline_morning(inp: MorningIn) -> MorningOut:
     """Give the morning summary of the refresh: the last runs, the alerts that changed, the steps that failed and the old sources. It reads files only."""
     folder, pipeline = _load(inp.root)
-    today = dt.date.fromisoformat(inp.today) if inp.today else dt.date.today()
+    today = date_of(inp.today, "today") if inp.today else dt.date.today()
     log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
     summary = summarize(status.log_entries(log) if log else [], today,
                         fed={s.id: s.fed_by for s in pipeline.steps if s.fed_by})

@@ -31,7 +31,7 @@ from beancount.core import data
 from beancount.parser import parser
 from pydantic import BaseModel, Field
 
-from bookbot import checks
+from bookbot import bean, checks, dates
 from bookbot.config import Book, BookSet, load_books
 from bookbot.generated import write_generated
 from bookbot.ops import OpError
@@ -48,14 +48,16 @@ BOOK_HELP = "the book id (default: the only book of the repo)"
 COMMIT_HELP = "after the checks pass, commit the changed file(s), and only them"
 DRY_HELP = "show what would change and write nothing"
 
-ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z][A-Za-z0-9-]*)+$")
+ACCOUNT = bean.ACCOUNT  # The one account rule (fullmatch): a part may start with a digit (Assets:US:401k).
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}$")
 NUMBER = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,10})?$")  # ASCII digits only.
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 TX_ID = re.compile(r"^[0-9a-f]{16}$")
-UNCATEGORIZED = re.compile(r"^(Expenses|Income):Uncategorized(:|$)")
+UNCATEGORIZED = bean.UNCATEGORIZED  # Expenses:Uncategorized, Income:Uncategorized, ...:Uncategorized.
 CATEGORY = ("Expenses:", "Income:")
 FUNDING = ("Assets:", "Liabilities:")
+TRANSFERS = "Assets:Transfers:"  # A transfer account (a card payment meets here): a review or mapping target too.
+CASH = "Assets:Cash"  # Cash in a wallet (an ATM withdrawal): a review or mapping target too.
 TEXT_MAX = 200  # The longest payee, narration or note.
 INCLUDE = re.compile(r'^include\s+"([^"]+)"', re.M)
 
@@ -148,14 +150,8 @@ def amount_text(n: Decimal) -> str:
 
 
 def date_of(text: str, what: str = "date") -> dt.date:
-    """A day YYYY-MM-DD, ASCII digits only (fromisoformat alone also takes 20250101 and other forms)."""
-    value = str(text).strip()
-    try:
-        if not DATE.fullmatch(value):
-            raise ValueError(value)
-        return dt.date.fromisoformat(value)
-    except ValueError:
-        raise OpError(f"the {what} must be a date YYYY-MM-DD, not {text!r}") from None
+    """A day YYYY-MM-DD, ASCII digits only: bookbot.dates.date_of, the one parser of a date that a person gives."""
+    return dates.date_of(text, what)
 
 
 # The book as loaded
@@ -172,10 +168,36 @@ class Ledger:
     closes: dict[str, dt.date] = field(default_factory=dict)
     last_locked_year: int | None = None
     locked_months: frozenset[str] = frozenset()
+    _rels: dict = field(default_factory=dict, repr=False)  # filename -> rel_path (resolved once per file).
+    _ids: dict | None = field(default=None, repr=False)  # tx_id -> transaction, built once (by_id).
+    _root: Path | None = field(default=None, repr=False)
 
     @property
     def root(self) -> Path:
-        return self.books.root.resolve()
+        if self._root is None:
+            self._root = self.books.root.resolve()
+        return self._root
+
+    def rel(self, filename) -> str:
+        """rel_path(self.root, filename), resolved once for each file of the book."""
+        key = str(filename or "")
+        found = self._rels.get(key)
+        if found is None:
+            found = self._rels[key] = rel_path(self.root, filename)
+        return found
+
+    def tx_id(self, e) -> str:
+        """The tx_id of a transaction of this book: the same as tx_id(root, e), with the paths resolved once."""
+        return tx_id(self.root, e, self.rel)
+
+    def by_id(self) -> dict:
+        """tx_id -> transaction, built once for this load (an edit loads the book again after it writes)."""
+        if self._ids is None:
+            ids: dict = {}
+            for e in self.transactions():
+                ids.setdefault(self.tx_id(e), e)  # Two equal ids (never in practice): the first, as find did.
+            self._ids = ids
+        return self._ids
 
     def transactions(self) -> list:
         return [e for e in self.entries if isinstance(e, data.Transaction)]
@@ -261,19 +283,27 @@ def _units(p) -> tuple[str, str]:
     return (str(number) if isinstance(number, Decimal) else "", currency if isinstance(currency, str) else "")
 
 
-def tx_id(root: Path, e) -> str:
-    """The id of a transaction: it changes when the entry or its place changes, so a stale id finds nothing."""
+def tx_id(root: Path, e, rel: Callable[[str], str] | None = None) -> str:
+    """The id of a transaction: it changes when the entry or its place changes, so a stale id finds nothing. rel: a
+    rel_path of the root that keeps its answers (Ledger.rel), for many ids at once."""
     meta = e.meta or {}
-    payload = [rel_path(root, meta.get("filename")), int(meta.get("lineno") or 0), e.date.isoformat(), e.flag or "",
+    place = rel(meta.get("filename")) if rel is not None else rel_path(root, meta.get("filename"))
+    payload = [place, int(meta.get("lineno") or 0), e.date.isoformat(), e.flag or "",
                e.payee or "", e.narration or "",
                [[p.account, *_units(p), p.flag or ""] for p in e.postings]]
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def is_transfer_target(account: str) -> bool:
+    """An account that a decision or a category map may book a line to besides a category: a transfer account
+    (Assets:Transfers:...) or cash (Assets:Cash and below). Never another bank, card or equity account."""
+    return account.startswith(TRANSFERS) or account == CASH or account.startswith(CASH + ":")
+
+
 def waiting(e) -> bool:
-    """A line waits for a decision of the owner: the flag ! or an Uncategorized posting."""
-    return e.flag == "!" or any(UNCATEGORIZED.match(p.account) for p in e.postings)
+    """A line waits for a decision of the owner: the flag ! or an Uncategorized posting (bean.is_waiting)."""
+    return bean.is_waiting(e)
 
 
 def funding(e) -> list:
@@ -297,10 +327,9 @@ def find(ledger: Ledger, wanted: str, what: str = "transaction"):
     wanted = str(wanted).strip().lower()
     if not TX_ID.fullmatch(wanted):
         raise OpError(f"a tx_id is 16 hex characters (from review.list or tx.find), not {wanted!r}")
-    root = ledger.root
-    for e in ledger.transactions():
-        if tx_id(root, e) == wanted:
-            return e
+    found = ledger.by_id().get(wanted)
+    if found is not None:
+        return found
     raise OpError(f"no {what} with tx_id {wanted} in the book {ledger.book.id}: it changed since it was listed (an "
                   "edit changes the id of the entry, and may change the ids below it), or it never existed. Run "
                   "review.list or tx.find again and use the new id. Nothing was written")

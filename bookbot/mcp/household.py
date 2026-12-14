@@ -56,6 +56,16 @@ NOTE = ("This locks the Claude Code sessions of this folder: Claude cannot run a
         "turned on: this file does not name them. It is not a wall in the computer: anyone who uses this user "
         "account can still change the files. For that, keep the books in their own user account. To do a setup task "
         "later, run `bookbot mcp lock-household --unlock --no-dry-run` in a terminal, do it, then lock again.")
+UNLOCK_NOTE = ("This takes away only the rules that the lock added: Claude Code in this folder may again run commands "
+               "and change files, and it asks you first. A rule that was there before the lock stays. Lock again "
+               "when the setup task is done: `bookbot mcp lock-household --no-dry-run` in a terminal.")
+
+
+def commit_step(unlock: bool) -> str:
+    """The step after a real lock or unlock: commit the settings, so that changes.undo finds a clean folder."""
+    message = "lock-household --unlock" if unlock else "lock-household"
+    return (f'Then commit {SETTINGS} (git add {SETTINGS} && git commit -m "{message}"), so that the books folder '
+            "has no uncommitted change: changes.undo works only on a clean folder.")
 
 
 def allow_rules() -> list[str]:
@@ -186,11 +196,13 @@ def run(root: Path | str, *, unlock: bool = False, dry_run: bool = True) -> dict
     next_step = (f"This was a dry run: nothing changed. To write it, run in a terminal: bookbot mcp lock-household "
                  f"{flags}--no-dry-run" if dry_run and changed else
                  "Nothing to change." if not changed else
-                 "Quit Claude Code (/exit) and start it again in the books folder, so that it reads the new rules.")
+                 "Quit Claude Code (/exit) and start it again in the books folder, so that it reads the new rules. "
+                 + commit_step(unlock))
     return {"ok": True, "dry_run": dry_run, "unlock": unlock, "file": str(path), "changed": changed,
             "new_file": before is None, "removed_file": bool(remove and changed), "diff": change.diff() if changed
             else "", "what": what, "backups": backups, "deny": list(DENY), "allow": allow_rules(),
-            "record": str(root / RECORD), "warning": warning, "note": NOTE, "next": next_step}
+            "record": str(root / RECORD), "warning": warning, "note": UNLOCK_NOTE if unlock else NOTE,
+            "next": next_step}
 
 
 def text(out: dict) -> str:

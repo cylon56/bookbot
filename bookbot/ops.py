@@ -254,6 +254,19 @@ def _parser(spec: Op) -> argparse.ArgumentParser:
     return ap
 
 
+# The commands that are not operations (bookbot.__main__ runs them): `bookbot help` lists them first.
+COMMANDS = (
+    ("init", "Make a new books repo: bookbot init DIR [--demo | --household]. It needs no books.yaml."),
+    ("doctor", "Check the setup of this machine and of the books, and say what to fix."),
+    ("mcp", "The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token mint|list|revoke, "
+            "bookbot mcp setup, bookbot mcp lock-household."),
+    ("view", "Write a read-only HTML page of the books and open it: bookbot view [--book ID] [--no-browser]."),
+    ("export", "Write a CPA workpaper folder (CSV files, summary.html, manifest.json): bookbot export --out DIR."),
+    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--read-only]."),
+    ("shortcut", "Write double-click launchers for the books (a dry run first): bookbot shortcut [--no-dry-run]."),
+)
+
+
 def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) -> int:
     """`bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. Prints one JSON line. Exit 0, 1 (not
     ok) or 2. `--out FILE` also writes that line to a file (see write_out). `bookbot help --json` prints the
@@ -264,14 +277,13 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
     reg = _REGISTRY if registry is None else registry
     if argv and argv[0] in ("-h", "--help", "help") and "--json" in argv[1:]:
         from bookbot import __version__
-        print(json.dumps({"ok": True, "bookbot_version": __version__, "operations": describe(reg)}, sort_keys=True))
+        print(json.dumps({"ok": True, "bookbot_version": __version__, "operations": describe(reg),
+                          "commands": [{"name": n, "help": h} for n, h in COMMANDS]}, sort_keys=True))
         return 0
     if not argv or argv[0] in ("-h", "--help", "help"):
-        width = max((len(n) for n in reg), default=0)
-        print(f"{'init':<{width}}  Make a new books repo: bookbot init DIR [--demo]. It needs no books.yaml.")
-        print(f"{'doctor':<{width}}  Check the setup of this machine and of the books, and say what to fix.")
-        print(f"{'mcp':<{width}}  The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token "
-              "mint|list|revoke, bookbot mcp setup.")
+        width = max([len(n) for n in reg] + [len(n) for n, _ in COMMANDS])
+        for command, text in COMMANDS:
+            print(f"{command:<{width}}  {text}")
         for spec in operations(reg):
             if spec.on("cli"):
                 print(f"{spec.name:<{width}}  {'(writes) ' if spec.writes else ''}{spec.help.splitlines()[0]}")
@@ -286,7 +298,14 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
         return 2
     args = vars(_parser(reg[name]).parse_args(rest))
     out_file = args.pop(OUT_DEST)
-    data = json.loads(args.pop("json_input") or "{}")
+    try:
+        data = json.loads(args.pop("json_input") or "{}")
+    except ValueError as e:
+        print(json.dumps({"ok": False, "error": f"--json is not a JSON object: {e}"}))
+        return 2
+    if not isinstance(data, dict):
+        print(json.dumps({"ok": False, "error": "--json is not a JSON object (give {...})"}))
+        return 2
     spec = reg[name]
     if (spec.writes and isinstance(data, dict) and data.get("dry_run", True) is not True
             and args.get("dry_run") is None):

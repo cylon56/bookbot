@@ -45,6 +45,9 @@ def lock(root: Path, period: str, on: str) -> dict:
     out = ops.run("periods.lock", {"root": str(root), "book": "household", "period": period,
                                    "reason": "Return filed", "on": on, "dry_run": False})
     assert out["written"]
+    # Then the snapshot, as the lock says: it seals the prices of the closed periods (a locked period whose amounts
+    # a price converted is "verified" only then).
+    assert ops.run("snapshot.write", {"root": str(root), "first": True, "dry_run": False})["ok"]
     return out
 
 
@@ -89,6 +92,20 @@ def sign(account: str) -> Decimal:
 
 def D(text: str) -> Decimal:
     return Decimal(text)
+
+
+# A lot with no market price but a cost in USD counts at its cost (bookbot.export.value_of, Iteration 10): beanquery's
+# convert() leaves it in its own commodity. The corpus has one: 5 HOOL {100.00 USD}, bought on 2026-02-10.
+COST = {("Assets:Invest:Brokerage", "HOOL"): D("100.00")}
+
+
+def at_cost(account: str, value) -> Decimal:
+    return sum((o.number * COST[(account, o.currency)] for o in others_of(value) if (account, o.currency) in COST),
+               Decimal(0))
+
+
+def unpriced_of(account: str, value) -> list:
+    return [o for o in others_of(value) if (account, o.currency) not in COST]
 
 
 def posting_rows(ledger, where: str) -> list[tuple]:
@@ -271,18 +288,25 @@ def test_export_balance_sheet_agrees_with_beanquery(corpus, ledger, year, day):
     bs = summary(corpus, year=year)["balance_sheet"]
     rows = bql(ledger, f"SELECT account, sum(convert(position, 'USD', {day})) WHERE date <= {day} AND "
                        "account ~ '^(Assets|Liabilities):' GROUP BY account ORDER BY account")
-    want = {a: usd_of(v) * sign(a) for a, v in rows if not v.is_empty()}
-    got = {r["account"]: D(r["balance"]) for r in bs["assets"] + bs["liabilities"]}
+    exact = {a: (usd_of(v) + at_cost(a, v)) * sign(a) for a, v in rows if not v.is_empty()}
+    # An account that holds only positions with no price and no USD cost is "n/p", never 0.00.
+    none = {a for a, v in rows if not v.is_empty() and usd_of(v) == 0 and not at_cost(a, v)
+            and len(unpriced_of(a, v)) == len(list(v))}
+    want = {a: ("n/p" if a in none else export.cents(x)) for a, x in exact.items()}
+    got = {r["account"]: r["balance"] for r in bs["assets"] + bs["liabilities"] if r["account"] != export.ROUNDING}
     assert got == want
-    assets = sum((v for a, v in want.items() if a.startswith("Assets:")), Decimal(0))
-    owed = sum((v for a, v in want.items() if a.startswith("Liabilities:")), Decimal(0))
-    assert (D(bs["assets_total"]), D(bs["liabilities_total"]), D(bs["net_worth"])) == (assets, owed, assets - owed)
-    unpriced = sorted((a, o.currency, o.number) for a, v in rows for o in others_of(v))
+    assets = sum((v for a, v in exact.items() if a.startswith("Assets:")), Decimal(0))
+    owed = sum((v for a, v in exact.items() if a.startswith("Liabilities:")), Decimal(0))
+    assert (D(bs["assets_total"]), D(bs["liabilities_total"])) == (D(export.cents(assets)), D(export.cents(owed)))
+    assert D(bs["net_worth"]) == D(bs["assets_total"]) - D(bs["liabilities_total"])
+    unpriced = sorted((a, o.currency, o.number) for a, v in rows for o in unpriced_of(a, v))
     assert sorted((h["account"], h["commodity"], D(h["units"])) for h in bs["unpriced_holdings"]) == unpriced
-    assert unpriced  # Never silently dropped: GBP every year, HOOL in 2026.
+    assert unpriced  # Never silently dropped: GBP every year.
     if year == 2026:
-        assert ("Assets:Invest:Brokerage", "HOOL", D("5")) in unpriced
-        assert want["Assets:Invest:Brokerage"] == D("2900.00")  # 10 VTI at the last price (290.00).
+        brokerage = next(r for r in bs["assets"] if r["account"] == "Assets:Invest:Brokerage")
+        # 10 VTI at the last price (290.00), and 5 HOOL at cost (no market price).
+        assert D(brokerage["balance"]) == D("3400.00") and brokerage["valuation"] == export.AT_COST
+        assert brokerage["cost_basis"] == "3000.00"  # 10 VTI {250.00} and 5 HOOL {100.00}.
 
 
 def test_export_tagged_items_agree_with_beanquery(corpus, ledger):
@@ -389,8 +413,8 @@ def test_view_data_agrees_with_beanquery(corpus, ledger):
     assert (D(o["money_in"]), D(o["money_out"]), D(o["left"])) == (income, spent, income - spent)
     rows = bql(ledger, "SELECT account, sum(convert(position, 'USD', 2026-12-08)) WHERE date <= 2026-12-08 AND "
                        "account ~ '^(Assets|Liabilities):' GROUP BY account")
-    worth = sum((usd_of(v) for _, v in rows), Decimal(0))  # Liabilities are negative here: assets less what is owed.
-    assert D(o["net_worth"]) == worth == D(d["worth"]["net_worth"])
+    worth = sum((usd_of(v) + at_cost(a, v) for a, v in rows), Decimal(0))  # Liabilities are negative here.
+    assert D(o["net_worth"]) == D(export.cents(worth)) == D(d["worth"]["net_worth"])
     waiting = bql(ledger, "SELECT DISTINCT id WHERE flag = '!' OR account ~ ':Uncategorized$'")
     assert o["waiting_count"] == d["waiting"]["count"] == len(waiting)
     cats = bql(ledger, "SELECT account, sum(convert(position, 'USD', date)) WHERE account ~ '^Expenses:' AND "
@@ -403,9 +427,9 @@ def test_view_data_agrees_with_beanquery(corpus, ledger):
     assert {c["category"]: D(c["total"]) for c in d["spending"]["categories"]} == {
         k: v for k, v in want.items() if v}
     trend = {t["month"]: D(t["net_worth"]) for t in d["worth"]["trend"]}
-    june = bql(ledger, "SELECT sum(convert(position, 'USD', 2026-06-30)) WHERE date <= 2026-06-30 AND "
-                       "account ~ '^(Assets|Liabilities):'")
-    assert trend["2026-06"] == usd_of(june[0][0])
+    june = bql(ledger, "SELECT account, sum(convert(position, 'USD', 2026-06-30)) WHERE date <= 2026-06-30 AND "
+                       "account ~ '^(Assets|Liabilities):' GROUP BY account")
+    assert trend["2026-06"] == D(export.cents(sum((usd_of(v) + at_cost(a, v) for a, v in june), Decimal(0))))
 
 
 def test_view_custom_pages_are_the_numbers_of_evaluate_page(corpus):
@@ -437,7 +461,8 @@ def test_view_html_of_the_corpus_is_static_and_accessible(corpus):
     for landmark in ('<nav aria-label="Sections">', '<main id="main"', 'href="#main"', "<h1>"):
         assert landmark in page
     assert page.count("<details>") >= len(svgs)  # Each chart has its numbers in a table.
-    assert "5 HOOL in Assets:Invest:Brokerage" in page  # Never silently hidden.
+    assert "GBP in Assets:Cash:GBP" in page  # Never silently hidden.
+    assert "Valued at cost (no market price)" in page  # HOOL: counted at its cost, and the page says so.
 
 
 def test_today_is_not_part_of_any_number(corpus, monkeypatch):

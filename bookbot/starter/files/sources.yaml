@@ -24,7 +24,7 @@ steps: []
 #      out: "books/{{name}}/imports/{year}.beancount"
 #      rules: "books/{{name}}/rules/categorize.yaml"
 #      since: {{year}}-01-01          # the day the accounts open: older lines stay out
-#      categories: {Groceries: Expenses:Food:Groceries}
+#      categories: {Groceries: Expenses:Groceries}   # app category -> an open account of accounts.beancount
 #      accounts: {"Example Bank - Checking": {account: Assets:Bank:Checking}}
 #      mappings: "books/{{name}}/rules/mappings.yaml"   # more accounts and categories: `bookbot mapping.set` edits it
 

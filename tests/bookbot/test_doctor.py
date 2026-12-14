@@ -341,7 +341,7 @@ def test_no_keychain_reference_means_no_secret_tool_row(books):
 
 def test_the_port_row_without_lsof_says_it_is_taken_but_not_by_what():
     row = doctor.port_row(5000, None, taken=lambda port: True, which=lambda name: None)
-    assert row.status == "info" and "lsof is not installed" in row.detail and "fava -p" in row.fix
+    assert row.status == "info" and "lsof is not installed" in row.detail and "bookbot fava" in row.fix
     assert doctor.port_row(5000, None, taken=lambda port: False, which=lambda name: None).status == "ok"
 
 

@@ -1,5 +1,5 @@
 """Open the books with no terminal skills: `bookbot fava` starts Fava and opens the browser, and `bookbot shortcut`
-writes two double-click launchers.
+writes three double-click launchers.
 
   bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]
       Start Fava for the book on 127.0.0.1 only (never another address), on the port (1024 to 65535) or the next free
@@ -8,10 +8,11 @@ writes two double-click launchers.
       no transaction ("no transactions found"), before the dashboards run. --read-only starts Fava with --read-only:
       no change through Fava at all (its editor, and the Bookbot page, which then runs nothing).
   bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run] [--root DIR] [--json]
-      Two launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
-      `bookbot fava` (with --book ID when given; books.yaml with more than one book needs it). A dry run by default: it
-      shows each file and writes nothing. macOS: two .command files;
-      Linux: two .desktop files; Windows: two .cmd files. The default folder is the Desktop.
+      Three launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
+      `bookbot fava` (with --book ID when given; books.yaml with more than one book needs it), and "My Books
+      (Summary)" runs `bookbot view`: a read-only page that works after `lock-household` too. A dry run by default:
+      it shows each file and writes nothing. macOS: .command files; Linux: .desktop files; Windows: .cmd files. The
+      default folder is the Desktop.
 
 The launchers start Claude Code as a person would in a terminal: they never pass a flag that skips its questions
 (no --dangerously-skip-permissions, no --permission-mode). A path with a control character (a new line, a tab) is
@@ -229,10 +230,11 @@ def _stop(process) -> None:
 
 
 NAMES = {
-    "darwin": ("My Books (Claude).command", "My Books (Dashboards).command"),
-    "linux": ("my-books-claude.desktop", "my-books-dashboards.desktop"),
-    "win32": ("My Books (Claude).cmd", "My Books (Dashboards).cmd"),
+    "darwin": ("My Books (Claude).command", "My Books (Dashboards).command", "My Books (Summary).command"),
+    "linux": ("my-books-claude.desktop", "my-books-dashboards.desktop", "my-books-summary.desktop"),
+    "win32": ("My Books (Claude).cmd", "My Books (Dashboards).cmd", "My Books (Summary).cmd"),
 }
+SUMMARY_WHAT = "opens a read-only summary of your books in the browser (bookbot view: it changes nothing)."
 
 
 def platform_of(given: str = "auto", current: str | None = None) -> str:
@@ -286,24 +288,25 @@ def bookbot_command(which: Callable[[str], str | None] = shutil.which, executabl
 
 
 def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, book: str = "") -> dict[str, str]:
-    """The two launchers for a platform: file name -> text. Each path is checked (safe_path) and quoted for that
-    platform. No launcher passes a flag that skips the questions of Claude Code: the arguments of each command are
-    checked (FORBIDDEN_FLAGS), not the names of folders."""
+    """The three launchers for a platform (Claude, Dashboards, Summary): file name -> text. Each path is checked
+    (safe_path) and quoted for that platform. No launcher passes a flag that skips the questions of Claude Code: the
+    arguments of each command are checked (FORBIDDEN_FLAGS), not the names of folders."""
     root = safe_path(str(Path(root)), "the books folder", platform)
     claude = safe_path(claude, "the claude command", platform)
     bookbot = safe_path(bookbot, "the bookbot command", platform)
     book = safe_path(book, "the book id", platform)
     claude_args: list[str] = []  # Claude Code as a person starts it: no argument at all.
     dash_args = ["fava", "--root", root, *(["--book", book] if book else [])]
-    plain = {"fava", "--root", "--book", book}  # Words of bookbot (a book id is [a-z0-9_-]): no quotes needed.
+    view_args = ["view", "--root", root, *(["--book", book] if book else [])]
+    plain = {"fava", "view", "--root", "--book", book}  # Words of bookbot (a book id is [a-z0-9_-]): no quotes needed.
 
     def words(quote: Callable[[str], str], args: list[str]) -> str:
         return " ".join(a if a in plain else quote(a) for a in args)
 
-    flags = [a.split("=")[0] for a in [*claude_args, *dash_args] if a.startswith("--")]  # Not a folder name.
+    flags = [a.split("=")[0] for a in [*claude_args, *dash_args, *view_args] if a.startswith("--")]  # Not a folder.
     if any(flag in FORBIDDEN_FLAGS for flag in flags):
         raise LaunchError("a launcher would skip the questions of Claude Code: refused (a bug of bookbot)")
-    claude_name, dash_name = NAMES[platform]
+    claude_name, dash_name, view_name = NAMES[platform]
     from bookbot import __version__
 
     by = f"Written by `bookbot shortcut` (bookbot {__version__})."
@@ -317,7 +320,8 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
         return {claude_name: command("My Books (Claude)", sh_quote(claude),
                                      "opens Claude Code in your books folder. It asks you before each change."),
                 dash_name: command("My Books (Dashboards)", words(sh_quote, [bookbot, *dash_args]),
-                                   "opens your dashboards in the browser (Fava on this computer only).")}
+                                   "opens your dashboards in the browser (Fava on this computer only)."),
+                view_name: command("My Books (Summary)", words(sh_quote, [bookbot, *view_args]), SUMMARY_WHAT)}
     if platform == "linux":
         def entry(title: str, exec_: str, what: str) -> str:
             return ("[Desktop Entry]\nType=Application\nVersion=1.0\n"
@@ -328,7 +332,9 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
                                    "Opens Claude Code in your books folder. It asks you before each change."),
                 dash_name: entry("My Books (Dashboards)",
                                  words(desktop_arg, [bookbot, *dash_args]),
-                                 "Opens your dashboards in the browser (Fava on this computer only).")}
+                                 "Opens your dashboards in the browser (Fava on this computer only)."),
+                view_name: entry("My Books (Summary)", words(desktop_arg, [bookbot, *view_args]),
+                                 SUMMARY_WHAT[0].upper() + SUMMARY_WHAT[1:])}
 
     def cmd(title: str, run: str, what: str) -> str:
         return (f"@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {title}: {what} {by}\r\nchcp 65001 >nul\r\n"
@@ -340,7 +346,8 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
     return {claude_name: cmd("My Books (Claude)", f'"{claude}"',
                              "opens Claude Code in your books folder. It asks you before each change."),
             dash_name: cmd("My Books (Dashboards)", words(lambda a: f'"{a}"', [bookbot, *dash_args]),
-                           "opens your dashboards in the browser (Fava on this computer only).")}
+                           "opens your dashboards in the browser (Fava on this computer only)."),
+            view_name: cmd("My Books (Summary)", words(lambda a: f'"{a}"', [bookbot, *view_args]), SUMMARY_WHAT)}
 
 
 def shortcut_plan(root: Path | str, dest: Path | str, platform: str, *, book: str = "",
@@ -376,6 +383,11 @@ def write_launchers(plan: dict) -> list[str]:
     return written
 
 
+def _shell_word(text: str) -> str:
+    """A word of a command to show: as it is when it is plain, else in quotes."""
+    return text if re.fullmatch(r"[A-Za-z0-9_./:@%+=,-]+", text) else '"' + text.replace('"', '\\"') + '"'
+
+
 def default_dest(home: Path | None = None) -> Path:
     home = home or Path.home()
     return home / "Desktop" if (home / "Desktop").is_dir() else home
@@ -383,8 +395,8 @@ def default_dest(home: Path | None = None) -> Path:
 
 def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str | None] = shutil.which) -> int:
     """`bookbot shortcut`."""
-    ap = argparse.ArgumentParser(prog="bookbot shortcut", description="Write two double-click launchers for the "
-                                 "books: Claude Code, and the dashboards. A dry run by default.")
+    ap = argparse.ArgumentParser(prog="bookbot shortcut", description="Write three double-click launchers for the "
+                                 "books: Claude Code, the dashboards, and a read-only summary. A dry run by default.")
     ap.add_argument("--book", default="", help="the book of the Dashboards launcher (needed when books.yaml has more "
                     "than one book)")
     ap.add_argument("--dest", default=None, help="the folder of the launchers (default: the Desktop)")
@@ -412,7 +424,11 @@ def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str |
     for f in plan["files"]:
         lines += [f"{f['path']}{' (there already: it will not be overwritten)' if f['exists'] else ''}", "",
                   f["text"].replace("\r\n", "\n").rstrip("\n"), ""]
-    lines.append("To write them, run: bookbot shortcut --no-dry-run" if out["dry_run"] else
+    again = ["bookbot", "shortcut", *(["--dest", str(plan["dest"])] if args.dest else []),
+             *(["--root", str(plan["root"])] if args.root else []), *(["--book", args.book] if args.book else []),
+             *(["--platform", args.platform] if args.platform != "auto" else []),
+             "--no-dry-run"]
+    lines.append(f"To write them, run: {' '.join(_shell_word(a) for a in again)}" if out["dry_run"] else
                  "Double-click a launcher to open your books. They ask before each change, as Claude Code always does.")
     print("\n".join(lines))
     return 0

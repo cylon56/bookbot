@@ -119,7 +119,7 @@ def test_the_lock_refusals(repo):
     year = repo / "home/ledger/2025.beancount"
     year.write_text(year.read_text() + '\n2025-06-01 ! "Unknown shop"\n  Expenses:Groceries  1.00 USD\n'
                     '  Assets:Bank:Checking\n')
-    with pytest.raises(OpError, match="wait for a decision"):
+    with pytest.raises(OpError, match="has 1 line that still waits for a decision"):
         lock(repo, period="2025")
     year.write_text(year.read_text() + "\n2025-06-02 * \"Bad\"\n  Expenses:Nope  1.00 USD\n  Assets:Bank:Checking\n")
     with pytest.raises(OpError, match="load errors"):

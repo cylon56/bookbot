@@ -38,14 +38,16 @@ The rules:
 - Quote a plugin name that YAML reads as a boolean (`on`, `off`, `yes`, `no`, `true`, `false`): `'off': {}`.
   `plugins.doctor` warns about it.
 
-bookbot ships four plugins of its own, one for each connector (see `docs/connectors.md`):
+bookbot ships six built-in plugins, one for each connector (see `docs/connectors.md`):
 
 | Plugin | Default | Operations |
 |---|---|---|
 | `simplefin` | on | `simplefin.accounts`, `.status`, `.remap`, `.replay` (all surfaces); `.claim`, `.fetch_accounts` (command line only) |
 | `csv` | on | none: a connector only |
 | `ofx` | on | none: a connector only |
+| `qif` | on | none: a connector only |
 | `evm` | off until listed | none: a connector only |
+| `prices` | off until listed | none: a connector only (it sends currency names to a public price service) |
 
 A plugin of bookbot that is on needs no line in `books.yaml`, and it has all the surfaces of its manifest.
 `plugins: {simplefin: {enabled: false}}` turns one off, and `surfaces:` narrows it (for example

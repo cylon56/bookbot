@@ -15,7 +15,8 @@ block before its lines: the account key is that name. The account list between `
 (categories, classes, memorized lines, securities, prices) are left out.
 
 The fields of a line: D date, T (or U) amount, P payee, M memo, L category, N check or reference number (part of the
-id), C cleared (read, not written), and ^ at the end. A record with no ^ before the next header still counts.
+id), C cleared (read, not written), and ^ at the end. P becomes the payee of the entry and M its narration (with no P,
+the memo is the narration; with neither, "QIF entry"). A record with no ^ before the next header still counts.
 
 Transfers. A category in brackets ("[Savings]") is a transfer to another account, and it stays as written. Between two
 accounts of the step it is a line in each account, so each side must post to one clearing account, where the two
@@ -463,8 +464,10 @@ class Qif:
         cleared = CLEARED.get(f.get("C", "").strip().casefold(), "")
         if cleared:
             extra["cleared"] = cleared
-        narration = (memo or payee) or "(no description)"
-        head = payee if memo and payee else None
+        # P is the payee of the entry and M its narration, as Quicken shows them: a rule for the payee (rules.add)
+        # matches it, and review.list shows it. With no P, the memo is the narration ("QIF entry" when both are empty).
+        narration = memo if payee else (memo or "QIF entry")
+        head = payee or None
         legs = self._splits(rec, amount, name, opts, batch)
         if len(legs) <= 1:  # No split, splits that do not add up (an alert), or one split: the line itself.
             category = category_of(legs[0][0].category if legs else "") or category_of(f.get("L", ""))
@@ -477,7 +480,7 @@ class Qif:
             hint = self._hint(category_of(split.category), ref, opts, cats, batch, warned)
             out.append(ImportedTxn(
                 import_id=f"{base}/s{i}", account_ref=ref, date=day, amount=value * sign, currency=opts.currency,
-                narration=words or narration, payee=(payee or None) if words else head,
+                narration=words or narration, payee=head,
                 extra={**extra, "split": f"{i}/{len(legs)}", **hint}))
         return out
 

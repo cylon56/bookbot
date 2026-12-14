@@ -257,9 +257,9 @@ def test_an_empty_book_gets_a_calm_first_steps_card(tmp_path, capsys):
 
 def test_unpriced_holdings_are_named_never_hidden(tmp_path):
     ledger = ('2026-01-01 open Assets:Broker\n2026-01-01 open Assets:Bank USD\n'
-              '2026-01-02 * "Buy"\n  Assets:Broker  5 HOOL {100.00 USD}\n  Assets:Bank  -500.00 USD\n')
-    root = make_repo(tmp_path / "books", books={"home": ledger})
-    page = page_of(root)
+              '2026-01-02 * "Buy"\n  Assets:Broker  5 HOOL @ 100.00 USD\n  Assets:Bank  -500.00 USD\n')
+    root = make_repo(tmp_path / "books", books={"home": ledger})  # No cost and no price: not priced (a lot with a
+    page = page_of(root)  # cost in USD counts at its cost, never 0: bookbot.export.balances).
     assert "Not counted: no price in USD" in page and "5 HOOL in Assets:Broker" in page
 
 
@@ -287,7 +287,7 @@ def test_bars_have_value_ticks_room_for_the_legend_and_a_hatched_second_series()
                                           ("Expenses", [Decimal("80"), Decimal("20")], "expense")])
     root = ET.fromstring(svg)
     ticks = [t.text for t in root.iter("{http://www.w3.org/2000/svg}text") if t.get("text-anchor") == "end"]
-    assert ticks == ["0", "50", "100"]
+    assert ticks == ["0", "25", "50", "75", "100"]  # Round values (Iteration 10).
     rects = [r for r in root.iter("{http://www.w3.org/2000/svg}rect")]
     hatched = [r for r in rects if "hatched-expense" in (r.get("class") or "")]
     assert len(hatched) == 3  # Two bars and the legend swatch: the same pattern.
@@ -307,13 +307,13 @@ def test_all_zero_bars_sit_on_the_bottom_axis_and_no_categories_draw_no_chart():
 def test_line_has_value_ticks():
     svg = ET.fromstring(view.line("x", ["Jan", "Feb"], [Decimal("-100"), Decimal("300")]))
     ticks = [t.text for t in svg.iter("{http://www.w3.org/2000/svg}text") if t.get("text-anchor") == "end"]
-    assert ticks == ["-100", "100", "300"]
+    assert ticks == ["-100", "0", "100", "200", "300"]  # Round values, zero among them.
 
 
 def test_a_holding_with_no_price_in_earlier_months_is_noted_under_the_trend(tmp_path):
     ledger = ('2026-01-01 open Assets:Broker\n2026-01-01 open Assets:Bank USD\n2026-01-01 open Income:Job USD\n'
               '2026-01-02 * "Pay"\n  Assets:Bank  1000.00 USD\n  Income:Job  -1000.00 USD\n'
-              '2026-01-03 * "Buy"\n  Assets:Broker  5 HOOL {100.00 USD}\n  Assets:Bank  -500.00 USD\n'
+              '2026-01-03 * "Buy"\n  Assets:Broker  5 HOOL @ 100.00 USD\n  Assets:Bank  -500.00 USD\n'
               '2026-04-01 price HOOL 120.00 USD\n'
               '2026-04-02 * "Pay"\n  Assets:Bank  1000.00 USD\n  Income:Job  -1000.00 USD\n')
     root = make_repo(tmp_path / "books", books={"home": ledger})

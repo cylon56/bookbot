@@ -43,7 +43,9 @@ def test_a_snapshot_of_0_5_0_still_checks_and_stays_as_it_is_until_a_digest_chan
     out = snapshot.write(load_books(root), path)
     written = json.loads(path.read_text(encoding="utf-8"))
     assert out["changed"] and written["bookbot_version"] == bookbot.__version__ and written["beancount_version"]
-    assert set(written["personal"]) == {"closed_upto", "errors", "years"}  # The digest structure is the same.
+    # The digest structure is the same; a written file now seals the prices too ({}: the book has none yet).
+    assert set(written["personal"]) == {"closed_upto", "errors", "years", "prices"}
+    assert written["personal"]["prices"] == {}
     assert checks.check_all(checks.CheckIn(root=str(root), commands=False)).ok
 
 

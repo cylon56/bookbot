@@ -350,6 +350,51 @@ Fixes:
   without fcntl) with `PYTHONUTF8=0` and `core.autocrlf=true`, the lock and format vectors in UTF-8 mode, and a check
   that no tracked file is checked out with CRLF.
 
+Final polish from three persona trials (a household, a CPA, an engineer with 5,000 transactions):
+
+- One rule of a waiting line (`bookbot.bean.is_waiting`: the flag `!` or an `...:Uncategorized` posting) for
+  review.list, `periods.lock`, `report.determinism`, `export.summary` and `bookbot view`. `periods.lock` refuses a
+  period with any such line, a lock date in the future, and a period that has not ended by the clock; a lock records
+  `locked_at` (UTC), and with no snapshot file it says to run `snapshot.write --first`.
+- Prices are sealed without changing a digest: a snapshot written now has `"prices"` (a digest for each closed year;
+  `{}` with none) and, for a book that closes by month, `"price_months"` (one for each closed month). A changed or
+  backdated price of a closed year or month is a difference; a new price in an open month is not. Snapshots of 0.5.0
+  still compare as before, and stay as they are until a digest changes.
+- `bookbot export --out DIR` exits 1 and writes nothing when the lock check failed or the book has load errors,
+  unless `--allow-unverified` (then summary.html and manifest.json say NOT VERIFIED; the CSV files stay plain data).
+  It writes `manifest.json` (period, status, commit, lock and price digests, the sha256 of each file,
+  `checks_passed`, and `verified` only for a locked period whose prices are sealed), `excluded-lines.csv` and
+  `waiting-lines.csv` when they have lines, and a DRAFT banner on an unlocked period. A period that is locked but has
+  waiting lines is `Locked (draft: N waiting)`; one whose converted amounts use prices that no snapshot seals is
+  `Locked (prices not sealed — run bookbot snapshot.write)`.
+  Amounts have two places (half to even) with a `Rounding / FX translation` line when needed; a lot with no market
+  price is valued at cost (with `cost_basis`), a holding with neither is `n/p`, never 0.00; a net worth rollforward;
+  tagged lines with `converted_amount`, `price_used` and a subtotal per tag. Spending + taxes + rounding equals the
+  total expenses of the income statement, and each tag subtotal names its rounding. The rollforward shows the Equity
+  postings apart from the computed revaluation, FX and unpriced residual.
+- Household: `changes.undo` takes back an import with its run log (`ingest-run`, `ingest-step`), and the
+  `lock-household` record is git-ignored by `init` (a tracked, changed copy is refused, with the `git rm --cached`
+  hint); `--unlock` has its own note, and both say
+  to commit `.claude/settings.json`. It undoes one change: a second run reverts the revert (the docs say so).
+  `review.decide` and `mapping.set` take transfers (`Assets:Transfers:...`, `Assets:Cash`; never another bank, card
+  or equity account, and never the step's own account), and a rule or category that would book a line to its own
+  account leaves it waiting (a SELF POSTING alert); a refund previews as "refund 12.99 USD"; `tx.edit` splits that
+  take every Uncategorized posting of a `!` line decide it. `init --household` adds `Assets:Cash`; `.gitignore` takes
+  `*.qif`. QIF `P` is the payee and `M` the narration. `accounts.add` needs no `open_date`. A real
+  `pipeline.execute` has a summary; unmapped CSV rows name `mapping.set` with the step and the key. `bookbot
+  shortcut` adds "My Books (Summary)" (`bookbot view`) and repeats `--dest`, `--root`, `--book` in its hint.
+- `bookbot view`: a Periods strip and a draft note, charts from the first month with data, round axis values, money
+  in every table, plain account names, no `$0.00` taxes card, "so far" for a month that is not over, "No 2025 data"
+  for a year-on-year panel with no last year, history with no commit hashes, and no backticks in the page.
+- One account rule (`bookbot.bean.ACCOUNT`, fullmatch): a part may start with a digit (`Assets:US:401k`). One date
+  parser for every date a person gives (`bookbot.dates.date_of`). An unexpected error of an operation is one JSON
+  line (exit 1), never a traceback. `bookbot help` lists `view`, `export`, `fava` and `shortcut` (and `help --json`
+  has `commands`). A broken lock's detail in check.all is no longer cut at 200 characters. `audit.commits` works with
+  no `sources.yaml`; `doctor` warns about month locks whose plugin is not loaded.
+- Faster on 5,000 transactions: a `tx_id` index (review.decide), one `git log` for history.list, one pass for the net
+  worth trend and the facts of the custom pages (view), core digests of the closed years only for the default
+  snapshot check, `books.list` with no snapshot, and `--version` with no import of Beancount.
+
 ## 0.5.0 (2026-12-08)
 
 Connectors, plugins, and a setup path for a person who is new to all of this. A step of the pipeline can now name a

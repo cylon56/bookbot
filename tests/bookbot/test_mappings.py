@@ -141,7 +141,9 @@ def test_a_step_entry_refuses_every_key_but_the_three(key):
     ({"steps": {"card": {"accounts": {"A": "Assets:Bank:Checking; rm -rf /"}}}}, "not an Assets or Liabilities"),
     ({"steps": {"card": {"accounts": {"A": {"account": "Assets:Bank", "invert": True}}}}}, "Extra inputs"),
     ({"steps": {"card": {"accounts": {"A": {"account": "Assets:Bank", "run": "x"}}}}}, "Extra inputs"),
-    ({"steps": {"card": {"categories": {"Food": "Assets:Bank:Checking"}}}}, "not an Expenses or Income account"),
+    ({"steps": {"card": {"categories": {"Food": "Assets:Bank:Checking"}}}}, "not a category"),
+    ({"steps": {"card": {"categories": {"Food": "Liabilities:CreditCard"}}}}, "not a category"),
+    ({"steps": {"card": {"categories": {"Food": "Equity:Opening-Balances"}}}}, "not a category"),
     ({"steps": {"card": {"categories": {"Food": "Expenses:Uncategorized"}}}}, "lines that wait"),
     ({"steps": {"card": {"categories": {"Food": "Expenses:A", "FOOD": "Expenses:B"}}}}, "twice"),
     ({"steps": {"card": {"categories": {"Line\nbreak": "Expenses:A"}}}}, "line break"),
@@ -343,8 +345,11 @@ def test_mapping_set_puts_the_file_back_when_a_check_fails(repo, monkeypatch):
     ({"step": "card", "accounts": {"A": "Assets:Bank:Nope"}}, "not an account of the book"),
     ({"step": "card", "categories": {"A": "Expenses:Old"}}, "was closed on 2024-06-30"),
     ({"step": "card", "categories": {"A": "Expenses:Uncategorized"}}, "lines that wait"),
-    ({"step": "card", "categories": {"A": "Assets:Bank:Checking"}}, "not an Expenses or Income account"),
-    ({"step": "card", "categories": {"A": "Expenses:Fuel'; rm -rf /"}}, "not an Expenses or Income"),
+    ({"step": "card", "categories": {"A": "Assets:Bank:Checking"}}, "not a category"),
+    ({"step": "card", "categories": {"A": "Liabilities:Card:Visa"}}, "not a category"),
+    ({"step": "card", "categories": {"A": "Equity:Opening-Balances"}}, "not a category"),
+    ({"step": "card", "categories": {"A": "Assets:Transfers:Nope"}}, "not an account of the book"),
+    ({"step": "card", "categories": {"A": "Expenses:Fuel'; rm -rf /"}}, "not a category"),
     ({"step": "card", "accounts": {"Inline Card": "Assets:Bank:Checking"}}, "in sources.yaml map the account"),
     ({"step": "card", "categories": {"FUEL": "Expenses:Food:Groceries"}}, "in sources.yaml map the category"),
     ({"step": "bank", "categories": {"Food": "Expenses:Food:Groceries"}}, "reads no category column"),
@@ -455,3 +460,27 @@ def test_in_a_repo_of_two_books_the_step_names_its_book(tmp_path, monkeypatch):
     assert out["ok"] and out["book"] == "home" and out["mappings_file"] == "home/ledger/rules/mappings.yaml"
     out = run("mapping.set", root, book="home", step="homecard", ignore_accounts=["X"])
     assert out["ok"] and out["book"] == "home"
+
+
+# Iteration 10 review: a category may go to a transfer account, never to a bank or card account of the step.
+
+
+def test_a_category_can_go_to_a_transfer_or_to_cash(repo):
+    accounts = repo / BOOK / "accounts.beancount"
+    write(accounts, accounts.read_text(encoding="utf-8") + "2024-01-01 open Assets:Transfers:Card-Payments USD\n"
+                                                           "2024-01-01 open Assets:Cash USD\n")
+    commit_all(repo, "transfer accounts")
+    out = run("mapping.set", repo, step="card", dry_run=False,
+              categories={"Card Payment": "Assets:Transfers:Card-Payments", "ATM": "Assets:Cash"})
+    assert out["ok"] and out["written"]
+    text = mappings_text(repo)
+    assert "Card Payment: Assets:Transfers:Card-Payments" in text and "ATM: Assets:Cash" in text
+
+
+def test_a_category_cannot_go_to_the_own_account_of_the_step(repo):
+    accounts = repo / BOOK / "accounts.beancount"
+    write(accounts, accounts.read_text(encoding="utf-8") + "2024-01-01 open Assets:Cash USD\n")
+    commit_all(repo, "cash")
+    with pytest.raises(OpError, match="bank or card account of the step card itself"):
+        run("mapping.set", repo, step="card", accounts={"Wallet": "Assets:Cash"}, categories={"ATM": "Assets:Cash"})
+    assert not (repo / MAPPINGS).exists()

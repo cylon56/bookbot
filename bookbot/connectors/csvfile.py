@@ -451,7 +451,7 @@ class CsvFile:
         """The records of a snapshot. Pure."""
         batch = Batch(alerts=list(snap.alerts), skipped=snap.skipped)
         balances: dict[str, tuple[dt.date, int, Decimal, str]] = {}  # ref -> (day, file number, balance, currency)
-        unmapped: set[str] = set()
+        unmapped: dict[str, int] = {}  # Account -> rows not read.
         cats = {k.casefold(): v for k, v in opts.categories.items()}
         first_day: dt.date | None = None
         taken: set[str] = set()  # The ids of the files before: a line in two files (two exports that overlap).
@@ -487,7 +487,7 @@ class CsvFile:
                     continue
                 m = opts.accounts.get(ref)
                 if m is None:
-                    unmapped.add(ref)
+                    unmapped[ref] = unmapped.get(ref, 0) + 1
                     continue
                 sign = Decimal(-1) if m.invert else Decimal(1)
                 # The currency column of the file wins; the currency of the account map is for a line with none.
@@ -512,8 +512,11 @@ class CsvFile:
                                     f"(lines {shown}). They were not imported.")
         for ref in sorted(unmapped):
             batch.counts["unmapped"] = batch.counts.get("unmapped", 0) + 1
-            batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}. Map it in the step options "
-                                "(accounts), or list it in ignore_accounts.")
+            batch.counts["unmapped_rows"] = batch.counts.get("unmapped_rows", 0) + unmapped[ref]
+            rows = unmapped[ref]
+            batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}: {rows} row{'s' if rows != 1 else ''}"
+                                " not read. Map it with mapping.set (accounts: the account key -> an Assets or "
+                                "Liabilities account), or list it in ignore_accounts.")
         for ref, (day, _, amount, cur) in sorted(balances.items()):
             batch.balances.append(BalanceObs(account_ref=ref, on=day, amount=amount, currency=cur))
         batch.window_start = first_day

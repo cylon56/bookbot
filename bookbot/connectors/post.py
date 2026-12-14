@@ -529,6 +529,11 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         why = "" if rule or not hint else str(t.extra.get("why") or "connector")
         unmatched = opts.unmatched_out if t.amount < 0 else opts.unmatched_in
         other = (rules.target(rule, cand) if rule else None) or hint or unmatched
+        if other == account and (rule or hint):  # A rule or a category map that books a line to its own account.
+            res.alerts.append(f"SELF POSTING: {'the rule ' + rule.id if rule else 'the category map'} sends the line "
+                              f"{t.date} {t.import_id} to {account}, its own bank or card account. It waits for a "
+                              "decision (flag !) instead. Fix the rule or the mapping")
+            rule, hint, why, other = None, "", "", unmatched
         if other not in idx.opened:
             res.alerts.append(f"NOT OPEN: {other} is not open in book {book.id}. Line {t.import_id} is not imported.")
             continue

@@ -102,9 +102,12 @@ def test_export_writes_five_files_and_no_cell_can_run_as_a_formula(repo, tmp_pat
     out = tmp_path / "cpa"
     code, res = export_cli(capsys, "--root", repo, "--year", "2026", "--out", out)
     assert code == 0 and res["ok"]
-    assert sorted(Path(p).name for p in res["files"]) == sorted(export.FILES)
+    assert sorted(Path(p).name for p in res["files"]) == sorted([*export.FILES, "waiting-lines.csv"])
     items = read_csv(out / "tagged-items.csv")
-    assert items[0] == ["date", "payee", "narration", "account", "amount", "currency", "tags", "file", "line"]
+    assert items[0] == ["date", "payee", "narration", "account", "amount", "currency", "converted_amount",
+                        "price_used", "tags", "file", "line"]
+    assert items[-1][:2] == ["Subtotal", "#medical"] and items[-1][6] == "16.75"  # The subtotal of the tag.
+    items = items[:-1]
     by_payee = {row[1]: row for row in items[1:]}
     assert "'=HYPERLINK(\"http://evil.example\",\"x\")" in by_payee
     assert by_payee["'=HYPERLINK(\"http://evil.example\",\"x\")"][2] == "'+cmd|' /C calc'!A0"
@@ -117,7 +120,8 @@ def test_export_writes_five_files_and_no_cell_can_run_as_a_formula(repo, tmp_pat
     statement = read_csv(out / "income-statement.csv")
     assert ["Net income", "Income less expenses", "69.25", "USD"] in statement
     spending = read_csv(out / "monthly-spending.csv")
-    assert spending[-1][0] == "Taxes" and spending[-1][-1] == "10.00"
+    taxes = next(row for row in spending if row[0] == "Taxes")
+    assert taxes[-1] == "10.00" and spending[-1][0] == "Total expenses (income-statement.csv)"
     assert (out / "income-statement.csv").read_bytes().count(b"\r") == 0  # LF only.
 
 
@@ -172,7 +176,7 @@ def test_a_second_export_replaces_the_files(repo, tmp_path, capsys):
     out = tmp_path / "cpa"
     assert export_cli(capsys, "--root", repo, "--year", "2026", "--out", out)[0] == 0
     assert export_cli(capsys, "--root", repo, "--year", "2026", "--tag", "medical", "--out", out)[0] == 0
-    assert len(read_csv(out / "tagged-items.csv")) == 4
+    assert len(read_csv(out / "tagged-items.csv")) == 5  # The header, 3 lines, the subtotal of #medical.
 
 
 @pytest.mark.parametrize("data, error", [
@@ -275,7 +279,7 @@ def test_bookbot_export_runs_from_the_main_command(repo, tmp_path, monkeypatch, 
     monkeypatch.setattr(sys, "argv", ["bookbot", "export", "--root", str(repo), "--out", str(tmp_path / "cpa")])
     assert main() == 0
     out = capsys.readouterr().out
-    assert "Wrote 5 files" in out and "print it to PDF" in out
+    assert "Wrote 7 files" in out and "print it to PDF" in out  # 6 files and waiting-lines.csv.
     assert (tmp_path / "cpa/summary.html").is_file() and os.listdir(tmp_path / "cpa")
 
 

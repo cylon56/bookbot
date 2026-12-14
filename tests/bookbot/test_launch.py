@@ -132,8 +132,9 @@ def test_launchers_never_skip_the_questions_of_claude_code(root, tmp_path, platf
     for f in plan["files"]:
         assert not any(flag in f["text"] for flag in ("--dangerously-skip-permissions", "--permission-mode",
                                                       "bypassPermissions", "--yes"))
-    claude, dash = (f["text"] for f in plan["files"])
+    claude, dash, summary = (f["text"] for f in plan["files"])
     assert "/opt/tools/claude" in claude and "fava --root" in dash
+    assert "view --root" in summary and "fava" not in summary and "/opt/tools/claude" not in summary
 
 
 def test_macos_launchers_are_sh_scripts_that_quote_the_path(tmp_path):
@@ -209,7 +210,10 @@ def test_shortcut_is_a_dry_run_by_default_and_writes_with_no_dry_run(root, tmp_p
     argv = ["--root", str(root), "--dest", str(dest), "--platform", "linux"]
     assert launch.shortcut_main(argv, which=which) == 0
     text = capsys.readouterr().out
-    assert "a dry run, nothing written" in text and "bookbot shortcut --no-dry-run" in text and not dest.exists()
+    assert "a dry run, nothing written" in text and not dest.exists()
+    hint = text.strip().splitlines()[-1]  # The command to write them names the same folders and platform.
+    assert hint.startswith("To write them, run: bookbot shortcut --dest ") and hint.endswith(" --no-dry-run")
+    assert str(dest) in hint and str(root) in hint and "--platform linux" in hint
     assert launch.shortcut_main([*argv, "--no-dry-run", "--json"], which=which) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["dry_run"] is False and sorted(os.listdir(dest)) == sorted(launch.NAMES["linux"])

@@ -191,7 +191,7 @@ def port_row(port: int = 5000, root: Path | None = None,
     a small Linux), the socket probe still says whether the port is free; the row says that it cannot tell by what."""
     if not taken(port):
         return Row("port", "ok", f"port {port} is free for Fava")
-    other = "Start Fava on another port: fava -p 5077 books/<book>/main.beancount"
+    other = "Start Fava on another free port: bookbot fava (it takes 5077 or the next free one)"
     if who is listener and not which("lsof"):
         return Row("port", "info", f"port {port} is taken (lsof is not installed here, so doctor cannot say by what; "
                    "it may be a Fava of these books)", other)
@@ -328,7 +328,33 @@ def books_rows(root: Path | None) -> tuple[list[Row], object | None]:
                     "the plugins load", "Run `bookbot plugins.doctor`." if plugin_bad else ""))
     for w in result.warnings:
         rows.append(Row("warning", "warn", w[:400]))
+    rows += month_lock_rows(books)
     return rows, books
+
+
+def month_lock_rows(books) -> list[Row]:
+    """A warning for each book with month locks whose main file does not load the plugin
+    bookbot.periods.month_lock: then bean-check (and Fava) do not check those locks; only bookbot check.all does."""
+    import re
+
+    from beancount import loader
+
+    from bookbot.periods import month_lock
+
+    rows = []
+    for book in books:
+        try:
+            entries, _, options = loader.load_file(str(book.main_path))
+        except Exception:  # noqa: BLE001  (a book that does not load has its row above)
+            continue
+        if not month_lock.locks_of(entries):
+            continue
+        names = [name for name, _ in options.get("plugin", [])]
+        if not any(re.search(r"(^|\.)month_lock$", n) for n in names):
+            rows.append(Row("month locks", "warn", f"the book {book.id} has month locks, but {book.main} does not load "
+                            "the plugin bookbot.periods.month_lock: bean-check and Fava do not check them (bookbot "
+                            "check.all does)", f'Add to {book.main}: plugin "bookbot.periods.month_lock"'))
+    return rows
 
 
 def mcp_rows(books, environ=os.environ) -> list[Row]:

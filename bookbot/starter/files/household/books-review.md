@@ -10,6 +10,10 @@ Follow the skill `books-household`: plain words, bookbot tools only, no commands
 1. `review_list`. If nothing waits, say so and stop.
 2. For each one, look for evidence in the books only: earlier transactions of the same shop (`tx_find`), and the
    categories in the result. A `category_hint` is a hint from the bank or the app, not a decision.
+   Not every line is spending. A payment from the bank to the credit card is a transfer: suggest
+   `Assets:Transfers:Card-Payments` (both sides of the payment meet there and cancel). Cash from an ATM is not
+   spent yet: suggest `Assets:Cash`. A refund shows as "refund 12.99 USD" in the preview: it goes to the category
+   of the purchase.
 3. Show one table: date, who, amount, your suggestion, why. Write "not sure" when the evidence is thin. Wait.
 4. Save only the ones the owner approved, in one batch: `review_decide` with `dry_run: true`, say the preview in
    words, then `dry_run: false` with `commit: true`. The owner types DECIDE in the confirmation box.

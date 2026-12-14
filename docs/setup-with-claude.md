@@ -307,7 +307,7 @@ Household:
 cd ~/books && git init -q && git add -A && git commit -qm "Start the books"
 ```
 
-`--household` adds 19 plain accounts, opened on January 1 (Checking, Savings, a credit card, a card-payments
+`--household` adds 20 plain accounts, opened on January 1 (Checking, Savings, Cash, a credit card, a card-payments
 transfer account, Salary, Other income, Housing, Groceries, Dining, Transport, Health, Home supplies,
 Subscriptions, Personal, Travel, Gifts, Uncategorized in and out, Opening balances). It sets `require_token: false`
 in `books.yaml`: one person, one computer, and Claude starts the server on this computer, so Claude needs no token
@@ -676,9 +676,11 @@ write checks the books after it and puts every file back when a check fails.
 
 1. **The lines that wait.** Call `review_list`. Each line has a `tx_id`, and `category_hint` is the category of the
    app that the map did not have: use it as a hint, with no need to open the bank file again. Show one table: date,
-   payee, amount, your proposal, why. Unknown is fine. Wait. Then `review_decide` with the approved lines only (a dry
-   run, then `dry_run: false`, `commit: true`; the person types DECIDE). Add a row to `docs/decisions.md` and commit
-   it by name.
+   payee, amount, your proposal, why. Unknown is fine. A card payment from the bank is a transfer
+   (`Assets:Transfers:Card-Payments`, where both sides meet), and an ATM withdrawal goes to `Assets:Cash`; a
+   `mapping.set` category can send them there on import too. Wait. Then `review_decide` with the approved lines only
+   (a dry run, then `dry_run: false`, `commit: true`; the person types DECIDE). Add a row to `docs/decisions.md` and
+   commit it by name.
 2. **A decision that repeats.** Propose `rules_add` for that exact payee. Its dry run shows each entry with that
    payee, and the ones booked to another category: read them to the person. Then the person types RULE.
 3. **A dashboard of their own.** Ask what they want to watch ("dining each month this year", "groceries against
@@ -687,7 +689,8 @@ write checks the books after it and puts every file back when a check fails.
 4. **Taxes and the CPA.** Call `export_summary` (for a year, with tags such as `medical charity` if they use tags)
    and say the totals, whether the year is locked, and how many lines still wait. For files to send, give the
    person the command; it is never a tool, so that an agent cannot choose where bookbot writes:
-   `! ~/.local/bin/bookbot export --year 2026 --out ~/cpa-2026` (four CSV files and a printable `summary.html`).
+   `! ~/.local/bin/bookbot export --year 2026 --out ~/cpa-2026` (CSV files, a printable `summary.html` and a
+   `manifest.json`).
 5. **A mistake.** `history_list` shows the last changes in plain words and whether the last one can be undone. Then
    `changes_undo`; the person types UNDO. It undoes data changes only, never a lock or a setting.
 6. **The monthly routine**, to tell the person: download the new export, put it in `inbox/<source>/`, ask Claude to
@@ -706,9 +709,10 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    ! ~/.local/bin/bookbot shortcut --no-dry-run
    ```
 
-   It puts two launchers in `~/Desktop` (or in the home folder when there is no `Desktop` folder there, as when
+   It puts three launchers in `~/Desktop` (or in the home folder when there is no `Desktop` folder there, as when
    OneDrive moves the Windows Desktop; `--dest <folder>` picks another): "My Books (Claude)" opens Claude Code in the books folder (with its
-   questions on; it never skips them), and "My Books (Dashboards)" runs `bookbot fava` and opens the dashboards
+   questions on; it never skips them), "My Books (Dashboards)" runs `bookbot fava` and opens the dashboards, and
+   "My Books (Summary)" runs `bookbot view`, a read-only summary page that still works after the lock below
    (macOS `.command`, Linux `.desktop`, Windows `.cmd` files). An existing launcher is never overwritten. Some Linux
    desktops ask the person to allow a launcher once (right-click, "Allow Launching"). The Dashboards launcher opens
    Fava with its editor: it is for the person, never for a browser agent (see "Using Claude with Chrome").
@@ -726,6 +730,13 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    ! ~/.local/bin/bookbot mcp lock-household --no-dry-run
    ```
 
+   Then commit the settings, so the folder has no uncommitted change (`changes.undo` works only on a clean
+   folder; the lock's own record, `.claude/bookbot-household-lock.json`, is git-ignored):
+
+   ```sh
+   ! git add .claude/settings.json && git commit -m "lock-household"
+   ```
+
    Then quit Claude Code and start it again. Explain it honestly:
    - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`
      and `EnterWorktree` in this folder: Claude can no longer run commands, change files, use the web, or make
@@ -736,7 +747,7 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
      system. A program, or a person at the keyboard, can still change the files.
    - **To add a bank later,** the helper takes it away (`bookbot mcp lock-household --unlock --no-dry-run`), restarts
      Claude Code, does the setup task (the skill `books-setup`), then locks again. `--unlock` removes only the rules
-     that the lock added.
+     that the lock added. Commit `.claude/settings.json` after each unlock and lock, as above.
 
 ## SimpleFIN
 

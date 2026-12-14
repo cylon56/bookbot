@@ -14,6 +14,9 @@ from bookbot import plugins
 from bookbot.mcp.server import PLUGIN_KEY, StartError, build_server, check_kinds, login, settings_for
 from bookbot.testing import fake_dist, make_repo
 
+# A plugin of another package installed here must not change these tests (conftest.hermetic_plugins).
+pytestmark = pytest.mark.usefixtures("hermetic_plugins")
+
 LOCAL = {"Host": "127.0.0.1:5000"}
 
 MANIFEST = """

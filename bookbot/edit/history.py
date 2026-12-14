@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from beancount.core import data
 from beancount.parser import parser, printer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from bookbot import checks
 from bookbot.config import Book, BookSet, load_books
@@ -52,6 +52,11 @@ DECISIONS = "docs/decisions.md"
 MAX_FILES = 20
 REGULAR = ("100644", "100755", "000000")  # A file (or none: added or removed). Not a link (120000), not a submodule.
 LOCK_TYPES = ("year-lock", "month-lock", "month-lock-options", month_close.CLOSE_TYPE)
+# Custom entries that an undo may take back: the log of a refresh (pipeline.log, `runs.beancount`). They decide
+# nothing that a book loads or locks. Every other custom entry (a lock, a period close, month-lock-options, a
+# fava-extension, ...) is refused.
+UNDOABLE_CUSTOM = frozenset({"ingest-run", "ingest-step"})
+LOCK_RECORD = ".claude/bookbot-household-lock.json"  # The record of lock-household: git-ignored, never tracked.
 
 
 class HeadCommit(BaseModel):
@@ -159,8 +164,10 @@ def undo_check(root: Path, books: BookSet, *, tree: bool = True) -> UndoCheck:
         r = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=no")
         dirty = sorted(gitfiles.parse_porcelain_z(r.stdout))
         if dirty:
+            hint = (f" ({LOCK_RECORD} should not be in git: `git rm --cached {LOCK_RECORD}`, then commit; init "
+                    "git-ignores it)") if LOCK_RECORD in dirty else ""
             return UndoCheck(commit=head, refused=f"files have changes that are not committed "
-                                                  f"({', '.join(dirty[:5])}). Commit or undo them first")
+                                                  f"({', '.join(dirty[:5])}). Commit or undo them first{hint}")
     return UndoCheck(commit=head)
 
 
@@ -168,6 +175,7 @@ def undo_check(root: Path, books: BookSet, *, tree: bool = True) -> UndoCheck:
 
 
 class HistoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     limit: int = Field(20, ge=1, le=100, description="the number of commits, the newest first")
     root: str | None = Field(None, description=ROOT_HELP)
 
@@ -214,6 +222,28 @@ def _tool_calls(books: BookSet, most: int = 10) -> tuple[list[ToolCall], str]:
     return [ToolCall(at=str(a), tool=str(t), status=str(s)) for a, t, s in rows], ""
 
 
+RECORD = "\x1e"  # Starts each commit of log_with_files.
+
+
+def log_with_files(root: Path, limit: int) -> list[tuple[str, str, str, list[str]]]:
+    """(hash, day, subject, the files it changed) of the last commits, in one git call (not one per commit). The
+    files are those of `git diff-tree -r --root`: a root commit lists its files, a merge none, no rename detection."""
+    r = git(root, "-c", "log.showRoot=true", "log", "-n", str(limit), "-z", "--name-only", "--no-renames",
+            "--no-ext-diff", "--no-show-signature",
+            f"--format={RECORD}%H{SEP}%cs{SEP}%s")
+    out = []
+    for record in r.stdout.split(RECORD):
+        if not record:
+            continue
+        head, _, rest = record.partition("\0")
+        sha, day, subject = (head.split(SEP) + ["", "", ""])[:3]
+        if not sha:
+            continue
+        rest = rest[1:] if rest.startswith("\n") else rest
+        out.append((sha, day, subject, [f for f in rest.split("\0") if f]))
+    return out
+
+
 @op("history.list", HistoryIn, HistoryOut, ui="History", surfaces=("cli", "mcp", "api", "ui"))
 def history_list(inp: HistoryIn) -> HistoryOut:
     """List the last changes of the books (git commits) in plain words, and whether changes.undo can undo the last."""
@@ -221,16 +251,9 @@ def history_list(inp: HistoryIn) -> HistoryOut:
     root = books.root
     if not is_git_repo(root):
         raise OpError("the books folder is not a git repo, so it has no history")
-    r = git(root, "log", "-n", str(inp.limit), f"--format=%H{SEP}%cs{SEP}%s")
-    out = []
-    for line in r.stdout.splitlines():
-        sha, day, subject = (line.split(SEP) + ["", "", ""])[:3]
-        if not sha:
-            continue
-        names = [f for f in git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root",
-                                 sha).stdout.split("\0") if f]
-        out.append(Change(hash=sha, short=sha[:7], date=day, subject=subject, files=names[:MAX_FILES],
-                          more_files=max(0, len(names) - MAX_FILES)))
+    out = [Change(hash=sha, short=sha[:7], date=day, subject=subject, files=names[:MAX_FILES],
+                  more_files=max(0, len(names) - MAX_FILES)) for sha, day, subject, names in log_with_files(root,
+                                                                                                    inp.limit)]
     check = undo_check(root, books)
     calls, warning = _tool_calls(books)
     if not out:
@@ -250,6 +273,7 @@ def history_list(inp: HistoryIn) -> HistoryOut:
 
 
 class UndoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     dry_run: bool = Field(True, description=DRY_HELP)
     root: str | None = Field(None, description=ROOT_HELP)
 
@@ -281,7 +305,8 @@ def _entries_of(text: str) -> tuple[Counter, dict[str, object]]:
 def directive_changes(root: Path, files: list[str]) -> list[str]:
     """What an undo of HEAD would change in the lines that decide what a book loads or locks: an include, option,
     plugin or other FORBIDDEN_LINE line, or a custom entry (a lock, a period close, a fava-extension), in a ledger file
-    of HEAD. Each item names the file and what differs."""
+    of HEAD. The log of a refresh (ingest-run and ingest-step entries, UNDOABLE_CUSTOM) may change: an undo of an
+    import takes its log entries back too. Each item names the file and what differs."""
     out = []
     for f in files:
         if not f.endswith(".beancount"):
@@ -293,7 +318,8 @@ def directive_changes(root: Path, files: list[str]) -> list[str]:
         customs = []
         for t in (before, after):
             entries, _, _ = parser.parse_string(t)
-            customs.append(Counter(printer.format_entry(e) for e in entries if isinstance(e, data.Custom)))
+            customs.append(Counter(printer.format_entry(e) for e in entries
+                                   if isinstance(e, data.Custom) and e.type not in UNDOABLE_CUSTOM))
         if customs[0] != customs[1]:
             out.append(f"{f}: custom entries (locks, period closes, extensions)")
     return out

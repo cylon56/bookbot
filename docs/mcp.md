@@ -35,7 +35,8 @@ The ledger tools (`bookbot.edit`) let an agent keep the books with no hand edit 
 categories; `tx_find` finds any entry and its `tx_id`; `review_decide` (a batch of decisions), `tx_edit` (payee,
 narration, flag, account, or splits that add up exactly), `tx_add` (a cash entry), `accounts_add` (a new account),
 `rules_add` (a rule for one exact payee, no regex; its dry run shows each entry with that payee and the ones in another
-category) and `changes_undo` (revert the last commit, data files only) are confirm tools. Each refuses a locked year or
+category) and `changes_undo` (revert the last commit, data files only; it undoes one change, and a second run reverts
+the revert) are confirm tools. Each refuses a locked year or
 month and a stale `tx_id`, never changes the date or the bank or card posting of an entry, runs `check.all` after the
 write and puts every file back when it fails, and with `commit` commits only the files it wrote. `history_list` shows
 the last commits in plain words. Their dry run has a `summary` and `previews` (one plain line for each change): the

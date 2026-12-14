@@ -37,10 +37,14 @@ class BooksOut(BaseModel):
 @op("books.list", BooksIn, BooksOut, ui="Books")
 def books_list(inp: BooksIn) -> BooksOut:
     """List the books of this repo, with the last closed year and the number of load errors of each."""
+    from beancount import loader
+
     books = load_books(inp.root)
-    snap = snapshot.take(books)
-    rows = [BookInfo(id=b.id, entity=b.entity, main=b.main, closed_upto=snap[b.id]["closed_upto"],
-                     load_errors=snap[b.id]["errors"]) for b in books]
+    rows = []
+    for b in books:  # The last closed year and the errors only: no digest of the snapshot.
+        entries, errors, _ = loader.load_file(str(b.main_path))
+        rows.append(BookInfo(id=b.id, entity=b.entity, main=b.main, closed_upto=snapshot.closed_upto(entries),
+                             load_errors=len(errors)))
     return BooksOut(ok=all(r.load_errors == 0 for r in rows), books=rows)
 
 
@@ -62,7 +66,8 @@ def snapshot_check(inp: SnapshotIn) -> SnapshotOut:
     path = (books.root / (inp.file or books.names.snapshot_file)).resolve()
     if not path.is_relative_to(books.root.resolve()):
         raise OpError("the snapshot file must be inside the repo")
-    diffs = snapshot.compare(json.loads(path.read_text(encoding="utf-8")), snapshot.take(books), everything=inp.everything)
+    old = json.loads(path.read_text(encoding="utf-8"))
+    diffs = snapshot.compare(old, snapshot.take(books, None if inp.everything else old), everything=inp.everything)
     return SnapshotOut(ok=not diffs, differences=diffs)
 
 

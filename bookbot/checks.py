@@ -35,6 +35,7 @@ from bookbot.write.overlay import overlay
 
 TIMEOUT = 300  # Seconds for each command check.
 DETAIL = 200  # Characters in a detail.
+LOAD_DETAIL = 2000  # Characters in the detail of the load row: a broken lock names its entry and the relock command.
 
 
 class CheckIn(BaseModel):
@@ -115,9 +116,9 @@ def _json_object(line: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def _short(text: str) -> str:
+def _short(text: str, limit: int = DETAIL) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= DETAIL else text[:DETAIL - 3] + "..."
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
@@ -175,7 +176,7 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
         detail="0 errors" if not errors else _short(f"{len(errors)} error{'s' if len(errors) != 1 else ''}. " + " | ".join(
-            str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
+            str(e.message) for e in errors[:3]), LOAD_DETAIL), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
     states = lock_results(entries, options)
@@ -189,9 +190,10 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     if not snapshot_file.is_file():
         results.append(CheckResult(book=book.id, check="snapshot", ok=True, detail="no snapshot"))
     else:
-        old = json.loads(snapshot_file.read_text(encoding="utf-8"))
-        now = {book.id: snapshot.of_book(entries, errors, options)}
-        diffs = snapshot.compare({k: v for k, v in snapshot.books_of(old).items() if k == book.id}, now)
+        old = {k: v for k, v in snapshot.books_of(json.loads(snapshot_file.read_text(encoding="utf-8"))).items()
+               if k == book.id}
+        now = {book.id: snapshot.check_of(old.get(book.id), entries, errors, options)}  # The closed years only.
+        diffs = snapshot.compare(old, now)
         match = "closed years and months match" if "months" in now[book.id] else "closed years match"
         results.append(CheckResult(
             book=book.id, check="snapshot", ok=not diffs,

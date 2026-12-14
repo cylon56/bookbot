@@ -613,9 +613,10 @@ def evaluate_panel(panel: CustomPanel, facts: Facts) -> PanelResult:
     return out
 
 
-def evaluate_page(page: CustomPage, entries: list, currency: str) -> list[PanelResult]:
-    """The numbers of each panel of the page, from the loaded entries of a book, in pure Python (no Node, no Fava)."""
-    facts = facts_of(entries, currency)
+def evaluate_page(page: CustomPage, entries: list, currency: str, facts: Facts | None = None) -> list[PanelResult]:
+    """The numbers of each panel of the page, from the loaded entries of a book, in pure Python (no Node, no Fava).
+    facts: the facts_of the same entries and currency, when the caller has them already (bookbot view, many pages)."""
+    facts = facts_of(entries, currency) if facts is None else facts
     return [evaluate_panel(p, facts) for p in page.panels]
 
 
@@ -629,6 +630,7 @@ def describe(page: CustomPage) -> str:
 
 
 class ListIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     evaluate: bool = Field(False, description="also compute the numbers of each custom page (one line per panel)")
     root: str | None = Field(None, description=ROOT_HELP)

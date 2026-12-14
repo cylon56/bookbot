@@ -19,6 +19,12 @@ book with no period-close entry has no "months" key, so its snapshot does not ch
 entries that the month lock covers (periods/month_lock.py: the options of the plugin, or of the
 `custom "month-lock-options"` entry). With no options they cover every entry, as the year digests do.
 
+A written snapshot also seals the prices, which KINDS and the digests above leave out: "prices" (a digest for each
+closed year that has price entries; {} with none) and, for a book that closes by month, "price_months" (a digest for
+each closed month, "" with no price). The default check compares the closed years and the closed months only, so a
+price added today in an open month is no change. A file of bookbot 0.5.0 has neither key: it seals no price, and it
+stays as it is until a digest changes.
+
 The file also records the versions that wrote it, at the top level: "bookbot_version" and "beancount_version"
 (META_KEYS). They are no book: books_of() leaves them out, and compare() looks at the books only. A write that changes
 no digest keeps the file as it is (also its versions, or no versions in a file of bookbot 0.5.0 and older), so an
@@ -43,6 +49,7 @@ from bookbot.periods import month_close, month_lock
 KINDS = (data.Transaction, data.Balance, data.Pad, data.Open, data.Close)
 SNAPSHOT = "tests/snapshots/books.json"
 SKIP_META = {"filename", "lineno", "__tolerances__", "__automatic__"}
+PRICE_KEYS = ("prices", "price_months")  # The price seal of a book snapshot (of_book).
 META_KEYS = RESERVED_BOOK_IDS  # Top-level keys of the file that are not a book; config refuses them as book ids.
 
 
@@ -67,21 +74,91 @@ def _strip(entry, keep_meta: bool):
     return entry._replace(meta=meta)
 
 
-def digests(entries) -> dict[str, dict]:
-    """Year -> {"count", "core", "full"}. The entries of a year are sorted, so a move between files changes nothing."""
+def _hash(texts: list[str]) -> str:
+    return hashlib.sha256("".join(sorted(texts)).encode()).hexdigest()[:16]
+
+
+def digests(entries, *, core_only: bool = False, upto: int | None = None) -> dict[str, dict]:
+    """Year -> {"count", "core", "full"}. The entries of a year are sorted, so a move between files changes nothing.
+
+    A fast path for the default check (it compares the count and the core digest of the closed years only):
+    core_only leaves out "full", and upto leaves out the years after it. The digests that it gives are the same."""
     years: dict[int, tuple[list[str], list[str]]] = {}
     for e in entries:
-        if not isinstance(e, KINDS):
+        if not isinstance(e, KINDS) or (upto is not None and e.date.year > upto):
             continue
         core, full = years.setdefault(e.date.year, ([], []))
         core.append(printer.format_entry(_strip(e, False)))
-        full.append(printer.format_entry(_strip(e, True)))
+        if not core_only:
+            full.append(printer.format_entry(_strip(e, True)))
     out = {}
     for year, (core, full) in sorted(years.items()):
-        out[str(year)] = {"count": len(core),
-                          "core": hashlib.sha256("".join(sorted(core)).encode()).hexdigest()[:16],
-                          "full": hashlib.sha256("".join(sorted(full)).encode()).hexdigest()[:16]}
+        out[str(year)] = {"count": len(core), "core": _hash(core)}
+        if not core_only:
+            out[str(year)]["full"] = _hash(full)
     return out
+
+
+def price_digests(entries, upto: int | None = None) -> dict[str, str]:
+    """Year -> the digest of the price entries of that year (16 hex), for the years up to `upto` (the closed years;
+    None: every year). A year with no price entry has no key. KINDS and the year digests leave prices out, so this
+    is the only seal of the prices."""
+    years: dict[int, list[str]] = {}
+    for e in entries:
+        if isinstance(e, data.Price) and (upto is None or e.date.year <= upto):
+            years.setdefault(e.date.year, []).append(printer.format_entry(_strip(e, False)))
+    return {str(year): _hash(texts) for year, texts in sorted(years.items())}
+
+
+def price_month_digests(entries, months) -> dict[str, str]:
+    """Closed month ("YYYY-MM") -> the digest of the price entries of that month ("" with none): a month that closes
+    seals its prices, and the open months of the same year stay free (a price added today is not a change)."""
+    texts: dict[str, list[str]] = {m: [] for m in months}
+    for e in entries:
+        if isinstance(e, data.Price):
+            found = texts.get(month_lock.month_of(e.date))
+            if found is not None:
+                found.append(printer.format_entry(_strip(e, False)))
+    return {m: (_hash(t) if t else "") for m, t in sorted(texts.items())}
+
+
+def prices_digest(entries, until=None) -> str:
+    """One digest of every price entry dated on or before `until` (all of them with no until): the prices that a
+    report converts with. "" when there is none."""
+    texts = [printer.format_entry(_strip(e, False)) for e in entries
+             if isinstance(e, data.Price) and (until is None or e.date <= until)]
+    return _hash(texts) if texts else ""
+
+
+def price_differences(was: dict, now: dict, everything: bool = False, until=None) -> list[tuple[str, str]]:
+    """(period, what) for each sealed price period of a book snapshot `was` that differs in `now`: each closed year
+    (up to its closed_upto, the "prices" key) and each closed month (the "price_months" key). A snapshot with no
+    "prices" key (bookbot 0.5.0 and older) seals nothing. everything: every year and month that either records.
+    until: only the periods on or before that day (the prices a report up to that day uses)."""
+    old_years = was.get("prices")
+    if old_years is None:
+        return []
+    new_years = now.get("prices", {})
+    upto = int(was.get("closed_upto", 0) or 0)
+    years = sorted(y for y in set(old_years) | set(new_years) if everything or int(y) <= upto)
+    old_months, new_months = was.get("price_months", {}), now.get("price_months", {})
+    months = sorted(set(old_months) | set(new_months)) if everything else sorted(old_months)
+    if until is not None:
+        years = [y for y in years if int(y) <= until.year]
+        months = [m for m in months if m <= f"{until:%Y-%m}"]
+
+    def what(old: dict, new: dict, key: str) -> str:
+        return "missing" if key not in new else "new" if key not in old else "digest"
+
+    return ([(y, what(old_years, new_years, y)) for y in years if old_years.get(y) != new_years.get(y)]
+            + [(m, what(old_months, new_months, m)) for m in months if old_months.get(m) != new_months.get(m)])
+
+
+def prices_sealed(was: dict, until) -> bool:
+    """The snapshot of a book seals the prices that a report up to `until` uses: its year is closed, or its month."""
+    if was.get("prices") is None:
+        return False
+    return until.year <= int(was.get("closed_upto", 0) or 0) or f"{until:%Y-%m}" in was.get("price_months", {})
 
 
 def closed_upto(entries) -> int:
@@ -95,7 +172,7 @@ def _pair(core: list[str], full: list[str]) -> dict:
             "full": hashlib.sha256("".join(sorted(full)).encode()).hexdigest()[:16]}
 
 
-def month_digests(entries, options: str | None = None) -> dict[str, dict]:
+def month_digests(entries, options: str | None = None, *, core_only: bool = False) -> dict[str, dict]:
     """Closed month ("YYYY-MM") -> {"count", "core", "full"}, for each month with a period-close entry.
 
     `options` is the option text of the month lock (scope, custom, flag, meta). It limits the entries. A closed
@@ -107,24 +184,52 @@ def month_digests(entries, options: str | None = None) -> dict[str, dict]:
         if texts is None or not month_lock.covers(e, opts):
             continue
         texts[0].append(printer.format_entry(_strip(e, False)))
-        texts[1].append(printer.format_entry(_strip(e, True)))
+        if not core_only:
+            texts[1].append(printer.format_entry(_strip(e, True)))
+    if core_only:
+        return {month: {"count": len(core), "core": _hash(core)} for month, (core, _) in sorted(months.items())}
     return {month: _pair(core, full) for month, (core, full) in sorted(months.items())}
 
 
-def of_book(entries, errors, options_map=None) -> dict:
-    """The snapshot of one loaded book. The "months" key is there only when the book has a closed month."""
-    snap = {"errors": len(errors), "closed_upto": closed_upto(entries), "years": digests(entries)}
-    months = month_digests(entries, month_lock.book_options(entries, options_map))
+def of_book(entries, errors, options_map=None, *, core_only: bool = False, upto: int | None = None,
+            prices: bool = False, seal_all: bool = False) -> dict:
+    """The snapshot of one loaded book. The "months" key is there only when the book has a closed month.
+
+    prices (take): add the seal of the prices when the book has a price entry: "prices" (a digest for each closed
+    year with price entries) and, with closed months, "price_months" (a digest for each closed month, "" with no
+    price). seal_all (a written snapshot, check_of): add them also with no price entry at all ("prices": {}), so a
+    price added later to a closed period is a difference. With neither, the keys are those of bookbot 0.5.0.
+    core_only and upto: the fast path of the default check (digests); a written snapshot never uses it."""
+    snap = {"errors": len(errors), "closed_upto": closed_upto(entries),
+            "years": digests(entries, core_only=core_only, upto=upto)}
+    months = month_digests(entries, month_lock.book_options(entries, options_map), core_only=core_only)
     if months:
         snap["months"] = months
+    if prices and (seal_all or any(isinstance(e, data.Price) for e in entries)):
+        snap["prices"] = price_digests(entries, snap["closed_upto"])
+        closed = month_close.closed_months(entries)
+        if closed:
+            snap["price_months"] = price_month_digests(entries, closed)
     return snap
 
 
-def take(books: BookSet) -> dict:
+def check_of(old_book: dict | None, entries, errors, options_map=None) -> dict:
+    """The snapshot of a book for the default compare with old_book (its entry of the snapshot file): only the
+    closed years of old_book, core digests only. The same differences as a full snapshot, in less time."""
+    upto = int((old_book or {}).get("closed_upto", 0) or 0)
+    return of_book(entries, errors, options_map, core_only=True, upto=upto, prices=True, seal_all=True)
+
+
+def take(books: BookSet, check: dict | None = None, seal_all: bool = False) -> dict:
+    """The snapshot of every book. check: an old snapshot to compare with by default (not everything): then only
+    what that compare reads is computed (check_of), never a snapshot to write. seal_all: the price seal of every book,
+    also of a book with no price entry yet (write)."""
     snap = {}
+    old = books_of(check) if check is not None else None
     for book in books:
         entries, errors, options_map = loader.load_file(str(book.main_path))
-        snap[book.id] = of_book(entries, errors, options_map)
+        snap[book.id] = (check_of(old.get(book.id), entries, errors, options_map) if old is not None
+                         else of_book(entries, errors, options_map, prices=True, seal_all=seal_all))
     return snap
 
 
@@ -150,7 +255,13 @@ def compare(old: dict, new: dict, everything: bool = False) -> list[str]:
         if everything:
             diffs += [f"{book_id} {y}: new year" for y in now["years"] if y not in was["years"]]
         diffs += _compare_months(book_id, was.get("months"), now.get("months", {}), everything)
+        diffs += _compare_prices(book_id, was, now, everything)
     return diffs
+
+
+def _compare_prices(book_id: str, was: dict, now: dict, everything: bool) -> list[str]:
+    """The sealed price periods that changed (price_differences): the closed years and the closed months."""
+    return [f"{book_id} {period}: prices changed ({what})" for period, what in price_differences(was, now, everything)]
 
 
 def _compare_months(book_id: str, was: dict | None, now: dict, everything: bool) -> list[str]:
@@ -183,6 +294,12 @@ def closed_periods(snap: dict) -> list[str]:
     return out
 
 
+def _without_seal(new: dict, old: dict) -> dict:
+    """new, with no price seal on each book whose entry in old has none (a snapshot of bookbot 0.5.0)."""
+    return {b: ({k: v for k, v in s.items() if k not in PRICE_KEYS} if "prices" not in (old.get(b) or {}) else s)
+            for b, s in new.items()}
+
+
 def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_run: bool = False,
           first: bool = False) -> dict:
     """Take the snapshot of the books and write it to path (`--write`, and the operation snapshot.write).
@@ -195,7 +312,7 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
       changed      the file is new or its text changes
       differences  each difference from the old snapshot, open years and metadata too
     The file gets the versions of bookbot and Beancount (versions()) when its digests change; else it stays as it is."""
-    new = take(books)
+    new = take(books, seal_all=True)
     raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     old = books_of(raw) if raw is not None else None
     refused = closed_changes(old, new) if old is not None and not allow_closed_change else []
@@ -205,7 +322,9 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
                    f"{', ...' if len(closed) > 5 else ''}). Nothing to compare with. If this is the first snapshot "
                    "of these books, give first (--first). If the file was deleted, restore it from git"]
     differences = compare(old, new, everything=True) if old is not None else []
-    kept = raw if raw is not None and old == new else {**new, **versions()}  # No digest changed: keep the file.
+    # No digest changed: keep the file. A file of bookbot 0.5.0 (no price seal) stays as it is too, until a digest
+    # changes; then the new file seals the prices.
+    kept = raw if raw is not None and old in (new, _without_seal(new, old)) else {**new, **versions()}
     text = json.dumps(kept, indent=1, sort_keys=True) + "\n"
     changed = write_generated(path, text, dry_run=dry_run or bool(refused))
     return {"refused": refused, "changed": changed, "differences": differences}
@@ -230,7 +349,8 @@ def main(argv=None) -> int:
             return 1
         print(json.dumps({"ok": True, "written": str(path)}))
         return 0
-    diffs = compare(json.loads(path.read_text(encoding="utf-8")), take(books), everything=args.all)
+    old = json.loads(path.read_text(encoding="utf-8"))
+    diffs = compare(old, take(books, None if args.all else old), everything=args.all)
     print(json.dumps({"ok": not diffs, "differences": diffs}))
     return 1 if diffs else 0
 

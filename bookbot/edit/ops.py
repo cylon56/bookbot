@@ -69,6 +69,28 @@ def _category(ledger: Ledger, account: str, day: dt.date) -> str:
     return account
 
 
+CASH = core.CASH
+
+
+def _decision_target(ledger: Ledger, account: str, e) -> str:
+    """The target of a review decision: an open category (_category), or a transfer: an open Assets:Transfers:...
+    account (a card payment) or Assets:Cash (an ATM withdrawal). Never the bank or card side of the line itself."""
+    account = str(account).strip()
+    if core.is_transfer_target(account):
+        if any(p.account == account for p in core.funding(e)):
+            raise OpError(f"{account} is the bank or card side of this line already: a line cannot go to its own "
+                          "account. Choose a category, or another transfer account")
+        why = ledger.inactive(account, e.date)
+        if why:
+            raise OpError(f"{why}. Open it first with accounts.add")
+        return account
+    if account.startswith(("Assets:", "Liabilities:", "Equity:")):
+        raise OpError(f"the account must be an Expenses or Income account (a category), a transfer account "
+                      f"(Assets:Transfers:..., for a card payment) or {CASH} (an ATM withdrawal), not {account!r}. To "
+                      "move money between other bank, card or equity accounts, use tx.edit")
+    return _category(ledger, account, e.date)
+
+
 def _open(ledger: Ledger, account: str, day: dt.date) -> str:
     account = str(account).strip()
     why = ledger.inactive(account, day)
@@ -143,6 +165,7 @@ def _join(blocks: dict[Path, list]) -> dict[Path, str]:
 
 
 class ReviewListIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     limit: int = Field(50, ge=1, le=500, description="the most lines to list (the oldest first)")
     root: str | None = Field(None, description=ROOT_HELP)
@@ -180,11 +203,11 @@ def _item(ledger: Ledger, e) -> ReviewItem:
     main = side[0] if side else next((p for p in e.postings if p is not c), e.postings[0] if e.postings else None)
     number, currency = core._units(main) if main is not None else ("", "")
     meta = e.meta or {}
-    return ReviewItem(tx_id=core.tx_id(ledger.root, e), date=e.date.isoformat(), flag=e.flag or "",
+    return ReviewItem(tx_id=ledger.tx_id(e), date=e.date.isoformat(), flag=e.flag or "",
                       payee=e.payee or "", narration=e.narration or "", account=main.account if main else "",
                       amount=number, currency=currency, counter_account=c.account if c is not None else "",
                       category_hint=str(meta.get("category", "") or ""),
-                      file=core.rel_path(ledger.root, meta.get("filename")), line=int(meta.get("lineno") or 0),
+                      file=ledger.rel(meta.get("filename")), line=int(meta.get("lineno") or 0),
                       locked=bool(ledger.locked(e.date)))
 
 
@@ -216,7 +239,8 @@ def review_list(inp: ReviewListIn) -> ReviewListOut:
 class ReviewDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tx_id: str = Field(description="the tx_id of a waiting line (review.list)")
-    account: str = Field(description="the category: an open Expenses or Income account")
+    account: str = Field(description="the category: an open Expenses or Income account; or a transfer: an open "
+                                     "Assets:Transfers:... account (a card payment) or Assets:Cash (an ATM withdrawal)")
     narration: str = Field("", description="a new narration (empty: keep it)")
 
 
@@ -224,6 +248,7 @@ DECIDE_MAX = 15  # Decisions in one batch: each one is shown in full in the ques
 
 
 class DecideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     decisions: list[ReviewDecision] = Field(min_length=1, max_length=DECIDE_MAX,
                                             description=f"one decision for each line (at most {DECIDE_MAX}: the "
@@ -237,6 +262,15 @@ class DecideOut(WriteOut):
     decided: int = 0
 
 
+def _shown(amount: str, target: str) -> str:
+    """The amount of a decision in plain words: a negative amount on an expense is a refund ("refund 12.99 USD"),
+    never a bare 12.99 that reads as spending; an income that comes in shows as a plain amount."""
+    if not amount.startswith("-"):
+        return f"-{amount}" if target.startswith("Income:") and amount else amount
+    plain = amount[1:]
+    return f"refund {plain}" if target.startswith("Expenses:") else plain
+
+
 def _decide_one(ledger: Ledger, d: ReviewDecision, today: dt.date):
     e = core.find(ledger, d.tx_id, "waiting line")
     if not core.waiting(e):
@@ -246,7 +280,7 @@ def _decide_one(ledger: Ledger, d: ReviewDecision, today: dt.date):
     if why:
         raise OpError(f"the line {d.tx_id} is dated {e.date}: {why}. A change of a closed period is not a task: the "
                       "owner decides it, outside bookbot. Nothing was written")
-    target = _category(ledger, d.account, e.date)
+    target = _decision_target(ledger, d.account, e)
     narration = core.clean_text(d.narration, "narration") if d.narration.strip() else KEEP
     block, old, lines = _checked_block(ledger, e)
     unc = [i for i, p in enumerate(old.postings) if UNCATEGORIZED.match(p.account)]
@@ -271,8 +305,7 @@ def _decide_one(ledger: Ledger, d: ReviewDecision, today: dt.date):
             or (new.narration or "") != ((e.narration or "") if narration is KEEP else narration)
             or [_shape(p) for p in new.postings] != want or not _kept(old, new, {key: today.isoformat()})):
         raise OpError(f"the edit of the line of {e.date} did not give the entry it should. Nothing was written")
-    leg = old.postings[c]
-    shown = core.amount_line(leg).lstrip("-") or core.amount_line(e.postings[c]).lstrip("-")
+    shown = _shown(core.amount_line(old.postings[c]) or core.amount_line(e.postings[c]), target)
     who = e.payee or e.narration or "(no payee)"
     preview = f"{e.date}  {who}  {shown}  -> {target}"
     if narration is not KEEP:
@@ -282,8 +315,8 @@ def _decide_one(ledger: Ledger, d: ReviewDecision, today: dt.date):
 
 @op("review.decide", DecideIn, DecideOut, writes=True, confirm="DECIDE", surfaces=("cli", "mcp", "api"))
 def review_decide(inp: DecideIn) -> dict:
-    """Decide waiting lines (at most 15 in one batch): each gets an open Expenses or Income account, the flag * and
-    `decided: <today>`.
+    """Decide waiting lines (at most 15 in one batch): each gets an open Expenses or Income account (or a transfer:
+    Assets:Transfers:... for a card payment, Assets:Cash for an ATM withdrawal), the flag * and `decided: <today>`.
 
     It never changes the date, the payee or the bank or card posting, refuses a locked period and a stale tx_id, and
     runs check.all after the write (every file goes back when it fails)."""
@@ -314,6 +347,7 @@ def review_decide(inp: DecideIn) -> dict:
 
 
 class FindIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     query: str = Field("", description="text in the payee, the narration or an account (not case sensitive)")
     since: str = Field("", description="the first day, YYYY-MM-DD")
@@ -365,11 +399,11 @@ def tx_find(inp: FindIn) -> FindOut:
                 continue
         found.append(e)
     found.sort(key=lambda e: (e.date, e.meta.get("lineno", 0)), reverse=True)
-    items = [FoundTx(tx_id=core.tx_id(ledger.root, e), date=e.date.isoformat(), flag=e.flag or "",
+    items = [FoundTx(tx_id=ledger.tx_id(e), date=e.date.isoformat(), flag=e.flag or "",
                      payee=e.payee or "", narration=e.narration or "",
                      postings=[f"{p.account} {core.amount_line(p)}".strip() for p in e.postings],
                      locked=bool(ledger.locked(e.date)), waiting=core.waiting(e),
-                     file=core.rel_path(ledger.root, e.meta.get("filename")), line=int(e.meta.get("lineno") or 0))
+                     file=ledger.rel(e.meta.get("filename")), line=int(e.meta.get("lineno") or 0))
              for e in found[:inp.limit]]
     summary = (f"{len(found)} {'entry' if len(found) == 1 else 'entries'} of the book {ledger.book.id} "
                f"{'matches' if len(found) == 1 else 'match'}"
@@ -388,6 +422,7 @@ class SplitLeg(BaseModel):
 
 
 class EditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     tx_id: str = Field(description="the tx_id of the entry (tx.find or review.list)")
     payee: str | None = Field(None, description="a new payee (empty text: no payee)")
@@ -449,17 +484,27 @@ def _edit_plan(ledger: Ledger, inp: EditIn) -> Plan:
             want[others[0]] = (target, *want[others[0]][1:])
         else:
             new_body, want = _split(ledger, inp.splits or [], e, old, body, new_body, lines, primary, others)
+    flag = inp.flag or e.flag
+    decided: dict = {}
+    if _settles(e, old, want, inp):
+        # The account or the splits take the place of every Uncategorized posting of a waiting (!) line: the line is
+        # decided, as review.decide would do it (the flag * and `decided: <today>`), so it leaves review.list.
+        flag, key = "*", decision_key(ledger)
+        decided = {key: core.today().isoformat()}
+        new_body[0] = core.rewrite_head(new_body[0], flag="*")
+        new_body = core.set_meta(new_body, key, core.quoted(decided[key]))
     new = core.parse_block(new_body)
     if new_body == body:
         raise OpError("the entry would not change. Nothing was written")
-    flag = inp.flag or e.flag
     if (new.date != e.date or new.flag != flag
             or (new.payee or "") != ((e.payee or "") if payee is KEEP else payee)
             or (new.narration or "") != ((e.narration or "") if narration is KEEP else narration)
-            or [_shape(p) for p in new.postings] != want or not _kept(old, new)):
+            or [_shape(p) for p in new.postings] != want or not _kept(old, new, decided)):
         raise OpError(f"the edit of the entry of {e.date} did not give the entry it should. Nothing was written")
     rel = core.rel_path(ledger.root, block.path)
     previews = [f"Before: {core.one_line(e)}", f"After:  {core.one_line(new)}"]
+    if decided:
+        previews.append("The line no longer waits: it gets the flag * and `decided` (it leaves review.list).")
     targets = [inp.account] if inp.account is not None else [leg.account for leg in inp.splits or []]
     sheet = sorted({a.strip() for a in targets if a.strip().startswith(BALANCE_SHEET)})
     warnings = [f"{a} is a balance-sheet account: this edit changes its balance (it is no longer an expense or an "
@@ -469,6 +514,15 @@ def _edit_plan(ledger: Ledger, inp: EditIn) -> Plan:
                 done=f"changed the entry of {e.date} in {rel}", previews=previews, warnings=warnings,
                 message=f"bookbot tx.edit: the entry of {e.date} changed\n\n" + "\n".join(previews),
                 extra={"tx_id": inp.tx_id})
+
+
+def _settles(e, old, want: list[tuple], inp: EditIn) -> bool:
+    """True when an edit of a waiting (!) line gives an account or splits that take the place of all of its
+    Uncategorized postings, and the flag ! was not asked for: the edit decides the line."""
+    if e.flag != "!" or inp.flag == "!" or (inp.account is None and inp.splits is None):
+        return False
+    return (any(UNCATEGORIZED.match(p.account) for p in old.postings)
+            and not any(UNCATEGORIZED.match(shape[0]) for shape in want))
 
 
 def _split(ledger: Ledger, legs: list[SplitLeg], e, old, body, new_body, lines, primary: int, others: list[int]):
@@ -550,6 +604,7 @@ class PostingSpec(BaseModel):
 
 
 class AddIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     date: str = Field(description="the day, YYYY-MM-DD")
     payee: str = Field(description="who was paid, or who paid")
@@ -672,9 +727,12 @@ def tx_add(inp: AddIn) -> dict:
 
 
 class AccountIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     account: str = Field(description="the new account, for example Expenses:Hobbies")
-    open_date: str = Field(description="the day it opens, YYYY-MM-DD (its first entry or earlier)")
+    open_date: str = Field("", description="the day it opens, YYYY-MM-DD (its first entry or earlier). Default: the "
+                                           "first open day of the book (after its locked periods), else 1 January "
+                                           "of this year")
     currency: str = Field("", description="its currency (default: the operating currency of the book)")
     note: str = Field("", description="what the account is for (kept as metadata)")
     commit: bool = Field(False, description=COMMIT_HELP)
@@ -686,17 +744,31 @@ class AccountOut(WriteOut):
     file: str = ""
 
 
+def _default_open(ledger: Ledger) -> dt.date:
+    """The open day of a new account when none is given: the first open day of the book (so that an older line can
+    post to it), moved past its locked years and months; with no account yet, 1 January of this year."""
+    day = min(ledger.opens.values(), default=dt.date(core.today().year, 1, 1))
+    for _ in range(1200):  # A hundred years of locked months at most.
+        if not ledger.locked(day):
+            return day
+        if ledger.last_locked_year is not None and day.year <= ledger.last_locked_year:
+            day = dt.date(ledger.last_locked_year + 1, 1, 1)
+        else:
+            day = dt.date(day.year + day.month // 12, day.month % 12 + 1, 1)
+    return day
+
+
 def _account_plan(ledger: Ledger, inp: AccountIn) -> Plan:
     _loads(ledger)
     account = inp.account.strip()
     if not core.ACCOUNT.fullmatch(account):
         raise OpError(f"{account!r} is not an account name: it starts with Assets, Liabilities, Equity, Income or "
-                      "Expenses, then parts that start with a capital letter, with ':' between them "
-                      "(for example Expenses:Hobbies)")
+                      "Expenses, then parts that start with a capital letter or a digit, with ':' between them "
+                      "(for example Expenses:Hobbies or Assets:US:401k)")
     if account in ledger.opens:
         closed = f", and was closed on {ledger.closes[account]}" if account in ledger.closes else ""
         raise OpError(f"{account} is an account of the book already: it opened on {ledger.opens[account]}{closed}")
-    day = core.date_of(inp.open_date, "open_date")
+    day = core.date_of(inp.open_date, "open_date") if inp.open_date.strip() else _default_open(ledger)
     why = ledger.locked(day)
     if why:
         raise OpError(f"{day}: {why}. Open the account on a day after the locked periods")
@@ -747,6 +819,7 @@ def accounts_add(inp: AccountIn) -> dict:
 
 
 class RuleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
     payee: str = Field(description="the exact payee text (no regex; case and spaces between words do not count)")
     account: str = Field(description="the category for that payee: an open Expenses or Income account")

@@ -5,6 +5,7 @@
 ; Money you have
 {{year}}-01-01 open Assets:Bank:Checking              USD  ; your everyday bank account
 {{year}}-01-01 open Assets:Bank:Savings               USD  ; savings
+{{year}}-01-01 open Assets:Cash                       USD  ; cash in your wallet (an ATM withdrawal moves money here)
 {{year}}-01-01 open Assets:Transfers:Card-Payments    USD  ; a payment from the bank to the card passes through here
 
 ; Money you owe

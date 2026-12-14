@@ -23,7 +23,10 @@ This module opens the browser only from `bookbot view`, a command that the perso
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
+import math
+import re
 import sys
 import webbrowser
 from collections.abc import Callable
@@ -32,7 +35,7 @@ from pathlib import Path
 
 from beancount.core import prices
 
-from bookbot import export
+from bookbot import bean, export
 from bookbot.dashboards import custom
 from bookbot.edit import core
 from bookbot.edit.core import BOOK_HELP, ROOT_HELP
@@ -41,6 +44,8 @@ from bookbot.ops import OpError
 
 NOTE = ("Read-only snapshot — nothing on this page can change your books. For expert accounting reports, run "
         "`bookbot fava --read-only`.")
+NOTE_HTML = ("Read-only snapshot — nothing on this page can change your books. For expert accounting reports, run "
+             "<code>bookbot fava --read-only</code>.")
 TOP = 15  # The largest expenses in the table.
 WAITING_MAX = 100  # The waiting lines on the page (the count says how many there are).
 HISTORY = 10
@@ -76,7 +81,9 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     from bookbot.edit.ops import _item  # The rows of review.list: the same fields, the same rules.
 
     out["waiting"] = {"count": len(waiting), "items": [_item(ledger, e).model_dump() for e in waiting[:WAITING_MAX]]}
-    out["custom_pages"], custom_warning = _custom_pages(ledger)
+    out["periods"] = _periods(ledger, txns)
+    out["draft"] = bool(waiting) or any(p["status"] == "open" for p in out["periods"])
+    out["custom_pages"], custom_warning = _custom_pages(ledger, facts)
     if custom_warning:
         warnings.append(custom_warning)
     out["history"] = _history(books.root)
@@ -85,17 +92,24 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
         return out
     now = facts.this_month
     as_of = max(e.date for e in txns)
+    first = min(r.month for r in [*facts.rows, *facts.unpriced]) if facts.rows or facts.unpriced else now
+    out["first_month"] = custom.month_text(first)
     this = [r for r in facts.rows if r.month == now]
     money_in = _sum(this, lambda r: export.root_of(r.account) == "Income")
     money_out = _sum(this, lambda r: export.root_of(r.account) == "Expenses")
     taxes = _sum(this, lambda r: export.is_taxes(r.account))
-    sheet = export.balances(ledger.entries, ccy, as_of, price_map)
+    months = [m for m in (custom.add_months(now, -k) for k in range(11, -1, -1)) if m >= first] or [now]
+    days = [min(export.month_end(m), as_of) if m == now else export.month_end(m) for m in months]
+    series = export.balance_series(ledger.entries, ccy, [*days, as_of], price_map)  # One pass, not 13.
+    sheet = series[as_of]
     out["overview"] = {"month": custom.month_text(now), "month_label": custom.month_name(now),
                        "money_in": amt(money_in), "money_out": amt(money_out), "spending": amt(money_out - taxes),
                        "taxes": amt(taxes), "left": amt(money_in - money_out),
                        "savings_rate": _ratio(money_in - money_out, money_in), "net_worth": sheet["net_worth"],
-                       "as_of": as_of.isoformat(), "waiting_count": len(waiting), "latest_entry": as_of.isoformat()}
-    months = [custom.add_months(now, -k) for k in range(11, -1, -1)]
+                       "as_of": as_of.isoformat(), "waiting_count": len(waiting), "latest_entry": as_of.isoformat(),
+                       # The newest month has entries up to a day before its end: its numbers are "so far" (from
+                       # the books only, never from the clock, so a run on another day gives the same page).
+                       "partial": as_of < export.month_end(now)}
     year = [r for r in facts.rows if months[0] <= r.month <= now]
     spend = [r for r in year if export.root_of(r.account) == "Expenses" and not export.is_taxes(r.account)]
     cats: dict[str, Decimal] = {}
@@ -118,9 +132,8 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
                  "value": amt(r.value)} for r in top],
         "unpriced_count": len(left_out), "unpriced_currencies": sorted({r.currency for r in left_out})}
     trend = []
-    for m in months:
-        day = min(export.month_end(m), as_of) if m == now else export.month_end(m)
-        point = export.balances(ledger.entries, ccy, day, price_map)
+    for m, day in zip(months, days, strict=True):
+        point = series[day]
         trend.append({"month": custom.month_text(m), "net_worth": point["net_worth"],
                       "unpriced": sorted({h["commodity"] for h in point["unpriced_holdings"]})})
     unpriced = [t for t in trend if t["unpriced"]]
@@ -129,15 +142,43 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     return out
 
 
-def _custom_pages(ledger) -> tuple[list[dict], str]:
-    """Each custom page of custom-dashboards.yaml with the numbers of each panel (custom.evaluate_page)."""
+def _periods(ledger, txns) -> list[dict]:
+    """The status of each year of the book, from its first entry to this year: "locked" (a year lock that holds, or
+    every month of it with a month lock that holds), "closed" (counted as closed, with no fingerprint of its own: a
+    period-close entry, or a broken lock) or "open". A year with some locked months says how many."""
+    from bookbot import checks
+
+    if not txns:
+        return []
+    states = checks.lock_results(ledger.entries, ledger.options)
+    good_years = {p for k, p, ok in states if k == "year" and ok}
+    good_months = {p for k, p, ok in states if k == "month" and ok}
+    first, last = min(e.date for e in txns).year, max(e.date for e in txns).year  # The books, not the clock.
+    out = []
+    for year in range(first, last + 1):
+        months = [f"{year:04d}-{m:02d}" for m in range(1, 13)]
+        locked_months = [m for m in months if m in good_months]
+        if str(year) in good_years or len(locked_months) == 12:
+            status, note = "locked", ""
+        elif ledger.locked(dt.date(year, 12, 31)) and ledger.locked(dt.date(year, 1, 1)):
+            status, note = "closed", "closed, not fingerprinted"
+        else:
+            status = "open"
+            note = f"{custom.plural(len(locked_months), 'month', 'months')} locked" if locked_months else ""
+        out.append({"period": str(year), "status": status, "note": note})
+    return out
+
+
+def _custom_pages(ledger, facts=None) -> tuple[list[dict], str]:
+    """Each custom page of custom-dashboards.yaml with the numbers of each panel (custom.evaluate_page). facts: the
+    facts of the book, computed once for every page."""
     try:
         spec = custom.load_spec(custom.spec_file(ledger), ledger.root)
     except OpError as e:
         return [], f"the custom dashboard pages cannot be shown: {e}"
     pages = []
     for page in spec.pages:
-        results = custom.evaluate_page(page, ledger.entries, ledger.currency())
+        results = custom.evaluate_page(page, ledger.entries, ledger.currency(), facts)
         panels = [{**r.model_dump(), "chart": p.chart, "width": p.width} for p, r in zip(page.panels, results,
                                                                                          strict=True)]
         pages.append({"id": page.id, "name": page.name, "panels": panels})
@@ -156,6 +197,32 @@ def _history(root: Path) -> list[dict] | None:
             for c in found.changes]
 
 
+def plain_account(account: str, full: bool = False) -> str:
+    """An account in plain words: its last part ("Assets:Bank:Checking" is "Checking", "Expenses:Home-Supplies" is
+    "Home supplies"), a card or loan says "(what you owe)", and an Uncategorized account is "Not sorted yet". full:
+    the last two parts, to tell apart two accounts with the same last part."""
+    if bean.is_uncategorized(account):
+        return "Not sorted yet"
+    root, *rest = account.split(":")
+    parts = rest[-2:] if full and len(rest) > 1 else rest[-1:] or [root]
+
+    def words(part: str) -> str:
+        text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", part).replace("-", " ").replace("_", " ")
+        return text[:1].upper() + text[1:].lower()
+
+    text = words(parts[0]) + "".join(f" {words(p).lower()}" for p in parts[1:])
+    return f"{text} (what you owe)" if root == "Liabilities" else text
+
+
+def plain_accounts(accounts: list[str]) -> dict[str, str]:
+    """account -> plain words, with the last two parts when two accounts would read the same."""
+    first = {a: plain_account(a) for a in accounts}
+    seen: dict[str, int] = {}
+    for label in first.values():
+        seen[label] = seen.get(label, 0) + 1
+    return {a: plain_account(a, full=True) if seen[label] > 1 else label for a, label in first.items()}
+
+
 # The page
 
 
@@ -163,8 +230,15 @@ def money(value: str, ccy: str) -> str:
     return esc(custom.money(Decimal(value), ccy))
 
 
-def _num(value: str) -> float:
-    return float(Decimal(value))
+def cash(value: str, ccy: str) -> str:
+    """An amount for a table cell, as plain text (data_table escapes it): "$6,500.00". A text that is not a number
+    ("n/p", "") stays as it is: an unpriced holding is never shown as 0.00."""
+    return custom.money(Decimal(value), ccy) if export.PLAIN_NUMBER.fullmatch(str(value)) else str(value)
+
+
+def month_label(text: str) -> str:
+    """"2026-03" -> "Mar 2026"."""
+    return f"{short_month(text)} {text[:4]}"
 
 
 def _f(x: float) -> str:
@@ -210,12 +284,28 @@ PATTERNS = ('<svg class="defs" width="0" height="0" aria-hidden="true" focusable
 
 def tick(value: float) -> str:
     """A value of the axis: whole units with thousands separators ("-1,250")."""
-    return f"{value:,.0f}"
+    return f"{value:,.0f}" if value == int(value) else f"{value:,.2f}".rstrip("0")
+
+
+def nice_step(span: float, count: int = 4) -> float:
+    """A round step for about `count` intervals over the span: 1, 2, 2.5 or 5 times a power of ten."""
+    raw = (span or 1.0) / count
+    power = 10 ** math.floor(math.log10(raw))
+    return next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw - 1e-9)
+
+
+def nice_range(lo: float, hi: float) -> tuple[float, float, float]:
+    """(low, high, step) of an axis: the values on round numbers (0, 2,000, 4,000 ...), the axis a little wider."""
+    step = nice_step(hi - lo)
+    return math.floor(lo / step + 1e-9) * step, math.ceil(hi / step - 1e-9) * step, step
 
 
 def _ticks(parts: list[str], lo: float, hi: float, y_of, width: int) -> None:
-    """Min, middle and max of the axis in the left gutter, with a faint grid line."""
-    for v in sorted({lo, (lo + hi) / 2, hi}):
+    """Round values of the axis in the left gutter (nice_range), with a faint grid line."""
+    step = nice_step(hi - lo)
+    start = math.ceil(lo / step - 1e-9)
+    values = [k * step for k in range(start, math.floor(hi / step + 1e-9) + 1)] or [lo]
+    for v in values:
         y = y_of(v)
         parts.append(f'<line class="grid" x1="{PAD}" y1="{_f(y)}" x2="{width}" y2="{_f(y)}"/>'
                      f'<text class="tick" x="{PAD - 6}" y="{_f(y + 4)}" text-anchor="end">{esc(tick(v))}</text>')
@@ -228,6 +318,8 @@ def bars(label: str, labels: list[str], series: list[tuple[str, list[Decimal], s
     top = 22 if len(series) > 1 else 10  # Room for the legend above the tallest bar.
     values = [v for _, vs, _ in series for v in vs] or [Decimal(0)]
     hi, lo = float(max(max(values), Decimal(0))), float(min(min(values), Decimal(0)))
+    if hi != lo:
+        lo, hi, _ = nice_range(lo, hi)
     span = (hi - lo) or 1.0
     plot = height - bottom - top
 
@@ -263,19 +355,20 @@ def bars(label: str, labels: list[str], series: list[tuple[str, list[Decimal], s
 
 
 def line(label: str, labels: list[str], values: list[Decimal], cls: str = "worth") -> str:
-    """A line with a dot for each value."""
-    width, height, bottom, top = 720, 220, 28, 10
+    """A line with a dot for each value. The right side keeps room for the last month name (never cut)."""
+    width, height, bottom, top, right = 720, 220, 28, 10, 36
     vals = values or [Decimal(0)]
     hi, lo = float(max(vals)), float(min(vals))
     if hi == lo:
         hi, lo = hi + 1, lo - 1
+    lo, hi, _ = nice_range(lo, hi)
     span = hi - lo
     plot = height - bottom - top
 
     def y_of(v: float) -> float:
         return top + plot * (hi - v) / span
 
-    step = (width - PAD - 16) / max(len(values) - 1, 1)
+    step = (width - PAD - 8 - right) / max(len(values) - 1, 1)
     pts = [(PAD + 8 + i * step, y_of(float(v))) for i, v in enumerate(values)]
     parts = [svg_open(label, width, height)]
     _ticks(parts, lo, hi, y_of, width)
@@ -322,42 +415,84 @@ def card(term: str, value: str, note: str = "") -> str:
             + (f'<dd class="muted">{esc(note)}</dd>' if note else "") + "</div>")
 
 
+PERIOD_WORDS = {"locked": "locked", "closed": "closed", "open": "open"}
+
+
+def render_periods(d: dict) -> str:
+    """The strip of the years of the book (locked, closed, open), and a draft note when a year is open or a line
+    waits: those numbers can still change."""
+    periods = d.get("periods") or []
+    if not periods:
+        return ""
+    badges = "".join(f'<li class="period {esc(p["status"])}"><strong>{esc(p["period"])}</strong> '
+                     f'{esc(PERIOD_WORDS[p["status"]])}{(" — " + esc(p["note"])) if p["note"] else ""}</li>'
+                     for p in periods)
+    draft = ""
+    if d.get("draft"):
+        why = []
+        if d["waiting"]["count"]:
+            why.append(custom.plural(d["waiting"]["count"], "line is", "lines are") + " not sorted yet")
+        if any(p["status"] == "open" for p in periods):
+            why.append("a year is still open")
+        draft = (f'<p class="draft"><strong>Draft:</strong> these numbers can still change '
+                 f"({esc(', '.join(why))}).</p>")
+    return f'<div class="periods"><h3>Periods</h3><ul class="strip">{badges}</ul>{draft}</div>'
+
+
 def render_overview(d: dict) -> str:
     o, ccy = d["overview"], d["currency"]
     if d["empty"]:
         return section("overview", "Your month", (
             '<div class="card onboard"><p><strong>No transactions yet.</strong> Your books are set up and ready.</p>'
-            "<p>Import your first bank or card statement (ask Claude to “import my statement”, or run "
-            "<code>bookbot pipeline.run</code>), then run <code>bookbot view</code> again to see your month, "
+            "<p>Import your first bank or card statement: ask Claude to “import my statement” (or run "
+            "<code>bookbot pipeline.execute</code>). Then run <code>bookbot view</code> again to see your month, "
             "your spending and your net worth here.</p></div>"))
     rate = f"{o['savings_rate']}%" if o["savings_rate"] else "—"
+    so_far = " so far" if o.get("partial") else ""
     waiting = o["waiting_count"]
-    cards = [card("Money in", money(o["money_in"], ccy), o["month_label"]),
-             card("Money out", money(o["money_out"], ccy),
-                  f"spending {custom.money(Decimal(o['spending']), ccy)}, taxes "
-                  f"{custom.money(Decimal(o['taxes']), ccy)}"),
-             card("What's left", money(o["left"], ccy), f"savings rate {rate}"),
+    taxes = Decimal(o["taxes"])
+    out_note = (f"spending {custom.money(Decimal(o['spending']), ccy)}, taxes {custom.money(taxes, ccy)}" if taxes
+                else f"spending {custom.money(Decimal(o['spending']), ccy)}")
+    cards = [card("Money in", money(o["money_in"], ccy), o["month_label"] + so_far),
+             card("Money out", money(o["money_out"], ccy), out_note),
+             card("What's left", money(o["left"], ccy), f"savings rate {rate}{so_far}"),
              card("Net worth", money(o["net_worth"], ccy), f"on {o['as_of']}"),
              card("Waiting for a decision", f'<span class="badge{" calm" if not waiting else ""}">{waiting}</span>',
                   "see Needs you" if waiting else "nothing waits"),
              card("Latest entry", esc(o["latest_entry"]))]
+    if taxes:
+        cards.insert(2, card("Taxes", money(o["taxes"], ccy), o["month_label"] + so_far))
     return section("overview", "Your month",
-                   f'<p class="muted">{esc(o["month_label"])}: the month of the newest entry.</p>'
-                   f'<dl class="cards">{"".join(cards)}</dl>')
+                   f'<p class="muted">{esc(o["month_label"])}: the month of the newest entry'
+                   f'{" (not over yet)" if so_far else ""}.</p>'
+                   f'<dl class="cards">{"".join(cards)}</dl>' + render_periods(d))
+
+
+def waiting_amount(item: dict) -> str:
+    """The amount of a waiting line in plain words, from the bank or card side: money out is "spent", money in
+    "came in" ("$9.99 spent", "$25.00 came in")."""
+    try:
+        value = Decimal(item["amount"])
+    except (ArithmeticError, ValueError):
+        return f"{item['amount']} {item['currency']}".strip()
+    words = custom.money(abs(value), item["currency"]) if item["currency"] else str(abs(value))
+    return f"{words} spent" if value < 0 else f"{words} came in"
 
 
 def render_waiting(d: dict) -> str:
     w = d["waiting"]
     if not w["count"]:
-        return section("needs-you", "Needs you", '<p class="ok">Nothing waits for a decision. Well done.</p>')
-    rows = [[i["date"], i["payee"] or i["narration"] or "(no payee)", f"{i['amount']} {i['currency']}".strip(),
-             i["account"], i["category_hint"] or "—"] for i in w["items"]]
+        done = "" if d["empty"] else " Well done."
+        return section("needs-you", "Needs you", f'<p class="ok">Nothing waits for a decision.{done}</p>')
+    labels = plain_accounts(sorted({i["account"] for i in w["items"]}))
+    rows = [[i["date"], i["payee"] or i["narration"] or "(no name)", waiting_amount(i), labels.get(i["account"], ""),
+             i["category_hint"] or "—"] for i in w["items"]]
     more = (f'<p class="muted">The first {len(w["items"])} of {w["count"]} are shown.</p>'
             if w["count"] > len(w["items"]) else "")
     return section("needs-you", "Needs you", (
-        f"<p>{esc(custom.plural(w['count'], 'line waits', 'lines wait'))} for a decision (the flag ! or an "
-        "Uncategorized account). Open Claude and run <code>/books-review</code> to categorize these safely.</p>"
-        + data_table("Lines that wait for a decision", ["Date", "Payee", "Amount", "Bank or card", "App category"],
+        f"<p>{esc(custom.plural(w['count'], 'line is', 'lines are'))} not sorted into a category yet. Open Claude "
+        "and run <code>/books-review</code> to sort them safely: nothing changes until you say yes.</p>"
+        + data_table("Lines to sort", ["Date", "Who", "Amount", "Paid with", "The bank's category"],
                      rows, {2}) + more))
 
 
@@ -372,15 +507,18 @@ def render_spending(d: dict) -> str:
         bars(f"Bar chart: income and expenses by month, {s['window']}. The numbers are in the table below.",
              [short_month(m) for m in months], [("Income", inc, "income"), ("Expenses", exp, "expense")]),
         f"Income and expenses by month ({ccy})", ["Month", "Income", "Expenses"],
-        [[m, s["income"][m], s["expenses"][m]] for m in months], {1, 2})
+        [[month_label(m), cash(s["income"][m], ccy), cash(s["expenses"][m], ccy)] for m in months], {1, 2})
     cats = [(c["category"], Decimal(c["total"])) for c in s["categories"]]
     breakdown = with_table(
         hbars(f"Horizontal bar chart: spending by category, {s['window']}. The numbers are in the table below.",
               cats, ccy),
         f"Spending by category ({ccy})", ["Category", "Total"],
-        [[c["category"], c["total"]] for c in s["categories"]] + [["All spending", s["spending_total"]]], {1})
-    top = data_table(f"The {TOP} largest expenses, {s['window']} (taxes apart)", ["Date", "Payee", "Account", "Amount"],
-                     [[r["date"], r["payee"], r["account"], custom.money(Decimal(r["value"]), ccy)] for r in s["top"]],
+        [[c["category"], cash(c["total"], ccy)] for c in s["categories"]]
+        + [["All spending", cash(s["spending_total"], ccy)]], {1})
+    labels = plain_accounts(sorted({r["account"] for r in s["top"]}))
+    top = data_table(f"The {TOP} largest expenses, {s['window']} (taxes apart)", ["Date", "Payee", "Category",
+                                                                                   "Amount"],
+                     [[r["date"], r["payee"], labels[r["account"]], cash(r["value"], ccy)] for r in s["top"]],
                      {3})
     note = ""
     if s["unpriced_count"]:
@@ -396,8 +534,15 @@ def render_worth(d: dict) -> str:
     if d["empty"]:
         return section("worth", "Cash, cards and net worth", '<p class="muted">No entries yet.</p>')
     w, ccy = d["worth"], d["currency"]
-    rows = ([["Assets", a["account"], custom.money(Decimal(a["balance"]), ccy)] for a in w["assets"]]
-            + [["Liabilities", a["account"], custom.money(Decimal(a["balance"]), ccy)] for a in w["liabilities"]])
+    labels = plain_accounts([a["account"] for a in [*w["assets"], *w["liabilities"]]
+                             if a["account"] != export.ROUNDING])
+    labels[export.ROUNDING] = "Rounding (cents)"
+
+    def shown(a: dict) -> str:
+        return "no price" if a["balance"] == export.NOT_PRICED else cash(a["balance"], ccy)
+
+    rows = ([["You have", labels[a["account"]], shown(a)] for a in w["assets"]]
+            + [["You owe", labels[a["account"]], shown(a)] for a in w["liabilities"]])
     table = data_table(f"Balances on {w['as_of']} (what you owe is positive)", ["Kind", "Account", "Balance"], rows,
                        {2})
     totals = (f'<dl class="cards">{card("Assets", money(w["assets_total"], ccy))}'
@@ -408,24 +553,31 @@ def render_worth(d: dict) -> str:
         line(f"Line chart: net worth at the end of each month, {trend[0]['month']} to {trend[-1]['month']}. The "
              "numbers are in the table below.", [short_month(t["month"]) for t in trend],
              [Decimal(t["net_worth"]) for t in trend]),
-        f"Net worth by month ({ccy})", ["Month", "Net worth"], [[t["month"], t["net_worth"]] for t in trend], {1})
+        f"Net worth by month ({ccy})", ["Month", "Net worth"],
+        [[month_label(t["month"]), cash(t["net_worth"], ccy)] for t in trend], {1})
     if w.get("unpriced_months"):
         chart += (f'<p class="note">{esc(custom.plural(w["unpriced_months"], "month", "months"))} of this chart had '
                   f"holdings with no price in {esc(ccy)} ({esc(', '.join(w['unpriced_trend_currencies']))}): they are "
                   "left out of net worth in those months, so a rise or a dip there can be a missing price, not money "
                   "gained or lost. Add a price entry to count them.</p>")
     unpriced = ""
+    at_cost = [labels[a["account"]] for a in [*w["assets"], *w["liabilities"]] if a.get("valuation") == export.AT_COST]
+    if at_cost:
+        unpriced += (f'<p class="note" role="note">Valued at cost (no market price): {esc(", ".join(at_cost))}. Add '
+                     "a price entry to show their market value.</p>")
     if w["unpriced_holdings"]:
         items = "".join(f"<li>{esc(h['units'])} {esc(h['commodity'])} in {esc(h['account'])}</li>"
                         for h in w["unpriced_holdings"])
-        unpriced = (f'<div class="note" role="note"><h3>Not counted: no price in {esc(ccy)}</h3><p>These holdings '
+        unpriced += (f'<div class="note" role="note"><h3>Not counted: no price in {esc(ccy)}</h3><p>These holdings '
                     f"have no price, so they are not in the totals. Add a price entry to count them.</p>"
                     f"<ul>{items}</ul></div>")
     return section("worth", "Cash, cards and net worth",
                    totals + unpriced + f"<h3>Each account</h3>{table}<h3>Net worth by month</h3>{chart}")
 
 
-def render_panel(p: dict, ccy: str) -> str:
+def render_panel(p: dict, ccy: str, first_year: int | None = None) -> str:
+    """One panel of a custom page. first_year: the year of the first entry of the book (a year on year panel with no
+    entry last year says "No <year> data", never a comparison with 0)."""
     kind, title = p["kind"], p["title"]
     head = f'<h4>{esc(title)}</h4><p class="muted">{esc(p["window"])}</p>'
     if kind == "kpi_total":
@@ -438,26 +590,35 @@ def render_panel(p: dict, ccy: str) -> str:
         svg = (line(label, [short_month(x) for x in labels], values, "spend") if p["chart"] == "line"
                else bars(label, [short_month(x) for x in labels], [(title, values, "spend")]))
         body = with_table(svg, f"{title} ({ccy})", ["Month", "Amount"],
-                          [[pt["label"], pt["value"]] for pt in p["points"]], {1})
+                          [[month_label(pt["label"]), cash(pt["value"], ccy)] for pt in p["points"]], {1})
         body += f'<p class="muted">Total {money(p["total"], ccy)}</p>'
     elif kind == "category_breakdown":
         items = [(pt["label"], Decimal(pt["value"])) for pt in p["points"]]
         body = with_table(hbars(f"Horizontal bar chart: {title}, {p['window']}.", items, ccy), f"{title} ({ccy})",
-                          ["Category", "Amount"], [[pt["label"], pt["value"]] for pt in p["points"]], {1})
+                          ["Category", "Amount"], [[pt["label"], cash(pt["value"], ccy)] for pt in p["points"]],
+                          {1})
     elif kind == "yoy_comparison":
         labels = [custom.MONTH_NAMES[int(pt["label"]) - 1] for pt in p["points"]]
         this = [Decimal(pt["value"]) for pt in p["points"]]
         last = [Decimal(pt["previous"] or "0") for pt in p["points"]]
-        body = with_table(bars(f"Grouped bar chart: {title}, {p['window']}.", labels,
-                               [("This year", this, "spend"), ("Last year", last, "previous")]),
+        found = re.search(r"(\d{4}) against \d{4}", p["window"])
+        year = int(found.group(1)) if found else None
+        no_last = year is not None and (first_year is None or first_year >= year)
+        none = f"No {year - 1} data" if year is not None else "No data"
+        series = [("This year", this, "spend")] + ([] if no_last else [("Last year", last, "previous")])
+        body = with_table(bars(f"{'Bar' if no_last else 'Grouped bar'} chart: {title}, {p['window']}.", labels,
+                               series),
                           f"{title} ({ccy})", ["Month", "This year", "Last year"],
-                          [[labels[i], p["points"][i]["value"], p["points"][i]["previous"]]
+                          [[labels[i], cash(p["points"][i]["value"], ccy),
+                            none if no_last else cash(p["points"][i]["previous"], ccy)]
                            for i in range(len(labels))], {1, 2})
-        body += (f'<p class="muted">This year {money(p["total"], ccy)}, the same months of last year '
-                 f'{money(p["previous_total"] or "0", ccy)}</p>')
+        body += (f'<p class="muted">This year {money(p["total"], ccy)}; ' + (
+            f"{esc(none)} to compare with.</p>" if no_last else
+            f'the same months of last year {money(p["previous_total"] or "0", ccy)}</p>'))
     else:  # top_expenses
-        body = data_table(title, ["Date", "Payee", "Account", "Amount"],
-                          [[r["date"], r["payee"], r["account"], custom.money(Decimal(r["value"]), ccy)]
+        names = plain_accounts(sorted({r["account"] for r in p["rows"]}))
+        body = data_table(title, ["Date", "Payee", "Category", "Amount"],
+                          [[r["date"], r["payee"], names[r["account"]], cash(r["value"], ccy)]
                            for r in p["rows"]], {3})
     if p["unpriced_count"]:
         body += f'<p class="note">{esc(custom.unpriced_note(p["unpriced_count"], p["unpriced_currencies"], ccy))}</p>'
@@ -470,9 +631,23 @@ def render_custom(d: dict) -> str:
         return section("custom", "Your custom dashboards", (
             '<p class="muted">No custom page yet. Ask Claude to build one with you (“make me a dashboard page for '
             "travel”): it saves a closed, data-only page in custom-dashboards.yaml, and it shows here.</p>"))
+    first_year = int(d["first_month"][:4]) if d.get("first_month") else None
     body = "".join(f'<h3 id="page-{esc(p["id"])}">{esc(p["name"])}</h3><div class="panels">'
-                   + "".join(render_panel(x, d["currency"]) for x in p["panels"]) + "</div>" for p in pages)
+                   + "".join(render_panel(x, d["currency"], first_year) for x in p["panels"]) + "</div>"
+                   for p in pages)
     return section("custom", "Your custom dashboards", body)
+
+
+HASH = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+def plain_subject(subject: str) -> str:
+    """A commit subject in plain words: "bookbot review.decide: 3 waiting lines decided" is "3 waiting lines
+    decided", and a commit hash in it ("Revert ... abc1234") goes."""
+    text = re.sub(r"^bookbot [a-z]+\.[a-z_]+: ", "", subject)
+    text = HASH.sub("", text).replace(" ()", "")
+    text = " ".join(text.split())
+    return (text[:1].upper() + text[1:]) if text else subject
 
 
 def render_history(d: dict) -> str:
@@ -481,9 +656,9 @@ def render_history(d: dict) -> str:
         return ""
     if not h:
         return section("history", "Recent history", '<p class="muted">No change is saved yet.</p>')
-    items = "".join(f'<li><span class="muted">{esc(c["date"])}</span> {esc(c["subject"])} '
-                    f'<span class="muted">({esc(custom.plural(c["files"], "file", "files"))}, {esc(c["short"])})'
-                    "</span></li>" for c in h)
+    items = "".join(f'<li><span class="muted">{esc(c["date"])}</span> {esc(plain_subject(c["subject"]))} '
+                    f'<span class="muted">({esc(custom.plural(c["files"], "file", "files"))} changed)</span></li>'
+                    for c in h)
     return section("history", "Recent history", f"<ol class=\"history\">{items}</ol>")
 
 
@@ -536,6 +711,10 @@ svg .hatched-previous { fill: url(#hatch-previous); stroke: var(--previous); str
 svg .hatched-spend { fill: url(#hatch-spend); stroke: var(--spend); stroke-width: 1.5; }
 svg.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .history { padding-left: 1.25rem; }
+.periods h3 { margin-bottom: .25rem; } .strip { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none;
+  padding: 0; margin: .25rem 0; } .period { border: 2px solid var(--line); border-radius: 999px; padding: 0 .7rem; }
+.period.locked { border-color: var(--ok); color: var(--ok); } .period.open { border-color: var(--badge); }
+.draft { background: var(--notebg); color: var(--note); border-radius: 8px; padding: .4rem .9rem; }
 footer { padding: 1rem 1.25rem 2rem; }
 @media print { :root { color-scheme: light; --fg: #111111; --bg: #ffffff; --panel: #ffffff; --muted: #444444;
   --line: #888888; --income: #1f6f43; --expense: #a8381c; --spend: #2a5d9f; --previous: #6e6e6e; --worth: #5b3a99;
@@ -559,7 +738,7 @@ def render_html(d: dict) -> str:
     patterns = PATTERNS if any("hatched-" in x for x in parts) else ""  # Only when a chart uses them.
     body = (patterns + '<a class="skip" href="#main">Skip to content</a>'
             f'<header><h1>{esc(d["title"])}</h1><p class="muted">Book {esc(d["book"])}, in {esc(d["currency"])}'
-            + (f", up to {esc(when)}" if when else "") + f". {esc(NOTE)}</p></header>"
+            + (f", up to {esc(when)}" if when else "") + f". {NOTE_HTML}</p></header>"
             f'<nav aria-label="Sections"><ul>{nav}</ul></nav>'
             f'<main id="main" tabindex="-1">{warn}{"".join(parts)}</main>'
             '<footer class="muted"><p>Made by <code>bookbot view</code> from your plain-text books. This page does '

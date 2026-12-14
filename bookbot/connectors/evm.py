@@ -83,7 +83,7 @@ class Wallet(BaseModel):
     @field_validator("account")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
         return v
 
@@ -145,7 +145,7 @@ class Options(PostingOptions):
     def _derive(self):
         if not CURRENCY.match(self.native):
             raise ValueError(f"{self.native!r} is not a Beancount currency")
-        if self.transfer_account and not ACCOUNT.match(self.transfer_account):
+        if self.transfer_account and not ACCOUNT.fullmatch(self.transfer_account):
             raise ValueError(f"{self.transfer_account!r} is not a Beancount account name")
         if self.api == "blockscout" and not self.base_url:
             raise ValueError("give `base_url` for a blockscout api, for example https://eth.blockscout.com/api")

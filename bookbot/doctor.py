@@ -37,6 +37,7 @@ import bookbot
 from bookbot.config import BookSet
 
 REPO_URL = "https://github.com/cylon56/bookbot"
+MIN_PYTHON = (3, 11, 5)
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
 INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
            '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
@@ -64,9 +65,11 @@ def _run(cmd: list[str], timeout: float = 10) -> tuple[int, str]:
 
 def python_row(version=sys.version_info) -> Row:
     v = tuple(version[:2])
+    v3 = tuple(version[:3])
     text = f"Python {version[0]}.{version[1]}.{version[2]} ({sys.executable})"
-    if v < TESTED[0]:
-        return Row("python", "fail", text, "bookbot needs Python 3.11 or later. Reinstall with uv: it brings its own.")
+    if v3 < MIN_PYTHON:
+        return Row("python", "fail", text,
+                   "bookbot needs Python 3.11.5 or later. Reinstall with uv: it brings its own.")
     if v > TESTED[1]:
         return Row("python", "warn", f"{text}: newer than the Pythons that bookbot is tested on",
                    "If something fails, reinstall with --python 3.13 (uv tool install --force --python 3.13 ...).")

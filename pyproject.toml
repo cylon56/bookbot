@@ -8,7 +8,7 @@ description = "A framework for Beancount books that agents and people run togeth
 readme = "README.md"
 license = "MIT"  # An SPDX expression (PEP 639). So no "License ::" classifier: PEP 639 deprecates them.
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 keywords = [
     "beancount", "fava", "plaintext accounting", "personal finance", "mcp", "llm agents", "bookkeeping",
 ]

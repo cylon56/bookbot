@@ -97,7 +97,7 @@ One entry point in the group `bookbot.plugins`: the plugin name, then the manife
 [project]
 name = "bookbot-hello"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = ["bookbot-ledger>=0.5,<0.7"]   # The pip range. bookbot also checks the API version of the manifest.
 keywords = ["bookbot-plugin", "beancount"]
 
@@ -106,9 +106,9 @@ hello = "bookbot_hello.plugin:PLUGIN"
 ```
 
 Name the package `bookbot-<name>` and the import package `bookbot_<name>`. A plugin name is lower case letters,
-digits and `-`. It cannot be a name that bookbot keeps for itself: `api audit books bookbot check connectors core
-entries fava help init mcp periods pipeline plugins report repo review rules schedule snapshot task`, and the
-plugins of bookbot: `csv evm ofx simplefin`.
+digits and `-`. It cannot be a name that bookbot keeps for itself: `accounts api audit books bookbot changes check
+connectors core dashboards entries export fava help history init mapping mcp periods pipeline plugins report repo
+review rules schedule snapshot task tx view`, and the plugins of bookbot: `csv evm ofx prices qif simplefin`.
 
 ### The manifest
 
@@ -233,8 +233,9 @@ PLUGIN = Plugin(name="invoicing", api=(1, 0), connectors={"stripe": "bookbot_inv
 ```
 
 A step uses it as `connector: invoicing.stripe`, and only while `books.yaml` turns `invoicing` on. bookbot looks a
-connector name up in this order: a bare name of a plugin of bookbot that is on (`simplefin`, `csv`, `ofx`, and `evm`
-when listed); `<plugin>.<name>` of a plugin that is on; a bare name in the older entry point group
+connector name up in this order: a bare name of a plugin of bookbot that is on (`simplefin`, `csv`, `ofx`, `qif`,
+and `evm` or `prices` when listed); `<plugin>.<name>` of a plugin that is on; a bare name in the older entry point
+group
 `bookbot.connectors` (it still works, and `plugins.doctor` says to publish a manifest); a path
 `package.module:Class` (a connector of the repo: `sources.yaml` must belong to you).
 The connector types are in `bookbot.api` but are provisional: they may change in a minor version until bookbot 1.0.

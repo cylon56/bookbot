@@ -91,6 +91,8 @@ def test_outside_a_books_folder_it_checks_the_machine(tmp_path, monkeypatch):
 
 def test_each_row_says_what_to_do():
     assert doctor.python_row((3, 10, 1)).status == "fail"
+    assert doctor.python_row((3, 11, 4)).status == "fail"
+    assert doctor.python_row((3, 11, 5)).status == "ok"
     assert doctor.python_row((3, 16, 0)).status == "warn"
     assert doctor.python_row((3, 13, 2)).status == "ok"
     assert doctor.git_row(which=lambda name: None).status == "fail"

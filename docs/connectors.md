@@ -149,6 +149,43 @@ check fails; with `commit` it commits that file only. On MCP and on the api surf
 file is rewritten in a fixed form (sorted, no comments). It is a data file of the book, so `changes.undo` can undo
 it.
 
+## Look at a file before a step reads it
+
+`connectors.peek` (MCP tool `connectors_peek`, the "Inspect export file" button of the Bookbot page) reads a bank
+export file, or a folder of them, and says what it is. It writes nothing and needs no step:
+
+```sh
+bookbot connectors.peek --path inbox/card/december.csv
+bookbot connectors.peek --path inbox                 # each export file under inbox/, at most 20
+```
+
+For each file: `kind` (`csv`, `ofx`, `qif`, `pdf` or `unknown`), `encoding`, `rows` (the lines), `date_min` and
+`date_max` (the first and the last day of the lines), and `notes` (what to do: download again, or set `encoding`,
+`date_format` or `delimiter` in the step). A PDF is named and not read.
+
+- **CSV:** `columns` (the header names), `has_header` and `suggested_presets`: the presets with which the csv connector
+  itself reads the first 300 lines, never a guess by the names; one pass with the best preset then counts the whole
+  file. A header row that no preset knows is shown only when each name is a short label (no number, date, amount,
+  `@`, `:` or `<`) and a later row of the same width has a date or an amount; else `has_header` is false and no cell
+  of the first row comes out. Names are cleaned (no control, hidden or `<` `>` character), a name with five digits
+  in a row or with the words of an instruction is shown as `(name hidden)`, and the names are cut (80 characters
+  each, 64 names, 2000 characters in all). `wells-fargo` (no header row) is suggested only for a first row of its
+  exact five-column shape.
+- **OFX, QFX, QBO:** `account_keys` are the keys of the ofx connector (`checking-9876`, `card-4321`), only of a known
+  account type (`checking`, `savings`, `moneymrkt`, `creditline`, `cd`, `card`, `bank`); another type is left out
+  with a note, and the dry run names it in a `NOT MAPPED` alert.
+- **QIF:** `account_keys` are the list types (`Bank`, `CCard`, `Cash`, `Oth A`, `Oth L`), never the account names. A
+  file that writes the day first (`15/01/2026`) is read that way, with a note to set `date_format: "%d/%m/%Y"`.
+
+It never gives a cell of a line: no payee, memo, amount, total, balance, account number, user name or bank message.
+It reads files of the repo only, and bank exports only: the path is relative to the repo root, with `/` (on Windows a
+`\` is a separator too, and the result shows `/`); an absolute path, `~`, `..`, a drive, a `:` and a null byte are
+refused; a hidden file or folder (`.env`, `.git`, `.ingest`) is refused; a link or a Windows junction must lead to an
+export file of the repo; a file must end in `.csv`, `.ofx`, `.qfx`, `.qbo`, `.qif` or `.pdf`, be a regular file and
+be at most 20 MB (`MAX_FILE_BYTES`). A folder scan skips hidden names and links, and reads at most 40 MB in all
+(`MAX_SCAN_BYTES`). So a locked household session may call it with no question (`bookbot mcp lock-household`
+pre-approves it).
+
 ## A dry run checks what it would write
 
 A dry run (`python -m bookbot.connectors.run ... --dry-run`, `simplefin.replay`, `simplefin.remap`) writes nothing.

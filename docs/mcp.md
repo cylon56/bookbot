@@ -20,7 +20,7 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
 | confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
@@ -54,6 +54,12 @@ category and month (taxes apart), the balance sheet at the end of the period, th
 is locked, how many lines still wait, and each amount or holding with no price. It reads only. The files of an
 export (`bookbot export --out DIR`) and the page of `bookbot view` are for the command line only: no tool writes a
 file where an agent chooses, and no tool opens a browser.
+
+A bank export file before a step reads it (`docs/connectors.md`): `connectors_peek` gives the kind of a file in the
+repo (or of each file of a folder), its header names, the number of its lines, their first and last day, the csv
+presets that read it, the account keys of an OFX file (`checking-9876`) and the list types of a QIF file (`Bank`,
+`CCard`). It never gives a payee, an amount or an account number, and it reads bank export files of the repo only
+(no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too.
 
 Data mappings (`docs/connectors.md`): `mapping_list` gives the bank accounts, categories and skipped accounts of each
 connector step; `mapping_set` changes them in the data-only mappings file of a step (`<ledger_dir>/rules/`), never in
@@ -258,8 +264,9 @@ every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Wr
 `WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked). The
 deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
 `tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
-`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`), for both server names (`mcp__books__...` of
-`.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry run and asks the owner to type its word.
+`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`), for both server names
+(`mcp__books__...` of `.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry
+run and asks the owner to type its word.
 
 What it does not cover: Claude Code's read tools (`Read`, `Grep`, `Glob`) still work, so Claude can still read the
 files of the folder; and any other MCP server or connector that you turned on is not named in this file, so it is

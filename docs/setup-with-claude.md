@@ -111,8 +111,8 @@ Windows notes:
    it), show it, and give the person the copy command. Do not look for a way around a deny rule.
 5. **Never commit a bank file.** Bank and app exports go in `inbox/`, which git ignores. Check `git status` before
    each commit.
-6. **Read as little bank data as you can.** Use `csv-peek` (step 7) to see the shape of a file. Do not open a whole
-   export. Tell the person, once, that what you read goes to the model provider.
+6. **Read as little bank data as you can.** Use `connectors.peek` (step 7) to see the shape of a file. Do not
+   open a whole export. Tell the person, once, that what you read goes to the model provider.
 7. **Never guess a category.** Propose, in a table, and wait. Unknown is a good answer.
 8. **Never use `sudo`,** never change a system setting, never move money, never post anything. On Linux, the person
    types a `sudo` line themselves, in their own terminal.
@@ -419,66 +419,45 @@ bank site with a browser agent (see "Using Claude with Chrome").
 1. Ask the person to put the export in `~/books/inbox/<source>/` (for example `inbox/rocket-money/`). Make the
    subfolder, then open it for them with the open-folder command of the table (macOS:
    `open ~/books/inbox/rocket-money`).
-2. For a CSV file, save this as `~/books/setup/csv-peek.py`. It prints the columns, the dates of the first and the
-   last row, the sign of the amounts, and the account and category names; no amounts, no payees. Give it a file or a
-   folder:
-
-   ```python
-   import collections, csv, io, pathlib, sys
-   paths = []
-   for arg in sys.argv[1:]:
-       p = pathlib.Path(arg)
-       paths += sorted(q for q in p.iterdir() if q.is_file()) if p.is_dir() else [p]
-   for path in paths:
-       try:
-           raw = path.read_bytes()
-           try:
-               text = raw.decode("utf-8-sig")
-           except UnicodeDecodeError:  # Many US banks write Windows-1252.
-               text = raw.decode("cp1252", "replace")
-           rows = list(csv.DictReader(io.StringIO(text, newline="")))
-       except Exception as e:
-           print(f"{path}: not read ({type(e).__name__})")
-           continue
-       print(f"{path}: {len(rows)} rows")
-       if not rows:
-           continue
-       cols = [c for c in rows[0] if c]
-       print("  columns:", ", ".join(cols))
-       date = next((c for c in cols if "date" in c.lower()), None)
-       if date:
-           print(f"  {date}: first row {rows[0][date]!r}, last row {rows[-1][date]!r}")
-       amount = next((c for c in cols if c.lower() in ("amount", "debit", "credit")), None)
-       if amount:
-           neg = sum((r[amount] or "").strip().startswith(("-", "(")) for r in rows)
-           print(f"  {amount}: {neg} negative, {len(rows) - neg} positive (no values shown)")
-       names = [c for c in ("Institution Name", "Account Name", "Account") if c in cols]
-       if names:
-           seen = collections.Counter(" - ".join(r[c] for c in names) for r in rows)
-           print("  accounts:", "; ".join(f"{k} ({n})" for k, n in seen.most_common()))
-       for c in ("Category", "Transaction Type", "Type", "Details", "Status"):
-           if c in cols:
-               seen = collections.Counter(r[c] for r in rows)
-               print(f"  {c}:", "; ".join(f"{k} ({n})" for k, n in seen.most_common()))
-   ```
+2. Look at the file with `connectors.peek` (MCP tool `connectors_peek`, or the "Inspect export file" button of the
+   Bookbot page). It reads the file without changing anything and prints the kind (csv, ofx, qif, pdf), the header
+   names, the number of lines, the first and the last day, and for a CSV the presets of the csv connector that read
+   it. For OFX, QFX or QBO it gives the account keys of the ofx connector (`checking-9876`), and for QIF the list
+   types (`Bank`, `CCard`). It never prints a payee, a memo, an amount, a balance or an account number. Give it a
+   file or a folder, from the books folder:
 
    ```sh
-   cd ~/books && ~/.local/bin/uv run --no-project python -I setup/csv-peek.py inbox/rocket-money
+   cd ~/books && ~/.local/bin/bookbot connectors.peek --path inbox/rocket-money
    ```
 
-   Some exports do not suit `csv-peek`:
-   - **`wells-fargo`: skip it.** The file has no header row, so the script would print the first real transaction
-     as the column names. The preset knows the columns; go to the dry run.
-   - **`bofa` and `venmo`** have a summary or title lines before the header: the script then shows those lines as
-     columns. The preset skips them (`header_starts_with`); read only the dates and the row count.
-   - **An `Account` column with digits** (an account number, even the last four): do not show it to the person or
-     write it down. Say "an account ending in a number", and map it by that label in the step.
+   It reads bank export files of the books folder only (`.csv`, `.ofx`, `.qfx`, `.qbo`, `.qif`, `.pdf`). The path is
+   from the books folder, with `/` (on Windows a `\` works too, and the result shows `/`). It refuses a path out of
+   the folder, a hidden file (`.env`, `.git`) and any other file (`books.yaml`, a ledger), and a folder scan shows at
+   most 20 files. Read the result to the person in plain words:
+   - **`suggested_presets`** are the presets with which the csv connector reads the first rows. Pick the one of the
+     table above. Empty: no preset fits, so give `columns` (the `columns` of the result are the header names).
+   - **`has_header: false`**: the file has no header row that bookbot can show (a `wells-fargo` file, or a first row
+     that looks like a line). No cell is shown as a column name. A preset names the columns, or the step does.
+   - **`bofa` and `venmo`** have a summary or a title before the header: the result shows the real header, and the
+     lines before it never come out.
+   - **`account_keys`**: for OFX, the keys of the step options (`checking-9876`); for QIF, only the list types
+     (`Bank`, `CCard`), never the account names.
+   - **`notes`** say what to do: download again (a web page saved after the bank session ended, a PDF, a file that is
+     not text, a file over the size limit), or set an option of the step (`encoding: utf-16`, `date_format` for a
+     QIF file with the day first, `delimiter`). When the suggested presets differ on the sign of spending, the dry
+     run shows which one is right.
 
-   OFX, QFX and QIF files need no peek: the dry run (item 6) names each account of the file in a `NOT MAPPED` alert.
-3. Propose, as tables: each account name of the file and its book account; each category and its book account. A
-   category that fits no account goes to `Expenses:Uncategorized` (leave it out of the map). An account that the
-   person does not want in the books goes to `ignore_accounts`. A bank's own download has one account: its key is
-   `default`.
+   Never open the export itself (no `Read`, no `cat`, no spreadsheet): the peek and the dry run are enough. The order:
+   (a) the peek gives the kind, the header, the preset and the first and last day (for `since`); (b) write the step
+   with that preset (items 4 and 5); (c) the dry run (item 6) names each account of the file in a `NOT MAPPED` alert,
+   and each line that waits shows its category; (d) propose the maps (item 3) and run the dry run again.
+
+   A `NOT MAPPED` label can hold digits of an account number (even the last four): do not show them to the person
+   or write them down. Say "an account ending in a number", and map it by that label in the step.
+3. Propose, as tables, from the `NOT MAPPED` alerts and the waiting lines of the dry run: each account name of the
+   file and its book account; each category and its book account. A category that fits no account goes to
+   `Expenses:Uncategorized` (leave it out of the map). An account that the person does not want in the books goes to
+   `ignore_accounts`. A bank's own download has one account: its key is `default`, so its step can name it at once.
 
 ### Write the step
 
@@ -565,7 +544,7 @@ bank site with a browser agent (see "Using Claude with Chrome").
    | `LATE LINE` | A new line is dated before a balance entry of the book. Ask the person. |
    | `QIF TRANSFER`, `QIF OPENING`, `QIF DATE` | See the alerts of [connectors/qif.md](connectors/qif.md). |
    | `nothing new` and no alert | The folder is empty, or every line is in the book already. |
-   | `CSV COLUMNS`, `BAD ROWS` | The header or the date format does not fit. Run `csv-peek` again. A preset that gives `CSV COLUMNS` means the bank changed its export: give `columns`. |
+   | `CSV COLUMNS`, `BAD ROWS` | The header or the date format does not fit. Run `connectors.peek` again. A preset that gives `CSV COLUMNS` means the bank changed its export: give `columns`. |
 
 **Checkpoint:** the summary says the checks pass, and the person agrees with the numbers.
 

@@ -381,6 +381,13 @@ console.log(JSON.stringify({ result: out.textContent, open: details.open === tru
      ["1 import step:", "card (csv): 2 accounts mapped, 1 category, 1 skipped; editable mappings in "
                         "books/p/rules/mappings.yaml"]),
     ('{ ok: true, mappings: [] }', ["No import step is set up yet."]),
+    ('{ ok: true, summary: "2 export file(s) in inbox (1 CSV, 1 OFX), 5 line(s) in all.", warnings: [], files: ['
+     '{ path: "inbox/card/dec.csv", kind: "csv", rows: 3, date_min: "2026-11-28", date_max: "2026-12-15", '
+     'suggested_presets: ["chase-card"], account_keys: [] }, { path: "inbox/bank/stmt.qfx", kind: "ofx", rows: 2, '
+     'date_min: "2026-11-28", date_max: "2026-12-15", suggested_presets: [], account_keys: ["card-4321"] }] }',
+     ["2 export file(s) in inbox", "2 export files:",
+      "inbox/card/dec.csv (csv): 3 lines from 2026-11-28 to 2026-12-15; presets that read it: chase-card",
+      "inbox/bank/stmt.qfx (ofx): 2 lines from 2026-11-28 to 2026-12-15; accounts: card-4321"]),
     ('{ ok: true, currency: "USD", period_label: "2025", period_status: "Locked (verified)", waiting_count: 2, '
      'income_statement: { income: [], expenses: [], income_total: "100.00", expenses_total: "40.00", '
      'net_income: "60.00" }, monthly_spending: { grand_total: "30.00", taxes_total: "10.00" }, '

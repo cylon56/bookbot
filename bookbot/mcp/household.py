@@ -47,7 +47,7 @@ RECORD = ".claude/bookbot-household-lock.json"  # The rules that the lock added:
 DENY = ("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "EnterWorktree")
 READ_TOOLS = ("whoami", "check_all", "review_list", "tx_find", "history_list", "pipeline_plan", "pipeline_status",
               "pipeline_morning", "periods_list", "report_determinism", "setup_problem", "dashboards_list",
-              "mapping_list", "export_summary")
+              "mapping_list", "export_summary", "connectors_peek")
 SERVERS = (setup.PROJECT_SERVER, setup.SERVER)  # books (.mcp.json) and bookbot (local scope, Claude Desktop).
 SCHEMA = "https://json.schemastore.org/claude-code-settings.json"
 NOTE = ("This locks the Claude Code sessions of this folder: Claude cannot run a command, change a file, fetch or "

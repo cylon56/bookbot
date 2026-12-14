@@ -47,7 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v{{version}}/docs/s
 - Never edit `books.yaml`, `sources.yaml`, `.mcp.json`, `.claude/settings.json`. Write the proposal to `setup/` (git
   ignores it), show it, and give the owner the command: `cp setup/sources.yaml sources.yaml`.
 - Never commit a bank file. Exports go in `inbox/<source>/`, which git ignores. Check `git status` first.
-- Read as little bank data as you can: the shape of a file, not its lines (the `csv-peek` script of the guide).
+- Read as little bank data as you can: the shape of a file, not its lines (`connectors_peek`, or
+  `bookbot connectors.peek --path inbox/<source>`).
 - Never use `sudo`: on Linux the owner types a `sudo` line in their own terminal.
 - Never open a signed-in bank or SimpleFIN page with a browser agent; to find an export button, answer in the chat.
   A browser agent (Claude in Chrome) may see only `bookbot fava --read-only` or the `bookbot view` page, in a Chrome
@@ -61,7 +62,10 @@ curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v{{version}}/docs/s
 2. Propose the `open` lines (a table). Before MCP is connected, edit `books/<book>/accounts.beancount`; after, use
    `accounts_add` (the owner types ACCOUNT). Open on or before the first line. `~/.local/bin/bookbot check.all`,
    commit.
-3. The owner puts the file in `inbox/<source>/` (open the folder for them). Run `csv-peek` on a CSV.
+3. The owner puts the file in `inbox/<source>/` (open the folder for them). Look at it with `connectors_peek`
+   (`bookbot connectors.peek --path inbox/<source>`): its kind, header, first and last day, the presets that read
+   it, and its notes. Never open the export itself. The account and category names come later, from the dry run
+   (`pipeline_execute`): each account is a `NOT MAPPED` alert. Never show the digits of a `NOT MAPPED` label.
 4. Pick the connector and the preset: `csv` with `apple-card`, `chase-card`, `chase-bank`, `bofa`, `capital-one`,
    `amex`, `citi`, `wells-fargo`, `discover`, `venmo`, `paypal`, `monarch`, `ynab`, `copilot`, `rocket-money` or
    `mint` (else `columns`); `ofx` for OFX and QFX; `qif` for QIF (with `transfer_account` when the file has more than

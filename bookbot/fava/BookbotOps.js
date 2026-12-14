@@ -32,6 +32,7 @@ const LABELS = {
   "dashboards.list": "My dashboard pages",
   "mapping.list": "Bank and category mappings",
   "export.summary": "Tax & CPA summary",
+  "connectors.peek": "Inspect export file",
 };
 
 const WRITES_OFF = "Writes are off on this page: these buttons show a preview only and change nothing. To make a " +
@@ -90,8 +91,8 @@ function rows(list) {
 
 // The facts of a read result, in plain words: one line each, for the shapes of the operations with a button
 // (books.list, periods.list, pipeline.plan, pipeline.status, task.list, plugins.list, snapshot.check,
-// report.determinism, review.list, history.list, audit.commits, dashboards.list, mapping.list, export.summary). A
-// shape that is not here gives no facts.
+// report.determinism, review.list, history.list, audit.commits, dashboards.list, mapping.list, export.summary,
+// connectors.peek). A shape that is not here gives no facts.
 function facts(result) {
   const out = [];
   const some = (list, line) => list.slice(0, SAMPLE).map(line).concat(list.length > SAMPLE
@@ -175,6 +176,31 @@ function facts(result) {
       `${count(size(x.categories) + size(x.file_categories), "category", "categories")}, ` +
       `${len(x.ignore_accounts) + len(x.file_ignore_accounts)} skipped` +
       (x.mappings_file ? `; editable mappings in ${x.mappings_file}` : "; no mappings file yet")));
+  }
+  // connectors.peek: export files, with no cell of a line (the operation never gives one). For each file: one line of
+  // facts, its header names, and each of its notes (what to do: download again, set an option of the step).
+  const exports = rows(result.files).filter((x) => typeof x.kind === "string" && typeof x.path === "string");
+  if (exports.length) {
+    const texts = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.trim()) : []);
+    const COLUMNS = 12;
+    out.push(`${count(exports.length, "export file", "export files")}:`);
+    for (const x of exports.slice(0, SAMPLE)) {
+      const presets = texts(x.suggested_presets);
+      const keys = texts(x.account_keys);
+      out.push(`${x.path} (${x.kind}): ${count(x.rows || 0, "line", "lines")}` +
+        (x.date_min ? ` from ${x.date_min} to ${x.date_max}` : "") +
+        (presets.length ? `; presets that read it: ${presets.join(", ")}` : "") +
+        (keys.length ? `; ${x.kind === "qif" ? "list types" : "accounts"}: ${keys.join(", ")}` : ""));
+      const columns = texts(x.columns);
+      if (columns.length) {
+        out.push(`${x.path} columns: ${columns.slice(0, COLUMNS).join(", ")}` +
+          (columns.length > COLUMNS ? `, … ${columns.length - COLUMNS} more` : ""));
+      } else if (x.kind === "csv") {
+        out.push(`${x.path}: no header row is shown.`);
+      }
+      for (const note of texts(x.notes)) out.push(`${x.path}: ${note}`);
+    }
+    if (exports.length > SAMPLE) out.push(`… ${exports.length - SAMPLE} more files`);
   }
   const statement = result.income_statement;
   if (statement && typeof statement === "object" && !Array.isArray(statement)) {

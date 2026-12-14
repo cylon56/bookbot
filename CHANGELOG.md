@@ -8,6 +8,27 @@ a commit that changes bookbot, and add a part here in the same commit.
 A summary for a CPA, a page of the books with no server, and a golden oracle for the numbers. Still no new
 dependency.
 
+- `connectors.peek` (read only; CLI, MCP tool `connectors_peek`, api, and the "Inspect export file" button of the
+  Bookbot page, which shows each file's header names and notes): a look at a bank export file, or a folder of them
+  (at most 20), before a step reads it. For each file its kind (`csv`, `ofx`, `qif`, `pdf`, `unknown`), encoding,
+  number of lines and first and last day; for a CSV the header names, whether it has a header row, and the presets
+  with which the csv connector itself reads the first 300 lines (a header match alone is not enough; `wells-fargo`
+  only for its exact five-column shape); for OFX, QFX and QBO the account keys of the ofx connector, of a known
+  account type only (`checking-9876`); for QIF the list types (`Bank`, `CCard`), never account names, and day-first
+  dates read as such with a note. It never gives a payee, memo, amount, total, balance, account number, user name,
+  bank message or a cell of a bad row. A first row that no preset knows is shown as names only when each one is a
+  short label and a later row of the same width has a date or an amount; names are cleaned, a name with a long
+  number or the words of an instruction is masked, and all are cut. Notes say what to do (download again, or set
+  `encoding: utf-16`, `date_format` or `delimiter`), and when suggested presets differ on the sign of spending. It
+  reads bank exports of the repo only: no absolute or home path, `..`, drive, `:`, null byte or (but on Windows)
+  backslash, no hidden file or folder, no link or junction out of the repo or to a file that is not an export, no
+  named pipe, a file opened with O_NOFOLLOW and checked to be the file it stat'ed, nothing over `MAX_FILE_BYTES`
+  (20 MB) and at most `MAX_SCAN_BYTES` (40 MB) for a folder scan. Its work is bounded: one pass over an OFX or QIF
+  file with no tree (statements nested in statements count each line once), the presets tried on a sample, at most
+  1,500,000 CSV lines read. One bad file never stops a scan. It writes nothing and starts no process.
+  `connectors_peek` is in the pre-approved read tools of `bookbot mcp lock-household`, and its tests run on Windows
+  in CI. docs/setup-with-claude.md step 7 uses it in place of the `csv-peek` script: peek, write the step, then the
+  dry run names the accounts.
 - `export.summary` (read only; CLI, MCP tool `export_summary`, api, and the "Tax & CPA summary" button of the Bookbot
   page): for a year (`--year`) or a period (`--since`, `--until`), the income statement, spending by category and
   month with taxes on a row of their own, the balance sheet at the last day (each holding with no price listed by

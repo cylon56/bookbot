@@ -121,6 +121,8 @@ jobs:
           tests/bookbot/test_helpers.py
           tests/bookbot/test_gitfiles.py
           tests/bookbot/test_isolation.py
+          tests/bookbot/test_connectors_peek.py
+          tests/bookbot/test_connectors_peek_hardening.py
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
       # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
       # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.

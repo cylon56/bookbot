@@ -27,7 +27,7 @@ import html
 import re
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from pydantic import Field
 
@@ -148,7 +148,7 @@ class Ofx:
     source = "ofx"
     needs_secret = False
     offline = True  # It reads local files only: a dry run of pipeline.execute previews it.
-    Options = Options
+    Options: TypeAlias = Options
 
     def fetch(self, ctx: FetchContext) -> Snapshot:
         opts = ctx.options
@@ -220,7 +220,7 @@ class Ofx:
             card = st.name == "CCSTMTRS"
             acct = st.get("CCACCTFROM" if card else "BANKACCTFROM")
             number = re.sub(r"\s+", "", acct.text("ACCTID") if acct else "")
-            if not number:
+            if not number or acct is None:  # No ACCTFROM gives no number: the second test only narrows acct.
                 batch.alerts.append(f"OFX: {name}: a statement has no account number. It was not read.")
                 continue
             kind = "card" if card else (clean_text(acct.text("ACCTTYPE"), 20).lower() or "bank")

@@ -75,7 +75,7 @@ def problem_server(reason: str, root: str = ""):
         """Why the bookbot MCP server could not start, and how to fix it. Call it, then tell the person."""
         return result
 
-    server.add_tool(setup_problem, name="setup_problem", description=setup_problem.__doc__ + "\n\nKind: read.",
+    server.add_tool(setup_problem, name="setup_problem", description=(setup_problem.__doc__ or "") + "\n\nKind: read.",
                     annotations=ToolAnnotations(read_only_hint=True), meta={KIND_KEY: "read"})
     return server
 

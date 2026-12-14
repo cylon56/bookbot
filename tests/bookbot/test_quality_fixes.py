@@ -235,3 +235,16 @@ def test_two_accounts_with_the_same_last_part_are_told_apart():
 def test_the_view_still_reads_its_own_module():
     assert not hasattr(view, "_num")  # Dead code went.
     assert Path(view.__file__).is_file()
+
+
+def test_public_and_internal_type_hints_resolve_at_runtime():
+    """Annotations on bookbot.ops.attach and bookbot.doctor.books_rows resolve cleanly under get_type_hints()."""
+    import inspect
+    import typing
+
+    from bookbot import doctor, ops
+
+    assert "confirm" in typing.get_type_hints(ops.attach)
+    assert "confirm" in inspect.signature(ops.attach, eval_str=True).parameters
+    assert "return" in typing.get_type_hints(doctor.books_rows)
+    assert inspect.signature(doctor.books_rows, eval_str=True).return_annotation is not inspect.Signature.empty

@@ -48,6 +48,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from bookbot import platform as _platform
 
@@ -193,7 +194,7 @@ def plan(root: Path, client: str, scope: str = "project", *, home: Path | None =
                              f'"mcp": {{"servers": ...}} by hand: {entry}')
         path = root / "opencode.json"
         before = _read(path)
-        server = {"type": "local", "command": [cmd, "--root", ".", *extra]}
+        server: dict[str, Any] = {"type": "local", "command": [cmd, "--root", ".", *extra]}
         return [Change(path, before, _with(before, ["mcp", "servers", PROJECT_SERVER], server),
                        view=["mcp", "servers"],
                        what=f"OpenCode starts the server `{PROJECT_SERVER}` of this folder", server=server)]

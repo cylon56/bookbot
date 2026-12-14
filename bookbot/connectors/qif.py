@@ -51,6 +51,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import TypeAlias
 
 from pydantic import Field, field_validator, model_validator
 
@@ -329,7 +330,7 @@ class Qif:
     source = "qif"
     needs_secret = False
     offline = True  # It reads local files only: a dry run of pipeline.execute previews it.
-    Options = Options
+    Options: TypeAlias = Options
 
     def fetch(self, ctx: FetchContext) -> Snapshot:
         opts = ctx.options
@@ -342,7 +343,8 @@ class Qif:
         unmapped: set[str] = set()
         first_day: dt.date | None = None
         taken: set[str] = set()  # The ids of the files before: a line in two files (two exports that overlap).
-        warned: set[str] = set()  # The QIF TRANSFER and QIF OPENING alerts given (one for each category and account).
+        # The QIF TRANSFER and QIF OPENING alerts given (one for each category and account).
+        warned: set[tuple[str, str]] = set()
         for r in snap.responses:
             if r.get("what") != "file" or not isinstance(r.get("body"), str):
                 continue
@@ -406,7 +408,7 @@ class Qif:
         return batch
 
     def _hint(self, category: str, ref: str, opts: Options, cats: dict, batch: Batch,
-              warned: set[str]) -> dict[str, str]:
+              warned: set[tuple[str, str]]) -> dict[str, str]:
         """extra of a line with this category: the category, and the other account when the map or
         transfer_account gives one (see Transfers at the top)."""
         if not category:
@@ -443,7 +445,7 @@ class Qif:
         return extra
 
     def _lines(self, rec: Record, ref: str, name: str, opts: Options, cats: dict, occurrences: dict,
-               batch: Batch, warned: set[str]) -> list[ImportedTxn]:
+               batch: Batch, warned: set[tuple[str, str]]) -> list[ImportedTxn]:
         """The lines of one record: one, or one for each split that adds up. Raise ValueError for a bad record."""
         f = rec.fields
         day = qif_date(f.get("D", ""), opts.date_format)

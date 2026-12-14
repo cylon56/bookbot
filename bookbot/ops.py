@@ -46,12 +46,13 @@ import sys
 import types
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Union, get_args, get_origin
+from typing import Any, Union, cast, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
 from bookbot.config import find_root
 from bookbot.generated import replace_file
+from bookbot.mcp.confirm import AskPerson
 
 SURFACES = ("cli", "mcp", "api", "ui")
 ALL_SURFACES = frozenset(SURFACES)
@@ -374,14 +375,14 @@ def as_tool(spec: Op, registry: dict[str, Op] | None = None, fixed: dict | None 
                                 default=inspect.Parameter.empty if f.is_required() else f.get_default(
                                     call_default_factory=True))
               for n, f in spec.input.model_fields.items() if n not in fixed]
-    tool.__signature__ = inspect.Signature(params, return_annotation=dict)
+    cast(Any, tool).__signature__ = inspect.Signature(params, return_annotation=dict)
     tool.__annotations__ = {**{p.name: p.annotation for p in params}, "return": dict}
     tool.__name__, tool.__doc__ = spec.tool_name, spec.help
     return tool
 
 
 def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callable], Callable] | None = None,
-           read_only: bool = False, fixed: dict | None = None, *, confirm: Callable | None = None,
+           read_only: bool = False, fixed: dict | None = None, *, confirm: "AskPerson | Callable | None" = None,
            context_type: type | None = None, unconfirmed_writes: bool = False) -> list[str]:
     """Add each operation to an MCP server as a tool. Returns the tool names.
 
@@ -420,6 +421,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
         if spec.writes and confirm is not None:
             from bookbot.mcp.tools import confirming_tool  # The kit has no MCP SDK import, so this is cheap.
 
+            assert context_type is not None  # Checked above: confirm= needs context_type=.
             fn = confirming_tool(spec, confirm, context_type, registry, fixed=fixed)
         else:
             fn = as_tool(spec, registry, fixed)

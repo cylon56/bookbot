@@ -29,9 +29,10 @@ import math
 import re
 import sys
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from beancount.core import prices
 
@@ -75,8 +76,8 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     price_map = prices.build_price_map(ledger.entries)
     warnings = ([f"the book has {custom.plural(len(ledger.errors), 'load error', 'load errors')} (bookbot check.all)"]
                 if ledger.errors else [])
-    out = {"ok": True, "book": ledger.book.id, "title": ledger.book.entity or ledger.book.id, "currency": ccy,
-           "empty": not txns, "warnings": warnings}
+    out: dict[str, Any] = {"ok": True, "book": ledger.book.id, "title": ledger.book.entity or ledger.book.id,
+                           "currency": ccy, "empty": not txns, "warnings": warnings}
     waiting = sorted((e for e in txns if core.waiting(e)), key=lambda e: (e.date, e.meta.get("lineno", 0)))
     from bookbot.edit.ops import _item  # The rows of review.list: the same fields, the same rules.
 
@@ -91,6 +92,7 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
         out["overview"] = {"waiting_count": len(waiting)}
         return out
     now = facts.this_month
+    assert now is not None  # The book has transactions, so it has a newest month.
     as_of = max(e.date for e in txns)
     first = min(r.month for r in [*facts.rows, *facts.unpriced]) if facts.rows or facts.unpriced else now
     out["first_month"] = custom.month_text(first)
@@ -245,7 +247,7 @@ def _f(x: float) -> str:
     return f"{x:.1f}"
 
 
-def data_table(caption: str, head: list[str], rows: list[list[str]], numeric: set[int] = frozenset()) -> str:
+def data_table(caption: str, head: list[str], rows: list[list[str]], numeric: Set[int] = frozenset()) -> str:
     """A table of numbers (each cell escaped here)."""
     num = ' class="num"'
     th = "".join(f'<th scope="col"{num if i in numeric else ""}>{esc(h)}</th>' for i, h in enumerate(head))

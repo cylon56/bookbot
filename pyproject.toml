@@ -105,3 +105,6 @@ max-line-length = 170           # E501 only. Some lines (mostly test data) are l
 
 [tool.ruff.lint.isort]
 known-first-party = ["bookbot"]
+
+[tool.mypy]
+python_version = "3.11"

@@ -303,13 +303,14 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     state.write(phase="checks")
     problem = ""
     if o.checks:
-        out = ops.run("check.all", {"root": str(root), "commands": True})
-        bad = [f"{r['book']} {r['check']}: {r['detail']}" for r in out["results"] if not r["ok"]]
-        report.checks.append({"name": "check.all", "ok": out["ok"], "message": "; ".join(bad)[:400]})
-        say(f"{'ok' if out['ok'] else 'FAILED':<7} check.all  {'; '.join(bad)[:300]}")
-        if not out["ok"]:
-            problem = "checks failed: " + ", ".join(sorted({f"{r['book']} {r['check']}" for r in out["results"] if not r["ok"]}))
-            report.alerts += [a for a in name_late_lines(report.steps, out["results"]) if a not in report.alerts]
+        got = ops.run("check.all", {"root": str(root), "commands": True})
+        bad = [f"{r['book']} {r['check']}: {r['detail']}" for r in got["results"] if not r["ok"]]
+        report.checks.append({"name": "check.all", "ok": got["ok"], "message": "; ".join(bad)[:400]})
+        say(f"{'ok' if got['ok'] else 'FAILED':<7} check.all  {'; '.join(bad)[:300]}")
+        if not got["ok"]:
+            problem = "checks failed: " + ", ".join(sorted({f"{r['book']} {r['check']}" for r in got["results"]
+                                                           if not r["ok"]}))
+            report.alerts += [a for a in name_late_lines(report.steps, got["results"]) if a not in report.alerts]
         for check in [] if problem else cfg.checks:
             code, text = sh(check.run, root, check.timeout, group=True)
             report.checks.append({"name": check.id, "ok": code == 0, "message": summary_line(text)})

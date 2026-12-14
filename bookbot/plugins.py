@@ -231,7 +231,7 @@ def builtin_connectors() -> dict[str, str]:
     return {c: t for b in sorted(BUILTIN) for c, t in _builtin_connectors(b).items()}
 
 
-def api_compatible(wanted: tuple[int, int], have: tuple[int, int] = API_VERSION) -> bool:
+def api_compatible(wanted: tuple[int, ...], have: tuple[int, int] = API_VERSION) -> bool:
     return len(wanted) == 2 and wanted[0] == have[0] and wanted[1] <= have[1]
 
 
@@ -506,7 +506,7 @@ def load_catalog(root: Path | str | None = None) -> Catalog:
         entry = entries.pop(name, None)
         if entry is not None or name not in BUILTIN_OFF:  # One of BUILTIN_OFF that is not listed stays available.
             load(name, entry or PluginEntry())
-    if books is not None and books.operations:
+    if books is not None and folder is not None and books.operations:  # books is not None: folder is not None.
         states["repo"] = _load_repo(folder, books.operations, registry, repo_errors)
     if "repo" in entries:
         entries.pop("repo")

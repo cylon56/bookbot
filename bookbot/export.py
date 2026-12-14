@@ -48,6 +48,7 @@ import re
 import sys
 import tempfile
 import unicodedata
+from collections.abc import Sequence, Set
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
@@ -167,7 +168,10 @@ def value_of(inv: inventory.Inventory, currency: str, price_map, as_of: dt.date)
     lot with no price but a cost in the currency at that cost (AT_COST); any other position is not priced (listed,
     never counted as 0). Exact numbers: value, cost basis (None: no lot has a cost in the currency), unpriced units by
     commodity, the kinds of value ("market", "cash", "cost", "np"), and whether a price converted something."""
-    value, basis, unpriced, kinds, converted = Decimal(0), None, {}, set(), False
+    value, converted = Decimal(0), False
+    basis: Decimal | None = None
+    unpriced: dict[str, Decimal] = {}
+    kinds: set[str] = set()
     for pos in inv:
         units, cost = pos.units, pos.cost
         has_cost = cost is not None and cost.currency == currency and isinstance(cost.number, Decimal)
@@ -590,7 +594,7 @@ def tag_totals(items: list[dict], ccy: str, exact: list[Decimal | None] | None =
     and `rounding`, the cents between it and the sum of the rounded lines as shown (a Rounding / FX translation row)."""
     exact = exact if exact is not None else [Decimal(i["converted_amount"]) if i["converted_amount"] else None
                                              for i in items]
-    out = {}
+    out: dict[str, dict] = {}
     for i, value in zip(items, exact, strict=True):
         for t in i["tags"]:
             row = out.setdefault(t, {"tag": t, "total": Decimal(0), "shown": Decimal(0), "currency": ccy, "lines": 0,
@@ -806,7 +810,7 @@ def safe_cell(value) -> str:
     return text
 
 
-def csv_text(header: list[str], rows: list[list], numeric: set[int] = frozenset()) -> str:
+def csv_text(header: list[str], rows: list[list], numeric: Set[int] = frozenset()) -> str:
     """CSV with LF line ends. Each text cell is made safe (safe_cell) and quoted, so a `;` or a `,` in it stays in
     the cell in a spreadsheet of any locale; the numeric columns are exact digits, not quoted (a number that is not
     one, such as an empty cell, is quoted text)."""
@@ -912,8 +916,8 @@ def _money_or(value: str, ccy: str) -> str:
     return _money(value, ccy) if PLAIN_NUMBER.fullmatch(str(value)) else esc(value)
 
 
-def _table(caption: str, head: list[str], rows: list[list[str]], foot: list[list[str]] = (),
-           numeric: set[int] = frozenset()) -> str:
+def _table(caption: str, head: list[str], rows: list[list[str]], foot: Sequence[list[str]] = (),
+           numeric: Set[int] = frozenset()) -> str:
     """A table: every cell given here is HTML already escaped."""
     num = ' class="num"'
 

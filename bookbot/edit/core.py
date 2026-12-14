@@ -26,6 +26,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 from beancount.core import data
 from beancount.parser import parser
@@ -146,7 +147,8 @@ def number_of(text: str, what: str) -> Decimal:
 
 def amount_text(n: Decimal) -> str:
     """Plain digits, at least two after the point."""
-    return format(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n, "f")
+    exponent = cast(int, n.as_tuple().exponent)  # An int for every finite Decimal.
+    return format(n.quantize(Decimal("0.01")) if exponent > -2 else n, "f")
 
 
 def date_of(text: str, what: str = "date") -> dt.date:
@@ -283,7 +285,7 @@ def _units(p) -> tuple[str, str]:
     return (str(number) if isinstance(number, Decimal) else "", currency if isinstance(currency, str) else "")
 
 
-def tx_id(root: Path, e, rel: Callable[[str], str] | None = None) -> str:
+def tx_id(root: Path, e, rel: Callable[[str | None], str] | None = None) -> str:
     """The id of a transaction: it changes when the entry or its place changes, so a stale id finds nothing. rel: a
     rel_path of the root that keeps its answers (Ledger.rel), for many ids at once."""
     meta = e.meta or {}
@@ -449,7 +451,8 @@ def rewrite_head(line: str, *, flag: str | None = None, payee=KEEP, narration=KE
     if not m:
         raise OpError("the first line of the entry is not a transaction line")
     day, _space, old_flag, rest = m.groups()
-    literals, pos = [], 0
+    literals: list[str] = []
+    pos = 0
     while len(literals) < 2:
         s = LEADING_STRING.match(rest, pos)
         if not s:
@@ -511,7 +514,9 @@ def set_meta(body: list[str], key: str, literal: str) -> list[str]:
 def amount_end(line: str) -> int | None:
     """The column after the number of a posting line (to keep new lines aligned with it), or None."""
     m = POSTING.match(line.rstrip("\r\n"))
-    n = re.match(r"[ \t]+-?[\d,]*\.?\d+", m.group(4)) if m else None
+    if not m:
+        return None
+    n = re.match(r"[ \t]+-?[\d,]*\.?\d+", m.group(4))
     return m.start(4) + n.end() if n else None
 
 

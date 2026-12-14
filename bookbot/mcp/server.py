@@ -46,6 +46,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -271,7 +272,7 @@ def guarded(fn: Callable, caller: Caller) -> Callable:
     # Python 3.14: functools.wraps does not copy annotations that were set by hand (ops.as_tool sets them). The SDK
     # reads them to build the input schema, so copy the signature and the annotations here.
     sig = inspect.signature(fn, eval_str=True)  # Real types, not the strings of `from __future__ import annotations`.
-    wrapper.__signature__ = sig
+    cast(Any, wrapper).__signature__ = sig
     wrapper.__annotations__ = {**{p.name: p.annotation for p in sig.parameters.values()
                                   if p.annotation is not inspect.Parameter.empty},
                                **({"return": sig.return_annotation}
@@ -427,7 +428,7 @@ async def check_kinds(server: MCPServer, read_only: bool = False) -> dict[str, s
         writes = sorted(n for n, k in kinds.items() if k != "read")
         if writes:
             raise StartError(f"the server is read-only, but these tools are not of kind read: {', '.join(writes)}")
-    return kinds
+    return cast(dict[str, str], kinds)  # Each kind is one of KINDS now.
 
 
 def settings_for(root: Path):

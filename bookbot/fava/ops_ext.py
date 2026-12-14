@@ -97,7 +97,7 @@ class BookbotOps(FavaExtensionBase):
         return jsonify({"ok": True, "writes": writes, "operations": rows, "problems": self.load_problems,
                         "plugins": states})
 
-    @extension_endpoint(methods=["POST"])
+    @extension_endpoint(methods=["POST"])  # type: ignore[arg-type]  # fava types the decorator as a union.
     def run(self):
         why = guard.check(request, post=True)
         if why:

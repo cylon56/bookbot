@@ -145,7 +145,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,6 +154,11 @@ jobs:
       # The same ruff version as in .pre-commit-config.yaml. Move both together.
       - name: Ruff
         run: uvx ruff@0.17.6 check --output-format=github .
+      - name: Type check (mypy)
+        run: |
+          uv sync --python 3.13 --locked
+          uv run --no-sync --with mypy==2.4.1 --with types-PyYAML==6.0.12.20261206 mypy bookbot
+          uv run --no-sync --with mypy==2.4.1 --with types-PyYAML==6.0.12.20261206 mypy --platform win32 bookbot
 
   secrets:
     runs-on: ubuntu-latest

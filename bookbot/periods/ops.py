@@ -169,6 +169,7 @@ def periods_lock(inp: LockIn) -> LockOut:
 
 def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     period, reason = inp.period.strip(), " ".join(inp.reason.split())
+    kind: Literal["year", "month"]
     if YEAR.match(period):
         kind, first, last = "year", dt.date(int(period), 1, 1), dt.date(int(period), 12, 31)
     else:

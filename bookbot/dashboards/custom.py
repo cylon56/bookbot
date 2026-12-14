@@ -38,10 +38,12 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import yaml
 from beancount.core import convert, data, position, prices
+from beancount.core.amount import Amount
+from beancount.core.position import Cost
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from bookbot.dashboards.build import END, SLOT, START, VARIABLE
@@ -293,6 +295,7 @@ def embedded(text: str) -> str:
     """The JSON text in the slot of a dashboards.tsx text. NoSlot when there is none."""
     lines = text.splitlines(keepends=True)
     m = SLOT.fullmatch(lines[_slot(lines)].rstrip("\r\n"))
+    assert m is not None  # _slot raised NoSlot otherwise.
     try:
         value = json.loads(m.group(2))
     except ValueError:
@@ -308,7 +311,9 @@ def splice(text: str, json_text: str) -> str:
     i = _slot(lines)
     line = lines[i]
     eol = line[len(line.rstrip("\r\n")):]
-    keyword = SLOT.fullmatch(line.rstrip("\r\n")).group(1)
+    m = SLOT.fullmatch(line.rstrip("\r\n"))
+    assert m is not None  # _slot raised NoSlot otherwise.
+    keyword = m.group(1)
     lines[i] = f"{keyword} {VARIABLE} = {js_literal(json_text)};{eol}"
     return "".join(lines)
 
@@ -392,7 +397,9 @@ def facts_of(entries: list, currency: str) -> Facts:
     `convert(position, currency, date)`), and the month of the newest transaction. A posting with no price is left
     out of the numbers and kept in `unpriced`, so a panel can say so."""
     price_map = prices.build_price_map(entries)
-    rows, unpriced, newest = [], [], None
+    rows: list[Row] = []
+    unpriced: list[Row] = []
+    newest: dt.date | None = None
     for e in entries:
         if not isinstance(e, data.Transaction):
             continue
@@ -400,13 +407,16 @@ def facts_of(entries: list, currency: str) -> Facts:
         for p in e.postings:
             if not isinstance(getattr(p.units, "number", None), Decimal):
                 continue
-            amount = convert.convert_position(position.Position(p.units, p.cost), currency, price_map, e.date)
-            row = dict(date=e.date, month=(e.date.year, e.date.month), payee=e.payee or "",
-                       narration=e.narration or "", tags=frozenset(e.tags or ()), account=p.account)
+            # units holds a number (checked above); cost is a booked Cost or None in loaded entries.
+            held = position.Position(cast(Amount, p.units), cast("Cost | None", p.cost))
+            amount = convert.convert_position(held, currency, price_map, e.date)
             if amount.currency != currency or not isinstance(amount.number, Decimal):
-                unpriced.append(Row(**row, value=Decimal(0), currency=str(amount.currency)))
-                continue
-            rows.append(Row(**row, value=amount.number * _sign(p.account), currency=currency))
+                target, value, ccy = unpriced, Decimal(0), str(amount.currency)
+            else:
+                target, value, ccy = rows, amount.number * _sign(p.account), currency
+            target.append(Row(date=e.date, month=(e.date.year, e.date.month), payee=e.payee or "",
+                              narration=e.narration or "", tags=frozenset(e.tags or ()), account=p.account,
+                              value=value, currency=ccy))
     return Facts(currency=currency, this_month=(newest.year, newest.month) if newest else None, rows=rows,
                  unpriced=unpriced)
 
@@ -567,12 +577,12 @@ def evaluate_panel(panel: CustomPanel, facts: Facts) -> PanelResult:
         out.line = f"{title}: {money(total, ccy)} ({out.window}, {plural(len(rows), 'entry', 'entries')})"
     elif panel.kind == "monthly_trend":
         months = [add_months(now, -k) for k in range(panel.months - 1, -1, -1)]
-        sums = {m: Decimal(0) for m in months}
+        by_month = {m: Decimal(0) for m in months}
         for r, _ in rows:
-            sums[r.month] += r.value
-        total = sum(sums.values(), Decimal(0))
+            by_month[r.month] += r.value
+        total = sum(by_month.values(), Decimal(0))
         out.window = f"{month_name(months[0])} to {month_name(months[-1])}"
-        out.points = [Point(label=month_text(m), value=number(sums[m])) for m in months]
+        out.points = [Point(label=month_text(m), value=number(by_month[m])) for m in months]
         out.total, out.count = number(total), len(rows)
         out.line = f"{title}: {panel.months} months ({out.window}), total {money(total, ccy)}"
     elif panel.kind == "category_breakdown":

@@ -68,7 +68,8 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
     log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
     rows = plan(pipeline, status.last_good_runs(log) if log else {}, today, only=only, everything=everything,
                 trigger=trigger)
-    old = [StaleSource(source=s.id, name=s.name, age=s.age, stale_days=s.stale_days, how=s.how)
+    # An old source has an age and a stale_days (status.source_status): `or 0` only narrows the type.
+    old = [StaleSource(source=s.id, name=s.name, age=s.age or 0, stale_days=s.stale_days or 0, how=s.how)
            for s in status.source_status(pipeline, folder, today) if s.state == "old"]
     gaps = [f"{r.step}: lines from {r.gap[0]} to {r.gap[1]} may be missing. Fill them by an export."
             for r in rows if r.gap]
@@ -99,14 +100,14 @@ class StatusOut(BaseModel):
     started: str = ""
     phase: str = ""
     status: str = ""
-    commit: str = Field("", description="the short sha of the commit of the run. From the run log: the commit that "
-                        "added its entry, or `` when git here does not know it (the note says so)")
+    commit: str = Field(default="", description="the short sha of the commit of the run. From the run log: the "
+                        "commit that added its entry, or `` when git here does not know it (the note says so)")
     steps: dict[str, int] = Field(default_factory=dict, description="the number of steps for each status")
     failed: list[str] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
     source: str = Field("", description="where the result comes from: `state` (the status file of this machine), "
                         "`run log` (no status file here: the newest run of the run log in git), or `` (no run)")
-    note: str = Field("", description="a plain line when there is no status file on this machine")
+    note: str = Field(default="", description="a plain line when there is no status file on this machine")
 
 
 def _from_log(folder: Path, pipeline: Pipeline) -> StatusOut:
@@ -226,7 +227,7 @@ class ExecuteOut(BaseModel):
     commit: str = ""
     result_line: str = ""
     plan: PlanOut | None = None
-    would_commit: bool = Field(False, description="a dry run: the real run commits after the checks pass")
+    would_commit: bool = Field(default=False, description="a dry run: the real run commits after the checks pass")
     summary: str = Field("", description="in plain words: a dry run, what the real run would do; a real run, the "
                                          "new lines, the lines that wait and the commit")
     previews: list[StepPreview] = Field(default_factory=list, description="a dry run: the new lines of each due "

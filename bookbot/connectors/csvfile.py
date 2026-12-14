@@ -232,13 +232,13 @@ class Options(PostingOptions):
     out_values: list[str] = Field(default_factory=lambda: ["debit"])  # Values of the direction column for money out.
     pending_values: list[str] = Field(default_factory=lambda: ["pending"])
     decimal_comma: bool = False  # True: "1.234,56".
-    delimiter: str = Field(",", min_length=1, max_length=1)
+    delimiter: str = Field(default=",", min_length=1, max_length=1)
     encoding: str = "utf-8-sig"
-    skip_lines: int = Field(0, ge=0)  # Lines before the header.
+    skip_lines: int = Field(default=0, ge=0)  # Lines before the header.
     # Text at the start of the header line: the lines before it are left out (a summary of the bank). The text is
     # compared with no case, after the delimiters and spaces at the start of the line. Empty: the header is the first
     # line (after skip_lines).
-    header_starts_with: str = Field("", max_length=200)
+    header_starts_with: str = Field(default="", max_length=200)
     header: list[str] = Field(default_factory=list)  # The column names of a file with no header row.
     # Column -> values that leave the line out. "*": any value. "": an empty cell.
     skip_when: dict[str, list[str]] = Field(default_factory=dict)
@@ -249,8 +249,8 @@ class Options(PostingOptions):
     categories: dict[str, str] = Field(default_factory=dict)  # Category -> book account.
     since: dt.date | None = None  # Leave out the lines before this day (for example, before another feed starts).
     until: dt.date | None = None  # Leave out the lines after this day.
-    max_file_mb: int = Field(20, ge=1, le=200)
-    raw_keep_days: int = Field(90, ge=1)
+    max_file_mb: int = Field(default=20, ge=1, le=200)
+    raw_keep_days: int = Field(default=90, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -435,6 +435,8 @@ def canon(n: Decimal) -> str:
 
 # The connector.
 
+_Options = Options  # The class attribute CsvFile.Options shadows the name in the annotations of its methods.
+
 
 class CsvFile:
     name = "csv"
@@ -447,7 +449,7 @@ class CsvFile:
         opts = ctx.options
         return read_files(ctx, self.name, opts.files, opts.max_file_mb, opts.encoding)
 
-    def normalize(self, snap: Snapshot, opts: Options) -> Batch:
+    def normalize(self, snap: Snapshot, opts: _Options) -> Batch:
         """The records of a snapshot. Pure."""
         batch = Batch(alerts=list(snap.alerts), skipped=snap.skipped)
         balances: dict[str, tuple[dt.date, int, Decimal, str]] = {}  # ref -> (day, file number, balance, currency)
@@ -513,8 +515,8 @@ class CsvFile:
         for ref in sorted(unmapped):
             batch.counts["unmapped"] = batch.counts.get("unmapped", 0) + 1
             batch.counts["unmapped_rows"] = batch.counts.get("unmapped_rows", 0) + unmapped[ref]
-            rows = unmapped[ref]
-            batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}: {rows} row{'s' if rows != 1 else ''}"
+            n = unmapped[ref]
+            batch.alerts.append(f"NOT MAPPED: CSV account {clean_text(ref, 80)!r}: {n} row{'s' if n != 1 else ''}"
                                 " not read. Map it with mapping.set (accounts: the account key -> an Assets or "
                                 "Liabilities account), or list it in ignore_accounts.")
         for ref, (day, _, amount, cur) in sorted(balances.items()):
@@ -522,7 +524,7 @@ class CsvFile:
         batch.window_start = first_day
         return batch
 
-    def _rows(self, text: str, name: str, opts: Options, batch: Batch) -> list[tuple[int, dt.date, dict]] | None:
+    def _rows(self, text: str, name: str, opts: _Options, batch: Batch) -> list[tuple[int, dt.date, dict]] | None:
         """(line number, date, row) for each row with a date, in file order. None: the file cannot be read."""
         lines = text.splitlines(keepends=True)[opts.skip_lines:]
         before = opts.skip_lines  # Lines before the first line that the reader gets.
@@ -562,7 +564,7 @@ class CsvFile:
             out.append((n, day, row))
         return out
 
-    def _line(self, row: dict, day: dt.date, opts: Options, cats: dict, occurrences: dict
+    def _line(self, row: dict, day: dt.date, opts: _Options, cats: dict, occurrences: dict
               ) -> tuple[ImportedTxn | None, Decimal | None, bool]:
         """The line of a row, the balance after it, and whether the file gave its currency. (None, None, False): a
         row that skip_when or only_when leaves out. Raise ValueError for a bad row."""

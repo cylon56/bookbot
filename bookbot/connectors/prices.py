@@ -47,6 +47,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from typing import TypeAlias
 
 from beancount import loader
 from beancount.core import data
@@ -221,7 +222,7 @@ class Prices:
     source = "prices"
     needs_secret = False
     window_days = 7  # The days of a daily fetch when the step does not set window.days: a week always has a rate.
-    Options = Options
+    Options: TypeAlias = Options
 
     def __init__(self, http: Http | None = None) -> None:
         self.http = http  # None: using_http() of SimpleFIN when a test or a host app sets one, else prices_http.

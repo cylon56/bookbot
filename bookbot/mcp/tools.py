@@ -47,7 +47,7 @@ import shlex
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from pydantic import BaseModel, Field, create_model
 
@@ -291,7 +291,7 @@ def new_entries(previews: list[dict], most: int = NEW_ENTRIES) -> list[str]:
 
 
 def _named(fn: Callable, name: str, doc: str, params: list[inspect.Parameter], module: str = "") -> Callable:
-    fn.__signature__ = inspect.Signature(params, return_annotation=dict)
+    cast(Any, fn).__signature__ = inspect.Signature(params, return_annotation=dict)
     fn.__annotations__ = {**{p.name: p.annotation for p in params}, "return": dict}
     fn.__name__ = fn.__qualname__ = name
     fn.__doc__ = doc
@@ -510,6 +510,7 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
     async def ask(bookbot_plan: Annotated[_Plan, Resolve(plan)]):
         if bookbot_plan.kind != "ask":
             return None
+        assert bookbot_plan.preview is not None  # An "ask" plan has its preview.
         return Elicit(bookbot_plan.question, confirm_schema(bookbot_plan.preview.word))
 
     async def tool(ctx=None, bookbot_plan: _Plan | None = None, bookbot_answer=None, **kwargs):
@@ -520,9 +521,11 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         if p.kind == "direct":
             return await _value(write(preview=None, **kwargs))
         if p.kind == "stop":
+            assert p.error is not None  # A "stop" plan has its error.
             raise p.error
         if p.kind == "refused":
             return p.result
+        assert p.preview is not None  # An "ask" plan has its preview.
         word_now = p.preview.word
         if not questions.close(p.key, p.request):
             raise PermissionError(f"Request {p.request} was answered already, or it is too old. Nothing was written. "
@@ -542,7 +545,7 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         asker.confirmed(word_now)
         return await _value(write(preview=now, **kwargs))
 
-    plan.__signature__ = inspect.Signature(
+    cast(Any, plan).__signature__ = inspect.Signature(
         [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=context_type)]
         + [p.replace(default=inspect.Parameter.empty) for p in params], return_annotation=_Plan)
     plan.__annotations__ = {"ctx": context_type, **{p.name: p.annotation for p in params}, "return": _Plan}

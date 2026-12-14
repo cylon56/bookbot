@@ -237,14 +237,15 @@ class PostingOptions(BaseModel):
     pending: Literal["skip", "file"] = "skip"  # file: write pending lines as notes to pending_out.
     pending_out: str = ""
     balances: Literal["verify", "observe", "off"] = "verify"
-    balance_every_days: int = Field(7, ge=1)  # At most one balance entry for an account in this many days.
+    balance_every_days: int = Field(default=7, ge=1)  # At most one balance entry for an account in this many days.
     accounts: dict[str, AccountMap] = Field(default_factory=dict)  # Account id at the service -> book account.
     ignore_accounts: list[str] = Field(default_factory=list)  # Account ids to leave out, with no alert.
     rules: str = ""  # A rule file (YAML, section `rules`), from the repo root. Empty: no rules.
     unmatched_out: str = "Expenses:Uncategorized"  # The other account of money out that no rule matches.
     unmatched_in: str = "Income:Uncategorized"  # The other account of money in that no rule matches.
-    rotation_days: int = Field(3, ge=0)  # A new id with the same account, amount and text within this many days of
-    #                                      a line whose id is gone from the response: a possible duplicate.
+    # A new id with the same account, amount and text within this many days of a line whose id is gone from the
+    # response: a possible duplicate.
+    rotation_days: int = Field(default=3, ge=0)
     timezone: str = ""  # The time zone of the dates (IANA name). Empty: the time zone of this machine.
     known_ids: list[KnownId] = Field(default_factory=list)  # Ids that an older importer wrote (KnownId).
     # A data-only mappings file (bookbot.connectors.mappings), from the repo root: its entry for this step adds to
@@ -277,7 +278,7 @@ class PostingOptions(BaseModel):
 class Connector(Protocol):
     name: ClassVar[str]
     source: ClassVar[str]
-    Options: ClassVar[type[PostingOptions]]
+    Options: ClassVar[type[BaseModel]]
 
     def fetch(self, ctx: FetchContext) -> Snapshot: ...  # ctx.options holds the checked options.
 
@@ -340,7 +341,7 @@ def _target(name: str, root: Path | None) -> str:
                          "plugin is <plugin>.<name>; a connector of the repo is a path package.module:Class")
 
 
-def load_connector(name: str, root: Path | str | None = None) -> type:
+def load_connector(name: str, root: Path | str | None = None) -> type[Connector]:
     """The connector class for a name (see the lookup order at the top), for the repo at root (default: the repo of
     the current folder)."""
     target = _target(name, Path(root) if root else None)
@@ -355,7 +356,7 @@ def load_connector(name: str, root: Path | str | None = None) -> type:
     return cls
 
 
-def check_options(name: str, options: dict, root: Path | str | None = None, step: str = "") -> PostingOptions:
+def check_options(name: str, options: dict, root: Path | str | None = None, step: str = "") -> BaseModel:
     """The options of a step, checked by the Options model of its connector. With the step id and the root, the
     entry of the step in its `mappings` file (if the options name one and it exists) is merged in
     (bookbot.connectors.mappings.merged): the inline options win."""
@@ -365,7 +366,8 @@ def check_options(name: str, options: dict, root: Path | str | None = None, step
     except ValidationError as e:
         raise ConnectorError(f"connector {name}: bad options: " + "; ".join(
             f"{'.'.join(map(str, err['loc'])) or 'options'}: {err['msg']}" for err in e.errors())) from None
-    if step and root is not None and getattr(opts, "mappings", ""):
+    if (step and root is not None and isinstance(opts, PostingOptions)
+            and issubclass(cls.Options, PostingOptions) and opts.mappings):
         from bookbot.connectors.mappings import merged
 
         opts = merged(cls.Options, opts, step, Path(root))

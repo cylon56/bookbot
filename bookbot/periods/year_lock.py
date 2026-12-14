@@ -30,8 +30,10 @@ import datetime as dt
 import hashlib
 import re
 from pathlib import Path
+from typing import cast
 
 from beancount.core import data
+from beancount.core.amount import Amount
 
 __plugins__ = ["year_lock"]
 
@@ -40,7 +42,8 @@ SHOW = 8  # Changed entries to name in an error.
 
 
 def parse_options(config: str | None) -> tuple[re.Pattern | None, frozenset[str]]:
-    scope, customs = None, frozenset()
+    scope: re.Pattern | None = None
+    customs: frozenset[str] = frozenset()
     for part in (config or "").split(";"):
         key, _, value = part.strip().partition("=")
         if key == "scope" and value:
@@ -53,9 +56,11 @@ def parse_options(config: str | None) -> tuple[re.Pattern | None, frozenset[str]
 def _posting(p: data.Posting) -> str:
     cost = ""
     if p.cost is not None:
-        cost = f"{{{p.cost.number} {p.cost.currency} {p.cost.date}}}"
+        held = cast(data.Cost, p.cost)  # Loaded entries are booked: a Cost, not a CostSpec.
+        cost = f"{{{held.number} {held.currency} {held.date}}}"
     price = f"@{p.price.number} {p.price.currency}" if p.price is not None else ""
-    return f"{p.account}|{p.units.number}|{p.units.currency}|{cost}|{price}"
+    units = cast(Amount, p.units)  # Loaded entries are booked: each posting has its units.
+    return f"{p.account}|{units.number}|{units.currency}|{cost}|{price}"
 
 
 def _line_v1(e) -> str | None:

@@ -50,13 +50,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 FILES = Path(__file__).resolve().parent / "files"
 DASHBOARDS = Path(__file__).resolve().parent / "dashboards" / "dashboards.tsx"  # Built from dashboards/src (build_dashboards).
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 # The demo data: bean-example with these arguments. Two full years; the first one is locked.
-DEMO = {"begin": "2024-01-01", "end": "2025-12-31", "birth": "1980-05-12", "seed": 2024}
-DEMO_LOCK = {"period": "2024", "on": "2025-04-15", "reason": "Demo: the books of 2024 are final"}
+DEMO: dict[str, Any] = {"begin": "2024-01-01", "end": "2025-12-31", "birth": "1980-05-12", "seed": 2024}
+DEMO_LOCK: dict[str, Any] = {"period": "2024", "on": "2025-04-15", "reason": "Demo: the books of 2024 are final"}
 DEMO_TITLE = "Demo books (invented data from bean-example)"
 ENTRY = re.compile(r"^(\d{4})-\d{2}-\d{2}\s+(\S+)")
 GENERATOR = "import sys; from beancount.scripts.example import main; sys.exit(main())"
@@ -162,7 +163,9 @@ def generate_example() -> str:
 def split_example(text: str) -> tuple[str, str, dict[int, str]]:
     """(accounts, prices, {year: entries}) of a bean-example file. Each entry keeps its text as the generator wrote
     it. Options, comments and headings are left out: the main file has its own options."""
-    accounts, prices, years = [], [], {}
+    accounts: list[list[str]] = []
+    prices: list[list[str]] = []
+    years: dict[int, list[list[str]]] = {}
     block: list[str] | None = None
     for line in text.splitlines():
         m = ENTRY.match(line)
@@ -226,7 +229,8 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
         raise InitError(f"{target} has {len(there)} of the files already ({', '.join(there[:5])}"
                         f"{', ...' if len(there) > 5 else ''}). bookbot init does not overwrite a file. Use a new "
                         "folder, or move those files away")
-    out = {"ok": True, "root": str(target), "book": name, "demo": demo, "household": household, "dry_run": dry_run,
+    out: dict[str, Any] = {"ok": True, "root": str(target), "book": name, "demo": demo, "household": household,
+                           "dry_run": dry_run,
            "uv": uv, "files": sorted([*files, snapshot_rel]), "locked": [], "checks": None}
     if dry_run:
         return out

@@ -22,7 +22,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -643,7 +643,8 @@ def year_file(ledger: Ledger, year: int) -> Path:
 
 def _postings(ledger: Ledger, specs: list[PostingSpec], day: dt.date) -> list[tuple[str, Decimal, str]]:
     default = ledger.currency()
-    rows, missing = [], []
+    rows: list[tuple[str, Decimal | None, str]] = []
+    missing: list[int] = []
     for n, spec in enumerate(specs, 1):
         account = _open(ledger, spec.account, day)
         currency = spec.currency.strip() or default
@@ -653,32 +654,32 @@ def _postings(ledger: Ledger, specs: list[PostingSpec], day: dt.date) -> list[tu
             raise OpError(f"posting {n}: {currency!r} is not a currency")
         if not spec.amount.strip():
             missing.append(n - 1)
-            rows.append([account, None, currency])
+            rows.append((account, None, currency))
             continue
         amount = core.number_of(spec.amount, f"amount of posting {n}")
         if amount == 0:
             raise OpError(f"posting {n}: the amount is 0")
-        rows.append([account, amount, currency])
+        rows.append((account, amount, currency))
     if len(missing) > 1:
         raise OpError("at most one posting may leave out its amount (it gets the balance)")
     sums: dict[str, Decimal] = defaultdict(Decimal)
-    for _account, amount, currency in rows:
-        if amount is not None:
-            sums[currency] += amount
+    for _account, value, currency in rows:
+        if value is not None:
+            sums[currency] += value
     if missing:
         row = rows[missing[0]]
         if set(sums) != {row[2]}:
             raise OpError("the posting with no amount gets the balance, so the other postings must be in its currency")
         if sums[row[2]] == 0:
             raise OpError("the other postings balance already: the posting with no amount would be 0")
-        row[1] = -sums[row[2]]
+        rows[missing[0]] = (row[0], -sums[row[2]], row[2])
     else:
         off = {c: s for c, s in sums.items() if s != 0}
         if off:
             raise OpError("the postings do not balance: " + ", ".join(f"{core.amount_text(s)} {c}" for c, s in
                                                                       sorted(off.items()))
                           + " left over. Nothing was written")
-    return [(a, n, c) for a, n, c in rows]
+    return [(a, cast(Decimal, n), c) for a, n, c in rows]  # Every amount is set: the one missing got the balance.
 
 
 def _add_plan(ledger: Ledger, inp: AddIn) -> Plan:
@@ -879,6 +880,7 @@ def insert_rule(text: str, item: list[str]) -> str:
         return (text.rstrip("\r\n") + eol if text.strip() else "") + "rules:" + eol + "".join(
             indent + x + eol for x in item)
     m = RULES_KEY.match(lines[at].rstrip("\r\n"))
+    assert m is not None  # `at` is the line RULES_KEY matched.
     indent = "  "
     if m.group(1):  # rules: []
         lines[at] = "rules:" + (f" {m.group(2)}" if m.group(2) else "") + eol
@@ -963,15 +965,15 @@ def _rule_plan(ledger: Ledger, inp: RuleIn) -> Plan:
         return []
 
     matched, conflicts, waiting_count = [], [], 0
-    for e in sorted(ledger.transactions(), key=lambda e: e.date, reverse=True):
-        if exact_key(e.payee or "") != key:
+    for tx in sorted(ledger.transactions(), key=lambda e: e.date, reverse=True):
+        if exact_key(tx.payee or "") != key:
             continue
-        cats = [p.account for p in e.postings if not p.account.startswith(FUNDING)]
-        side = core.funding(e)
+        cats = [p.account for p in tx.postings if not p.account.startswith(FUNDING)]
+        side = core.funding(tx)
         amount = core.amount_line(side[0]) if side else ""
-        line = f"{e.date}  {e.payee}  {amount}  -> {', '.join(cats) or '(no category)'}"
+        line = f"{tx.date}  {tx.payee}  {amount}  -> {', '.join(cats) or '(no category)'}"
         matched.append(line)
-        if core.waiting(e):
+        if core.waiting(tx):
             waiting_count += 1
         elif set(cats) != {target}:
             conflicts.append(line)

@@ -68,7 +68,9 @@ def slugify(text: str) -> str:
 def free_port(start: int, taken: Callable[[int], bool] | None = None) -> int:
     """The first port from start that nothing listens on (bookbot.doctor.port_taken), on 127.0.0.1."""
     if taken is None:
-        from bookbot.doctor import port_taken as taken
+        from bookbot.doctor import port_taken
+
+        taken = port_taken
     for port in range(start, min(start + PORTS_TRIED, 65536)):
         if not taken(port):
             return port

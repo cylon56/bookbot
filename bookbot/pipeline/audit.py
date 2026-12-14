@@ -17,6 +17,7 @@ its people, and it knows the gap: there, a commit that carries any well-formed s
 
 import datetime as dt
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -64,7 +65,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 def audit_commits(root: Path, allowed, since_days: int = 8, authors: list[str] | None = None,
-                  today: dt.date | None = None, trust: list[str] | tuple[str, ...] = ()) -> AuditOut:
+                  today: dt.date | None = None, trust: Sequence[str] = ()) -> AuditOut:
     """The commits of the last since_days that match, and those that changed a path outside `allowed(path)`.
     trust: the signature statuses, of E and U, that are not audited (see the module text). Default: none."""
     unknown = sorted(set(trust) - set(TRUSTABLE))

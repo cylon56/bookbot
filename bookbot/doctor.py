@@ -34,6 +34,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import bookbot
+from bookbot.config import BookSet
 
 REPO_URL = "https://github.com/cylon56/bookbot"
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
@@ -296,7 +297,7 @@ def fava_row() -> Row:
 # The books
 
 
-def books_rows(root: Path | None) -> tuple[list[Row], object | None]:
+def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     from bookbot.config import ConfigError, find_root, load_books
 
     try:

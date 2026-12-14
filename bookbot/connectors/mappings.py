@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -315,7 +316,7 @@ def _inline(step) -> tuple[dict[str, str], dict[str, str], list[str]]:
 
 class ListIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    root: str | None = Field(None, description=ROOT_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class StepMapping(BaseModel):
@@ -387,7 +388,7 @@ def mapping_list(inp: ListIn) -> ListOut:
 
 class SetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    book: str = Field("", description=BOOK_HELP)
+    book: str = Field(default="", description=BOOK_HELP)
     step: str = Field(description="the id of the connector step of sources.yaml", pattern=STEP_ID)
     accounts: dict[str, str] = Field(default_factory=dict, description="bank or export account label -> an open "
                                      "Assets or Liabilities account of the book; an empty value removes the mapping")
@@ -395,11 +396,11 @@ class SetIn(BaseModel):
                                        "Expenses or Income account, or a transfer account (Assets:Transfers:..., "
                                        "Assets:Cash); never another bank, card or equity account. An empty value "
                                        "removes the mapping (steps that read a category: csv, qif)")
-    ignore_accounts: list[str] | None = Field(None, description="bank or export account labels to skip")
-    unignore_accounts: list[str] | None = Field(None, description="labels to take off the skip list")
-    commit: bool = Field(False, description=COMMIT_HELP)
-    dry_run: bool = Field(True, description=DRY_HELP)
-    root: str | None = Field(None, description=ROOT_HELP)
+    ignore_accounts: list[str] | None = Field(default=None, description="bank or export account labels to skip")
+    unignore_accounts: list[str] | None = Field(default=None, description="labels to take off the skip list")
+    commit: bool = Field(default=False, description=COMMIT_HELP)
+    dry_run: bool = Field(default=True, description=DRY_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class SetOut(core.WriteOut):
@@ -467,7 +468,8 @@ def _set_plan(ledger: Ledger, inp: SetIn) -> Plan:
     except ValueError as e:
         raise OpError(f"{e}. Fix it by hand first. Nothing was written") from None
     entry = doc.steps.get(sid, StepMappings())
-    accounts = {k: v.account for k, v in entry.accounts.items()}
+    # Label -> account text. Any: StepMappings reads a plain account text as an AccountTarget (a before-validator).
+    accounts: dict[str, Any] = {k: v.account for k, v in entry.accounts.items()}
     cats = dict(entry.categories)
     ignore = list(entry.ignore_accounts)
     previews: list[str] = []
@@ -512,7 +514,7 @@ def _set_plan(ledger: Ledger, inp: SetIn) -> Plan:
         previews.append(f"Account {q(label)} -> {account}" + (f" (was {was})" if was else ""))
     for raw, account in inp.categories.items():
         label = _label_of(raw, "category label")
-        if not has_categories:
+        if step is not None and not has_categories:  # No step: has_categories is True.
             raise OpError(f"the step {sid} uses the {step.connector} connector, which reads no category column: "
                           "categories do not apply")
         if label.casefold() in {k.casefold() for k in inline_cats}:
@@ -572,6 +574,8 @@ def _set_plan(ledger: Ledger, inp: SetIn) -> Plan:
             try:
                 cls = load_connector(step.connector, root).Options
                 opts = cls.model_validate(step.options or {})
+                if not issubclass(cls, PostingOptions) or not isinstance(opts, PostingOptions):
+                    return [f"the step {sid} ({step.connector}) does not use data mappings"]
                 merge_entry(cls, opts, sid, back.steps.get(sid, StepMappings()))
             except (ConnectorError, ValidationError, ValueError) as e:
                 return [f"the step {sid} cannot use the new mappings: {' '.join(str(e).split())[:200]}"]

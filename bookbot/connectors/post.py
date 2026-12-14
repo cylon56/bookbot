@@ -242,13 +242,24 @@ def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: lis
         if isinstance(e, data.Transaction) and e.date < on:
             for p in e.postings:
                 if _under(p.account, account) and p.units is not None and p.units.currency == currency:
-                    total += p.units.number
+                    number = p.units.number
+                    if number is None:  # A loaded book has every number; None raised TypeError on the sum before.
+                        raise TypeError(f"a posting of {p.account} on {e.date} has no number")
+                    total += number
     return total + sum((a for d, a in extra if d < on), Decimal(0))
+
+
+def _exponent(n: Decimal) -> int:
+    """The exponent of a finite amount. NaN or infinity: TypeError, as comparing its 'n'/'N'/'F' exponent did."""
+    exponent = n.as_tuple().exponent
+    if not isinstance(exponent, int):
+        raise TypeError(f"not a finite amount: {n}")
+    return exponent
 
 
 def _amount(n: Decimal) -> str:
     """Plain digits, at least two after the point: never an exponent ("1E-7"), which Beancount cannot read."""
-    return format(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n, "f")
+    return format(n.quantize(Decimal("0.01")) if _exponent(n) > -2 else n, "f")
 
 
 def inactive(idx: Index, account: str, day: dt.date) -> str:
@@ -506,7 +517,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         res.alerts.append(f"CLOSED PERIOD: {counts['closed']} new line(s) in a closed year or month were not imported. "
                           "A person must add them.")
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
-    entries: list[tuple[tuple, str, ImportedTxn]] = []
+    entries: list[tuple[tuple, str, ImportedTxn | None]] = []  # None: a balance or observed entry.
     posted: list[tuple[ImportedTxn, str, str]] = []
     # (account, currency) -> (date, amount): both legs of each new line.
     new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)
@@ -528,7 +539,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         hint = "" if rule else str(t.extra.get("to") or "")
         why = "" if rule or not hint else str(t.extra.get("why") or "connector")
         unmatched = opts.unmatched_out if t.amount < 0 else opts.unmatched_in
-        other = (rules.target(rule, cand) if rule else None) or hint or unmatched
+        other = (rules.target(rule, cand) if rule and rules is not None else None) or hint or unmatched
         if other == account and (rule or hint):  # A rule or a category map that books a line to its own account.
             res.alerts.append(f"SELF POSTING: {'the rule ' + rule.id if rule else 'the category map'} sends the line "
                               f"{t.date} {t.import_id} to {account}, its own bank or card account. It waits for a "
@@ -584,7 +595,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, extra)
         # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last
         # digit.
-        places = Decimal(1).scaleb(min(-2, b.amount.as_tuple().exponent))
+        places = Decimal(1).scaleb(min(-2, _exponent(b.amount)))
         holds = book_amount.quantize(places) == b.amount.quantize(places)
         if not holds:  # Each run says it. An entry is written at most once in balance_every_days.
             counts["balances_drift"] += 1

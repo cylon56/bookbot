@@ -20,6 +20,7 @@ import subprocess
 from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from beancount.core import data
 from beancount.parser import parser, printer
@@ -294,7 +295,7 @@ def _head_text(root: Path, path: str) -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
-def _entries_of(text: str) -> tuple[Counter, dict[str, object]]:
+def _entries_of(text: str) -> tuple[Counter, dict[str, data.Directive]]:
     """The entries of a ledger text by their printed form (no file, no line): how many of each (two equal entries
     count two), and one entry of each form."""
     entries, _, _ = parser.parse_string(text)
@@ -339,6 +340,7 @@ def locked_changes(root: Path, books: BookSet, files: list[str]) -> list[str]:
                 or path.is_relative_to(x.book.main_path.resolve().parent)] or ledgers
         for key in (before - after) + (after - before):
             entry = one.get(key) or two.get(key)
+            assert entry is not None  # key is in the Counter of one text or the other.
             for ledger in mine:
                 why = ledger.locked(entry.date)
                 if why:
@@ -408,14 +410,16 @@ def _undo(books: BookSet, dry_run: bool) -> dict:
     if check.refused:
         raise OpError(f"changes.undo cannot undo the last change: {check.refused}. Nothing was changed")
     head = check.commit
+    assert head is not None  # undo_check sets the commit whenever it does not refuse.
     files = head.files
     changes = {root / f: _parent_text(root, f) for f in files}
     locked = locked_changes(root, books, files) + unlocks(books, changes)
     if locked:
         raise OpError(f"undoing the commit {head.short} would change a locked period ({'; '.join(locked)}). A change "
                       "of a closed period is not a task: the owner decides it, outside bookbot. Nothing was changed")
-    base = {"ok": True, "dry_run": dry_run, "files": files, "reverted": head.hash, "subject": head.subject,
-            "previews": [f"Undo {head.short} ({head.date}): {head.subject}", *(f"File: {f}" for f in files)]}
+    base: dict[str, Any] = {
+        "ok": True, "dry_run": dry_run, "files": files, "reverted": head.hash, "subject": head.subject,
+        "previews": [f"Undo {head.short} ({head.date}): {head.subject}", *(f"File: {f}" for f in files)]}
     result = {**WriteOut(**base).model_dump(), **base}
     if dry_run:
         problems = []

@@ -324,10 +324,11 @@ def check_owner_file(path: Path) -> None:
     the file is outside the user's profile (_check_windows)."""
     if os.environ.get(TRUST_ENV) == "1":
         return
-    if _no_owner_ids():
+    geteuid = getattr(os, "geteuid", None)
+    if _no_owner_ids() or geteuid is None:
         _check_windows([path], "the code that it names")
         return
-    if path.stat().st_uid != os.geteuid():
+    if path.stat().st_uid != geteuid():
         raise UntrustedRoot(f"{path} belongs to another user, so bookbot does not import the code that it names. If "
                             f"you trust it, set {TRUST_ENV}=1.")
 
@@ -338,11 +339,12 @@ def check_owner(folder: Path) -> None:
     when the folder is outside the user's profile (_check_windows)."""
     if os.environ.get(TRUST_ENV) == "1":
         return
-    if _no_owner_ids():
+    geteuid = getattr(os, "geteuid", None)
+    if _no_owner_ids() or geteuid is None:
         _check_windows([folder / CONFIG_NAME, folder], f"the {CONFIG_NAME} of {folder}: it names commands and "
                        "modules that bookbot runs")
         return
-    me = os.geteuid()
+    me = geteuid()
     for path in (folder / CONFIG_NAME, folder):
         if path.stat().st_uid != me:
             raise UntrustedRoot(
@@ -415,9 +417,13 @@ def _load(root: str) -> BookSet:
         # plugins.doctor says to quote the name.
         plugins = {(k if isinstance(k, str) else str(k).lower()): v for k, v in plugins.items()}
     try:
-        return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
-                       plugins=plugins,
-                       tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+        # The raw values of books.yaml: pydantic validates them into their models (Names, FavaConfig...).
+        fields: dict[str, Any] = {
+            "root": Path(root), "owner": raw.get("owner"), "mcp": raw.get("mcp"), "checks": raw.get("checks") or [],
+            "operations": raw.get("operations") or [], "plugins": plugins, "tasks": raw.get("tasks") or [],
+            "names": raw.get("names") or {}, "fava": raw.get("fava") or {}, "facts": raw.get("facts") or {},
+            "books": books}
+        return BookSet(**fields)
     except ValidationError as e:
         raise ConfigError(f"{path}: {_problems(e)}") from None
 

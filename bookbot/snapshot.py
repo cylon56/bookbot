@@ -36,6 +36,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from beancount import loader
 from beancount.core import data
@@ -200,7 +201,7 @@ def of_book(entries, errors, options_map=None, *, core_only: bool = False, upto:
     price). seal_all (a written snapshot, check_of): add them also with no price entry at all ("prices": {}), so a
     price added later to a closed period is a difference. With neither, the keys are those of bookbot 0.5.0.
     core_only and upto: the fast path of the default check (digests); a written snapshot never uses it."""
-    snap = {"errors": len(errors), "closed_upto": closed_upto(entries),
+    snap: dict[str, Any] = {"errors": len(errors), "closed_upto": closed_upto(entries),
             "years": digests(entries, core_only=core_only, upto=upto)}
     months = month_digests(entries, month_lock.book_options(entries, options_map), core_only=core_only)
     if months:
@@ -324,7 +325,7 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
     differences = compare(old, new, everything=True) if old is not None else []
     # No digest changed: keep the file. A file of bookbot 0.5.0 (no price seal) stays as it is too, until a digest
     # changes; then the new file seals the prices.
-    kept = raw if raw is not None and old in (new, _without_seal(new, old)) else {**new, **versions()}
+    kept = raw if raw is not None and old in (new, _without_seal(new, old or {})) else {**new, **versions()}
     text = json.dumps(kept, indent=1, sort_keys=True) + "\n"
     changed = write_generated(path, text, dry_run=dry_run or bool(refused))
     return {"refused": refused, "changed": changed, "differences": differences}

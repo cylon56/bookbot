@@ -69,7 +69,8 @@ def sh(cmd: list[str], cwd: Path | str, timeout: float = 120, strip: bool = True
             proc.kill()
             proc.wait()  # Not communicate: a child process that holds the pipes would make it wait.
             for pipe in (proc.stdout, proc.stderr):
-                pipe.close()
+                if pipe is not None:
+                    pipe.close()
         if isinstance(exc, subprocess.TimeoutExpired):
             return TIMED_OUT, f"Timed out after {timeout} s"
         raise

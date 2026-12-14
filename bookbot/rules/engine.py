@@ -112,7 +112,7 @@ class Match(_Model):
     categories: tuple[str, ...] = ()
     min: Decimal | None = None  # Inclusive.
     max: Decimal | None = None  # Inclusive.
-    multiple_of: Decimal | None = Field(None, gt=0)
+    multiple_of: Decimal | None = Field(default=None, gt=0)
     since: dt.date | None = None  # The first day, inclusive.
     until: dt.date | None = None  # The last day, inclusive.
 

@@ -82,11 +82,11 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
         return value
     if platform == "win32":
         service, _, account = name.partition("/")
-        value = (CredentialManager() if store_ is None else store_).read(service, account or SERVICE)
-        if not value:
+        stored = (CredentialManager() if store_ is None else store_).read(service, account or SERVICE)
+        if not stored:
             raise SecretError(f"no secret {name!r} in the Credential Manager. Store it first"
                               + (f" ({hint})" if hint else ""))
-        return value
+        return stored
     cmd = _keychain_cmd(name, platform, env)
     try:
         out = run(cmd, capture_output=True, text=True, check=False, timeout=30, encoding="utf-8", errors="replace")
@@ -201,7 +201,8 @@ class CredentialManager:
             except (AttributeError, OSError) as e:
                 raise SecretError(f"no Windows Credential Manager here ({type(e).__name__})") from None
         self.api = advapi32
-        self.last_error = last_error or getattr(ctypes, "get_last_error", lambda: 0)
+        fallback: Callable[[], int] = getattr(ctypes, "get_last_error", lambda: 0)
+        self.last_error: Callable[[], int] = last_error or fallback
         self.CREDENTIALW = _credential_type()
         declare(self.api, self.CREDENTIALW)
 
@@ -220,7 +221,7 @@ class CredentialManager:
         finally:
             self.api.CredFree(found)
 
-    def _targets(self, service: str, account: str) -> list[str]:
+    def _targets(self, service: str, account: str) -> list[tuple[str, str]]:
         """The credentials of SERVICE/ACCOUNT that exist: ours (ACCOUNT@SERVICE), then the plain service name when its
         user is ACCOUNT (as keyring writes the first user of a service)."""
         out = []

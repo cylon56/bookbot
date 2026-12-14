@@ -37,6 +37,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from bookbot import platform
 from bookbot.mcp import setup
 
 SETTINGS = ".claude/settings.json"
@@ -132,7 +133,7 @@ def _write_record(root: Path, record: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
-        os.replace(tmp, path)
+        platform.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

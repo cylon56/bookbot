@@ -5,6 +5,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from bookbot import platform
+
 
 def replace_file(path, text: str) -> None:
     """Write text to path through a temp file with a random name in the same folder, then replace the file in one
@@ -22,11 +24,22 @@ def replace_bytes(path, content: bytes) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(content)
         os.chmod(tmp, path.stat().st_mode & 0o7777 if path.exists() else 0o644)
-        os.replace(tmp, path)
+        platform.replace(tmp, path)  # On Windows: tried again while another program has the file open.
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def ignored_folder(folder) -> Path:
+    """Make a folder of run state (the lock folder, .ingest/) with a .gitignore of `*` in it, so it stays out of git
+    in every copy of the repo. Return it."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    ignore = folder / ".gitignore"
+    if not ignore.exists():
+        write_generated(ignore, "*\n")
+    return folder
 
 
 def write_generated(path, text: str, *, dry_run: bool = False) -> bool:

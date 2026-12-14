@@ -21,6 +21,8 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CONFIG_NAME = "books.yaml"
+# Not a book id: the top-level keys of the snapshot file that record the versions that wrote it (bookbot.snapshot).
+RESERVED_BOOK_IDS = ("bookbot_version", "beancount_version")
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
 
 
@@ -393,6 +395,10 @@ def _load(root: str) -> BookSet:
     for book_id, spec in (raw.get("books") or {}).items():
         if not isinstance(spec or {}, dict):
             raise ConfigError(f"{path}: books.{book_id}: a book must be a mapping")
+        if book_id in RESERVED_BOOK_IDS:
+            raise ConfigError(f"{path}: books.{book_id}: this id is reserved (the snapshot file records the versions "
+                              f"of bookbot and Beancount under {' and '.join(RESERVED_BOOK_IDS)}). Name the book "
+                              "otherwise")
         spec = dict(spec or {})
         fixed = sorted(k for k in ("id", "root") if k in spec)
         if fixed:

@@ -49,6 +49,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bookbot import platform as _platform
+
 CLIENTS = ("claude-code", "claude-desktop", "opencode", "generic")
 SCOPES = ("project", "local")
 PROJECT_SERVER = "books"  # The name of the server in .mcp.json (bookbot init writes it).
@@ -246,7 +248,7 @@ def _write(change: Change, stamp: str) -> str:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(change.after, indent=2) + "\n")
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        _platform.replace(tmp, path)  # On Windows: tried again while Claude Desktop has the file open.
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -314,22 +316,16 @@ def commit_note(changes: list[Change]) -> str:
             + "use `--scope local`: it writes only your own ~/.claude.json and leaves .mcp.json as it is.")
 
 
-WINDOWS_NOTE = ("native Windows is not supported for tokens yet: `bookbot mcp token mint` (the token store and its "
-                "lock, the keychain) needs Linux or macOS. Run bookbot in WSL (docs/agents.md#windows). A token minted "
-                "there can reach this server through `mcp.token: env:BOOKBOT_MCP_TOKEN` in books.yaml and the "
-                "server's environment; or `mcp.require_token: false` starts the server with no token (stdio, one "
-                "person, one machine: docs/mcp.md).")
-
-
 def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True, home: Path | None = None,
         command: str = "", read_only: bool = False, platform: str | None = None) -> dict:
     """Plan the setup and, with dry_run false, write it. The result as data. platform: sys.platform (for a test).
-    On Windows, `platform_note` says that the token needs WSL or an env: reference (WINDOWS_NOTE)."""
+    `platform_note`: a note for this system, empty when there is none (native Windows has the token store, its lock
+    and the Credential Manager now, so it needs no note)."""
     platform = platform or sys.platform
     ref, note = token_state(Path(root))
     changes = plan(root, client, scope, home=home, command=command, read_only=read_only, keep_env=not ref,
                    platform=platform)
-    platform_note = WINDOWS_NOTE if platform == "win32" else ""
+    platform_note = ""
     if client == "generic":
         server = {"command": server_command(command),
                   "args": ["--root", str(Path(root).resolve()), *(["--read-only"] if read_only else [])]}

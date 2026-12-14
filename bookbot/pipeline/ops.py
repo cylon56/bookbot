@@ -185,7 +185,7 @@ def pipeline_run(inp: RunIn) -> RunOut:
         return RunOut(ok=True, started=False, message="dry run: nothing started", plan=_plan(folder, pipeline, dt.date.today()))
     try:
         pid = status.start(pipeline, folder, inp.trigger)
-    except status.RunBusy as e:
+    except (status.RunBusy, status.RunNotStarted) as e:
         return RunOut(ok=False, started=False, message=str(e))
     return RunOut(ok=True, started=True, pid=pid, message="started. Follow it with pipeline.status.")
 

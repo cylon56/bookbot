@@ -12,8 +12,8 @@ pen.**
 
 [Start with Claude](#start-with-claude) · [Five-minute demo](#terminal-demo) · [Keep it local](#keep-it-local)
 
-<sub>macOS and Linux today. Windows: use WSL, untested in v0.5.0
-([docs/agents.md](docs/agents.md#windows)). Native Windows is planned.</sub>
+<sub>macOS and Linux. Native Windows comes in the next release, tested in CI (Python 3.13) and not yet by hand; WSL
+works too ([docs/agents.md](docs/agents.md#windows)).</sub>
 
 ## See your month
 
@@ -189,8 +189,9 @@ uv run bookbot init .
 `bookbot init` sees the project and writes `.mcp.json` and `.pre-commit-config.yaml` with `uv run ...`
 ([docs/init.md](docs/init.md)).
 
-- Python 3.11 or later, on Linux or macOS. Native Windows is not supported in v0.5.0; use WSL
-  ([docs/agents.md](docs/agents.md#windows)). Native Windows is planned.
+- Python 3.11 or later, on Linux or macOS. Native Windows is in the next release: CI tests Python 3.13 there
+  (Beancount 3.2.3 has `win_amd64` wheels for Python 3.11 to 3.14). v0.5.0 needs WSL there
+  ([docs/agents.md](docs/agents.md#windows)).
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 

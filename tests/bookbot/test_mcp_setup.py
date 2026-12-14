@@ -222,11 +222,11 @@ def test_claude_desktop_plan_on_windows_writes_the_appdata_config(books):
     assert changes[0].after["mcpServers"]["bookbot"]["args"] == ["--root", str(root)]
 
 
-def test_setup_on_windows_says_that_tokens_need_wsl_or_an_env_reference(books):
+def test_setup_on_native_windows_has_no_wsl_caveat_for_tokens(books):
+    """Native Windows has the token store, its lock and the Credential Manager: no note sends the owner to WSL."""
     root, home = books
     out = setup.run(root, "claude-desktop", home=home, command=CMD, platform="win32")
-    assert "docs/agents.md#windows" in out["platform_note"] and "env:BOOKBOT_MCP_TOKEN" in out["platform_note"]
-    assert "Note: native Windows is not supported for tokens yet" in setup.text(out)
+    assert out["platform_note"] == "" and "WSL" not in setup.text(out)
     assert "%APPDATA%" in setup.run(root, "claude-desktop", home=home, command=CMD, dry_run=False,
                                     platform="win32")["next"]
     assert setup.run(root, "claude-desktop", home=home, command=CMD, platform="darwin")["platform_note"] == ""

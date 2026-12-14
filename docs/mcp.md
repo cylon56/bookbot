@@ -339,6 +339,31 @@ rely on it:
 Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
 an elicitation makes the word useless.
 
+### Check this install: `bookbot mcp client-check`
+
+Before you check a client by hand, check bookbot's side with one command. It never touches your books:
+
+    bookbot mcp client-check              # the demo book of `bookbot init --demo`, in a temporary folder
+    bookbot mcp client-check --root DIR   # a temporary copy of DIR (no .git, no run state); DIR is not changed
+    bookbot mcp client-check --json       # one JSON line, for an agent
+
+The copy gets a token store and an audit log of its own, in a fresh folder inside it, whatever your books.yaml names
+(also an absolute path): your token store and your audit log are never read or written. A book whose files are
+outside its folder cannot be checked. It mints a token in the copy, starts the real server on stdio (`bookbot-mcp`, this Python and this bookbot), and
+drives it with the client of the MCP SDK:
+
+| # | Check | It passes when |
+|---|---|---|
+| 1 | The read tools answer | `whoami` and `check_all` both say ok. |
+| 2 | A dry run of a write changes no file | `accounts_add` with `dry_run: true` gives a preview, and every file of the copy is byte for byte the same. |
+| 3 | A client that cannot ask is refused a real write | With no form elicitation, `dry_run: false` is refused ("this client cannot ask"), and nothing is written. |
+| 4 | A wrong typed word writes nothing | The person is asked once, types another word, and nothing is written. |
+| 5 | The exact word writes, and every call is in the audit log | The person types the word of the question (ACCOUNT): the account is written, `check_all` still passes, and `mcp_audit` has, for `accounts_add`: ok (2), error (3), asked and error (4), asked, pending with the word, and ok (5). |
+
+It prints PASS or FAIL for each and exits 0 only when all five pass. It needs the MCP SDK (`bookbot-ledger[mcp]`). It
+checks the server and the protocol, not your client: a client must still show the question to you and not to the
+agent, so do the check below for each client too.
+
 ### Tested clients
 
 Checked on 2026-12-07 from the documentation and the source code of each client. Not yet tested by hand: do the

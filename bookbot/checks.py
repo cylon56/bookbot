@@ -182,7 +182,7 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     else:
         old = json.loads(snapshot_file.read_text(encoding="utf-8"))
         now = {book.id: snapshot.of_book(entries, errors, options)}
-        diffs = snapshot.compare({k: v for k, v in old.items() if k == book.id}, now)
+        diffs = snapshot.compare({k: v for k, v in snapshot.books_of(old).items() if k == book.id}, now)
         match = "closed years and months match" if "months" in now[book.id] else "closed years match"
         results.append(CheckResult(
             book=book.id, check="snapshot", ok=not diffs,

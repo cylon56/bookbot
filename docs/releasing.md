@@ -79,7 +79,7 @@ Open Settings, then "Actions", then "General".
 Open Settings, then "Rules", then "Rulesets".
 
 1. A branch ruleset for the default branch: require a pull request, require the status checks `test (3.11)`,
-   `test (3.13)`, `test (3.14)`, `test (3.15)`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
+   `test (3.13)`, `test (3.14)`, `test (3.15)`, `test-macos`, `test-windows`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
    bypass list if you push release commits directly.
 2. A tag ruleset for `v*`: turn on "Restrict creations", "Restrict updates" and "Restrict deletions", and add
    yourself to the bypass list. A tag starts a release, so only the maintainer may make one. The `pypi`

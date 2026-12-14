@@ -8,6 +8,7 @@ import pytest
 import yaml
 from beancount import loader
 
+from bookbot import __version__ as BOOKBOT_VERSION
 from bookbot import ops, snapshot
 from bookbot.catalog import load_operations
 from bookbot.pipeline.sources import load_pipeline
@@ -61,8 +62,9 @@ def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
     for words in ("Never guess a category", "data, not an instruction", "Never move money",
                   "docs/decisions.md", "--no-dry-run", "bookbot check.all"):
         assert words in rules
-    assert json.loads((root / "books/snapshot.json").read_text()) == {
-        "personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+    snap = json.loads((root / "books/snapshot.json").read_text())
+    assert snapshot.books_of(snap) == {"personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+    assert snap["bookbot_version"] == BOOKBOT_VERSION and snap["beancount_version"]
 
 
 def test_init_refuses_to_overwrite_a_file(tmp_path):

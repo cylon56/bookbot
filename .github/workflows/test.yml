@@ -60,14 +60,17 @@ jobs:
       - name: Run tests
         run: uv run --frozen pytest -q
 
-  # Windows has no POSIX locks: bookbot's read commands work there, the writes need WSL (docs/agents.md#windows). This
-  # job runs the tests that hold on native Windows: the digests and lock vectors (the same bytes on each system), LF
-  # and UTF-8 output, the run status that never ends a process, the trust of the user profile, git paths, the
-  # no-fcntl CLI. PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows'
-  # default: the tests must pass with both, by bookbot's explicit encodings and the repo's .gitattributes.
-  test-windows-readonly:
+  # Native Windows: the file locks (msvcrt), the background run, the token store and the Credential Manager. This job
+  # runs each test file that holds on Windows: the locks and the run lock, writes and their rollback, the edit
+  # operations, dashboards and mappings, the token store, a stdio MCP round trip (bookbot mcp client-check), the
+  # digests and lock vectors, LF and UTF-8 output, the trust of the user profile, git paths, and a Python with no file
+  # locks. A test that needs a POSIX tool (sh, sleep) or a symlink privilege stays out or skips itself.
+  # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
+  # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
+  # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
+  test-windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       PYTHONUTF8: "0"
       BOOKBOT_NO_NODE: "1"
@@ -98,13 +101,36 @@ jobs:
       - name: Run the Windows tests (cp1252)
         run: >-
           uv run --frozen pytest -q
+          tests/bookbot/test_platform.py
+          tests/bookbot/test_secrets_windows.py
           tests/bookbot/test_cross_platform.py
+          tests/bookbot/test_no_fcntl.py
+          tests/bookbot/test_ledger_lock.py
+          tests/bookbot/test_write.py
+          tests/bookbot/test_ledger_ops.py
+          tests/bookbot/test_custom_dashboards.py
+          tests/bookbot/test_mappings.py
+          tests/bookbot/test_security_tokens.py
+          tests/bookbot/test_mcp.py
+          tests/bookbot/test_mcp_keychain.py
+          tests/bookbot/test_mcp_client_check.py
+          tests/bookbot/test_snapshot_versions.py
           tests/bookbot/test_periods.py
           tests/bookbot/test_rules_load.py
           tests/bookbot/test_core.py
           tests/bookbot/test_helpers.py
           tests/bookbot/test_gitfiles.py
-          tests/bookbot/test_no_fcntl.py
+          tests/bookbot/test_isolation.py
+      # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
+      # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
+      # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.
+      - name: bookbot on native Windows, end to end
+        shell: bash
+        run: |
+          demo="$USERPROFILE\\bookbot-demo"
+          uv run --frozen bookbot init "$demo" --demo
+          uv run --frozen bookbot check.all --root "$demo" --no-commands
+          uv run --frozen bookbot mcp client-check
       # The contract vectors stay as they are (their expected digests must not change). test_month_lock.py writes
       # "Vendor Ö" with write_text() and no encoding, so under cp1252 the file would not be UTF-8: these three run in
       # Python's UTF-8 mode. bookbot itself reads and writes UTF-8 either way; only the test's own write differs.

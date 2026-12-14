@@ -52,3 +52,17 @@ def test_the_lock_matches_pyproject():
     done = subprocess.run(["uv", "lock", "--check", "--offline"], cwd=ROOT, capture_output=True, text=True,
                           check=False, timeout=120)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_wheel_is_smoke_tested_on_three_systems_before_anything_is_published():
+    smoke = RELEASE["jobs"]["smoke"]
+    assert smoke["needs"] == "build" and smoke["permissions"] == {"contents": "read"}
+    assert smoke["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest", "windows-latest"]
+    text = runs("smoke")
+    assert "uv tool install --python 3.13" in text and ".whl" in text
+    assert "bookbot init" in text and "--demo" in text and "bookbot check.all" in text
+    for word in ("pytest", "uv sync", "npx"):
+        assert word not in text, word
+    assert "smoke" in RELEASE["jobs"]["publish"]["needs"]
+    release = RELEASE["jobs"]["github-release"]
+    assert "smoke" in release["needs"] and "needs.smoke.result == 'success'" in release["if"]

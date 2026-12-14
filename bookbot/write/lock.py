@@ -1,11 +1,12 @@
 """One lock for the ledger. Every writer of the repo takes it: a pipeline run, a server, a command that books lines.
 
-The lock is an exclusive flock on ROOT/<lock_dir>/<lock_file>, where ROOT is the repo root that the caller passes. The
-names are in books.yaml `names`. The default is .ingest/ledger.lock. The holder writes its pid, its purpose and its start time
-into the file, so a writer that finds the lock busy can say who holds it.
+The lock is an exclusive file lock on ROOT/<lock_dir>/<lock_file>, where ROOT is the repo root that the caller passes:
+a flock on Linux and macOS, a lock of one byte far after the text on Windows (bookbot.platform). The names are in
+books.yaml `names`. The default is .ingest/ledger.lock. The holder writes its pid, its purpose and its start time into
+the file, so a writer that finds the lock busy can say who holds it.
 
 - The lock is re-entrant in one thread: a nested ledger_lock() on the same path does not wait. A second thread of
-  the same process waits as another process does (a flock does not keep two threads of one process apart, so a
+  the same process waits as another process does (a file lock does not keep two threads of one process apart, so a
   thread lock stands in front of it).
 - A parent that holds the lock and starts a child sets HELD_ENV=1 in the environment of the child. The child does
   not lock again (it would wait for its own parent). A repo that used another name for this variable lists it in
@@ -20,9 +21,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from bookbot import posix
+from bookbot import platform
 from bookbot.config import names_of
-from bookbot.generated import write_generated
+from bookbot.generated import ignored_folder
 
 HELD_ENV = "BOOKBOT_LEDGER_LOCK_HELD"  # 1: a parent process holds the lock for this process.
 GENERIC_HELD_ENV = HELD_ENV  # The same name. Kept for code that imports it.
@@ -81,15 +82,12 @@ def ledger_lock(root: Path, wait: float = 0, purpose: str = ""):
             finally:
                 _depth[key] -= 1
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        ignore = path.parent / ".gitignore"
-        if not ignore.exists():  # The folder holds run state only. Keep it out of git in every copy of the repo.
-            write_generated(ignore, "*\n")
-        fcntl = posix.fcntl("the ledger lock")
+        platform.require_locks("the ledger lock")  # NoFileLocks (a NoPosixLocks) on a system with no file locks.
+        ignored_folder(path.parent)  # The folder holds run state only. Keep it out of git in every copy of the repo.
         f = open(path, "a+", encoding="utf-8", newline="\n")
         while True:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform.acquire_lock(f, "the ledger lock")
                 break
             except OSError:
                 if time.monotonic() >= deadline:
@@ -106,6 +104,7 @@ def ledger_lock(root: Path, wait: float = 0, purpose: str = ""):
             yield
         finally:
             _depth.pop(key, None)
-            f.close()  # Closing the file releases the lock.
+            platform.release_lock(f)  # Before the close: Windows may take a while to free the lock of a closed file.
+            f.close()
     finally:
         gate.release()

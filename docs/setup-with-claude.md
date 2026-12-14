@@ -7,8 +7,8 @@ few things that only the owner may do.
 Read the whole page before you start. Follow the steps in order. Stop at each checkpoint and wait for the person.
 
 Written for bookbot 0.5 on macOS, with Claude Code. On Linux, skip the developer tools step; the keychain is the
-Secret Service (`secret-tool`). On Windows, bookbot needs WSL: [agents.md](agents.md#windows) has a short path (not
-tested yet).
+Secret Service (`secret-tool`). On Windows: native after v0.5.0 (tested in CI), or WSL; [agents.md](agents.md#windows)
+has both paths.
 
 **Another agent than Claude Code?** Follow the same steps. Where this page says the person types `!` and a command,
 they run it in a second terminal window in the books folder. In step 8, use `bookbot mcp setup --client opencode`, or

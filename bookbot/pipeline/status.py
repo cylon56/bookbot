@@ -3,12 +3,16 @@
 All of it is read from files (the run log, the ledger files of the sources, the status file). Nothing here fetches.
 """
 
+import contextlib
 import datetime as dt
 import glob
 import json
 import os
+import queue
+import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -16,7 +20,8 @@ from pathlib import Path
 import yaml
 from beancount.parser import parser
 
-from bookbot import posix
+from bookbot import platform
+from bookbot.pipeline import runlock
 from bookbot.pipeline.sources import Pipeline
 
 
@@ -163,30 +168,10 @@ def read_state(pipeline: Pipeline, root: Path) -> dict:
 
 def run_lock_held(folder: Path) -> bool | None:
     """Whether another process holds the run lock (`run.lock` in the state folder): True or False, or None when it
-    cannot be known (no lock file, no POSIX locks). The probe takes the lock without waiting and lets it go at once;
-    it does not create the file. A start in the same instant could find the lock taken by the probe: start tries
-    a few times (LOCK_TRIES), and the probe holds the lock for a few microseconds only. Do not call it in a process
-    that holds the lock itself: flock locks belong to an open file, so the probe would see its own lock."""
-    path = Path(folder) / "run.lock"
-    try:
-        fcntl = posix.fcntl("the run lock probe")
-    except posix.NoPosixLocks:
-        return None
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return None
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        except OSError:
-            return None
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return False
-    finally:
-        os.close(fd)
+    cannot be known (no lock file, no file locks). The probe (bookbot.platform.probe_lock) takes the lock without
+    waiting and lets it go at once; it does not create the file. The child of a start that takes the lock in the same
+    instant tries a few times (runlock.LOCK_TRIES), and the probe holds it for a few microseconds only."""
+    return platform.probe_lock(Path(folder) / "run.lock")
 
 
 def _pid_alive(pid: int) -> bool:
@@ -206,9 +191,9 @@ def running(state: dict, folder: Path | None = None) -> bool:
     another process (a background run of `start`) says True at once. Else the process of the status file must be
     alive (a run started in the foreground holds the ledger lock but not the run lock).
 
-    On Windows there are no POSIX locks, so no run can be in progress there (a run needs the ledger lock), and the
-    process id cannot be checked without harm (os.kill ends the process). A status file that says "running" there
-    (a copy, a run in WSL with its own process ids) gives False. This function never ends or signals a process."""
+    On Windows the process id cannot be checked without harm (os.kill ends the process), so there only the run lock
+    tells: a status file that says "running" with no lock held (a copy, a run in WSL with its own process ids, a run
+    in the foreground) gives False. This function never ends or signals a process."""
     if not state.get("running"):
         return False
     raw = state.get("pid")
@@ -225,40 +210,96 @@ def running(state: dict, folder: Path | None = None) -> bool:
     return _pid_alive(pid)
 
 
-LOCK_TRIES = 3  # start(): the tries to take the run lock, LOCK_RETRY_SECONDS apart.
-LOCK_RETRY_SECONDS = 0.02
+LOCK_TRIES = runlock.LOCK_TRIES  # The child of start(): the tries to take the run lock, LOCK_RETRY_SECONDS apart.
+LOCK_RETRY_SECONDS = runlock.LOCK_RETRY_SECONDS
+HANDSHAKE_SECONDS = 15.0  # start() waits this long for the child to say that it holds the run lock.
+SRC = str(Path(__file__).resolve().parents[2])  # The folder that holds the bookbot package, for the child.
+# The child runs with -P: no folder of the books (its working folder) is on sys.path, so a file there such as
+# argparse.py or a folder `bookbot` cannot stand in for a module. SRC goes last, after the standard library.
+BOOT = "import sys; sys.path.append(sys.argv.pop(1)); from bookbot.pipeline.runlock import main; sys.exit(main())"
+START_LOG = "start.log"  # The stderr of the child, in the state folder: not on the handshake pipe.
 
 
 class RunBusy(Exception):
     """A run is in progress."""
 
 
+class RunNotStarted(RuntimeError):
+    """The child of a background run did not start, or could not start the run command."""
+
+
+def _handshake(proc: subprocess.Popen, seconds: float) -> str:
+    """The handshake line of the child: "held", "busy" or "failed:<reason>". Other lines on stdout are skipped. ""
+    at the end of the output, or when no such line comes within `seconds`."""
+    lines: queue.Queue = queue.Queue()
+
+    def read() -> None:
+        for raw in proc.stdout:
+            lines.put(raw.decode("utf-8", "replace").strip())
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            line = lines.get(timeout=max(0.0, end - time.monotonic()))
+        except queue.Empty:
+            return ""
+        if line is None:
+            return ""
+        if line in (runlock.HELD, runlock.BUSY) or line.startswith(runlock.FAILED):
+            return line
+
+
+def _stop_child(proc: subprocess.Popen) -> None:
+    """End the child and every process of its group (its own session on Linux and macOS, its tree on Windows)."""
+    if sys.platform == "win32":
+        platform.stop_windows_tree(proc, 1)
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)  # The group id is the pid of the child (start_new_session).
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=10)
+
+
+def _tail(path: Path, size: int = 500) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()[-size:]
+    except OSError:
+        return ""
+
+
 def start(pipeline: Pipeline, root: Path, trigger: str) -> int:
-    """Start the run command in the background and return its process id. One run at a time: the child keeps the
-    run lock until it ends. The run takes the ledger lock itself. Raise RunBusy when a run is in progress."""
+    """Start the run command in the background and return the process id of its holder. One run at a time: the
+    child (bookbot.pipeline.runlock) takes the run lock itself and holds it until the run ends; the system lets it go
+    when the child ends, also after a crash. No file descriptor is passed down, so it is the same on Linux, macOS and
+    Windows. start waits until the child says that it holds the lock and started the command (or that another run
+    holds the lock, or why the command did not start). The stderr of the child goes to START_LOG, never to that
+    handshake. The run takes the ledger lock itself. Raise RunBusy when a run is in progress, RunNotStarted when the
+    child or the command does not start; then the child's whole group is ended."""
     folder = state_dir(pipeline, root)
     folder.mkdir(exist_ok=True)
-    fcntl = posix.fcntl("a background run")
-    with (folder / "run.lock").open("w", encoding="utf-8", newline="\n") as lock:
-        # A few tries: a read (pipeline.status, run_lock_held) holds the lock for a few microseconds to probe it, and
-        # must not make a start fail. A run holds it for minutes: then each try fails.
-        for attempt in range(LOCK_TRIES):
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if attempt == LOCK_TRIES - 1:
-                    raise RunBusy("a refresh is running") from None
-                time.sleep(LOCK_RETRY_SECONDS)
-        # No folder here: this process holds the run lock now, and a probe would see that lock (flock locks belong to
-        # an open file, and the probe opens its own). Only the pid of the status file can tell of a foreground run.
-        if running(read_state(pipeline, root)):
-            raise RunBusy("a refresh is running")
-        # The output of the run command, as it is: no filter is between the command and this file. The file is not
-        # in git (the state folder), and only its owner can read it.
-        log_path = folder / "last-run.log"
-        with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", newline="\n") as log:
-            os.fchmod(log.fileno(), 0o600)
-            proc = subprocess.Popen(pipeline.pipeline.argv(trigger), cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                                    start_new_session=True, pass_fds=(lock.fileno(),))
-    return proc.pid
+    platform.require_locks("a background run")
+    if running(read_state(pipeline, root), folder) or run_lock_held(folder):
+        raise RunBusy("a refresh is running")
+    argv = [sys.executable, "-P", "-c", BOOT, SRC, "--folder", str(folder), "--root", str(root), "--",
+            *pipeline.pipeline.argv(trigger)]
+    with open(folder / START_LOG, "w", encoding="utf-8", newline="\n") as errors:
+        proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                                env={**os.environ, runlock.BACKGROUND_ENV: "1"}, **platform.detached_kwargs())
+    said = _handshake(proc, HANDSHAKE_SECONDS)
+    if said == runlock.HELD:
+        proc.stdout.close()
+        return proc.pid
+    if said == runlock.BUSY:
+        proc.stdout.close()
+        proc.wait()
+        raise RunBusy("a refresh is running")
+    if said.startswith(runlock.FAILED):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=10)
+        proc.stdout.close()
+        raise RunNotStarted(f"the run command did not start: {said[len(runlock.FAILED):].strip()}")
+    _stop_child(proc)  # No handshake in time, or the child ended without one.
+    proc.stdout.close()
+    raise RunNotStarted(f"the background run did not start (exit {proc.poll()}): {_tail(folder / START_LOG)}")

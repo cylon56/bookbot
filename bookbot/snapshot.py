@@ -18,6 +18,11 @@ A book that closes by month (`custom "period-close" "YYYY-MM"` entries, see peri
 book with no period-close entry has no "months" key, so its snapshot does not change. The month digests cover the
 entries that the month lock covers (periods/month_lock.py: the options of the plugin, or of the
 `custom "month-lock-options"` entry). With no options they cover every entry, as the year digests do.
+
+The file also records the versions that wrote it, at the top level: "bookbot_version" and "beancount_version"
+(META_KEYS). They are no book: books_of() leaves them out, and compare() looks at the books only. A write that changes
+no digest keeps the file as it is (also its versions, or no versions in a file of bookbot 0.5.0 and older), so an
+upgrade alone does not change the file.
 """
 
 import argparse
@@ -30,13 +35,27 @@ from beancount import loader
 from beancount.core import data
 from beancount.parser import printer
 
-from bookbot.config import BookSet, load_books
+from bookbot import __version__
+from bookbot.config import RESERVED_BOOK_IDS, BookSet, load_books
 from bookbot.generated import write_generated
 from bookbot.periods import month_close, month_lock
 
 KINDS = (data.Transaction, data.Balance, data.Pad, data.Open, data.Close)
 SNAPSHOT = "tests/snapshots/books.json"
 SKIP_META = {"filename", "lineno", "__tolerances__", "__automatic__"}
+META_KEYS = RESERVED_BOOK_IDS  # Top-level keys of the file that are not a book; config refuses them as book ids.
+
+
+def versions() -> dict[str, str]:
+    """The versions of bookbot and Beancount of this process, as the snapshot file records them."""
+    import beancount
+
+    return {"bookbot_version": __version__, "beancount_version": str(getattr(beancount, "__version__", ""))}
+
+
+def books_of(snap: dict) -> dict[str, dict]:
+    """The books of a snapshot (book id -> its digests), without the version keys of the file (META_KEYS)."""
+    return {k: v for k, v in (snap or {}).items() if k not in META_KEYS and isinstance(v, dict)}
 
 
 def _strip(entry, keep_meta: bool):
@@ -112,6 +131,7 @@ def take(books: BookSet) -> dict:
 def compare(old: dict, new: dict, everything: bool = False) -> list[str]:
     """The differences. Default: the core digest of the closed years and closed months of the old snapshot."""
     diffs = []
+    old, new = books_of(old), books_of(new)
     for book_id, was in old.items():
         now = new.get(book_id)
         if now is None:
@@ -157,7 +177,7 @@ def closed_changes(old: dict, new: dict) -> list[str]:
 def closed_periods(snap: dict) -> list[str]:
     """The closed years and months of a snapshot, as "<book> <period>"."""
     out = []
-    for book_id, s in sorted(snap.items()):
+    for book_id, s in sorted(books_of(snap).items()):
         out += [f"{book_id} {y}" for y in sorted(s["years"]) if int(y) <= s["closed_upto"]]
         out += [f"{book_id} {m}" for m in sorted(s.get("months", {}))]
     return out
@@ -173,9 +193,11 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
     deleted file would let any change of a closed period through. With dry_run it writes nothing. The result:
       refused      the closed changes that stop the write (empty: no refusal)
       changed      the file is new or its text changes
-      differences  each difference from the old snapshot, open years and metadata too"""
+      differences  each difference from the old snapshot, open years and metadata too
+    The file gets the versions of bookbot and Beancount (versions()) when its digests change; else it stays as it is."""
     new = take(books)
-    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    old = books_of(raw) if raw is not None else None
     refused = closed_changes(old, new) if old is not None and not allow_closed_change else []
     closed = closed_periods(new) if old is None and not (first or allow_closed_change) else []
     if closed:
@@ -183,7 +205,8 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
                    f"{', ...' if len(closed) > 5 else ''}). Nothing to compare with. If this is the first snapshot "
                    "of these books, give first (--first). If the file was deleted, restore it from git"]
     differences = compare(old, new, everything=True) if old is not None else []
-    text = json.dumps(new, indent=1, sort_keys=True) + "\n"
+    kept = raw if raw is not None and old == new else {**new, **versions()}  # No digest changed: keep the file.
+    text = json.dumps(kept, indent=1, sort_keys=True) + "\n"
     changed = write_generated(path, text, dry_run=dry_run or bool(refused))
     return {"refused": refused, "changed": changed, "differences": differences}
 

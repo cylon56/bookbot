@@ -18,6 +18,10 @@
                                                       after the setup: deny Claude Code the tools that run commands
                                                       or edit files in the books folder (bookbot.mcp.household). A
                                                       dry run by default.
+  bookbot mcp client-check [--root DIR] [--json]      start the real server on a temporary copy (the demo book, or
+                                                      a copy of DIR) and prove five promises end to end: reads, a
+                                                      dry run, a refusal, a wrong word, the right word and the audit
+                                                      log (bookbot.mcp.client_check). Exit 0 when all pass.
 
 `bookbot-mcp` is the same command. With no command, or with options only, it serves: `bookbot-mcp --root DIR`.
 The token commands need no MCP SDK. They take --root too. The token store is books.yaml `mcp.tokens_file`: it
@@ -32,7 +36,7 @@ import sys
 
 from bookbot.config import ConfigError
 
-COMMANDS = ("serve", "setup", "token", "lock-household")
+COMMANDS = ("serve", "setup", "token", "lock-household", "client-check")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -67,6 +71,13 @@ def _parser() -> argparse.ArgumentParser:
     h.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     h.add_argument("--no-dry-run", action="store_true", help="write the file. Default: show the diff only")
     h.add_argument("--json", action="store_true", help="one JSON line, for an agent")
+    from bookbot.mcp import client_check  # No MCP SDK import until it runs.
+
+    k = sub.add_parser("client-check", help="prove the server's promises end to end on a temporary copy (the demo "
+                       "book by default): never on your books", description=client_check.__doc__,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    k.add_argument("--root", default=None, help="check a temporary copy of this books folder instead of the demo book")
+    k.add_argument("--json", action="store_true", help="one JSON line, for an agent")
     t = sub.add_parser("token", help="make, renew, list or revoke a token")
     tsub = t.add_subparsers(dest="token_command", required=True)
     m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
@@ -212,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
         from bookbot.mcp.household import main as lock
 
         return lock(args)
+    if args.command == "client-check":
+        from bookbot.mcp.client_check import main as client_check
+
+        return client_check(args)
     try:
         from bookbot.mcp.server import serve
     except ImportError as e:

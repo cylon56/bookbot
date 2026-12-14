@@ -1,8 +1,8 @@
-"""POSIX file locks, imported when a lock is taken and not when a module is imported.
+"""POSIX helpers, imported when they are used and not when a module is imported.
 
-`fcntl` exists on Linux and macOS only. A module that imports it at the top cannot be imported on Windows, and then
-each command fails, also the ones that only read. So a module gets fcntl from here, at the time of the lock. bookbot
-supports Linux and macOS. On Windows the read commands work; a lock (ledger lock, run lock, token store) does not.
+`fcntl` exists on Linux and macOS only. A module that imports it at the top cannot be imported on Windows. The locks
+of bookbot go through bookbot.platform (fcntl on Linux and macOS, msvcrt on Windows). This module keeps NoPosixLocks
+(platform.NoFileLocks is one, so an `except NoPosixLocks` still catches it), fcntl() for code that calls it, and wsl().
 """
 
 

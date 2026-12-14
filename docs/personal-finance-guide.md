@@ -56,7 +56,7 @@ You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `
 
 ## 2. Install
 
-You need macOS or Linux (on Windows, use WSL), [uv](https://docs.astral.sh/uv/) and git.
+You need macOS, Linux or Windows (native after v0.5.0, else WSL), [uv](https://docs.astral.sh/uv/) and git.
 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
 package is `bookbot-ledger`. The command and the import name are `bookbot`.

@@ -34,7 +34,8 @@ from pathlib import Path
 
 import yaml
 
-from bookbot import posix
+from bookbot import platform
+from bookbot.generated import ignored_folder
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mcp_audit (
@@ -66,6 +67,8 @@ STATUSES = ("ok", "error", "pending", "asked", "refused")  # pending: a write st
 FIELDS = ("id", "name", "secret_sha256", "created_at", "expires_at", "revoked_at")
 OPTIONAL_FIELDS = ("role",)  # Written and read only when a record has them.
 OWNER = "owner"
+TOKENS_LOCK = "tokens.lock"  # The lock of the token store, in the run-state folder of the repo (names.lock_dir).
+SIDE_LOCK = ".mcp-tokens.lock"  # The lock next to a store with no repo settings (a test, BOOKBOT_MCP_TOKENS).
 KINDS = ("read", "dry-run", "draft", "confirm")  # The kinds of tool: see the kind of each tool in the server.
 ROLES = {
     "owner": frozenset(KINDS),  # May do all.
@@ -170,26 +173,51 @@ def save_tokens(s: McpSettings, rows: list[dict], path: Path | None = None) -> N
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(s.header + body)
-        os.replace(tmp, path)
+        platform.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
 
 
+def lock_file(s: McpSettings, path: Path | None = None) -> Path:
+    """The lock file of the token store. In a books repo (the first folder above the store with a books.yaml, before
+    a .git): ROOT/<names.lock_dir>/tokens.lock, in the run-state folder that is not in git. Else (a store with no
+    repo around it): `.mcp-tokens.lock` next to the store."""
+    from bookbot.config import CONFIG_NAME, Names, names_of
+
+    store = Path(os.path.abspath(path or s.tokens_path))
+    for folder in store.parents:
+        if (folder / CONFIG_NAME).is_file():
+            try:
+                lock_dir = names_of(folder).lock_dir
+            except Exception:  # noqa: BLE001  (a books.yaml that does not load: its default folder)
+                lock_dir = Names().lock_dir
+            return folder / lock_dir / TOKENS_LOCK
+        if (folder / ".git").exists():
+            break
+    return store.parent / SIDE_LOCK
+
+
 @contextlib.contextmanager
 def store_lock(s: McpSettings, path: Path | None = None):
     """Hold an exclusive lock for a read-change-write of the token store, so that two writers do not lose a record.
-    The lock is a flock on the folder of the store: no extra file, and it holds across the replace of the store."""
-    fcntl = posix.fcntl("the lock of the token store")
-    folder = Path(path or s.tokens_path).parent
-    folder.mkdir(parents=True, exist_ok=True)
-    fd = os.open(folder, os.O_RDONLY)
+    The lock is on a lock file of its own (lock_file), not on the store, so it holds across the replace of the store;
+    a folder cannot be locked on Windows. It waits for another writer."""
+    lock = lock_file(s, path)
+    Path(path or s.tokens_path).parent.mkdir(parents=True, exist_ok=True)
+    if lock.name == TOKENS_LOCK:
+        ignored_folder(lock.parent)  # .ingest/ of the repo: run state, kept out of git.
+    platform.require_locks("the lock of the token store")
+    f = open(lock, "a+", encoding="utf-8", newline="\n")
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        platform.acquire_lock(f, "the lock of the token store", blocking=True)
+        try:
+            yield
+        finally:
+            platform.release_lock(f)
     finally:
-        os.close(fd)  # Closing the folder releases the lock.
+        f.close()
 
 
 def connect(s: McpSettings, path: Path | None = None) -> sqlite3.Connection:

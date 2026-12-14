@@ -8,8 +8,62 @@ a commit that changes bookbot, and add a part here in the same commit.
 Cross-platform hardening and safety fixes. The lock digests, the month digests of the snapshot and the run log text
 did not change.
 
+Native Windows, with no WSL (`bookbot.platform`; still no new dependency). It is tested in CI (`windows-latest`) and
+not yet by hand on a Windows PC:
+
+- Every lock works on Windows: the ledger lock, the run lock and the token store lock with `msvcrt.locking` on one
+  byte at offset 2**30 (far after the holder text, which a Windows lock would make unreadable), and `fcntl.flock` on
+  Linux and macOS as before. A Python with neither raises `bookbot.platform.NoFileLocks`, a `NoPosixLocks`, so an
+  `except NoPosixLocks` still catches it.
+- The token store locks a file of its own, `<lock_dir>/tokens.lock` of the repo (`.ingest/`, not in git), or
+  `.mcp-tokens.lock` next to a store with no books repo around it. Before, it locked the folder of the store, which
+  Windows cannot do. `McpSettings` is unchanged.
+- A background run (`pipeline.run`) no longer passes the run lock down as an open file (`pass_fds`). Its child,
+  `bookbot.pipeline.runlock`, takes `run.lock` itself, says so to `start` (or that another run holds it: `RunBusy`),
+  runs the run command with `BOOKBOT_BACKGROUND_LOCK=1`, and holds the lock until the command ends; the system lets it
+  go when the child ends, also after a crash. The child runs with `python -P` (no file of the books folder, such as an
+  `argparse.py`, can stand in for a module); its stderr goes to `start.log` in the state folder, never into the
+  handshake. On Windows the child starts in a new process group with a hidden console
+  (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`: no window flashes up). `status.RunNotStarted` when the child does
+  not start (its whole process group is ended) or the run command cannot start (`failed:<reason>`, with the reason;
+  before, a command that did not exist was reported as started); the `pipeline.run` operation reports it as
+  `started: false`. The pid that `start` returns is the child's.
+- A step that times out (`group=True`) and the Fava of the render check stop their whole tree on Windows too:
+  `CTRL_BREAK_EVENT` to the group, then `taskkill /T /F` (by its full path in System32). POSIX keeps
+  `start_new_session` and `os.killpg`.
+- A replace of a generated file, the token store, an MCP client config or the household record is tried again on a
+  Windows `PermissionError` (another program has the file open for a moment: Defender, the search indexer, Fava), six
+  times over 0.8 s, then fails with a message that names the file. On Linux and macOS it fails at once, as before.
+- A dry run's temporary copy of the repo copies a file or folder where Windows cannot make a link (no Developer Mode):
+  a link inside is copied as what it points to, a broken link or a loop is left out.
+- `keychain:` secrets on Windows go to the Credential Manager: a generic credential `ACCOUNT@SERVICE` (persisted for
+  the user on this machine, DPAPI), through `advapi32` with ctypes and declared signatures, so the value is never in
+  a command line, and every Python on the machine (a uv tool, a venv, the system Python) finds the same credential.
+  bookbot does not use the package `keyring`. A secret over 2,560 bytes (as UTF-16) is refused before the call.
+- `bookbot mcp setup` on Windows no longer says that tokens need WSL. The WSL refusal for Claude Desktop stays.
+- The dashboard tools find `npx.cmd` of nvm-windows (`NVM_SYMLINK`, `NVM_HOME` or `%APPDATA%\nvm`) and of the Node
+  installer, `node.exe` next to it, and `esbuild.exe` for `BOOKBOT_ESBUILD`; the render check finds `fava.exe`.
+- CI runs the Windows tests of each of these (locks, writes and rollback, edit operations, dashboards, mappings, the
+  token store) and `bookbot mcp client-check` on `windows-latest`, and a release smoke-tests the built wheel with
+  `uv tool install`, `bookbot init --demo` and `bookbot check.all` on Linux, macOS and Windows before it publishes.
+  The package lists `Operating System :: Microsoft :: Windows`.
+
+New: `bookbot mcp client-check [--root DIR] [--json]` starts the real `bookbot-mcp` on a temporary copy (the demo
+book, or a copy of DIR: never DIR itself) and proves five promises end to end over stdio: the read tools answer; a
+dry run changes no file; a client with no form elicitation is refused a real write; a wrong word writes nothing; the
+exact word writes, `check_all` still passes, and the audit log has a row for each step (ok, error, asked, pending
+with the word, ok). Exit 0 only when all five pass. See docs/mcp.md.
+
+The snapshot file records `bookbot_version` and `beancount_version` at its top level when a write changes a digest.
+A file with no such keys (0.5.0 and older) reads and checks as before, and a write that changes no digest leaves the
+file as it is. `snapshot.books_of(snap)` gives the books without those keys; the digests did not change.
+
 Changes that a repo should act on:
 
+- `books/snapshot.json` (`names.snapshot_file`) that this version writes has two top-level keys that are not books,
+  `bookbot_version` and `beancount_version`. bookbot 0.5.0 reads each top-level key as a book, so its
+  `snapshot.compare` (and `check.all`) fails on such a file: move every machine and CI of a books repo to this version
+  before a snapshot is written with it. A book can no longer be named `bookbot_version` or `beancount_version`.
 - Core now keeps the operation namespaces `accounts`, `changes`, `history` and `tx` (with `review` and `rules`, which
   it kept already). A plugin by one of those names is refused; a repo operation in one of them loads with a warning
   (`bookbot plugins.doctor`). An MCP server or test that keeps a fixed list of tools sees the new tools below

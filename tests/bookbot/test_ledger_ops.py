@@ -6,6 +6,7 @@ posting, runs check.all after the write (every file goes back when it fails) and
 import datetime as dt
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -811,6 +812,7 @@ def test_undo_refuses_a_commit_that_removed_a_load_or_extension_line(repo, line)
         run("changes.undo", repo)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
 def test_undo_refuses_a_beancount_file_outside_the_books_and_a_link(repo):
     (repo / "scripts").mkdir()
     (repo / "scripts/gen.beancount").write_text("; x\n", encoding="utf-8", newline="\n")

@@ -1,10 +1,16 @@
-"""Run a command with a timeout, in its own process group when asked, and stop the whole group at the timeout."""
+"""Run a command with a timeout, in its own process group when asked, and stop the whole group at the timeout.
+
+Linux and macOS: a new session and os.killpg (SIGTERM, then SIGKILL). Windows: a new process group, CTRL_BREAK_EVENT,
+then `taskkill /T /F` for the tree (bookbot.platform)."""
 
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
+
+from bookbot import platform
 
 TIMED_OUT = 124  # The exit code for a command that was stopped at its timeout.
 KILL_WAIT = 5  # Seconds between SIGTERM and SIGKILL for a process group.
@@ -13,7 +19,13 @@ KILL_WAIT = 5  # Seconds between SIGTERM and SIGKILL for a process group.
 def stop_group(proc: subprocess.Popen, wait: float = KILL_WAIT) -> None:
     """Stop the process group of proc: SIGTERM, then SIGKILL after `wait` seconds for the processes that are left.
     "uv run python x.py" is two processes. A kill of uv alone leaves the Python child, which can still write files
-    during the next step, the checks or the commit."""
+    during the next step, the checks or the commit. On Windows: CTRL_BREAK_EVENT to the group, then taskkill /T /F
+    of the tree after `wait` seconds (bookbot.platform.stop_windows_tree)."""
+    if sys.platform == "win32":
+        platform.stop_windows_tree(proc, wait)
+        _reap(proc, wait)
+        return
+
     def send(sig) -> bool:
         try:
             os.killpg(proc.pid, sig)  # The group id is the pid of its first process (start_new_session).
@@ -29,11 +41,16 @@ def stop_group(proc: subprocess.Popen, wait: float = KILL_WAIT) -> None:
                 break
             time.sleep(0.05)
         send(signal.SIGKILL)
+    _reap(proc, wait)
+
+
+def _reap(proc: subprocess.Popen, wait: float) -> None:
     try:
         proc.communicate(timeout=wait)
     except subprocess.TimeoutExpired:  # A process that left the group holds the pipes. Do not wait for it.
         for pipe in (proc.stdout, proc.stderr):
-            pipe.close()
+            if pipe is not None:
+                pipe.close()
 
 
 def sh(cmd: list[str], cwd: Path | str, timeout: float = 120, strip: bool = True, group: bool = False,
@@ -42,7 +59,7 @@ def sh(cmd: list[str], cwd: Path | str, timeout: float = 120, strip: bool = True
     strip=False keeps leading spaces (a line of git status --porcelain can start with a space).
     group=True runs it in its own process group and stops the whole group at the timeout or at an interrupt."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=group, env=env, encoding="utf-8", errors="replace")
+                            env=env, encoding="utf-8", errors="replace", **(platform.group_kwargs() if group else {}))
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except BaseException as exc:  # The timeout, and also Ctrl-C: the signal of the terminal does not reach a new group.

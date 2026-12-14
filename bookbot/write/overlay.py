@@ -28,11 +28,28 @@ CACHE_SUFFIX = ".picklecache"
 def _link(src: Path, dst: Path) -> None:
     try:
         os.symlink(src, dst, target_is_directory=src.is_dir())
-    except OSError:  # No links here (some Windows accounts): a copy.
-        if src.is_dir():
-            shutil.copytree(src, dst, symlinks=True)
-        else:
-            shutil.copy2(src, dst)
+    except OSError:  # No links here (Windows with no Developer Mode): a copy.
+        _copy(src, dst)
+
+
+def _copy(src: Path, dst: Path, seen: frozenset[str] = frozenset()) -> None:
+    """A copy of src (a file, or a folder that a link of the repo names) at dst, with no link in it: a link in the
+    copy could not be made either. A link inside is copied as what it points to; a broken link is left out, and so is
+    a link back to a folder on the way (a loop). The folders of tools and the pickle caches are left out, as in
+    _mirror."""
+    real = os.path.realpath(src)
+    if not os.path.exists(real):  # A broken link: a load would find nothing there either.
+        return
+    if not os.path.isdir(real):
+        shutil.copy2(real, dst)
+        return
+    if real in seen:
+        return
+    os.makedirs(dst, exist_ok=True)
+    for entry in os.scandir(real):
+        if entry.name.endswith(CACHE_SUFFIX) or (entry.name in SKIP_DIRS and entry.is_dir()):
+            continue
+        _copy(Path(entry.path), Path(dst) / entry.name, seen | {real})
 
 
 def _mirror(src: Path, dst: Path, skip: frozenset[str], top: Path) -> None:

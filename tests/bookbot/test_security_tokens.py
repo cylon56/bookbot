@@ -64,7 +64,8 @@ def test_a_failed_write_leaves_no_temp_file(s, monkeypatch):
     monkeypatch.setattr(auth.os, "replace", fail)
     with pytest.raises(OSError, match="disk full"):
         auth.mint(s, "second")
-    assert [p.name for p in s.tokens_path.parent.iterdir()] == ["tokens.yaml"]
+    # No temp file. The lock file of a store with no repo settings is next to it (auth.SIDE_LOCK), and stays.
+    assert sorted(p.name for p in s.tokens_path.parent.iterdir()) == [auth.SIDE_LOCK, "tokens.yaml"]
     assert s.tokens_path.read_text() == before
 
 
@@ -97,4 +98,5 @@ def test_writers_in_processes_lose_no_record(s):
     assert [p.wait(120) for p in procs] == [0, 0, 0, 0]
     rows = auth.load_tokens(s)
     assert len(rows) == 32 and sum(1 for r in rows if r["revoked_at"]) == 4
-    assert [p.name for p in s.tokens_path.parent.iterdir()] == ["tokens.yaml"]  # The lock makes no file.
+    # No temp file. The lock file of a store with no repo settings is next to it (auth.SIDE_LOCK), and stays.
+    assert sorted(p.name for p in s.tokens_path.parent.iterdir()) == [auth.SIDE_LOCK, "tokens.yaml"]  # Only its lock file.

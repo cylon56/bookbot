@@ -166,7 +166,16 @@ a stronger model saves time; you can move to a local one after.
 
 ## Windows
 
-bookbot needs Linux or macOS. On Windows, use WSL (the Windows Subsystem for Linux): it runs Ubuntu inside Windows.
+Native Windows (after v0.5.0): bookbot runs in PowerShell with no WSL. The locks use Windows file locks, a background
+refresh runs in a process group of its own, and `keychain:` secrets (the MCP token) go to the Windows Credential
+Manager. Keep the books inside your user folder (`C:\Users\<you>\books`): on Windows bookbot trusts a books folder
+there only (or with `BOOKBOT_TRUST_ROOT=1`). CI tests it on `windows-latest` with Python 3.13 (Beancount 3.2.3 has
+`win_amd64` wheels for Python 3.11 to 3.14); it is not yet tested by hand. `bookbot mcp client-check` proves the MCP
+side on your machine. A pipeline step or a check command must be a Windows program (no `sh -c`). Pick one path for
+each books folder: native Windows (byte locks) and WSL (`flock`) do not see each other's locks, so a run in one and a
+write in the other at the same time are not kept apart.
+
+With v0.5.0, or if you prefer Linux tools, use WSL (the Windows Subsystem for Linux): it runs Ubuntu inside Windows.
 This path is not tested yet. In short:
 
 1. Open PowerShell as administrator, run `wsl --install`, and restart the computer.

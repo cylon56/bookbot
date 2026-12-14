@@ -164,9 +164,9 @@ def test_running_never_calls_os_kill_on_windows(monkeypatch, no_kill, tmp_path):
     assert no_kill == []
 
 
-def test_running_without_posix_locks_and_without_getuid_never_signals(monkeypatch, no_kill, tmp_path):
-    """Windows as the module sees it: no fcntl, no os.getuid. Also with sys.platform not set to win32."""
-    monkeypatch.setitem(sys.modules, "fcntl", None)
+def test_running_without_file_locks_and_without_getuid_never_signals(monkeypatch, no_kill, tmp_path):
+    """A Python with no file locks (no fcntl, no msvcrt) and no os.getuid. Also with sys.platform not set to win32."""
+    monkeypatch.setattr(status.platform, "_module", lambda name: None)  # Not sys.modules: subprocess needs msvcrt.
     monkeypatch.delattr(os, "getuid", raising=False)
     (tmp_path / "run.lock").write_text("", encoding="utf-8")
     assert status.run_lock_held(tmp_path) is None
@@ -189,19 +189,14 @@ def test_running_on_posix_checks_the_pid_with_signal_0():
     assert status.running({"running": True, "pid": int(done.stdout)}) is False  # It ended.
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks")
 def test_the_run_lock_probe_sees_a_lock_of_another_process_and_lets_a_free_lock_go(tmp_path):
     assert status.run_lock_held(tmp_path) is None  # No run.lock: nothing to probe, and it is not created.
     assert not (tmp_path / "run.lock").exists()
     (tmp_path / "run.lock").write_text("", encoding="utf-8")
     assert status.run_lock_held(tmp_path) is False
     assert status.run_lock_held(tmp_path) is False  # The probe let it go.
-    holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\n"
-                               f"f = open({str(tmp_path / 'run.lock')!r}, 'w')\n"
-                               "fcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(30)\n"],
-                              stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    holder = _hold_run_lock(tmp_path)
     try:
-        assert holder.stdout.readline().strip() == "held"
         assert status.run_lock_held(tmp_path) is True
         # A status file with a pid that is gone (the run was started in the background): the lock says it runs.
         assert status.running({"running": True, "pid": 2**22 + 12345}, tmp_path) is True
@@ -292,40 +287,169 @@ def _fake_pipeline(argv):
     return SimpleNamespace(pipeline=SimpleNamespace(state_dir=".ingest", argv=lambda trigger: argv))
 
 
-class _FlakyFlock:
-    """fcntl with a flock that fails `fails` times (a probe holds the lock), then works."""
-
-    def __init__(self, fails):
-        import fcntl
-
-        self.real, self.fails, self.tries = fcntl, fails, 0
-        self.LOCK_EX, self.LOCK_NB, self.LOCK_UN = fcntl.LOCK_EX, fcntl.LOCK_NB, fcntl.LOCK_UN
-
-    def flock(self, f, how):
-        self.tries += 1
-        if self.tries <= self.fails:
-            raise BlockingIOError("held by a probe")
-        return self.real.flock(f, how)
+def _hold_run_lock(folder: Path) -> subprocess.Popen:
+    """Another process that holds folder/run.lock (through bookbot.platform: flock, or msvcrt on Windows)."""
+    code = ("import sys, time\n"
+            f"sys.path.insert(0, {str(REPO)!r})\n"
+            "from bookbot import platform\n"
+            f"f = open({str(folder / 'run.lock')!r}, 'a+', encoding='utf-8', newline='\\n')\n"
+            "platform.acquire_lock(f)\nprint('held', flush=True)\ntime.sleep(30)\n")
+    holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                              errors="replace")
+    assert holder.stdout.readline().strip() == "held"
+    return holder
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks")
-def test_start_tries_again_when_a_probe_holds_the_run_lock(tmp_path, monkeypatch):
-    flaky = _FlakyFlock(fails=2)
-    monkeypatch.setattr(status.posix, "fcntl", lambda purpose="": flaky)
-    monkeypatch.setattr(status, "LOCK_RETRY_SECONDS", 0)
-    pid = status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
-    assert pid > 0 and flaky.tries == 3
-    os.waitpid(pid, 0)
+def test_the_child_of_start_tries_again_when_a_probe_holds_the_run_lock(tmp_path, monkeypatch):
+    """A probe (pipeline.status) holds the run lock for a few microseconds. The child that takes it tries again."""
+    from bookbot.pipeline import runlock
+
+    real, tries = status.platform.acquire_lock, []
+
+    def flaky(f, purpose="a lock", **kw):
+        tries.append(purpose)
+        if len(tries) <= 2:
+            raise status.platform.LockHeld("held by a probe")
+        return real(f, purpose, **kw)
+
+    monkeypatch.setattr(runlock.platform, "acquire_lock", flaky)
+    with open(tmp_path / "run.lock", "a+", encoding="utf-8", newline="\n") as lock:
+        assert runlock.take(lock, retry=0) is True and len(tries) == 3
+        status.platform.release_lock(lock)
+    tries.clear()
+    monkeypatch.setattr(runlock.platform, "acquire_lock", lambda f, purpose="", **kw: (_ for _ in ()).throw(
+        status.platform.LockHeld("held")))
+    with open(tmp_path / "run.lock", "a+", encoding="utf-8", newline="\n") as lock:
+        assert runlock.take(lock, retry=0) is False
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file locks")
-def test_start_is_busy_when_the_lock_stays_held(tmp_path, monkeypatch):
-    flaky = _FlakyFlock(fails=99)
-    monkeypatch.setattr(status.posix, "fcntl", lambda purpose="": flaky)
-    monkeypatch.setattr(status, "LOCK_RETRY_SECONDS", 0)
+def test_start_is_busy_while_another_process_holds_the_run_lock(tmp_path):
+    (tmp_path / ".ingest").mkdir()
+    holder = _hold_run_lock(tmp_path / ".ingest")
+    try:
+        with pytest.raises(status.RunBusy):
+            status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_the_child_says_busy_when_another_run_takes_the_lock_first(tmp_path, monkeypatch):
+    """Two starts in the same instant both see a free lock: the child of the second one cannot take it, says so,
+    runs nothing, and start raises RunBusy."""
+    (tmp_path / ".ingest").mkdir()
+    holder = _hold_run_lock(tmp_path / ".ingest")
+    monkeypatch.setattr(status, "run_lock_held", lambda folder: False)  # The check of start came first.
+    try:
+        with pytest.raises(status.RunBusy):
+            status.start(_fake_pipeline([sys.executable, "-c", "open('ran', 'w')"]), tmp_path, "cli")
+    finally:
+        holder.kill()
+        holder.wait()
+    assert not (tmp_path / "ran").exists()
+
+
+def _until_free(folder: Path, seconds: float = 30) -> None:
+    """Wait until the run lock of folder is free: the background run ended (on every system, no os.waitpid)."""
+    import time
+
+    end = time.monotonic() + seconds
+    while status.run_lock_held(folder) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert status.run_lock_held(folder) is False, "the run still holds the lock"
+
+
+def _reap(pid: int) -> None:
+    if sys.platform != "win32":  # The child of this process: read its exit code, so no zombie stays.
+        import contextlib
+
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, 0)
+
+
+def test_the_child_of_start_holds_the_run_lock_until_the_run_ends_and_passes_no_descriptor(tmp_path):
+    """The child (bookbot.pipeline.runlock) takes the lock itself: the run command sees BOOKBOT_BACKGROUND_LOCK=1 and
+    the lock held, and no open file of the parent. When the run ends, the lock is free again."""
+    script = ("import os, sys, json, time\n"
+              f"sys.path.insert(0, {str(REPO)!r})\n"
+              "from bookbot import platform\n"
+              "fds = sorted(int(n) for n in os.listdir('/dev/fd')) if os.path.isdir('/dev/fd') else []\n"
+              "json.dump({'env': os.environ.get('BOOKBOT_BACKGROUND_LOCK'), 'held': platform.probe_lock("
+              "os.path.join('.ingest', 'run.lock')), 'fds': fds}, open('seen.json', 'w'))\n"
+              "time.sleep(0.5)\n")
+    pid = status.start(_fake_pipeline([sys.executable, "-c", script]), tmp_path, "cli")
+    assert status.run_lock_held(tmp_path / ".ingest") is True
     with pytest.raises(status.RunBusy):
         status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
-    assert flaky.tries == status.LOCK_TRIES
+    _until_free(tmp_path / ".ingest")
+    _reap(pid)
+    seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
+    assert seen["env"] == "1" and seen["held"] is True
+    assert all(fd <= 3 for fd in seen["fds"]), seen["fds"]  # stdin, stdout, stderr (and the listing of /dev/fd).
+    assert "a background run" in (tmp_path / ".ingest" / "run.lock").read_text(encoding="utf-8")
+
+
+def test_start_says_when_the_child_does_not_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(status, "BOOT", "import sys; print('boom', flush=True); sys.stderr.write('trace'); sys.exit(3)")
+    with pytest.raises(status.RunNotStarted, match="exit 3.*trace"):
+        status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
+
+
+def test_a_run_command_that_does_not_exist_is_not_reported_as_started(tmp_path):
+    """The child says failed:<reason>, not held: start raises RunNotStarted with the reason, and the lock is free."""
+    with pytest.raises(status.RunNotStarted, match="did not start: no-such-command-xyz"):
+        status.start(_fake_pipeline(["no-such-command-xyz", "--flag"]), tmp_path, "cli")
+    assert status.run_lock_held(tmp_path / ".ingest") is False
+    assert "cannot start the run command" in (tmp_path / ".ingest" / "last-run.log").read_text(encoding="utf-8")
+
+
+def test_stray_output_of_the_interpreter_does_not_break_the_handshake(tmp_path, monkeypatch):
+    """PYTHONPROFILEIMPORTTIME=1 makes Python write a line to stderr for each import, and a site hook could print
+    to stdout. stderr goes to start.log, not to the pipe, and other stdout lines are skipped."""
+    monkeypatch.setenv("PYTHONPROFILEIMPORTTIME", "1")
+    monkeypatch.setattr(status, "BOOT", "print('a stray line', flush=True); " + status.BOOT)
+    pid = status.start(_fake_pipeline([sys.executable, "-c", "open('ran', 'w').write('x')"]), tmp_path, "cli")
+    _until_free(tmp_path / ".ingest")
+    _reap(pid)
+    assert (tmp_path / "ran").read_text(encoding="utf-8") == "x"
+    assert "import time:" in (tmp_path / ".ingest" / status.START_LOG).read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups: os.kill(pid, 0)")
+def test_a_child_with_no_handshake_is_stopped_with_its_whole_group(tmp_path, monkeypatch):
+    """A child that never says held (a hang) is ended at the time limit, and so is each process that it started."""
+    import time
+
+    pid_file = tmp_path / "grandchild.pid"
+    monkeypatch.setattr(status, "HANDSHAKE_SECONDS", 1.0)
+    monkeypatch.setattr(status, "BOOT", "import subprocess, sys, time; "
+                        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                        f"open({str(pid_file)!r}, 'w').write(str(p.pid)); time.sleep(60)")
+    with pytest.raises(status.RunNotStarted):
+        status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
+    grandchild = int(pid_file.read_text(encoding="utf-8"))
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the process that the child started still runs")
+
+
+def test_a_module_file_in_the_books_folder_cannot_stand_in_for_the_standard_library(tmp_path):
+    """The child runs in the books folder with python -P: an argparse.py there is never imported."""
+    (tmp_path / "argparse.py").write_text("raise SystemExit('the books argparse.py was imported')\n",
+                                          encoding="utf-8")
+    (tmp_path / "bookbot").mkdir()
+    (tmp_path / "bookbot" / "__init__.py").write_text("raise SystemExit('a books folder bookbot')\n",
+                                                      encoding="utf-8")
+    pid = status.start(_fake_pipeline([sys.executable, "-c", "open('ran', 'w').write('x')"]), tmp_path, "cli")
+    _until_free(tmp_path / ".ingest")
+    _reap(pid)
+    assert (tmp_path / "ran").read_text(encoding="utf-8") == "x"
 
 
 def test_windows_refuses_a_profile_that_is_a_drive_root(windows, monkeypatch, tmp_path):

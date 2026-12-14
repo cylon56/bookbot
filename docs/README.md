@@ -14,6 +14,8 @@ terminal, else the quickstart.
 - [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.
 - [`dashboards.md`](dashboards.md) (0.5): the starter dashboards in Fava that `init` writes. What each page shows,
   how the numbers are made, and how to change them.
+- [`export-and-view.md`](export-and-view.md): a summary of a year for your CPA (`export.summary`, `bookbot export`:
+  CSV files and a printable page) and `bookbot view`, a read-only page of the books with no server.
 - [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step. The account tree, history
   from bank files, rules, balance assertions, the monthly close, the year lock, Fava, agents, scheduling, backups.
 

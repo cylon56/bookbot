@@ -42,7 +42,8 @@ def main() -> int:
     (for CI and the pre-commit hook).
     `bookbot init DIR` makes a new repo (bookbot.starter), and `bookbot doctor` checks the setup (bookbot.doctor):
     they need no books.yaml. `bookbot fava` and `bookbot shortcut` open the books with no terminal skills
-    (bookbot.launch). `bookbot --version` prints the version."""
+    (bookbot.launch). `bookbot export` writes the files of a CPA summary (bookbot.export), and `bookbot view` writes a
+    read-only HTML page of the books and opens it (bookbot.view). `bookbot --version` prints the version."""
     utf8_stdio()
     sys.argv[1:] = strict_flag(sys.argv[1:])
     if sys.argv[1:2] == ["mcp"]:  # `bookbot mcp ...`: the MCP server and its tokens (bookbot.mcp.cli).
@@ -65,6 +66,14 @@ def main() -> int:
         from bookbot.launch import shortcut_main
 
         return shortcut_main(sys.argv[2:])
+    if sys.argv[1:2] == ["export"]:  # `bookbot export --out DIR`: the files of export.summary (bookbot.export).
+        from bookbot.export import main as export_main
+
+        return export_main(sys.argv[2:])
+    if sys.argv[1:2] == ["view"]:  # `bookbot view`: a read-only HTML page of the books, no server (bookbot.view).
+        from bookbot.view import main as view_main
+
+        return view_main(sys.argv[2:])
     if sys.argv[1:2] in (["--version"], ["version"]):
         from bookbot import __version__
 

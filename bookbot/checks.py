@@ -127,6 +127,23 @@ def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
     return digest(entries, lock.date)[0] == expected
 
 
+def lock_results(entries, options) -> list[tuple[str, str, bool]]:
+    """Each year lock and month lock of a loaded book: (kind "year" or "month", its period, it holds). The digests
+    are computed here from the entries, with the options of the book, whether or not the main file loads the lock
+    plugins: the check of check.all (the `locks` row), and of export.summary."""
+    config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)
+    scope, customs = parse_options(config)
+    out = sorted((("year", str(e.values[0].value), _lock_holds(entries, e, scope, customs)) for e in entries
+                  if isinstance(e, data.Custom) and e.type == "year-lock"), key=lambda x: x[1])
+    # The month locks of a book that closes by month (periods/month_lock.py), with the options of that book.
+    month_opts = month_lock.parse_options(month_lock.book_options(entries, options))
+    for lock in month_lock.locks_of(entries):
+        month = str(lock.values[0].value)
+        prints = digest_of(fp for fp, _ in month_lock.fingerprints(entries, month, month_opts))
+        out.append(("month", month, prints == str(lock.values[1].value)))
+    return out
+
+
 def balance_failures(errors) -> list[dict]:
     """The balance entries that fail, as {"account", "date"}: for a caller that names the cause."""
     out = []
@@ -161,17 +178,9 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
             str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
-    config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)
-    scope, customs = parse_options(config)
-    locks = [e for e in entries if isinstance(e, data.Custom) and e.type == "year-lock"]
-    broken = sorted(str(e.values[0].value) for e in locks if not _lock_holds(entries, e, scope, customs))
-    # The month locks of a book that closes by month (periods/month_lock.py), with the options of that book.
-    month_opts = month_lock.parse_options(month_lock.book_options(entries, options))
-    for lock in month_lock.locks_of(entries):
-        month = str(lock.values[0].value)
-        locks.append(lock)
-        if digest_of(fp for fp, _ in month_lock.fingerprints(entries, month, month_opts)) != str(lock.values[1].value):
-            broken.append(month)
+    states = lock_results(entries, options)
+    locks = states
+    broken = [period for _, period, holds in states if not holds]
     results.append(CheckResult(
         book=book.id, check="locks", ok=not broken, seconds=_seconds(start),
         detail=("no locks" if not locks else f"{len(locks)} locks hold") if not broken else

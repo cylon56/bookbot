@@ -381,6 +381,16 @@ console.log(JSON.stringify({ result: out.textContent, open: details.open === tru
      ["1 import step:", "card (csv): 2 accounts mapped, 1 category, 1 skipped; editable mappings in "
                         "books/p/rules/mappings.yaml"]),
     ('{ ok: true, mappings: [] }', ["No import step is set up yet."]),
+    ('{ ok: true, currency: "USD", period_label: "2025", period_status: "Locked (verified)", waiting_count: 2, '
+     'income_statement: { income: [], expenses: [], income_total: "100.00", expenses_total: "40.00", '
+     'net_income: "60.00" }, monthly_spending: { grand_total: "30.00", taxes_total: "10.00" }, '
+     'balance_sheet: { as_of: "2025-12-31", assets_total: "500.00", liabilities_total: "20.00", net_worth: "480.00", '
+     'unpriced_holdings: [{ account: "Assets:Invest", commodity: "HOOL", units: "5" }] }, '
+     'tagged_items: [{ date: "2025-03-12", payee: "Clinic", amount: "120.00", currency: "USD", tags: ["medical"] }] }',
+     ["2025: Locked (verified).", "Income 100.00 USD, expenses 40.00 USD, net income 60.00 USD.",
+      "Spending 30.00 USD (taxes apart); taxes 10.00 USD.", "net worth 480.00 USD",
+      "Not counted (no price): 5 HOOL in Assets:Invest.", "2 lines wait for a decision",
+      "2025-03-12 Clinic: 120.00 USD (#medical)", "bookbot export --out FOLDER"]),
 ])
 def test_each_read_button_gets_plain_words(result, words):
     seen = shape(result)

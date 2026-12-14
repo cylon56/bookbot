@@ -175,6 +175,9 @@ python -m bookbot.dashboards.render --book books/personal/main.beancount
 
 To turn the dashboards off, remove the `fava-extension` line from the main file.
 
+With no Fava at all: `bookbot view` writes one read-only HTML page with the same kind of numbers and every custom
+page, and `bookbot export` writes a summary for a CPA (`docs/export-and-view.md`).
+
 ## For the maintainers of bookbot
 
 The bundle that `init` copies is `bookbot/starter/dashboards/dashboards.tsx`. After a change of its sources, build

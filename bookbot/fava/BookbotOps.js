@@ -31,6 +31,7 @@ const LABELS = {
   "books.list": "My books",
   "dashboards.list": "My dashboard pages",
   "mapping.list": "Bank and category mappings",
+  "export.summary": "Tax & CPA summary",
 };
 
 const WRITES_OFF = "Writes are off on this page: these buttons show a preview only and change nothing. To make a " +
@@ -89,8 +90,8 @@ function rows(list) {
 
 // The facts of a read result, in plain words: one line each, for the shapes of the operations with a button
 // (books.list, periods.list, pipeline.plan, pipeline.status, task.list, plugins.list, snapshot.check,
-// report.determinism, review.list, history.list, audit.commits, dashboards.list, mapping.list). A shape that is not
-// here gives no facts.
+// report.determinism, review.list, history.list, audit.commits, dashboards.list, mapping.list, export.summary). A
+// shape that is not here gives no facts.
 function facts(result) {
   const out = [];
   const some = (list, line) => list.slice(0, SAMPLE).map(line).concat(list.length > SAMPLE
@@ -174,6 +175,35 @@ function facts(result) {
       `${count(size(x.categories) + size(x.file_categories), "category", "categories")}, ` +
       `${len(x.ignore_accounts) + len(x.file_ignore_accounts)} skipped` +
       (x.mappings_file ? `; editable mappings in ${x.mappings_file}` : "; no mappings file yet")));
+  }
+  const statement = result.income_statement;
+  if (statement && typeof statement === "object" && !Array.isArray(statement)) {
+    const ccy = typeof result.currency === "string" ? ` ${result.currency}` : "";
+    out.push(`${result.period_label || "The period"}: ${result.period_status || ""}`.trim() + ".");
+    out.push(`Income ${statement.income_total}${ccy}, expenses ${statement.expenses_total}${ccy}, net income ` +
+      `${statement.net_income}${ccy}.`);
+    const spending = result.monthly_spending;
+    if (spending && typeof spending === "object") {
+      out.push(`Spending ${spending.grand_total}${ccy} (taxes apart); taxes ${spending.taxes_total}${ccy}.`);
+    }
+    const sheet = result.balance_sheet;
+    if (sheet && typeof sheet === "object") {
+      out.push(`On ${sheet.as_of}: assets ${sheet.assets_total}${ccy}, liabilities ${sheet.liabilities_total}${ccy}, ` +
+        `net worth ${sheet.net_worth}${ccy}.`);
+      const unpriced = rows(sheet.unpriced_holdings);
+      if (unpriced.length) {
+        out.push("Not counted (no price): " + unpriced.map((h) => `${h.units} ${h.commodity} in ${h.account}`)
+          .join(", ") + ".");
+      }
+    }
+    if (typeof result.waiting_count === "number" && result.waiting_count) {
+      out.push(`${count(result.waiting_count, "line waits", "lines wait")} for a decision in this period.`);
+    }
+    const tagged = rows(result.tagged_items);
+    out.push(`${count(tagged.length, "tagged line", "tagged lines")}` + (tagged.length ? ":" : "."));
+    out.push(...some(tagged, (x) => `${x.date} ${x.payee || x.narration || "(no payee)"}: ${x.amount} ` +
+      `${x.currency} (${(x.tags || []).map((t) => `#${t}`).join(" ")})`));
+    out.push("For CSV files and a printable page: bookbot export --out FOLDER (in a terminal).");
   }
   if (typeof result.commits === "number") {
     out.push(`${count(result.commits, "commit", "commits")} checked.`);

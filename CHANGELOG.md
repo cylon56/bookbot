@@ -5,6 +5,38 @@ a commit that changes bookbot, and add a part here in the same commit.
 
 ## Unreleased
 
+A summary for a CPA, a page of the books with no server, and a golden oracle for the numbers. Still no new
+dependency.
+
+- `export.summary` (read only; CLI, MCP tool `export_summary`, api, and the "Tax & CPA summary" button of the Bookbot
+  page): for a year (`--year`) or a period (`--since`, `--until`), the income statement, spending by category and
+  month with taxes on a row of their own, the balance sheet at the last day (each holding with no price listed by
+  name, never dropped), the tagged lines (`--tags medical charity`) and the tags of the period, whether the period is
+  sealed and how many lines still wait. `Locked (verified)` only when every month is sealed by a year or month lock
+  whose digest bookbot checks itself (`checks.lock_results`, the check of `check.all`, also with no lock plugin
+  loaded); a lock that does not hold is `Lock check failed (...)`, and a month closed only by a `period-close` entry is
+  `Closed (not fingerprinted — run bookbot periods.lock to seal)`. Exact amounts; at most 120 months. The balance
+  sheet states its basis (market value at the last price on or before the day). `export_summary` is in the
+  pre-approved read tools of `bookbot mcp lock-household`.
+- `bookbot export --out DIR` (the command line only, never a tool): `income-statement.csv`, `monthly-spending.csv`,
+  `balance-sheet.csv`, `tagged-items.csv` and a printable `summary.html`. A CSV text cell that starts with `=`, `+`,
+  `-`, `@`, a tab or a CR, or whose first visible character is one of these signs or their full-width forms, gets a
+  leading `'` (a payee from a bank file cannot run as a formula); text cells are quoted. The HTML has no script and a
+  CSP of `default-src 'none'; ... base-uri 'none'; form-action 'none'`. Files are 0600, written in one step; `.git`,
+  the books folder, a hidden folder and a ledger folder are refused, and a folder in the repo that git does not ignore
+  gets a warning.
+- `bookbot view [--book ID] [--out FILE] [--no-browser]`: one static, read-only HTML page of the books (default
+  `.ingest/bookbot-view-<book>.html`, 0600) opened in the browser: your month, what waits, spending and income, cash,
+  cards and net worth (unpriced holdings named), every custom dashboard page (all five panel kinds), and the recent
+  history. No script, no event handler, no request; every text escaped; skip link, landmarks, headings in order,
+  4.5:1 contrast in light and dark, a print style in dark on white, axis values, a hatched second series, and a data
+  table under each inline SVG chart; the net worth chart notes months with an unpriced holding. `--out` follows the
+  placement rules of `bookbot export`. An empty book gets a first-steps card. See `docs/export-and-view.md`.
+- `export` and `view` are reserved plugin namespaces.
+- Tests: a golden-oracle corpus (`tests/fixtures/corpus/`, an invented household over two years) and
+  `tests/bookbot/test_golden_corpus.py`, which asks beanquery the same questions in BQL and wants the numbers of the
+  custom dashboards, `export.summary` and `bookbot view` to agree to the cent.
+
 Connectors: more CSV presets, a QIF connector and an exchange-rate connector. Still no new dependency; every test is
 offline.
 

@@ -1,0 +1,6 @@
+; Prices in the operating currency. GBP and HOOL have none on purpose: they are unpriced.
+2025-06-01 price EUR 1.08 USD
+2025-07-01 price EUR 1.10 USD
+2026-01-02 price EUR 1.12 USD
+2025-12-31 price VTI 270.00 USD
+2026-06-30 price VTI 290.00 USD

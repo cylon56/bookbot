@@ -1,6 +1,6 @@
 # bookbot docs
 
-These docs are for bookbot 0.5. Start with the main `README.md`: "Set up with Claude" if you are new to the
+These docs are for bookbot 0.6. Start with the main `README.md`: "Start with Claude" if you are new to the
 terminal, else the quickstart.
 
 ## Start

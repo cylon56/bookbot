@@ -136,7 +136,7 @@ that undo a failed refresh, and git. The agent's own guards are yours to set:
 The same message starts it. Put it in the first message of your agent, in an empty `~/books` folder:
 
 ```
-Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval.
+Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.6.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval.
 ```
 
 For example `opencode --prompt "…"`, `codex "…"` or `copilot -i "…"`. The guide names Claude Code where a step
@@ -171,21 +171,23 @@ a stronger model saves time; you can move to a local one after.
 
 ## Windows
 
-Native Windows (after v0.5.0): bookbot runs in PowerShell with no WSL. The locks use Windows file locks, a background
-refresh runs in a process group of its own, and `keychain:` secrets (the MCP token) go to the Windows Credential
-Manager. Keep the books inside your user folder (`C:\Users\<you>\books`): on Windows bookbot trusts a books folder
-there only (or with `BOOKBOT_TRUST_ROOT=1`). CI tests it on `windows-latest` with Python 3.13 (Beancount 3.2.3 has
-`win_amd64` wheels for Python 3.11 to 3.14); it is not yet tested by hand. `bookbot mcp client-check` proves the MCP
-side on your machine. A pipeline step or a check command must be a Windows program (no `sh -c`). Pick one path for
-each books folder: native Windows (byte locks) and WSL (`flock`) do not see each other's locks, so a run in one and a
-write in the other at the same time are not kept apart. The setup guide has the Windows commands
-([setup-with-claude.md](setup-with-claude.md#your-computer-macos-linux-or-windows)); a Windows PC with an ARM
-processor uses WSL. Books on two computers: [two-devices.md](two-devices.md). Claude Code on Windows has a
-`PowerShell` tool beside `Bash`: the starter `.claude/settings.json` denies the same command patterns for both. A
-pattern rule is a speed bump, not a wall, until `bookbot mcp lock-household` denies both tools whole.
+Native Windows (**provisional in v0.6.0**): bookbot runs in PowerShell with no WSL. The locks use Windows file locks,
+a background refresh runs in a process group of its own, and `keychain:` secrets (the MCP token) go to the Windows
+Credential Manager. Keep the books inside your user folder (`C:\Users\<you>\books`): on Windows bookbot trusts a books
+folder there only (or with `BOOKBOT_TRUST_ROOT=1`). CI tests the core suite and `connectors.peek` on `windows-latest`
+with Python 3.13 (Beancount 3.2.3 ships `win_amd64` wheels for Python 3.11 to 3.14; bookbot needs 3.11.5+); `fava`,
+`view`, `export`, `shortcut`, `init --household`, `lock-household`, and CSV/OFX/QIF/SimpleFIN imports have not yet
+run on Windows CI and await real-world hand-testing on a physical Windows PC. `bookbot mcp client-check` proves the
+MCP side on your machine. A pipeline step or a check command must be a
+Windows program (no `sh -c`). Pick one path for each books folder: native Windows (byte locks) and WSL (`flock`) do
+not see each other's locks, so a run in one and a write in the other at the same time are not kept apart. The setup
+guide has the Windows commands ([setup-with-claude.md](setup-with-claude.md#your-computer-macos-linux-or-windows)); a
+Windows PC with an ARM processor uses WSL. Books on two computers: [two-devices.md](two-devices.md). Claude Code on
+Windows has a `PowerShell` tool beside `Bash`: the starter `.claude/settings.json` denies the same command patterns
+for both. A pattern rule is a speed bump, not a wall, until `bookbot mcp lock-household` denies both tools whole.
 
-With v0.5.0, or if you prefer Linux tools, use WSL (the Windows Subsystem for Linux): it runs Ubuntu inside Windows.
-This path is not tested yet. In short:
+If you prefer Linux tools or have an ARM Windows PC, use WSL (the Windows Subsystem for Linux): it runs Ubuntu inside
+Windows. This path is not tested yet. In short:
 
 1. Open PowerShell as administrator, run `wsl --install`, and restart the computer.
 2. Open "Ubuntu" from the Start menu, and make a user name and a password when it asks.

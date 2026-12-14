@@ -157,10 +157,13 @@ The tag must be `v` plus `__version__`, or the workflow stops. A signed tag is b
 
 ### The workflow
 
-1. `build`: checks the tag, `__version__` and the CHANGELOG part, runs the tests, builds, and checks the files.
-2. `publish`: waits for you. Open the run in the Actions tab, click "Review deployments", choose `pypi`, and
-   approve. The job uploads to PyPI with trusted publishing. The upload has PEP 740 attestations.
-3. `github-release`: makes the GitHub Release `vX.Y.Z` with the CHANGELOG part and the two files.
+1. `test`: checks the tag, `__version__`, and the CHANGELOG part, and runs the test suite with `uv.lock` (no Node).
+2. `build`: builds the sdist and wheel with hashed `build-constraints.txt` and checks the packaged files.
+3. `smoke`: installs the built wheel on Ubuntu, macOS, and Windows and runs `bookbot --version`, `doctor`,
+   `init --demo`, and `check.all --no-commands`.
+4. `publish`: waits for you (when `PYPI_PUBLISH` is `true`). Open the run in the Actions tab, click "Review
+   deployments", choose `pypi`, and approve. The job uploads to PyPI with trusted publishing and PEP 740 attestations.
+5. `github-release`: makes the GitHub Release `vX.Y.Z` with the CHANGELOG part and the two files.
 
 ### After the release
 

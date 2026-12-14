@@ -7,8 +7,8 @@
 This guide takes you from an empty folder to personal books in Beancount that import your bank files, ask you about
 the lines that no rule can decide, close each month, and let an agent help without letting it write alone.
 
-It uses bookbot 0.5. Each command here was run on invented data (the names, amounts and accounts are made up). Your
-dates will differ: the guide was run on 2026-12-08, so it closes October 2026 and the year 2025.
+It targets bookbot 0.6. Each command here was originally run on invented data (the names, amounts and accounts are
+made up). Your dates will differ: the original walkthrough ran on 2026-12-08, so it closes October 2026 and 2025.
 
 New to the terminal? Start with "Set up with Claude" in the README, or give an agent `docs/setup-with-claude.md`: it
 does these steps with you.
@@ -17,7 +17,7 @@ Time: about one hour for the setup, plus the time to import your history.
 
 ## Contents
 
-1. [What bookbot 0.5 does, and what comes later](#1-what-bookbot-05-does-and-what-comes-later)
+1. [What bookbot 0.6 does](#1-what-bookbot-06-does)
 2. [Install](#2-install)
 3. [Create your books repo](#3-create-your-books-repo)
 4. [The account tree](#4-the-account-tree)
@@ -38,7 +38,7 @@ Time: about one hour for the setup, plus the time to import your history.
 
 ---
 
-## 1. What bookbot 0.5 does, and what comes later
+## 1. What bookbot 0.6 does
 
 Your books are [Beancount](https://beancount.github.io/) text files in a private git repo. Beancount keeps the
 record. bookbot adds the guardrails: checks, locks for closed periods, a refresh pipeline that undoes a bad import,
@@ -51,16 +51,17 @@ and one set of operations that the command line, Fava and an agent all call. `co
 | Month and year locks (`periods.lock`, `periods.list`, `snapshot.write`) | 0.4 |
 | The refresh pipeline: steps, checks, undo, commit, run log | 0.4 |
 | The Bookbot page of Fava, and the MCP server for agents | 0.4 |
-| Import of CSV files (with presets for Rocket Money and Mint) and OFX/QFX files, and SimpleFIN bank sync: connectors, with no code of your own | 0.5 (see `connectors.md`) |
+| Import of CSV files (16 bank and app presets), OFX/QFX and QIF files, ECB FX rates, and SimpleFIN bank sync: connectors, with no code of your own | 0.5–0.6 (see `connectors.md`) |
 | The MCP token in the keychain, `bookbot mcp setup`, `bookbot doctor` | 0.5 |
-| A review queue: decide a waiting line, and add a rule, from any surface | later |
+| A review queue: decide a waiting line, and add a rule, from any surface | 0.6 |
 
 You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `simplefin`) and its options in
 `sources.yaml` (section 7).
 
 ## 2. Install
 
-You need macOS, Linux or Windows (native after v0.5.0, else WSL), [uv](https://docs.astral.sh/uv/) and git.
+You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.6.0, or WSL),
+[uv](https://docs.astral.sh/uv/) and git.
 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
 package is `bookbot-ledger`. The command and the import name are `bookbot`.
@@ -70,7 +71,7 @@ on your PATH:
 
 ```
 uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 ```
 
 Then run each command of this guide with no `uv run` in front.
@@ -81,8 +82,8 @@ your own operations (books.yaml `operations`) can import bookbot:
 ```
 mkdir ~/books && cd ~/books
 git init
-uv init --bare --name books
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+uv init --bare --name books --python 3.11.5
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 ```
 
 The extras: `fava` for the Bookbot page, `mcp` for the MCP server. In a uv project, run each command with `uv run`.
@@ -544,9 +545,9 @@ the right account, and add `decided: "<today>"`. Keep the `import-id`: it keeps 
 
 Then `uv run bookbot check.all`, a row in `docs/decisions.md`, and a commit.
 
-With an agent (section 14), the normal flow is: the agent finds the lines and shows you a table with a proposal for
-each, you approve, and the agent changes only the lines that you approved. `AGENTS.md` tells the agent to work this
-way. A review queue with operations for this (decide a line, add a rule) is planned for a later version.
+With an agent (section 14), the normal flow is: the agent calls `review.list` to show you the waiting lines with a
+proposal for each, you approve in the confirmation form (`DECIDE`, `RULE`), and bookbot updates and commits only the
+lines you approved. `AGENTS.md` tells the agent to work this way.
 
 ## 10. Balance assertions
 

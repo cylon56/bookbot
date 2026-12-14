@@ -1,8 +1,8 @@
 # Configuration reference
 
-This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.5 reads them. A key that is new in 0.5
-is marked "0.5". The source of truth is the pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If this page and the code do not agree,
-the code is right: please report the difference.
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.6 reads them. Keys added in 0.5 or 0.6
+are noted. The source of truth is the pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If
+this page and the code do not agree, the code is right: please report the difference.
 
 Both files are code. They name commands that bookbot runs and modules that it imports. Review a change of them as a
 change of code. See `SECURITY.md`.
@@ -50,7 +50,7 @@ How to read the tables:
 | `mcp` | [mcp](#mcp) | none | the MCP server | The token store and the audit log of the MCP server. |
 | `checks` | list of [check](#checks) | `[]` | `check.all` | Commands that `check.all` runs after the built-in checks. |
 | `operations` | `list[str]` | `[]` | each surface | Python modules of the repo that register operations (`@op`). bookbot imports them from the repo root. |
-| `plugins` | map: plugin name -> [plugin](#pluginsname) | `{}` | each surface | 0.5. The installed plugins that this repo turns on (`docs/plugins.md`). A plugin that is not listed is never imported, but for the plugins of bookbot that are on by default (`simplefin`, `csv`, `ofx`). |
+| `plugins` | map: plugin name -> [plugin](#pluginsname) | `{}` | each surface | 0.5. The installed plugins that this repo turns on (`docs/plugins.md`). A plugin that is not listed is never imported, except the plugins of bookbot that are on by default (`simplefin`, `csv`, `ofx`, `qif`); `evm` and `prices` are opt-in. |
 | `tasks` | list of [task](#tasks) | `[]` | `task.list`, `task.run` | Named commands of the repo. |
 | `names` | [names](#names) | the defaults below | the ledger lock, the runner, the snapshot, the year lock | Names and paths that a repo may change. |
 | `fava` | [fava](#fava) | `{writes: false}` | the Bookbot page of Fava | The settings of the Bookbot page. |
@@ -220,8 +220,8 @@ An item of `preflight` or `checks`.
 | `id` | `str` | - | yes | Unique. |
 | `name` | `str` | `""` | no | For the log and the summary. |
 | `run` | `list[str]` | `[]` | one of `run`, `connector` | The command, run from the repo root. Its last output line can be the [step report](#the-step-report). |
-| `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `evm` (a plugin of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. |
-| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. The options of each connector: `simplefin` in `connectors.md` (with `known_ids`, the ids of an older importer, and `chunk_days`, at most 45), and the pages of `csv`, `ofx` and `evm`. |
+| `connector` | `str` | `""` | one of `run`, `connector` | 0.5. A connector: `simplefin`, `csv`, `ofx`, `qif`, `evm`, `prices` (plugins of bookbot), `<plugin>.<name>` (a connector of a plugin), or `package.module:Class` (a connector of the repo; `sources.yaml` must belong to you). Its plugin must be on. See `connectors.md`. |
+| `options` | map | `{}` | no | 0.5. The settings of the connector, checked by its `Options` model when `sources.yaml` loads. Refused on a step with `run`. The options of each connector: `simplefin` in `connectors.md` (with `known_ids`, the ids of an older importer, and `chunk_days`, at most 45), and the pages of `csv`, `ofx`, `qif`, `evm`, and `prices`. |
 | `schedule` | `daily`, `weekly`, `monthly`, `manual` | `daily` | no | When the step is due. `manual`: only with `--only ID`. |
 | `timeout` | `int` (seconds) | `300` | no | |
 | `needs` | `list[str]` | `[]` | no | Steps that run first. A due step pulls them in. |

@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.cylon56/bookbot -->
 
-[v0.5.0](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
+[v0.6.0](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
 
 **Your money, in plain text, on your own computer.**
 
@@ -12,14 +12,9 @@ pen.**
 
 [Start with Claude](#start-with-claude) · [Five-minute demo](#terminal-demo) · [Keep it local](#keep-it-local)
 
-<sub>macOS and Linux. Native Windows (Intel and AMD, Python 3.11 to 3.14) comes in the next release: CI tests its
-core on Windows, and it is not yet tested by hand. WSL works too, also on ARM
+<sub>macOS, Linux, and **provisional native Windows** (Intel and AMD, Python 3.11.5 to 3.14 — core suite tested in
+CI on Windows, awaiting real-world hand-testing). WSL is an untested Linux option, including on ARM
 ([docs/agents.md](docs/agents.md#windows)).</sub>
-
-> **This README describes the upcoming release** (`Unreleased` in [CHANGELOG.md](CHANGELOG.md)). Until it is
-> tagged, `@v0.5.0` installs v0.5.0: 2 CSV presets, no Windows, `--household`, `view`, `export`, `fava`, `shortcut`,
-> `qif` or `lock-household` ([v0.5.0 docs](https://github.com/cylon56/bookbot/tree/v0.5.0)). Install from this
-> branch to try them.
 
 ## See your month
 
@@ -81,8 +76,8 @@ its form ([docs/mcp.md](docs/mcp.md)).
 <summary>The Terminal steps, one at a time</summary>
 
 **1. Open Terminal.** On a Mac, press <kbd>⌘</kbd> <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>. On
-Linux, open your terminal app. On Windows (with the release after v0.5.0), open PowerShell; on an ARM PC, or with
-v0.5.0, set up WSL first and open Ubuntu ([docs/agents.md](docs/agents.md#windows)).
+Linux, open your terminal app. On Windows (provisional), open PowerShell; on an ARM PC, or if you prefer Linux
+tools, set up WSL first and open Ubuntu ([docs/agents.md](docs/agents.md#windows)).
 
 **2. Install Claude Code.** It is a different program from the Claude app, but it uses the same plan and the same
 sign-in. This line is Anthropic's official installer, from [claude.com/claude-code](https://claude.com/claude-code).
@@ -104,13 +99,13 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile && exec zsh -l
 **3. Start the setup.** Copy this whole line, paste it in Terminal, press Return:
 
 ```
-mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.6.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 In Windows PowerShell, the start of the line differs. The books go in `C:\Users\<you>\books`, outside OneDrive:
 
 ```
-mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.6.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 That is the only line you paste to start. The first time, Claude Code asks you to pick colors (any choice is fine)
@@ -146,7 +141,7 @@ Claude must never do.
 
 For people at ease with a terminal. You need git and [uv](https://docs.astral.sh/uv/), which brings its own Python.
 
-| | macOS | Linux | Windows (next release) |
+| | macOS | Linux | Windows (provisional) |
 |---|---|---|---|
 | git | `xcode-select --install` | `sudo apt install git` | `winget install --id Git.Git -e` |
 | uv | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | the same line | `irm https://astral.sh/uv/install.ps1 \| iex` |
@@ -157,7 +152,7 @@ Git Bash; in PowerShell, one line per command, `;` for `&&`):
 
 ```
 uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 bookbot doctor           # checks the setup and says what to fix
 ```
 
@@ -169,7 +164,6 @@ cd mybooks
 git init && git add -A && git commit -m "bookbot init --demo"
 bookbot check.all
 bookbot fava             # Fava on 127.0.0.1, port 5077 or the next free one
-# with v0.5.0:          fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
 `check.all` prints one JSON line with `"ok": true`. `bookbot fava` opens the **Dashboards** page in your browser.
@@ -199,23 +193,24 @@ In Windows PowerShell 5.1, add that line with a text editor instead: its `>>` wr
 The buttons run dry runs only, until you set `fava: {writes: true}` in `books.yaml`. Read [SECURITY.md](SECURITY.md)
 first. Use port 5077: port 5000, Fava's default, is often taken by AirPlay on a Mac.
 
-To pin the version in a uv project:
+To pin the version in a uv project (set `requires-python = ">=3.11.5"` in its `pyproject.toml`):
 
 ```
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 uv run bookbot init .
 ```
 
 `bookbot init` sees the project and writes `.mcp.json` and `.pre-commit-config.yaml` with `uv run ...`
 ([docs/init.md](docs/init.md)).
 
-- Python 3.11 or later, on Linux or macOS. Native Windows is in the next release (Beancount 3.2.3 has `win_amd64`
-  wheels for Python 3.11 to 3.14, so add `--python 3.13` after `uv tool install`; an ARM PC uses WSL). v0.5.0 needs
-  WSL there ([docs/agents.md](docs/agents.md#windows)).
-- On Windows, CI runs Python 3.13: the file locks, writes and their rollback, the edit tools, the Credential
-  Manager, the MCP token store and `bookbot mcp client-check`, mappings, custom dashboards, `init --demo` and
-  `check.all`. Not yet run on Windows: `bookbot fava`, `view`, `export` and `shortcut`, `init --household`,
-  `lock-household`, and the connectors.
+- Python 3.11.5 or later, on Linux, macOS, or provisional native Windows (Beancount 3.2.3 ships `win_amd64` wheels
+  for Python 3.11 to 3.14, so add `--python 3.13` after `uv tool install`; an ARM PC uses WSL —
+  [docs/agents.md](docs/agents.md#windows)).
+- On Windows, CI tests Python 3.13 automatically: file locks, writes and rollback, edit tools, Windows Credential
+  Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards,
+  `init --demo` and `check.all`. Native Windows support is provisional in v0.6.0: `bookbot fava`, `view`, `export`,
+  `shortcut`, `init --household`, `lock-household`, and CSV/OFX/QIF/SimpleFIN imports have not yet run on Windows CI
+  and are awaiting real-world hand-testing on a physical Windows PC.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 

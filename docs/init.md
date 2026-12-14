@@ -99,14 +99,15 @@ done, the owner can lock Claude Code down in the folder: `bookbot mcp lock-house
 `--no-dry-run` (`docs/mcp.md`). It blocks commands, file edits, web fetches and searches, and new worktrees; Claude
 Code's read tools, and any other MCP server or connector that you turned on, are not covered. Not with `--demo`.
 
-Two launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
-`bookbot shortcut --no-dry-run` writes "My Books (Claude)" and "My Books (Dashboards)" to the Desktop (macOS:
-`.command` files; Linux: `.desktop` files; Windows: `.cmd` files). The first opens Claude Code in the books folder,
-as you would in a terminal: it never passes a flag that skips Claude Code's questions. The second runs
+Three launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
+`bookbot shortcut --no-dry-run` writes "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)" to the
+Desktop (macOS: `.command` files; Linux: `.desktop` files; Windows: `.cmd` files). The first opens Claude Code in the
+books folder, as you would in a terminal: it never passes a flag that skips Claude Code's questions. The second runs
 `bookbot fava`: Fava on `127.0.0.1` only (port 5077, or the next free one), and the dashboards in the browser.
-Ctrl+C in its window stops it. When books.yaml has more than one book, `bookbot shortcut --book ID` says which book
-the Dashboards launcher opens (without it, the command refuses). On Windows a books folder with `"`, `%` or `^` in its
-path is refused, and the `.cmd` files turn delayed expansion off.
+Ctrl+C in its window stops it. The third runs `bookbot view`: a static, read-only summary page with no server. When
+books.yaml has more than one book, `bookbot shortcut --book ID` says which book the Dashboards and Summary launchers
+open (without it, the command refuses). On Windows a books folder with `"`, `%` or `^` in its path is refused, and
+the `.cmd` files turn delayed expansion off.
 
 ## Next steps
 

@@ -6,14 +6,7 @@ few things that only the owner may do.
 
 Read the whole page before you start. Follow the steps in order. Stop at each checkpoint and wait for the person.
 
-> **Which version?** This page describes the upcoming release on this branch (`Unreleased` in
-> [CHANGELOG.md](../CHANGELOG.md)). Until it is tagged, the `@v0.5.0` install line of step 2 installs v0.5.0: macOS
-> and Linux (Windows through WSL), 2 CSV presets (`rocket-money`, `mint`), and no `--household`, `bookbot view`,
-> `bookbot export`, `bookbot fava`, `bookbot shortcut`, `qif`, `lock-household` or guided edits. For v0.5.0, follow
-> the docs of the [`v0.5.0` tag](https://github.com/cylon56/bookbot/tree/v0.5.0); to try the new features, install
-> from this branch (its name in place of `v0.5.0`).
-
-Written for that release, with Claude Code, on macOS, Linux or Windows. There are two setups:
+Written for bookbot 0.6.0, with Claude Code, on macOS, Linux, or Windows (provisional). There are two setups:
 
 - **Solo:** the person sets up their own books, and they are fine with a terminal window now and then.
 - **Helper and owner (household):** a helper sets up the books for an owner who will not use a terminal. The owner
@@ -47,13 +40,14 @@ gives the Windows form.
 
 Windows notes:
 
-- **Native Windows is tested in CI, and not yet by hand on a Windows PC.** Say so to the person. It needs a release
-  of bookbot after v0.5.0. CI runs Python 3.13 on Windows: the file locks, writes and their rollback, the edit
-  tools, the Credential Manager, the MCP token store and `bookbot mcp client-check`, mappings, custom dashboards,
-  `init --demo` and `check.all`. Not yet run on Windows at all: `bookbot fava`, `bookbot view`, `bookbot export`,
-  `bookbot shortcut`, `init --household`, `lock-household` and the connectors (the imports). Beancount has
-  `win_amd64` wheels for Python 3.11 to 3.14, so a normal Intel or AMD PC works. On a Windows PC with an ARM
-  processor (Snapdragon), use WSL instead: [agents.md](agents.md#windows).
+- **Native Windows support is provisional in v0.6.0 (core suite tested in CI, awaiting real-world hand-testing on a
+  Windows PC).** Say so to the person. CI runs Python 3.13 on Windows: file locks, writes and rollback, edit tools,
+  Windows Credential Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom
+  dashboards, `init --demo` and `check.all`. Not yet run on Windows CI and awaiting real-world hand-testing:
+  `bookbot fava`, `bookbot view`, `bookbot export`, `bookbot shortcut`, `init --household`, `lock-household`, and
+  CSV/OFX/QIF/SimpleFIN imports. Beancount ships `win_amd64` wheels for Python 3.11 to 3.14 (bookbot needs 3.11.5+),
+  so a normal Intel or AMD PC works. On a Windows PC with an ARM processor (Snapdragon), use WSL instead:
+  [agents.md](agents.md#windows).
 - **Keep the books in `%USERPROFILE%\books`, not in `Documents`.** Windows often moves `Documents` into OneDrive,
   and a synced folder breaks git and the locks ([two-devices.md](two-devices.md) says why). On Windows, bookbot also
   refuses a books folder outside the user's profile.
@@ -210,7 +204,7 @@ If step 1 found uv in another place, put that path in place of `~/.local/bin/uv`
 
 ```sh
 ~/.local/bin/uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.5.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 ~/.local/bin/uv tool dir --bin
 ~/.local/bin/bookbot --version
 ~/.local/bin/bookbot doctor

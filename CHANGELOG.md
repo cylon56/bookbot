@@ -3,10 +3,58 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
-## Unreleased
+## 0.6.0 (2026-12-14)
 
-A summary for a CPA, a page of the books with no server, and a golden oracle for the numbers. Still no new
-dependency.
+Cross-platform support (macOS, Linux, and **provisional native Windows** — core suite and `connectors.peek` tested
+automatically in CI on Windows, awaiting real-world hand-testing), non-technical household accessibility, guided
+declarative custom dashboards, 14 new bank/app CSV presets, QIF and opt-in ECB FX connectors, CPA/tax export
+workpapers, a zero-script static HTML view, privacy-preserving `connectors.peek`, and full `mypy` type checking —
+with zero new dependencies. Read "Changes that a repo must act on" before you move. Existing v0.5.0 year/month lock
+digests, snapshot digests, and run log text did not change.
+
+Changes that a repo must act on:
+
+- **Python 3.11.5 or later** is now required (`requires-python = ">=3.11.5"`), removing the legacy `soupsieve 2.10`
+  resolution under Python 3.11.0–3.11.4. If your books repo is a `uv` project with `requires-python = ">=3.11"` in its
+  `pyproject.toml`, raise it to `">=3.11.5"` before running `uv add` or `uv lock --upgrade`.
+- **Custom MCP servers with an exhaustive `TOOL_KINDS` table:** 0.6.0 adds 16 new MCP operations (`review.list`,
+  `review.decide`, `tx.find`, `tx.edit`, `tx.add`, `accounts.add`, `rules.add`, `history.list`, `changes.undo`,
+  `dashboards.list`, `dashboards.save`, `dashboards.remove`, `mapping.list`, `mapping.set`, `export.summary`,
+  `connectors.peek`). Use `bookbot.mcp.tools.tool_kinds(registry)` to build or merge built-in tool kinds cleanly
+  instead of maintaining a hand-copied table.
+- **Snapshots (`snapshot.write --no-dry-run`):** Upgrade every machine and CI job to 0.6.0 before a snapshot is
+  rewritten. Existing v0.5.0 snapshot files continue to pass `check.all` untouched, and `snapshot.write --no-dry-run`
+  leaves an unchanged v0.5.0 snapshot file untouched until a digest changes (for example at the next lock or edit);
+  once rewritten, the snapshot records `bookbot_version`, `beancount_version`, `"prices"` (per closed year), and
+  `"price_months"` (per closed month), which older v0.5.0 bookbot cannot compare.
+- **CLI writes need `--no-dry-run` in argv:** Passing `--json '{"dry_run": false}'` without `--no-dry-run` is now
+  refused on the CLI.
+- **Period locks (`periods.lock`):** Now refuses periods with `Uncategorized` postings (not just `!` flags), refuses
+  future `--on` dates and unfinished periods by wall-clock date, and records `locked_at` (UTC) in lock metadata.
+- **Reserved names, built-in plugins, and strict inputs:** Core reserves `accounts`, `changes`, `dashboards`,
+  `export`, `history`, `mapping`, `tx`, and `view`, plus built-in plugins `qif` (on by default) and `prices` (off
+  until listed in `books.yaml`: `plugins: {prices: {}}`). Rename any conflicting repo plugin or operation. `tx.find`
+  and the new edit input models forbid unknown keys (`extra="forbid"`).
+- **CSV connector strictness:** Amounts require valid 3-digit thousands grouping (set `decimal_comma: true` for
+  comma decimals; exponents and trailing letters like `CR` are now rejected as bad rows), and a file's currency
+  column now wins over `accounts.<key>.currency`.
+- **MCP confirmation text & Claude Code settings:** Confirming tools add one final line reminding the person to check
+  the arguments; update any repo test matching the exact prompt string. Existing repos using Claude Code can add the
+  new `PowerShell(...)` and `Edit(.claude/bookbot-household-lock.json)` deny rules to `.claude/settings.json`.
+- **Windows line endings & trust boundary:** On Windows, an auto-discovered `books.yaml` must resolve inside
+  `%USERPROFILE%` (or set `BOOKBOT_TRUST_ROOT=1` / pass `--root`). New repos ship `.gitattributes` pinning LF on
+  `.beancount`, `.yaml`, `.json`, and `.md` (plus `* text=auto eol=lf`) and `-text` on raw exports (`.csv`, `.ofx`,
+  `.qfx`, `.qbo`, `.qif`); for an existing repo shared with Windows, check for CRLF first, copy `.gitattributes`, run
+  `git add --renormalize .`, and verify `bookbot check.all` before committing.
+
+Provisional native Windows support: CI runs Python 3.13 on `windows-latest` across the core suite (file locks, writes
+and rollback, edit tools, Windows Credential Manager, MCP token store, live stdio `bookbot mcp client-check`,
+`connectors.peek`, mappings, custom dashboards, `init --demo`, and `check.all`), plus `mypy --platform win32`.
+Native Windows is provisional in 0.6.0: `bookbot fava`, `view`, `export`, `shortcut`, `init --household`,
+`lock-household`, and CSV/OFX/QIF/SimpleFIN imports have not yet run on Windows CI and are awaiting real-world
+hand-testing on a physical Windows PC (ARM Windows PCs use WSL).
+
+New in 0.6.0:
 
 - `connectors.peek` (read only; CLI, MCP tool `connectors_peek`, api, and the "Inspect export file" button of the
   Bookbot page, which shows each file's header names and notes): a look at a bank export file, or a folder of them
@@ -22,7 +70,8 @@ dependency.
   `encoding: utf-16`, `date_format` or `delimiter`), and when suggested presets differ on the sign of spending. It
   reads bank exports of the repo only: no absolute or home path, `..`, drive, `:`, null byte or (but on Windows)
   backslash, no hidden file or folder, no link or junction out of the repo or to a file that is not an export, no
-  named pipe, a file opened with O_NOFOLLOW and checked to be the file it stat'ed, nothing over `MAX_FILE_BYTES`
+  named pipe, a file opened with O_NOFOLLOW (where available) and checked to be the file it stat'ed, nothing over
+  `MAX_FILE_BYTES`
   (20 MB) and at most `MAX_SCAN_BYTES` (40 MB) for a folder scan. Its work is bounded: one pass over an OFX or QIF
   file with no tree (statements nested in statements count each line once), the presets tried on a sample, at most
   1,500,000 CSV lines read. One bad file never stops a scan. It writes nothing and starts no process.
@@ -71,10 +120,11 @@ Docs for a person who is new to all of this:
   `bookbot fava --read-only`, and Claude with Chrome (only on pages that cannot write, in a Chrome profile with no
   bank, email or password-manager sign-in; never on a bank or SimpleFIN site). New `docs/two-devices.md`: one primary device, a one-way backup, never a synced folder, a read-only view
   on the second device, and how to move the primary device. The README, `docs/README.md`, `docs/agents.md` and
-  `docs/personal-finance-guide.md` follow. Native Windows in these docs: CI (Python 3.13) runs the locks, writes and
-  their rollback, the edit tools, the Credential Manager, the MCP token store and `bookbot mcp client-check`,
-  mappings, custom dashboards, `init --demo` and `check.all`; `bookbot fava`, `view`, `export` and `shortcut`,
-  `init --household`, `lock-household` and the connectors have not run on Windows yet.
+  `docs/personal-finance-guide.md` follow. Native Windows in these docs (provisional in 0.6.0): CI (Python 3.13) runs
+  the locks, writes and their rollback, the edit tools, the Credential Manager, the MCP token store and
+  `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards, `init --demo` and `check.all`;
+  `bookbot fava`, `view`, `export` and `shortcut`, `init --household`, `lock-household` and CSV/OFX/QIF/SimpleFIN
+  imports have not yet run on Windows CI and await hand-testing.
 - `.claude/settings.json` of a new repo denies each `Bash(...)` pattern for Claude Code's `PowerShell` tool too
   (`PowerShell(*--no-dry-run*)`, `PowerShell(*periods.lock*)`, `PowerShell(*snapshot.write*)`,
   `PowerShell(*mcp token*)`, ...). Add them to an existing repo whose owner uses Claude Code on Windows. Pattern
@@ -241,8 +291,9 @@ New for a household, and for an owner who does not use a terminal:
   account, Salary, Other income, Housing, Groceries, Dining, Transport, Health, Home supplies, Subscriptions,
   Personal, Travel, Gifts, Uncategorized in and out, Opening balances) opened on 1 January; `mcp: {require_token:
   false}` (one person, one computer, stdio: no token that ends after 90 days; a comment says how to turn tokens on);
-  and six Claude Code skills (`books-household`, `/books-import`, `/books-review`, `/books-edit`, `/books-month`,
-  `/books-undo`) that speak plain personal-finance English and use only the bounded MCP tools. Not with `--demo`.
+  and seven Claude Code skills (`books-household`, `/books-import`, `/books-review`, `/books-edit`,
+  `/books-dashboard`, `/books-month`, `/books-undo`) that speak plain personal-finance English and use only the
+  bounded MCP tools. Not with `--demo`.
   `bookbot mcp setup` no longer asks for a token when books.yaml has `require_token: false` and no `mcp.token`.
 - `bookbot mcp lock-household [--unlock] [--no-dry-run]` (a dry run by default; terminal only, never an MCP tool):
   after the setup, `.claude/settings.json` denies the whole tools `Bash`, `PowerShell`, `Write`, `Edit`,
@@ -261,8 +312,9 @@ New for a household, and for an owner who does not use a terminal:
   `bookbot mcp setup` says the token is not required, with no note to make one.
 - The MCP server tells a client that reads no `AGENTS.md` (Claude Desktop) how to behave: new `instructions` (plain
   personal-finance English, no raw JSON, the bounded tools instead of file edits, never a password, a token or the
-  word in the chat), six prompts (`import_statement`, `review_waiting`, `edit_transaction`, `monthly_summary`,
-  `undo_last`, `help_books`) and the resource `bookbot://glossary` (`bookbot.mcp.guide`). They read no data and
+  word in the chat), seven prompts (`import_statement`, `review_waiting`, `edit_transaction`, `build_dashboard`,
+  `monthly_summary`, `undo_last`, `help_books`) and the resource `bookbot://glossary` (`bookbot.mcp.guide`). They
+  read no data and
   change nothing.
 - `bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]`: Fava on `127.0.0.1` only, on
   the port (1024 to 65535) or the next free one, with a plain message, and the Dashboards page in the browser
@@ -272,8 +324,9 @@ New for a household, and for an owner who does not use a terminal:
   dashboards": fava-dashboards 2.1.0 refuses an empty book in its own Python endpoint, before `dashboards.tsx` runs,
   so the starter pages cannot catch it. Only this command opens a browser; the MCP server never does.
 - `bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run]` (a dry run by
-  default; `--book` is needed when books.yaml has more than one book, and goes to the Dashboards launcher): two
-  double-click launchers, "My Books (Claude)" and "My Books (Dashboards)" (macOS `.command`, Linux `.desktop`,
+  default; `--book` is needed when books.yaml has more than one book, and goes to the Dashboards and Summary
+  launchers): three double-click launchers, "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)"
+  (macOS `.command`, Linux `.desktop`,
   Windows `.cmd` with CRLF, delayed expansion off and a pause on an error). They never pass a flag that skips Claude
   Code's questions. Each path is quoted for its platform; a path with a control character (and on Windows a `"`,
   `%` or `^`) is refused. An existing launcher is never overwritten.
@@ -361,8 +414,8 @@ Fixes:
   button sent no name and always failed with "name: Field required". A task that does not write runs at once, and
   the page shows that result (no dry run, no word to type, no second run).
 - `bookbot mcp setup --client claude-desktop` writes `%APPDATA%\Claude\claude_desktop_config.json` on Windows and finds
-  `bookbot-mcp.exe`, and says that tokens need WSL or an `env:` reference there (docs/agents.md#windows). Inside WSL
-  it refuses with what to do (Claude Desktop runs on the Windows side and would never read a config written in WSL).
+  `bookbot-mcp.exe`. Inside WSL it refuses with what to do (Claude Desktop runs on the Windows side and would never
+  read a config written in WSL).
 - `bookbot doctor` warns when the books are in a cloud-synced folder (OneDrive, Dropbox, Google Drive, iCloud Drive)
   or, in WSL, on a Windows drive (`/mnt/c`); on Linux it says to install `libsecret-tools` when the books use
   `keychain:` secrets and `secret-tool` is missing; without `lsof` the port check still works (a socket probe).

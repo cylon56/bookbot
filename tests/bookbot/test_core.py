@@ -39,4 +39,4 @@ def test_the_core_needs_no_extra():
         tops |= {(n.module or "").split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom) and not n.level}
         for name, modules in extra.items():
             if tops & set(modules):
-                assert str(path.relative_to(root)) in allowed[name], f"{path} imports {name} at the top"
+                assert path.relative_to(root).as_posix() in allowed[name], f"{path} imports {name} at the top"

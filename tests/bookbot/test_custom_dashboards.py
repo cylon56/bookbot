@@ -117,6 +117,9 @@ def make_book(root: Path) -> Path:
     write(book / "years/2025.beancount", Y2025)
     write(book / "years/2026.beancount", Y2026)
     git(root, "init", "-q")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@example.com")
+    git(root, "config", "commit.gpgsign", "false")
     commit_all(root, "init")
     return root
 

@@ -137,8 +137,16 @@ def probe_lock(path: Path | str) -> bool | None:
     A lock of this process on another open of the file counts as held."""
     if backend() is None:
         return None
+    flags = os.O_RDWR if sys.platform == "win32" else os.O_RDONLY
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, flags)
+    except PermissionError:
+        if flags == os.O_RDONLY:
+            return None
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            return None
     except OSError:
         return None
     try:

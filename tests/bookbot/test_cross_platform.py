@@ -374,13 +374,20 @@ def test_the_child_of_start_holds_the_run_lock_until_the_run_ends_and_passes_no_
               f"sys.path.insert(0, {str(REPO)!r})\n"
               "from bookbot import platform\n"
               "fds = sorted(int(n) for n in os.listdir('/dev/fd')) if os.path.isdir('/dev/fd') else []\n"
-              "json.dump({'env': os.environ.get('BOOKBOT_BACKGROUND_LOCK'), 'held': platform.probe_lock("
-              "os.path.join('.ingest', 'run.lock')), 'fds': fds}, open('seen.json', 'w'))\n"
-              "time.sleep(0.5)\n")
+              "with open('seen.json', 'w', encoding='utf-8') as out:\n"
+              "    json.dump({'env': os.environ.get('BOOKBOT_BACKGROUND_LOCK'), 'held': platform.probe_lock("
+              "os.path.join('.ingest', 'run.lock')), 'fds': fds}, out)\n"
+              "end = time.monotonic() + 20\n"
+              "while not os.path.exists('stop.flag') and time.monotonic() < end:\n"
+              "    time.sleep(0.05)\n")
     pid = status.start(_fake_pipeline([sys.executable, "-c", script]), tmp_path, "cli")
-    assert status.run_lock_held(tmp_path / ".ingest") is True
-    with pytest.raises(status.RunBusy):
-        status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
+    try:
+        diag = (tmp_path / ".ingest" / "last-run.log").read_text(encoding="utf-8", errors="replace")
+        assert status.run_lock_held(tmp_path / ".ingest") is True, f"run_lock_held was not True; log={diag!r}"
+        with pytest.raises(status.RunBusy):
+            status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
+    finally:
+        (tmp_path / "stop.flag").write_text("stop\n", encoding="utf-8", newline="\n")
     _until_free(tmp_path / ".ingest")
     _reap(pid)
     seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))

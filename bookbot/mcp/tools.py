@@ -53,6 +53,8 @@ from pydantic import BaseModel, Field, create_model
 
 from bookbot import ops
 from bookbot.mcp.confirm import AskPerson, ConfirmationUnavailable, can_elicit
+from bookbot.mcp.table import tool_kind as tool_kind  # Re-exported for host repos: tool name -> kind.
+from bookbot.mcp.table import tool_kinds as tool_kinds
 from bookbot.pipeline.alerts import shorten
 from bookbot.security import redact
 

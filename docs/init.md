@@ -87,11 +87,12 @@ entry. Undo the change, and the check passes again.
 - `books.yaml` with `mcp: {require_token: false}`: one person, one computer, and the Claude app starts the server
   over stdio, so there is no token and no 90-day end date. A comment says how to turn tokens on for more than one
   client (`require_token: true` and a token in the keychain).
-- Six Claude Code skills in `.claude/skills/`: `books-household` (how to talk: plain personal-finance English, the
-  bookbot tools for every job, never a password, a token or the confirmation word in the chat) and five shortcuts the
-  owner can type: `/books-import`, `/books-review`, `/books-edit`, `/books-month`, `/books-undo`. Each one uses only the
-  bounded MCP tools (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`, `accounts_add`, `rules_add`,
-  `changes_undo`, `history_list`, `pipeline_execute`), a preview first.
+- Seven Claude Code skills in `.claude/skills/`: `books-household` (how to talk: plain personal-finance English, the
+  bookbot tools for every job, never a password, a token or the confirmation word in the chat) and six shortcuts the
+  owner can type: `/books-import`, `/books-review`, `/books-edit`, `/books-month`, `/books-undo`, `/books-dashboard`.
+  Each one uses only the bounded MCP tools (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`,
+  `accounts_add`, `rules_add`, `changes_undo`, `history_list`, `pipeline_execute`, `dashboards_list`,
+  `dashboards_save`, `dashboards_remove`, `mapping_list`, `mapping_set`), a preview first.
 
 `.claude/settings.json` is the same as for a plain `init`, so the setup can still run commands. When the setup is
 done, the owner can lock Claude Code down in the folder: `bookbot mcp lock-household` (a dry run), then
@@ -118,7 +119,9 @@ path is refused, and the `.cmd` files turn delayed expansion off.
    `docs/mcp.md`.
 4. Add accounts to `accounts.beancount`, and entries to the year files.
 5. Add a step to `sources.yaml`: a connector for a CSV or OFX file in `inbox/`, or SimpleFIN (`docs/connectors.md`),
-   or a command of your own.
+   or a command of your own. Give a connector step `mappings: books/<name>/rules/mappings.yaml` (the commented example
+   step has it): then `bookbot mapping.set` (or Claude, with your word MAPPING) can say which bank account or category
+   goes where with no change of `sources.yaml` (`docs/connectors.md`, "Data mappings").
 6. Lock a year when it is final: see `docs/locks.md`.
 7. `bookbot doctor` checks the setup and says what to fix.
 

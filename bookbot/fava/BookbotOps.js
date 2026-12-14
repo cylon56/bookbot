@@ -29,6 +29,8 @@ const LABELS = {
   "periods.list": "Closed months and years",
   "snapshot.check": "Check closed years",
   "books.list": "My books",
+  "dashboards.list": "My dashboard pages",
+  "mapping.list": "Bank and category mappings",
 };
 
 const WRITES_OFF = "Writes are off on this page: these buttons show a preview only and change nothing. To make a " +
@@ -87,7 +89,8 @@ function rows(list) {
 
 // The facts of a read result, in plain words: one line each, for the shapes of the operations with a button
 // (books.list, periods.list, pipeline.plan, pipeline.status, task.list, plugins.list, snapshot.check,
-// report.determinism, review.list, history.list, audit.commits). A shape that is not here gives no facts.
+// report.determinism, review.list, history.list, audit.commits, dashboards.list, mapping.list). A shape that is not
+// here gives no facts.
 function facts(result) {
   const out = [];
   const some = (list, line) => list.slice(0, SAMPLE).map(line).concat(list.length > SAMPLE
@@ -152,6 +155,25 @@ function facts(result) {
     const changes = rows(result.changes);
     if (!result.summary) out.push(`${count(changes.length, "recent change", "recent changes")}.`);
     if (changes.length) out.push(`The latest: ${changes[0].date} ${changes[0].subject}`);
+  }
+  if (Array.isArray(result.pages)) {
+    const pages = rows(result.pages);
+    const custom = pages.filter((x) => x.kind === "custom");
+    out.push(`${count(pages.length, "dashboard page", "dashboard pages")}, ${count(custom.length, "of your own",
+      "of your own")}` + (custom.length ? ":" : "."));
+    out.push(...some(custom, (x) => `${x.name} (${x.id}): ` +
+      (x.description || count(x.panels || 0, "panel", "panels"))));
+  }
+  if (Array.isArray(result.mappings)) {
+    const steps = rows(result.mappings);
+    const size = (o) => (o && typeof o === "object" ? Object.keys(o).length : 0);
+    const len = (a) => (Array.isArray(a) ? a.length : 0);
+    out.push(steps.length ? `${count(steps.length, "import step", "import steps")}:` : "No import step is set up yet.");
+    out.push(...some(steps, (x) => `${x.step} (${x.connector}): ` +
+      `${count(size(x.accounts) + size(x.file_accounts), "account", "accounts")} mapped, ` +
+      `${count(size(x.categories) + size(x.file_categories), "category", "categories")}, ` +
+      `${len(x.ignore_accounts) + len(x.file_ignore_accounts)} skipped` +
+      (x.mappings_file ? `; editable mappings in ${x.mappings_file}` : "; no mappings file yet")));
   }
   if (typeof result.commits === "number") {
     out.push(`${count(result.commits, "commit", "commits")} checked.`);

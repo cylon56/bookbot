@@ -57,6 +57,96 @@ filter keeps.
   `dashboards.tsx` runs, so the starter pages cannot catch it. `bookbot fava` sees an empty book: it opens the main
   page of Fava instead and says "No transactions yet — import your first statement to see your dashboards."
 
+## Custom pages (no code)
+
+A book can have pages of its own after the starter pages, with no code and no Node: a closed, data-only spec in
+`custom-dashboards.yaml`, next to `dashboards.tsx`. An agent builds one with the owner (the MCP prompt
+`build_dashboard`, the household skill `/books-dashboard`), or you run the operations yourself:
+
+```
+bookbot dashboards.list [--evaluate]                    # the starter pages and the custom pages
+bookbot dashboards.save --json '{"page": {...}}'        # a dry run: the numbers of each panel
+bookbot dashboards.save --json '{"page": {...}}' --no-dry-run --commit
+bookbot dashboards.remove --id travel --no-dry-run --commit
+```
+
+On MCP and on the api surface a real write needs the word DASHBOARD. A page:
+
+```yaml
+pages:
+- id: travel                     # 1 to 41 lowercase letters, digits and '-'; not a starter page id
+  name: Travel & subscriptions   # one line of text, at most 60 characters; not a starter page name
+  panels:                        # 1 to 12
+  - kind: kpi_total
+    title: Travel this year
+    accounts: [Expenses:Travel]
+    window: ytd
+  - kind: monthly_trend
+    title: Subscriptions by month
+    accounts: [Expenses:Subscriptions]
+    months: 12
+    chart: line
+    width: full
+  - kind: top_expenses
+    title: The largest travel costs
+    accounts: [Expenses:Travel]
+    window: last_12_months
+    limit: 10
+```
+
+| Key | Values | Default | Used by |
+|---|---|---|---|
+| `kind` | `kpi_total` (a total), `monthly_trend` (one value per month), `category_breakdown` (by category), `yoy_comparison` (this year against the same months of last year), `top_expenses` (the largest single postings) | (required) | |
+| `title` | one line of text, at most 80 characters | (required) | all |
+| `accounts` | 1 to 20 roots (`Assets`, `Liabilities`, `Income`, `Expenses`, `Equity`) or account names | (required) | all |
+| `window` | `this_month`, `last_month`, `ytd`, `last_12_months`, `all_time` | `ytd` | `kpi_total`, `category_breakdown`, `top_expenses` |
+| `months` | 6, 12 or 24 | 12 | `monthly_trend` |
+| `chart` | `bar`, `line` | `bar` | `monthly_trend` |
+| `payee` | keep only the transactions whose payee (or, with no payee, narration) holds this text, in any case | none | all |
+| `tag` | keep only the transactions with this tag (letters, digits, `_`, `-`; no `#`) | none | all |
+| `limit` | 1 to 50 | 15 | `top_expenses` |
+| `width` | `full`, `half`, `third` | `half` | all |
+
+Any other key, an account that is not a name, a text with a line break, a control, an invisible or a bidirectional
+character, a text with `<<<` or `>>>` (they mark the preview in the MCP question), or a tag with other characters is
+refused. So is a panel that mixes Income, Liabilities or Equity with Assets or Expenses: they count with opposite signs
+here, so their amounts would add up instead of netting (make two panels, or use the Overview or Net worth page). A page
+name needs at least one ASCII letter or digit, and two names may not give the same Fava link: fava-dashboards links a
+page by its name with each other character as `-`, a run of `-` as `_`, in lower case (`Trips 2026` and `Trips-2026` are
+the same link, and `Net-worth` is the starter page). `window` is used by `kpi_total`, `category_breakdown` and
+`top_expenses`, `months` and `chart` by `monthly_trend`, `limit` by `top_expenses`: `dashboards.save` warns when a panel
+sets one that its kind does not use. Nothing of the spec becomes code or a query: the queries are fixed texts, and the
+accounts, the payee and the tag filter the rows after the query.
+
+The numbers. A panel counts the money that moved during its window (a flow: a change, not an ending balance). A
+posting counts when its account is an account of the panel or below it, in the operating currency (converted at the
+price of its date). A posting with no such price (a commodity or a currency with no `price` entry) is left out, and
+the panel says so, in the dry run and in Fava, in the same words: "2 postings in GBP, HOOL left out (no price in
+USD)". A book with no `option "operating_currency"` cannot have custom pages. Income, Liabilities and Equity count
+with the sign changed, so money earned and an amount charged to a card are positive, like an expense. "This month"
+is the month of the newest transaction. The category of a posting is the next part of its account below the account
+of the panel (`Expenses:Food:Groceries` under `Expenses:Food` is "Groceries"; under `Expenses` it is "Food").
+`bookbot.dashboards.custom.evaluate_page` computes the numbers in Python (the dry run shows them); the page in Fava
+computes the same numbers in the browser. Fava's filters (time, account, tag) apply in Fava only.
+
+How it gets into Fava. `dashboards.save` writes `custom-dashboards.yaml` and changes one line of `dashboards.tsx`:
+the line between
+
+```ts
+// BOOKBOT-CUSTOM-DASHBOARDS-START
+var CUSTOM_DASHBOARDS_JSON = "[]";
+// BOOKBOT-CUSTOM-DASHBOARDS-END
+```
+
+which gets the pages as one JSON string (every character that could end the string or the script is escaped). The
+custom-page code of the starter dashboards (`src/pages/custom.tsx`) reads it and checks it again. No other line of
+the file changes, so your own edits stay. A `dashboards.tsx` from before this slot (bookbot 0.5) is never changed:
+the yaml is saved and a warning says what to do. To add the slot, keep a copy of your file, then copy the starter
+bundle of this bookbot (`bookbot/starter/dashboards/dashboards.tsx`) over it and save the page again; or bring
+`src/pages/custom.tsx` and the `customPages()` line of `src/pages/index.tsx` into your own sources and build again.
+`changes.undo` does not undo a change of `dashboards.tsx` (it undoes data only): remove a page with
+`dashboards.remove`.
+
 ## Change them
 
 The file in your book is yours: `bookbot init` writes it once and never again. Two ways to change it:

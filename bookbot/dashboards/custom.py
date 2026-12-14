@@ -1,0 +1,891 @@
+"""Custom dashboard pages: a closed, data-only spec in `custom-dashboards.yaml`, next to the `dashboards.tsx` of a book.
+
+  bookbot dashboards.list                                      the starter pages and the custom pages of the book
+  bookbot dashboards.save --json '{"page": {"id": "travel", "name": "Travel", "panels": [...]}}'   (a dry run)
+  bookbot dashboards.remove --id travel                        (a dry run)
+
+A custom page is data, never code: a page has an id, a name and 1 to 12 panels; a panel has one of five kinds
+(kpi_total, monthly_trend, category_breakdown, yoy_comparison, top_expenses), a title, 1 to 20 account names or
+roots, and a few closed choices (window, months, chart, payee, tag, limit, width). Every model forbids unknown keys.
+No text of a spec ever becomes code or a query: the accounts are checked names, and the payee and the tag filter
+the rows after the query, in Python (here) and in the browser (src/pages/custom.tsx of the starter dashboards).
+
+The numbers of a panel are computed here in pure Python from the loaded entries (evaluate_page): the dry run of
+dashboards.save shows them, with no Node and no Fava. The page of the starter dashboards computes the same numbers
+in the browser from the same spec, which bookbot writes into `dashboards.tsx` as one JSON string literal between
+the two marker lines (START, END). Only that one line changes; the rest of the file (and any hand edit) stays.
+
+The rules of the numbers (docs/dashboards.md):
+- A posting counts when its account is one of the accounts of the panel, or below one ("Expenses:Travel" takes
+  "Expenses:Travel:Hotels"). Its amount is converted to the operating currency at the price of its date (as BQL
+  `convert(position, ccy, date)`); a posting that has no such price is left out.
+- Natural sign: Income, Liabilities and Equity count with the sign changed, so money earned, an amount charged to a
+  card and an expense are each positive.
+- "This month" is the month of the newest transaction of the book. this_month, last_month, ytd (January to this
+  month), last_12_months (this month and the 11 before), all_time.
+- payee: the transaction counts when its payee (or, with no payee, its narration) holds the text, in any case. tag:
+  the transaction has that tag.
+- The category of a posting is the next part of its account below the account of the panel that takes it
+  ("Expenses:Food:Groceries" under "Expenses:Food" is "Groceries"; under "Expenses" it is "Food").
+"""
+
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import json
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from beancount.core import convert, data, position, prices
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from bookbot.dashboards.build import END, SLOT, START, VARIABLE
+from bookbot.edit import core
+from bookbot.edit.core import BOOK_HELP, COMMIT_HELP, DRY_HELP, ROOT_HELP, Ledger, Plan, WriteOut
+from bookbot.ops import OpError, op
+
+FILE_NAME = "custom-dashboards.yaml"
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+TAG = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+ROOTS = ("Assets", "Liabilities", "Equity", "Income", "Expenses")
+CREDIT_ROOTS = ("Income", "Liabilities", "Equity")  # Counted with the sign changed (natural sign).
+DEBIT_ROOTS = ("Assets", "Expenses")
+FENCE = ("<<<", ">>>")  # They mark the preview in the MCP question: no text of a spec may hold them.
+# The fields that only some kinds use: a set value on another kind is ignored (dashboards.save warns).
+USED_BY = {"window": ("kpi_total", "category_breakdown", "top_expenses"), "months": ("monthly_trend",),
+           "chart": ("monthly_trend",), "limit": ("top_expenses",)}
+KINDS = ("kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "top_expenses")
+WINDOWS = ("this_month", "last_month", "ytd", "last_12_months", "all_time")
+MAX_PAGES = 20
+MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The pages of the starter dashboards: (id, name, what it shows). A custom page may not take one of their ids or names.
+STARTER = (
+    ("overview", "Overview", "net worth, spending this month, income, savings rate and what waits"),
+    ("net-worth", "Net worth", "assets, liabilities and net worth by month, and each account"),
+    ("spending", "Spending", "spending by category and month, this year against last year, the largest expenses"),
+    ("income-and-expenses", "Income and expenses", "income, expenses and the savings rate by month"),
+    ("cash-and-cards", "Cash and cards", "cash, cards and loans, and the date of the last entry of each"),
+    ("review", "Review", "the lines that wait for a decision"),
+)
+RESERVED_IDS = frozenset({p[0] for p in STARTER} | {"data", "custom", "index", "kit"})
+
+
+def fava_slug(name: str) -> str:
+    """The name of a dashboard as fava-dashboards puts it in a link (kit/link.tsx dashboardUrl): each character that
+    is not an ASCII letter or digit becomes "-" (per UTF-16 code unit, as in JavaScript), each run of two or more "-"
+    becomes "_", then lower case."""
+    out = "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in name)
+    return re.sub(r"-{2,}", "_", out).lower()
+
+
+RESERVED_SLUGS = frozenset(fava_slug(p[1]) for p in STARTER)
+KIND_WORDS = {"kpi_total": "a total", "monthly_trend": "a monthly trend", "category_breakdown": "a breakdown by "
+              "category", "yoy_comparison": "this year against last year", "top_expenses": "the largest items"}
+HEADER = ("# Custom dashboard pages of this book (bookbot dashboards.save and dashboards.remove write this file).\n"
+          "# Data only: no code, no query. See docs/dashboards.md of bookbot. bookbot rewrites this file in a fixed\n"
+          "# form, so a comment here does not stay.\n")
+
+
+def _text(value, what: str, limit: int, required: bool) -> str:
+    """clean_text of bookbot.edit.core as a check of a model: a ValueError, not an OpError."""
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"the {what} must be text")
+    try:
+        text = core.clean_text(value, what, required=required, limit=limit)
+    except OpError as e:
+        raise ValueError(str(e)) from None
+    if any(f in text for f in FENCE):
+        raise ValueError(f"the {what} may not hold <<< or >>> (they mark the preview in the confirmation question)")
+    return text
+
+
+def q(text: str) -> str:
+    """A text of a spec in a preview line: in JSON quotes, so it reads as data."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def account_ok(name: str) -> bool:
+    """A root (Assets, Liabilities, Income, Expenses, Equity) or a full account name: nothing else."""
+    return isinstance(name, str) and (name in ROOTS or bool(core.ACCOUNT.fullmatch(name)))
+
+
+# The spec
+
+
+class CustomPanel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "top_expenses"]
+    title: str
+    accounts: list[str] = Field(min_length=1, max_length=20)
+    window: Literal["this_month", "last_month", "ytd", "last_12_months", "all_time"] = "ytd"
+    months: Literal[6, 12, 24] = 12
+    chart: Literal["bar", "line"] = "bar"
+    payee: str = ""
+    tag: str = ""
+    limit: int = Field(15, ge=1, le=50)
+    width: Literal["full", "half", "third"] = "half"
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _title(cls, v):
+        return _text(v, "panel title", 80, True)
+
+    @field_validator("payee", mode="before")
+    @classmethod
+    def _payee(cls, v):
+        return _text(v, "payee filter", 80, False)
+
+    @field_validator("tag", mode="before")
+    @classmethod
+    def _tag(cls, v):
+        v = "" if v is None else v
+        if not isinstance(v, str) or (v and not TAG.fullmatch(v)):
+            raise ValueError(f"a tag is 1 to 40 letters, digits, '_' or '-', with no '#': not {v!r}")
+        return v
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def _limit(cls, v):
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError("limit is a whole number from 1 to 50")
+        return v
+
+    @field_validator("accounts")
+    @classmethod
+    def _accounts(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if not account_ok(name):
+                raise ValueError(f"{str(name)[:80]!r} is not an account: give a root (Assets, Liabilities, Income, "
+                                 "Expenses, Equity) or a full account name such as Expenses:Travel")
+        if len(set(v)) != len(v):
+            raise ValueError("an account is in the list twice")
+        roots = {a.split(":", 1)[0] for a in v}
+        if roots & set(CREDIT_ROOTS) and roots & set(DEBIT_ROOTS):
+            raise ValueError("a panel cannot mix Income, Liabilities or Equity with Assets or Expenses: they count "
+                             "with opposite signs (money earned and money spent are both positive here), so their "
+                             "amounts would add together instead of netting. Make two panels, or use the Overview or "
+                             "Net worth page")
+        return v
+
+    def ignored(self) -> list[str]:
+        """The fields that the caller set and that this kind does not use (with a value that is not the default)."""
+        fields = type(self).model_fields
+        return [k for k, kinds in USED_BY.items() if self.kind not in kinds and k in self.model_fields_set
+                and getattr(self, k) != fields[k].default]
+
+
+class CustomPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str
+    panels: list[CustomPanel] = Field(min_length=1, max_length=12)
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id(cls, v):
+        if not isinstance(v, str) or not SLUG.fullmatch(v):
+            raise ValueError(f"a page id is 1 to 41 lowercase letters, digits and '-', starting with a letter or a "
+                             f"digit (for example travel-and-subscriptions): not {str(v)[:60]!r}")
+        if v in RESERVED_IDS:
+            raise ValueError(f"{v!r} is the id of a starter page or a part of the starter dashboards: choose another")
+        return v
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v):
+        name = _text(v, "page name", 60, True)
+        slug = fava_slug(name)
+        if not re.search(r"[a-z0-9]", slug):
+            raise ValueError(f"{name!r} has no ASCII letter or digit: Fava builds the link of a dashboard from the "
+                             "ASCII letters and digits of its name. Add some (for example \"Travel 2026\")")
+        if slug in RESERVED_SLUGS:
+            raise ValueError(f"{name!r} reads as the name of a starter page in a Fava link ({slug}): choose another")
+        return name
+
+
+class CustomDashboards(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pages: list[CustomPage] = Field(default_factory=list, max_length=MAX_PAGES)
+
+    @model_validator(mode="after")
+    def _unique(self):
+        ids = [p.id for p in self.pages]
+        names = [fava_slug(p.name) for p in self.pages]
+        if len(set(ids)) != len(ids):
+            raise ValueError("two pages have the same id")
+        if len(set(names)) != len(names):
+            raise ValueError("two pages have the same name in a Fava link (only ASCII letters and digits count)")
+        return self
+
+
+def errors_of(e: ValidationError) -> str:
+    return "; ".join(f"{'.'.join(map(str, err['loc'])) or 'spec'}: {err['msg']}".replace("Value error, ", "")
+                     for err in e.errors()[:5])
+
+
+def parse_spec(text: str, where: str) -> CustomDashboards:
+    """The spec of a custom-dashboards.yaml text. OpError that names the file and the problems."""
+    try:
+        raw = yaml.safe_load(text) if text.strip() else {}
+    except yaml.YAMLError as e:
+        raise OpError(f"{where} is not valid YAML: {' '.join(str(e).split())[:200]}") from None
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise OpError(f"{where} must be a mapping with a `pages` list")
+    try:
+        return CustomDashboards.model_validate(raw)
+    except ValidationError as e:
+        raise OpError(f"{where} is not a valid custom dashboards file: {errors_of(e)}") from None
+
+
+def render_spec(spec: CustomDashboards) -> str:
+    """The text of custom-dashboards.yaml for a spec: always the same text for the same spec."""
+    doc = {"pages": [p.model_dump(mode="json", exclude_defaults=True) for p in spec.pages]}
+    body = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=100, default_flow_style=False)
+    return HEADER + body
+
+
+# The slot in dashboards.tsx
+
+
+class NoSlot(Exception):
+    """dashboards.tsx has no slot for the custom pages (it predates them), or the slot is not as bookbot writes it."""
+
+
+def js_literal(text: str) -> str:
+    """A JavaScript string literal of the text that no content can break out of: JSON string escapes, every
+    character that is not ASCII as \\uXXXX (U+2028 and U+2029 too), and <, > and & as \\u003c, \\u003e, \\u0026 (no
+    </script>, no <!--). Each of them stays the same text for JSON.parse."""
+    out = json.dumps(text, ensure_ascii=True)
+    return out.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def payload(spec: CustomDashboards) -> str:
+    """The JSON of the pages, as the browser reads it: compact, keys sorted."""
+    return json.dumps(spec.model_dump(mode="json")["pages"], ensure_ascii=True, sort_keys=True,
+                      separators=(",", ":"))
+
+
+def _slot(lines: list[str]) -> int:
+    """The index of the slot line (the one line between the markers). NoSlot when it is not there exactly once."""
+    starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == START]
+    ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == END]
+    if not starts and not ends:
+        raise NoSlot("it has no custom-page slot (the marker lines). It is older than the custom pages")
+    if len(starts) != 1 or len(ends) != 1 or ends[0] != starts[0] + 2:
+        raise NoSlot("its custom-page marker lines are not one START line, one line, one END line")
+    if not SLOT.fullmatch(lines[starts[0] + 1].rstrip("\r\n")):
+        raise NoSlot(f"the line between its custom-page markers is not `const {VARIABLE} = \"...\";`")
+    return starts[0] + 1
+
+
+def embedded(text: str) -> str:
+    """The JSON text in the slot of a dashboards.tsx text. NoSlot when there is none."""
+    lines = text.splitlines(keepends=True)
+    m = SLOT.fullmatch(lines[_slot(lines)].rstrip("\r\n"))
+    try:
+        value = json.loads(m.group(2))
+    except ValueError:
+        raise NoSlot("the string in its custom-page slot is not one bookbot wrote") from None
+    if not isinstance(value, str):
+        raise NoSlot("the string in its custom-page slot is not one bookbot wrote")
+    return value
+
+
+def splice(text: str, json_text: str) -> str:
+    """The dashboards.tsx text with the slot line holding json_text. Only that line changes (its line end stays)."""
+    lines = text.splitlines(keepends=True)
+    i = _slot(lines)
+    line = lines[i]
+    eol = line[len(line.rstrip("\r\n")):]
+    keyword = SLOT.fullmatch(line.rstrip("\r\n")).group(1)
+    lines[i] = f"{keyword} {VARIABLE} = {js_literal(json_text)};{eol}"
+    return "".join(lines)
+
+
+# Where the files are
+
+
+def dashboards_file(ledger: Ledger) -> tuple[Path, bool]:
+    """(the dashboards.tsx of the book, True when the main file turns fava-dashboards on). The path is the `config`
+    of the fava-extension entry, from the folder of the main file (as fava-dashboards reads it), else
+    dashboards.tsx next to the main file. OpError for a path outside the repo or not a .tsx file."""
+    folder = ledger.book.main_path.parent
+    found, on = folder / "dashboards.tsx", False
+    for e in ledger.entries:
+        if not (isinstance(e, data.Custom) and e.type == "fava-extension" and e.values):
+            continue
+        if str(e.values[0].value) != "fava_dashboards":
+            continue
+        on = True
+        if len(e.values) > 1:
+            try:
+                config = ast.literal_eval(str(e.values[1].value))
+            except (ValueError, SyntaxError):
+                config = None
+            if isinstance(config, dict) and isinstance(config.get("config"), str):
+                found = folder / config["config"]
+    path = found.resolve()
+    if not path.is_relative_to(ledger.root) or path.suffix != ".tsx":
+        raise OpError(f"the dashboards file of the book {ledger.book.id} ({found}) is not a .tsx file inside the repo")
+    return found, on
+
+
+def spec_file(ledger: Ledger) -> Path:
+    return dashboards_file(ledger)[0].parent / FILE_NAME
+
+
+def load_spec(path: Path, root: Path) -> CustomDashboards:
+    """The spec in the file, or no pages when there is no file. A file whose real place is outside the repo (a link)
+    is refused, and never read."""
+    if not path.exists() and not path.is_symlink():
+        return CustomDashboards()
+    if not path.resolve().is_relative_to(Path(root).resolve()):
+        raise OpError(f"{core.rel_path(root, path)} is a link to a file outside the repo: refused (it is not read)")
+    if not path.exists():
+        return CustomDashboards()
+    return parse_spec(core.read_exact(path), core.rel_path(root, path))
+
+
+# The numbers (pure Python)
+
+
+@dataclass(frozen=True)
+class Row:
+    """One posting, ready to count: its value in the operating currency with the natural sign. An unpriced posting
+    (no price in the operating currency) has the value 0 and its own currency."""
+
+    date: dt.date
+    month: tuple[int, int]
+    payee: str
+    narration: str
+    tags: frozenset
+    account: str
+    value: Decimal
+    currency: str
+
+
+@dataclass
+class Facts:
+    currency: str
+    this_month: tuple[int, int] | None
+    rows: list[Row]
+    unpriced: list[Row] = field(default_factory=list)  # Left out of the numbers: no price in the currency.
+
+
+def _sign(account: str) -> Decimal:
+    return Decimal(-1) if account.split(":", 1)[0] in CREDIT_ROOTS else Decimal(1)
+
+
+def facts_of(entries: list, currency: str) -> Facts:
+    """The postings of the transactions, each converted to the currency at the price of its date (as BQL
+    `convert(position, currency, date)`), and the month of the newest transaction. A posting with no price is left
+    out of the numbers and kept in `unpriced`, so a panel can say so."""
+    price_map = prices.build_price_map(entries)
+    rows, unpriced, newest = [], [], None
+    for e in entries:
+        if not isinstance(e, data.Transaction):
+            continue
+        newest = e.date if newest is None or e.date > newest else newest
+        for p in e.postings:
+            if not isinstance(getattr(p.units, "number", None), Decimal):
+                continue
+            amount = convert.convert_position(position.Position(p.units, p.cost), currency, price_map, e.date)
+            row = dict(date=e.date, month=(e.date.year, e.date.month), payee=e.payee or "",
+                       narration=e.narration or "", tags=frozenset(e.tags or ()), account=p.account)
+            if amount.currency != currency or not isinstance(amount.number, Decimal):
+                unpriced.append(Row(**row, value=Decimal(0), currency=str(amount.currency)))
+                continue
+            rows.append(Row(**row, value=amount.number * _sign(p.account), currency=currency))
+    return Facts(currency=currency, this_month=(newest.year, newest.month) if newest else None, rows=rows,
+                 unpriced=unpriced)
+
+
+def add_months(month: tuple[int, int], k: int) -> tuple[int, int]:
+    i = month[0] * 12 + month[1] - 1 + k
+    return i // 12, i % 12 + 1
+
+
+def month_text(month: tuple[int, int]) -> str:
+    return f"{month[0]:04d}-{month[1]:02d}"
+
+
+def month_name(month: tuple[int, int]) -> str:
+    return f"{MONTH_NAMES[month[1] - 1]} {month[0]}"
+
+
+def window_months(window: str, now: tuple[int, int]) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """(first month, last month) of a window, both in it. None: all time."""
+    if window == "this_month":
+        return now, now
+    if window == "last_month":
+        last = add_months(now, -1)
+        return last, last
+    if window == "ytd":
+        return (now[0], 1), now
+    if window == "last_12_months":
+        return add_months(now, -11), now
+    return None
+
+
+def window_label(window: str, now: tuple[int, int] | None) -> str:
+    if now is None:
+        return "no entries yet"
+    span = window_months(window, now)
+    if span is None:
+        return "all time"
+    first, last = span
+    if first == last:
+        return month_name(first)
+    if window == "ytd":
+        return f"{MONTH_NAMES[0]} to {MONTH_NAMES[now[1] - 1]} {now[0]}"
+    return f"{month_name(first)} to {month_name(last)}"
+
+
+def prefix_of(account: str, accounts: list[str]) -> str | None:
+    """The longest account of the panel that takes this account (it, or an account above it), or None."""
+    best = None
+    for a in accounts:
+        if (account == a or account.startswith(a + ":")) and (best is None or len(a) > len(best)):
+            best = a
+    return best
+
+
+def category_of(account: str, prefix: str) -> str:
+    """The next part of the account below the prefix; the last part of the prefix when it is the account itself."""
+    rest = account[len(prefix) + 1:] if account != prefix else ""
+    return rest.split(":", 1)[0] if rest else prefix.rsplit(":", 1)[-1]
+
+
+def selected(panel: CustomPanel, rows: list[Row]) -> list[tuple[Row, str]]:
+    """The rows that the panel takes (by account, payee and tag), each with its matching account of the panel."""
+    needle = panel.payee.lower()
+    out = []
+    for r in rows:
+        prefix = prefix_of(r.account, panel.accounts)
+        if prefix is None:
+            continue
+        if needle and needle not in (r.payee or r.narration).lower():
+            continue
+        if panel.tag and panel.tag not in r.tags:
+            continue
+        out.append((r, prefix))
+    return out
+
+
+def in_scope(panel: CustomPanel, now: tuple[int, int]):
+    """A test of the months that the panel counts: its window, its months (monthly_trend), or the same months of
+    this year and last year (yoy_comparison)."""
+    if panel.kind == "monthly_trend":
+        first = add_months(now, -(panel.months - 1))
+        return lambda r: first <= r.month <= now
+    if panel.kind == "yoy_comparison":
+        return lambda r: r.month[1] <= now[1] and r.month[0] in (now[0], now[0] - 1)
+    span = window_months(panel.window, now)
+    return lambda r: in_window(r, span)
+
+
+def unpriced_note(count: int, currencies: list[str], ccy: str) -> str:
+    """The same words as the page in Fava (custom.tsx unpricedNote)."""
+    return f"{plural(count, 'posting', 'postings')} in {', '.join(currencies)} left out (no price in {ccy})"
+
+
+def in_window(r: Row, span) -> bool:
+    return span is None or span[0] <= r.month <= span[1]
+
+
+def money(value: Decimal, currency: str) -> str:
+    """A plain amount for a preview line: "$1,240.00", "-€12.50", "1,000.00 POINTS"."""
+    q = value.quantize(Decimal("0.01"))
+    if q == 0:
+        q = abs(q)
+    symbol = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "JPY": "¥"}.get(currency)
+    text = f"{abs(q):,.2f}"
+    sign = "-" if q < 0 else ""
+    return f"{sign}{symbol}{text}" if symbol else f"{sign}{text} {currency}"
+
+
+def number(value: Decimal) -> str:
+    """An exact amount as plain digits ("0" for zero, never "-0")."""
+    return format(value, "f") if value else "0"
+
+
+class Point(BaseModel):
+    label: str  # A month (YYYY-MM), a category, or a month number (01..12) of yoy_comparison.
+    value: str  # Exact, plain digits (this year for yoy_comparison).
+    previous: str = ""  # yoy_comparison: the same month of last year.
+
+
+class TopRow(BaseModel):
+    date: str
+    payee: str
+    account: str
+    value: str
+
+
+class PanelResult(BaseModel):
+    kind: str
+    title: str
+    currency: str
+    window: str = ""  # In words: "Jan to Mar 2026".
+    total: str = "0"  # Exact: the sum of the panel (this year for yoy_comparison).
+    previous_total: str = ""  # yoy_comparison: the same months of last year.
+    count: int = 0  # The postings counted.
+    points: list[Point] = Field(default_factory=list)
+    rows: list[TopRow] = Field(default_factory=list)
+    unpriced_count: int = 0  # Postings that the panel would take but that have no price in the currency.
+    unpriced_currencies: list[str] = Field(default_factory=list)
+    line: str = ""  # One plain line for a preview.
+
+
+def evaluate_panel(panel: CustomPanel, facts: Facts) -> PanelResult:
+    """The numbers of one panel, exact (Decimal), from the facts of the book."""
+    ccy, now = facts.currency, facts.this_month
+    out = PanelResult(kind=panel.kind, title=panel.title, currency=ccy)
+    if now is None:
+        out.window, out.line = "no entries yet", f"{q(panel.title)}: no entries yet"
+        return out
+    scope = in_scope(panel, now)
+    rows = [(r, prefix) for r, prefix in selected(panel, facts.rows) if scope(r)]
+    left_out = [r for r, _ in selected(panel, facts.unpriced) if scope(r)]
+    out.unpriced_count = len(left_out)
+    out.unpriced_currencies = sorted({r.currency for r in left_out})
+    title = q(panel.title)
+    if panel.kind == "kpi_total":
+        total = sum((r.value for r, _ in rows), Decimal(0))
+        out.window, out.total, out.count = window_label(panel.window, now), number(total), len(rows)
+        out.line = f"{title}: {money(total, ccy)} ({out.window}, {plural(len(rows), 'entry', 'entries')})"
+    elif panel.kind == "monthly_trend":
+        months = [add_months(now, -k) for k in range(panel.months - 1, -1, -1)]
+        sums = {m: Decimal(0) for m in months}
+        for r, _ in rows:
+            sums[r.month] += r.value
+        total = sum(sums.values(), Decimal(0))
+        out.window = f"{month_name(months[0])} to {month_name(months[-1])}"
+        out.points = [Point(label=month_text(m), value=number(sums[m])) for m in months]
+        out.total, out.count = number(total), len(rows)
+        out.line = f"{title}: {panel.months} months ({out.window}), total {money(total, ccy)}"
+    elif panel.kind == "category_breakdown":
+        sums: dict[str, Decimal] = {}
+        for r, prefix in rows:
+            key = category_of(r.account, prefix)
+            sums[key] = sums.get(key, Decimal(0)) + r.value
+        items = sorted(((k, v) for k, v in sums.items() if abs(v) >= Decimal("0.005")), key=lambda x: (-x[1], x[0]))
+        total = sum((v for _, v in items), Decimal(0))
+        out.window, out.total, out.count = window_label(panel.window, now), number(total), len(rows)
+        out.points = [Point(label=k, value=number(v)) for k, v in items]
+        first = f", the largest {items[0][0]} {money(items[0][1], ccy)}" if items else ""
+        out.line = f"{title}: {plural(len(items), 'category', 'categories')} ({out.window}){first}"
+    elif panel.kind == "yoy_comparison":
+        year, upto = now
+        this = {m: Decimal(0) for m in range(1, upto + 1)}
+        last = {m: Decimal(0) for m in range(1, upto + 1)}
+        for r, _ in rows:
+            (this if r.month[0] == year else last)[r.month[1]] += r.value
+        t1, t0 = sum(this.values(), Decimal(0)), sum(last.values(), Decimal(0))
+        out.window = f"{MONTH_NAMES[0]} to {MONTH_NAMES[upto - 1]}, {year} against {year - 1}"
+        out.points = [Point(label=f"{m:02d}", value=number(this[m]), previous=number(last[m]))
+                      for m in range(1, upto + 1)]
+        out.total, out.previous_total, out.count = number(t1), number(t0), len(rows)
+        out.line = f"{title}: {year} so far {money(t1, ccy)}, the same months of {year - 1} {money(t0, ccy)}"
+    else:  # top_expenses
+        taken = sorted((r for r, _ in rows),
+                       key=lambda r: (-r.value, -r.date.toordinal(), r.account, r.payee or r.narration))
+        top = taken[:panel.limit]
+        out.window, out.count = window_label(panel.window, now), len(taken)
+        out.total = number(sum((r.value for r in top), Decimal(0)))
+        out.rows = [TopRow(date=r.date.isoformat(), payee=r.payee or r.narration, account=r.account,
+                           value=number(r.value)) for r in top]
+        first = f", the largest {money(top[0].value, ccy)}" if top else ""
+        out.line = f"{title}: {plural(len(top), 'row', 'rows')} ({out.window}){first}"
+    if out.unpriced_count:
+        out.line += "; " + unpriced_note(out.unpriced_count, out.unpriced_currencies, ccy)
+    return out
+
+
+def evaluate_page(page: CustomPage, entries: list, currency: str) -> list[PanelResult]:
+    """The numbers of each panel of the page, from the loaded entries of a book, in pure Python (no Node, no Fava)."""
+    facts = facts_of(entries, currency)
+    return [evaluate_panel(p, facts) for p in page.panels]
+
+
+def describe(page: CustomPage) -> str:
+    kinds = ", ".join(KIND_WORDS[p.kind] for p in page.panels)
+    n = len(page.panels)
+    return f"{plural(n, 'panel', 'panels')}: {kinds}"
+
+
+# dashboards.list
+
+
+class ListIn(BaseModel):
+    book: str = Field("", description=BOOK_HELP)
+    evaluate: bool = Field(False, description="also compute the numbers of each custom page (one line per panel)")
+    root: str | None = Field(None, description=ROOT_HELP)
+
+
+class PageInfo(BaseModel):
+    id: str
+    name: str
+    kind: Literal["starter", "custom"]
+    panels: int = 0  # The panels of a custom page (0 for a starter page: see the dashboards file).
+    description: str = ""
+
+
+class ListOut(BaseModel):
+    ok: bool
+    book: str
+    dashboards_file: str
+    custom_file: str
+    turned_on: bool  # The main file turns fava-dashboards on.
+    slot: bool  # dashboards.tsx has the slot for the custom pages.
+    in_sync: bool  # The pages in dashboards.tsx are the pages of the custom file.
+    pages: list[PageInfo]
+    previews: list[str] = Field(default_factory=list)  # With evaluate: one line per panel.
+    summary: str
+    warnings: list[str] = Field(default_factory=list)
+
+
+NO_CURRENCY = ("the book has no operating currency (an `option \"operating_currency\"` line in its main file), so "
+               "the panels have nothing to count in. Add it by review first")
+
+
+def _slot_state(path: Path, spec: CustomDashboards) -> tuple[bool, bool, str]:
+    """(has a slot, the slot holds the spec, why it has no slot)."""
+    if not path.is_file():
+        return False, not spec.pages, "there is no dashboards file"
+    try:
+        current = embedded(core.read_exact(path))
+    except NoSlot as e:
+        return False, not spec.pages, str(e)
+    return True, current == payload(spec), ""
+
+
+def refresh_hint(rel_tsx: str) -> str:
+    return (f"{rel_tsx} has no slot for custom pages (it is older than them), so Fava does not show them yet. To add "
+            "the slot without losing a change of your own: keep a copy of the file, then either copy the starter "
+            "bundle of this bookbot over it (bookbot/starter/dashboards/dashboards.tsx) and run dashboards.save "
+            "again, or add the three lines between `// BOOKBOT-CUSTOM-DASHBOARDS-START` and "
+            "`// BOOKBOT-CUSTOM-DASHBOARDS-END` of that bundle (and the custom page code) to your file. bookbot never "
+            "overwrites your dashboards file")
+
+
+@op("dashboards.list", ListIn, ListOut, ui="Dashboards", surfaces=("cli", "mcp", "api", "ui"))
+def dashboards_list(inp: ListIn) -> ListOut:
+    """List the dashboard pages of a book: the starter pages and the custom pages (custom-dashboards.yaml)."""
+    books = core.load_books(inp.root)
+    ledger = core.load_ledger(books, inp.book)
+    tsx, on = dashboards_file(ledger)
+    path = tsx.parent / FILE_NAME
+    spec = load_spec(path, ledger.root)
+    slot, in_sync, why = _slot_state(tsx, spec)
+    rel_tsx, rel = core.rel_path(ledger.root, tsx), core.rel_path(ledger.root, path)
+    pages = [PageInfo(id=i, name=n, kind="starter", description=d) for i, n, d in STARTER]
+    pages += [PageInfo(id=p.id, name=p.name, kind="custom", panels=len(p.panels), description=describe(p))
+              for p in spec.pages]
+    warnings = []
+    if not on:
+        warnings.append(f"the main file of the book {ledger.book.id} does not turn fava-dashboards on (a "
+                        "`custom \"fava-extension\" \"fava_dashboards\"` line), so Fava shows no dashboards")
+    if not tsx.is_file():
+        warnings.append(f"there is no {rel_tsx}")
+    elif spec.pages and not slot:
+        warnings.append(refresh_hint(rel_tsx) + f" ({why})")
+    elif slot and not in_sync:
+        warnings.append(f"the custom pages in {rel_tsx} are not the ones of {rel}: run dashboards.save for a page "
+                        "to write them again")
+    previews = []
+    if inp.evaluate and spec.pages and not ledger.currency():
+        warnings.append(NO_CURRENCY)
+    elif inp.evaluate and spec.pages:
+        facts = facts_of(ledger.entries, ledger.currency())
+        for p in spec.pages:
+            previews += [f"{q(p.name)}: {evaluate_panel(x, facts).line}" for x in p.panels]
+    n = len(spec.pages)
+    summary = (f"{len(STARTER)} starter pages and {n} custom page{'s' if n != 1 else ''} in the book "
+               f"{ledger.book.id}." + (" Fava shows them." if on and tsx.is_file() and (slot and in_sync or not n)
+                                       else ""))
+    return ListOut(ok=True, book=ledger.book.id, dashboards_file=rel_tsx, custom_file=rel, turned_on=on, slot=slot,
+                   in_sync=in_sync, pages=pages, previews=previews, summary=summary, warnings=warnings)
+
+
+# dashboards.save and dashboards.remove
+
+
+class SaveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    book: str = Field("", description=BOOK_HELP)
+    page: CustomPage = Field(description="the page: id (a slug), name, and 1 to 12 panels. A page with the id of a "
+                                         "custom page replaces it")
+    commit: bool = Field(False, description=COMMIT_HELP)
+    dry_run: bool = Field(True, description=DRY_HELP)
+    root: str | None = Field(None, description=ROOT_HELP)
+
+
+class RemoveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    book: str = Field("", description=BOOK_HELP)
+    id: str = Field(description="the id of the custom page to remove")
+    commit: bool = Field(False, description=COMMIT_HELP)
+    dry_run: bool = Field(True, description=DRY_HELP)
+    root: str | None = Field(None, description=ROOT_HELP)
+
+
+class SaveOut(WriteOut):
+    page: str = ""  # The id of the page.
+    custom_file: str = ""
+    dashboards_file: str = ""
+    slot: bool = False  # dashboards.tsx has the slot: Fava shows the page.
+    results: list[PanelResult] = Field(default_factory=list)  # The numbers of each panel (save only).
+
+
+def _loads(ledger: Ledger) -> None:
+    if ledger.errors:
+        first = " ".join(str(ledger.errors[0].message).split())
+        raise OpError(f"the book {ledger.book.id} has {len(ledger.errors)} load errors. Fix them first (bookbot "
+                      f"check.all). The first: {first[:200]}")
+
+
+def matched_accounts(ledger: Ledger, name: str) -> int:
+    """How many accounts of the book (opened) are the name or below it."""
+    return sum(1 for a in ledger.opens if a == name or a.startswith(name + ":"))
+
+
+def _plan(ledger: Ledger, new: CustomDashboards, *, head: str, done: str, previews: list[str], message: str,
+          extra: dict, warnings: list[str]) -> Plan:
+    """The plan of a change of the custom pages: custom-dashboards.yaml, and the slot line of dashboards.tsx when it
+    has one (else a warning, and the yaml only)."""
+    tsx, on = dashboards_file(ledger)
+    path = tsx.parent / FILE_NAME
+    root = ledger.root
+    rel, rel_tsx = core.rel_path(root, path), core.rel_path(root, tsx)
+    for p in (path, tsx):
+        if p.is_symlink() or any(part.startswith(".") for part in Path(core.rel_path(root, p)).parts):
+            raise OpError(f"{core.rel_path(root, p)} is a link or a hidden file: refused")
+    text = render_spec(new)
+    json_text = payload(new)
+    changes = {path: text}
+    slot = False
+    if tsx.is_file():
+        try:
+            changes[tsx] = splice(core.read_exact(tsx), json_text)
+            slot = True
+        except NoSlot as e:
+            warnings.append(refresh_hint(rel_tsx) + f" ({e}). Only {rel} changes now")
+    else:
+        warnings.append(f"there is no {rel_tsx}, so Fava shows no dashboards. Only {rel} changes now")
+    if not on:
+        warnings.append(f"the main file of the book {ledger.book.id} does not turn fava-dashboards on, so Fava shows "
+                        "no dashboards")
+    if all(p.exists() and core.read_exact(p) == t for p, t in changes.items()):
+        raise OpError("nothing to change: the custom pages are saved as they are already")
+
+    def validate() -> list[str]:
+        try:
+            back = CustomDashboards.model_validate(yaml.safe_load(text))
+        except (yaml.YAMLError, ValidationError, TypeError) as e:
+            return [f"the new {rel} does not read back: {' '.join(str(e).split())[:200]}"]
+        if back != new:
+            return [f"the new {rel} does not read back as the pages"]
+        if slot:
+            try:
+                if embedded(changes[tsx]) != json_text:
+                    return [f"the new {rel_tsx} does not read back as the pages"]
+            except NoSlot as e:
+                return [f"the new {rel_tsx}: {e}"]
+            old_lines = core.read_exact(tsx).splitlines(keepends=True)
+            new_lines = changes[tsx].splitlines(keepends=True)
+            i = _slot(old_lines)
+            same = old_lines[:i] + old_lines[i + 1:] == new_lines[:i] + new_lines[i + 1:]
+            if len(old_lines) != len(new_lines) or not same:
+                return [f"the change of {rel_tsx} is more than its custom-page line"]
+        return []
+
+    return Plan(changes=changes, head=head.format(file=rel), done=done.format(file=rel), previews=previews,
+                message=message, validate=validate, warnings=warnings,
+                extra={"custom_file": rel, "dashboards_file": rel_tsx, "slot": slot, **extra})
+
+
+def _save_plan(ledger: Ledger, inp: SaveIn) -> Plan:
+    _loads(ledger)
+    page = inp.page
+    path = spec_file(ledger)
+    old = load_spec(path, ledger.root)
+    before = next((p for p in old.pages if p.id == page.id), None)
+    pages = [page if p.id == page.id else p for p in old.pages] if before else [*old.pages, page]
+    try:
+        new = CustomDashboards(pages=pages)
+    except ValidationError as e:
+        raise OpError(f"the page cannot be saved: {errors_of(e)}") from None
+    if not ledger.currency():
+        raise OpError(NO_CURRENCY + ". Nothing was written")
+    warnings = []
+    for panel in page.panels:
+        for name in panel.accounts:
+            if matched_accounts(ledger, name) == 0:
+                warnings.append(f"the panel {q(panel.title)}: {name} matches no account of the book "
+                                f"{ledger.book.id}, so it shows nothing (open the account with accounts.add, or "
+                                "check the name)")
+        ignored = panel.ignored()
+        if ignored:
+            warnings.append(f"the panel {q(panel.title)} ({panel.kind}) does not use {', '.join(ignored)}: they "
+                            "are saved but change nothing")
+    results = evaluate_page(page, ledger.entries, ledger.currency())
+    for r in results:
+        if r.unpriced_count:
+            warnings.append(f"the panel {q(r.title)}: "
+                            + unpriced_note(r.unpriced_count, r.unpriced_currencies, r.currency)
+                            + " (add a price entry to count them)")
+    verb = "Update" if before else "New"
+    previews = [f"{verb} custom page {page.id} {q(page.name)}: {describe(page)}"
+                + (f" (it had {len(before.panels)})" if before else "")]
+    previews += [r.line for r in results]
+    return _plan(ledger, new, head="save 1 custom dashboard page in {file}",
+                 done="saved the custom dashboard page " + page.id + " in {file}", previews=previews,
+                 message=f"bookbot dashboards.save: {page.id}\n\n" + "\n".join(previews),
+                 extra={"page": page.id, "results": [r.model_dump() for r in results]}, warnings=warnings)
+
+
+def _remove_plan(ledger: Ledger, inp: RemoveIn) -> Plan:
+    page_id = str(inp.id).strip()
+    if not SLUG.fullmatch(page_id):
+        raise OpError(f"{page_id[:60]!r} is not the id of a page")
+    path = spec_file(ledger)
+    old = load_spec(path, ledger.root)
+    gone = next((p for p in old.pages if p.id == page_id), None)
+    if gone is None:
+        ids = ", ".join(p.id for p in old.pages) or "none"
+        raise OpError(f"there is no custom page {page_id!r} (the custom pages: {ids}). A starter page cannot be "
+                      "removed here")
+    new = CustomDashboards(pages=[p for p in old.pages if p.id != page_id])
+    previews = [f"Remove custom page {gone.id} {q(gone.name)} ({describe(gone)})"]
+    return _plan(ledger, new, head="remove 1 custom dashboard page from {file}",
+                 done="removed the custom dashboard page " + page_id + " from {file}", previews=previews,
+                 message=f"bookbot dashboards.remove: {page_id}\n\n" + "\n".join(previews),
+                 extra={"page": page_id}, warnings=[])
+
+
+@op("dashboards.save", SaveIn, SaveOut, writes=True, confirm="DASHBOARD", surfaces=("cli", "mcp", "api"))
+def dashboards_save(inp: SaveIn) -> dict:
+    """Save a custom dashboard page (a closed spec of panels: totals, trends, breakdowns) for Fava.
+
+    It writes custom-dashboards.yaml and the one custom-page line of dashboards.tsx (never any other line). The dry
+    run computes the numbers of each panel in Python and shows them. A page with the id of a custom page replaces
+    it; the ids and names of the starter pages are refused. Every account must be a root or an account name."""
+    return core.run_plan(inp, "dashboards.save", lambda ledger: _save_plan(ledger, inp))
+
+
+@op("dashboards.remove", RemoveIn, SaveOut, writes=True, confirm="DASHBOARD", surfaces=("cli", "mcp", "api"))
+def dashboards_remove(inp: RemoveIn) -> dict:
+    """Remove a custom dashboard page by its id, from custom-dashboards.yaml and dashboards.tsx."""
+    return core.run_plan(inp, "dashboards.remove", lambda ledger: _remove_plan(ledger, inp))

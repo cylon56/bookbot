@@ -371,6 +371,16 @@ console.log(JSON.stringify({ result: out.textContent, open: details.open === tru
      ["1 recent change.", "The latest: 2026-12-13 Decide 2 lines"]),
     ('{ ok: false, commits: 3, violations: [{ commit: "abc", subject: "init", paths: ["a", "b"] }] }',
      ["3 commits checked.", "abc init: it changed 2 files"]),
+    ('{ ok: true, summary: "6 starter pages and 1 custom page.", pages: [{ id: "overview", name: "Overview", '
+     'kind: "starter", panels: 0 }, { id: "travel", name: "Travel", kind: "custom", panels: 2, '
+     'description: "2 panels: a total, a monthly trend" }] }',
+     ["2 dashboard pages, 1 of your own:", "Travel (travel): 2 panels: a total, a monthly trend"]),
+    ('{ ok: true, mappings: [{ step: "card", connector: "csv", mappings_file: "books/p/rules/mappings.yaml", '
+     'accounts: { A: "Assets:Bank" }, categories: {}, ignore_accounts: [], file_accounts: { B: "Assets:Cash" }, '
+     'file_categories: { Food: "Expenses:Food" }, file_ignore_accounts: ["Old"] }] }',
+     ["1 import step:", "card (csv): 2 accounts mapped, 1 category, 1 skipped; editable mappings in "
+                        "books/p/rules/mappings.yaml"]),
+    ('{ ok: true, mappings: [] }', ["No import step is set up yet."]),
 ])
 def test_each_read_button_gets_plain_words(result, words):
     seen = shape(result)

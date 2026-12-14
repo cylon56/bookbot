@@ -31,10 +31,33 @@ Changes that a repo should act on:
   could otherwise add a hook there with its edit tools (an Elicitation hook could answer the MCP server's
   confirmation in place of the person). A Bash command can still write the file unless Bash is denied too. Add the
   rule to an existing repo.
+- A host repo whose MCP server or tests keep an exact table of tool kinds (`TOOL_KINDS`, as `ccl-books`): merge
+  `bookbot.mcp.tools.tool_kinds(registry)` (tool name -> `read` or `confirm`, from the operations on the mcp
+  surface) into it when you move from `v0.5.0`, so the new tools (`dashboards_list`, `dashboards_save`,
+  `dashboards_remove`, `mapping_list`, `mapping_set`, and those above) do not break it.
 - On Windows, a books folder outside the user's profile is refused (there is no owner id to check). Move the books
   into the profile, or set `BOOKBOT_TRUST_ROOT=1` if you trust the folder. Before, Windows trusted every folder.
 
 New for a household, and for an owner who does not use a terminal:
+
+- Custom dashboard pages with no code: `dashboards.list`, `dashboards.save` and `dashboards.remove` (word DASHBOARD)
+  keep a closed, data-only spec in `custom-dashboards.yaml` next to `dashboards.tsx` (five panel kinds: a total, a
+  monthly trend, a breakdown by category, this year against last year, the largest items; accounts, a window, a
+  payee or tag filter). The dry run computes the numbers of each panel in pure Python
+  (`bookbot.dashboards.custom.evaluate_page`). The starter dashboards get `src/pages/custom.tsx`, which renders the
+  pages from one JSON line between `// BOOKBOT-CUSTOM-DASHBOARDS-START` and `// BOOKBOT-CUSTOM-DASHBOARDS-END`; that
+  line is the only one bookbot changes. A `dashboards.tsx` from 0.5 has no slot: it is never changed, the yaml is
+  saved and a warning says how to add the slot (`docs/dashboards.md`). A panel may not mix Income, Liabilities or
+  Equity with Assets or Expenses; page names must give distinct Fava links; a posting with no price is left out and
+  named (`unpriced_count`, `unpriced_currencies`), in the dry run and in Fava. MCP prompt `build_dashboard`,
+  household skill `/books-dashboard`.
+- Data mappings: the option `mappings` of a `csv`, `ofx` or `simplefin` step names a data-only file
+  (`steps: {<id>: {accounts, categories, ignore_accounts}}`, nothing else) that is merged into the step options at
+  run time (the inline options win). `mapping.list` and `mapping.set` (word MAPPING) show and change it, never
+  `sources.yaml` (`docs/connectors.md`). `bookbot.api.PostingOptions` (provisional) has the new field `mappings`, and
+  `check_options` an optional `step` (the step id, for the merge); API_VERSION stays (1, 0).
+- Core keeps the namespaces `dashboards` and `mapping`. `dashboards_list` and `mapping_list` are pre-approved by
+  `bookbot mcp lock-household`. The Bookbot page of Fava says both in plain words.
 
 - `bookbot init --household`: plain starter accounts (Checking, Savings, a credit card, a card-payments transfer
   account, Salary, Other income, Housing, Groceries, Dining, Transport, Health, Home supplies, Subscriptions,

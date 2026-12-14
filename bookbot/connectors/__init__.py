@@ -54,6 +54,9 @@ GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin
 ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 META_KEY = re.compile(r"^[a-z][a-zA-Z0-9_-]*$")
+# The `mappings` option: a relative POSIX path inside the repo to a .yaml or .yml file, each part plain (no "..", no
+# hidden part, no drive, no backslash).
+MAPPINGS_PATH = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml$")
 
 
 class ConnectorError(Exception):
@@ -240,12 +243,23 @@ class PostingOptions(BaseModel):
     #                                      a line whose id is gone from the response: a possible duplicate.
     timezone: str = ""  # The time zone of the dates (IANA name). Empty: the time zone of this machine.
     known_ids: list[KnownId] = Field(default_factory=list)  # Ids that an older importer wrote (KnownId).
+    # A data-only mappings file (bookbot.connectors.mappings), from the repo root: its entry for this step adds to
+    # `accounts`, `categories` (csv) and `ignore_accounts`. Empty: none.
+    mappings: str = ""
 
     @field_validator("unmatched_out", "unmatched_in")
     @classmethod
     def _account(cls, v: str) -> str:
         if not ACCOUNT.match(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
+        return v
+
+    @field_validator("mappings")
+    @classmethod
+    def _mappings(cls, v: str) -> str:
+        if v and (not MAPPINGS_PATH.fullmatch(v) or ".." in v.split("/")):
+            raise ValueError("`mappings` is a .yaml path inside the repo, from its root (for example "
+                             "books/personal/rules/mappings.yaml)")
         return v
 
     @field_validator("out")
@@ -337,14 +351,21 @@ def load_connector(name: str, root: Path | str | None = None) -> type:
     return cls
 
 
-def check_options(name: str, options: dict, root: Path | str | None = None) -> PostingOptions:
-    """The options of a step, checked by the Options model of its connector."""
+def check_options(name: str, options: dict, root: Path | str | None = None, step: str = "") -> PostingOptions:
+    """The options of a step, checked by the Options model of its connector. With the step id and the root, the
+    entry of the step in its `mappings` file (if the options name one and it exists) is merged in
+    (bookbot.connectors.mappings.merged): the inline options win."""
     cls = load_connector(name, root)
     try:
-        return cls.Options.model_validate(options or {})
+        opts = cls.Options.model_validate(options or {})
     except ValidationError as e:
         raise ConnectorError(f"connector {name}: bad options: " + "; ".join(
             f"{'.'.join(map(str, err['loc'])) or 'options'}: {err['msg']}" for err in e.errors())) from None
+    if step and root is not None and getattr(opts, "mappings", ""):
+        from bookbot.connectors.mappings import merged
+
+        opts = merged(cls.Options, opts, step, Path(root))
+    return opts
 
 
 # Small shared helpers.

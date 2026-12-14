@@ -11,7 +11,8 @@ why (problems()): the CLI on stderr, the MCP server on stderr, Fava on the Bookb
 
 from pathlib import Path
 
-BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.edit.history", "bookbot.edit.ops", "bookbot.periods.ops",
+BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.connectors.mappings", "bookbot.dashboards.custom",
+           "bookbot.edit.history", "bookbot.edit.ops", "bookbot.periods.ops",
            "bookbot.pipeline.audit", "bookbot.pipeline.morning", "bookbot.pipeline.ops", "bookbot.pluginops",
            "bookbot.report", "bookbot.tasks")
 

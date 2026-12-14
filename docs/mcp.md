@@ -20,8 +20,8 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `history_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO) |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `dashboards_list`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -40,6 +40,19 @@ month and a stale `tx_id`, never changes the date or the bank or card posting of
 write and puts every file back when it fails, and with `commit` commits only the files it wrote. `history_list` shows
 the last commits in plain words. Their dry run has a `summary` and `previews` (one plain line for each change): the
 question shows them.
+
+Custom dashboard pages (`docs/dashboards.md`): `dashboards_list` gives the starter pages and the custom pages of a
+book; `dashboards_save` saves a page (a closed spec: one of five panel kinds, accounts, a window; no code and no
+query text) and its dry run computes the numbers of each panel in Python and shows them; `dashboards_remove` takes
+a page away. Both write `custom-dashboards.yaml` and the one custom-page line of `dashboards.tsx`, never any other
+line. A `dashboards.tsx` with no slot for the pages (older than them, or made by hand) is never changed: then only
+the yaml is saved, with a warning that says how to add the slot.
+
+Data mappings (`docs/connectors.md`): `mapping_list` gives the bank accounts, categories and skipped accounts of each
+connector step; `mapping_set` changes them in the data-only mappings file of a step (`<ledger_dir>/rules/`), never in
+`sources.yaml`. Every target must be an open account of the book. The first line of their question is written by
+bookbot ("update data mappings in <file>", "save 1 custom dashboard page in <file>"): a label, a title or a page
+name is in the preview only.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
@@ -85,10 +98,10 @@ With `--read-only` the tools of kind confirm are not there.
 Claude Desktop (and other MCP clients) read no `AGENTS.md` or `CLAUDE.md`. So the server says the rules itself (the
 `instructions` of `initialize`): speak plain personal-finance English and never paste raw JSON; use the bounded tools
 (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`, `accounts_add`, `rules_add`, `history_list`,
-`changes_undo`) and never edit the files or run commands to do their job; never ask for a password, a bank login, a
-token or the confirmation word in the chat.
+`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`) and never edit the files or run
+commands to do their job; never ask for a password, a bank login, a token or the confirmation word in the chat.
 
-It also gives six prompts (in Claude Desktop the "+" menu; in Claude Code `/mcp__books__<name>`) and one resource.
+It also gives seven prompts (in Claude Desktop the "+" menu; in Claude Code `/mcp__books__<name>`) and one resource.
 They are fixed text of bookbot: they read no data of the books, call no tool and change nothing.
 
 | Prompt | What it asks Claude to do |
@@ -98,6 +111,7 @@ They are fixed text of bookbot: they read no data of the books, call no tool and
 | `edit_transaction` | Find an entry (`tx_find`) and fix or split it (`tx_edit`), or add a cash purchase (`tx_add`). Optional argument `query`. |
 | `monthly_summary` | `check_all`, then money in and money out by category for a month (`tx_find`), and what still waits. Optional argument `month`. |
 | `undo_last` | The last changes (`history_list`) and the dry run of `changes_undo`. |
+| `build_dashboard` | Build a custom dashboard page with the owner: `dashboards_list`, suggest panels, the dry run of `dashboards_save` (its numbers in a short table), then the real save when the owner says yes. Optional argument `topic`. |
 | `help_books` | A friendly menu of what the owner can ask for. |
 
 The resource `bookbot://glossary` (Markdown) gives plain words for dry run, confirmation box, locked month, waiting
@@ -234,10 +248,10 @@ bookbot mcp lock-household --unlock --no-dry-run   # take it away again, for a s
 
 In Claude Code an `allow` rule only skips a question: it is not a boundary. A `deny` rule is: the tool is blocked in
 every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`,
-`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked).
-The deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`,
-`review_list`, `tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`,
-`report_determinism`, `setup_problem`), for both server names (`mcp__books__...` of `.mcp.json` and
+`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked). The
+deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
+`tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
+`setup_problem`, `dashboards_list`, `mapping_list`), for both server names (`mcp__books__...` of `.mcp.json` and
 `mcp__bookbot__...` of the local scope). Each write tool still runs its dry run and asks the owner to type its word.
 
 What it does not cover: Claude Code's read tools (`Read`, `Grep`, `Glob`) still work, so Claude can still read the

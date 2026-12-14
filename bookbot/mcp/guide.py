@@ -1,4 +1,4 @@
-"""What the MCP server tells a client in plain words: its instructions, six prompts, and a glossary resource.
+"""What the MCP server tells a client in plain words: its instructions, seven prompts, and a glossary resource.
 
 Claude Desktop (and other MCP clients) do not read AGENTS.md or CLAUDE.md of the books. So the server itself says
 how to talk to the owner and which tools to use: INSTRUCTIONS (the `instructions` of initialize), PROMPTS (the
@@ -23,8 +23,9 @@ How to talk
 
 How to work
 - Use the bookbot tools for every job: review_list and review_decide (sort waiting transactions), tx_find, tx_edit
-  and tx_add (find, fix, split or add one), accounts_add, rules_add, history_list and changes_undo. Do not edit the
-  files of the books, and do not run commands, to do what a tool does.
+  and tx_add (find, fix, split or add one), accounts_add, rules_add, history_list and changes_undo, dashboards_list
+  and dashboards_save (dashboard pages), mapping_list and mapping_set (which bank account or category goes where).
+  Do not edit the files of the books, and do not run commands, to do what a tool does.
 - Tools of kind read change nothing. A tool of kind confirm writes only with dry_run false.
 - Run a dry run first and say its result in plain words. A real write asks the person to type a word in a box of
   their client. Only the person can type it. Never ask the person to type the word for a change that they did not
@@ -115,6 +116,27 @@ def undo_last() -> str:
             "4. A change in a closed month cannot be undone: say so plainly.")
 
 
+def build_dashboard(topic: str = "") -> str:
+    """Build a custom dashboard page with the owner, in plain words: pick the panels, preview the numbers, save it."""
+    what = f" The owner wants to see: {_clean(topic)}." if _clean(topic) else " Ask me what I want to keep an eye on."
+    return ("Help me build my own dashboard page for my books." + what + "\n"
+            "1. Call dashboards_list to see the pages I have. A new page gets its own short id (lowercase, dashes) "
+            "and a name.\n"
+            "2. Ask in plain words what I want to see, and suggest a few panels, each one of: a total "
+            "(kpi_total), a month-by-month trend (monthly_trend), a breakdown by category (category_breakdown), "
+            "this year against last year (yoy_comparison), or the largest items (top_expenses). Each panel "
+            "takes the accounts of my books (review_list gives the categories), and may keep only one shop "
+            "(payee) or one tag. Never invent an account. A panel cannot mix Income, Liabilities or Equity with "
+            "Assets or Expenses (their signs would add up instead of netting): make two panels. A total is the "
+            "money that moved in the window (a change, not an ending balance), and \"this month\" is the month of "
+            "my newest transaction.\n"
+            "3. Call dashboards_save with dry_run true and tell me the numbers of each panel from its preview, in "
+            "a short table, with its warnings (a posting with no price is left out). Change it until I like it.\n"
+            "4. When I say yes, the same call with dry_run false and commit true. I type the word in the "
+            "confirmation box. Then tell me to reload the Dashboards page in my browser.\n"
+            "5. To take a page away: dashboards_remove, with a preview first.")
+
+
 def help_books() -> str:
     """A friendly menu of what the owner can ask for."""
     return ("Tell me, in a short friendly list, what I can ask you to do with my books, with one example sentence "
@@ -127,6 +149,7 @@ def help_books() -> str:
             "- a summary of a month\n"
             "- see recent changes, and undo the last one\n"
             "- check that everything adds up\n"
+            "- build my own dashboard page\n"
             "Say that each change shows a preview first and changes nothing until I type a word in the confirmation "
             "box. Call no tool for this answer.")
 
@@ -137,6 +160,7 @@ PROMPTS = tuple(Prompt(fn.__name__, title, (fn.__doc__ or "").strip(), fn) for f
     (edit_transaction, "Fix or split a transaction"),
     (monthly_summary, "Summary of a month"),
     (undo_last, "Undo the last change"),
+    (build_dashboard, "Build a dashboard page"),
     (help_books, "What can I ask?"),
 ))
 
@@ -177,7 +201,8 @@ folder of your books; a preview shows the new transactions before anything is sa
 
 **Dashboards.** Charts of your money in your web browser: net worth, spending by category, income and expenses.
 Open them with a double-click on "My Books (Dashboards)", or with `bookbot fava` in a terminal. They need at least
-one transaction.
+one transaction. Claude can build a page of your own (a custom page): you say what to show, it shows a preview of
+the numbers, and nothing is saved until you type DASHBOARD.
 
 **Check.** bookbot checks that the books add up and that no closed month changed. "All checks passed" means they
 are fine.

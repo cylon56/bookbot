@@ -33,6 +33,8 @@ The tools of the `books` server do every job. Use them; do not run commands and 
 | import a statement | `pipeline_plan`, then `pipeline_execute` (a preview first) |
 | see recent changes, undo one | `history_list`, `changes_undo` (a preview first) |
 | check that everything adds up | `check_all` |
+| see or build a dashboard page | `dashboards_list`, `dashboards_save` (a preview first) |
+| say which bank account or category goes where | `mapping_list`, `mapping_set` (a preview first) |
 
 Each change runs as a preview first (`dry_run` true). Show the preview in plain words. Only when the owner says yes,
 call the tool again with `dry_run` false and `commit` true (every write tool but `changes_undo` takes `commit`; it
@@ -50,4 +52,4 @@ change in the history of the books, so `changes_undo` can take it back.
 
 ## Shortcuts the owner can type
 
-`/books-import`, `/books-review`, `/books-edit`, `/books-month`, `/books-undo`.
+`/books-import`, `/books-review`, `/books-edit`, `/books-month`, `/books-undo`, `/books-dashboard`.

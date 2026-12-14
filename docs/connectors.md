@@ -89,6 +89,62 @@ Each run:
 
 The ledger is the state. There is no side database. A run on another machine gives no duplicate.
 
+## Data mappings: a file the owner can change
+
+The `accounts`, `categories` (csv) and `ignore_accounts` of a step can also come from a data-only mappings file, so
+that the owner (or an agent, with the owner's word) can say "this bank account is my checking account" or "this
+category is groceries" without a change of `sources.yaml`, which is code. The step names the file with the option
+`mappings` (a `.yaml` path inside the repo, from its root):
+
+```yaml
+    options:
+      files: ["inbox/card/*.csv"]
+      out: "books/personal/imports/{year}.beancount"
+      mappings: books/personal/rules/mappings.yaml
+```
+
+```yaml
+# books/personal/rules/mappings.yaml
+steps:
+  card:                                     # the id of the step
+    accounts:
+      "Example Checking": Assets:Bank:Checking     # or {account: Assets:Bank:Checking}
+    categories:
+      Groceries: Expenses:Food:Groceries
+    ignore_accounts: ["Old Savings"]
+```
+
+The file holds these three keys under each step id and nothing else: every other key (`run`, `command`, `connector`,
+`files`, `out`, `secret`, `url`, `host`, `format`, `rules`, `since`, `until`, ...) is refused, and so is a label with a
+line break, a control or an invisible character, an account that is not an `Assets` or `Liabilities` account
+(`accounts`), and one that is not an `Expenses` or `Income` account or is an Uncategorized one (`categories`). At run
+time the entry of the step is merged into its options: the inline options win (an account label that `sources.yaml`
+maps, with the same text, or a category that it maps, in any case, keeps its inline target: only categories ignore
+case), and the ignore lists are joined. No file yet, or no entry for the step: the inline options alone. A file that is
+not valid, or a path that leads out of the repo (a link), stops the step with an error that names it. `categories` apply
+to a `csv` step only.
+
+```
+bookbot mapping.list                                       # inline and file mappings of each connector step
+bookbot mapping.set --json '{"step": "card", "categories": {"Groceries": "Expenses:Food:Groceries"}}'   # a dry run
+bookbot mapping.set --json '{"step": "card", "accounts": {"Example Checking": "Assets:Bank:Checking"},
+                             "ignore_accounts": ["Old Savings"]}' --no-dry-run --commit
+```
+
+`mapping.set` writes only the mappings file of the step, and only in `<ledger_dir>/rules/` of the book that the
+step posts into (its `book` option, or the book of the sources it feeds; with no `book` given it takes that one, and a
+`book` of another book is refused) (with no
+`mappings` option, `<ledger_dir>/rules/mappings.yaml`, and a warning that the step does not read it until its
+options name it). Each target must be an open account of the book. An empty value removes a mapping;
+`unignore_accounts` takes labels off the skip list. A label that `sources.yaml` maps inline is refused (change it
+there, by review). Its dry run lists each change in plain words, each label in JSON quotes
+(`Category "Groceries" -> Expenses:Food:Groceries`, `Ignore account: "Old Savings"`); a label with `<<<` or `>>>` is
+refused; the first line of the MCP question is bookbot's own ("update data mappings in
+<file>"). A real write holds the ledger lock, reads the file back, runs `check.all`, and puts the file back when a
+check fails; with `commit` it commits that file only. On MCP and on the api surface it needs the word MAPPING. The
+file is rewritten in a fixed form (sorted, no comments). It is a data file of the book, so `changes.undo` can undo
+it.
+
 ## A dry run checks what it would write
 
 A dry run (`python -m bookbot.connectors.run ... --dry-run`, `simplefin.replay`, `simplefin.remap`) writes nothing.

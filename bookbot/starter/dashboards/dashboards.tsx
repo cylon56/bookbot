@@ -124,8 +124,8 @@ function once(fn) {
     return byArgs.get(key);
   };
 }
-function str(text) {
-  const s = String(text);
+function str(text2) {
+  const s = String(text2);
   return s.includes("'") ? `"${s.replace(/"/g, "")}"` : `'${s}'`;
 }
 function amountIn(inventory, ccy) {
@@ -190,8 +190,8 @@ var entryUrl = (id) => `${base()}/journal/#context-${id}`;
 function linkCell(href) {
   return (p) => {
     const h = href(p.row);
-    const text = p.formattedValue ?? p.value;
-    return h ? React.createElement("a", { href: h }, text) : text;
+    const text2 = p.formattedValue ?? p.value;
+    return h ? React.createElement("a", { href: h }, text2) : text2;
   };
 }
 function colorCell(color) {
@@ -411,7 +411,7 @@ var cards = {
     const before = lastYear(ledger, first);
     const window12 = [...before.slice(-11), now];
     const totals = monthTotals(rows, [...before, now]);
-    const sum2 = (months, key) => months.reduce((s, x) => s + totals[x][key], 0);
+    const sum3 = (months, key) => months.reduce((s, x) => s + totals[x][key], 0);
     const net = nw.net.length ? nw.net[nw.net.length - 1] : 0;
     const back = nw.net.length > 12 ? nw.net.length - 13 : 0;
     const change = net - (nw.net[back] ?? 0);
@@ -425,7 +425,7 @@ var cards = {
       note: (nw.months.length < 2 ? nw.months.length ? `First month: ${monthName(nw.months[0])}` : "No balances yet" : `<span style="color:${signColor(change)}">${m.signed(change)}</span> ${since}`) + unpriced
     });
     const spent = totals[now].spending;
-    const avg = before.length ? sum2(before, "spending") / before.length : null;
+    const avg = before.length ? sum3(before, "spending") / before.length : null;
     const diff = avg == null ? null : spent - avg;
     const spendCard = card({
       label: `Spent in ${monthShort(now)}`,
@@ -435,7 +435,7 @@ var cards = {
       note: avg == null ? "No earlier month yet" : `<span style="color:${signColor(diff, { goodWhen: "down" })}">${diff >= 0 ? "\u25B2" : "\u25BC"} ${m.short(Math.abs(diff))}</span> vs ${m.short(avg)} avg.`
     });
     const income = totals[now].income;
-    const incomeAvg = before.length ? sum2(before, "income") / before.length : null;
+    const incomeAvg = before.length ? sum3(before, "income") / before.length : null;
     const incomeCard = card({
       label: `Income in ${monthShort(now)}`,
       value: m.short(income),
@@ -443,8 +443,8 @@ var cards = {
       href: dashboardUrl(ledger, "Income and expenses"),
       note: incomeAvg == null ? "No earlier month yet" : `${m.short(incomeAvg)} average`
     });
-    const in12 = sum2(window12, "income");
-    const out12 = sum2(window12, "expenses");
+    const in12 = sum3(window12, "income");
+    const out12 = sum3(window12, "expenses");
     const rate = in12 > 0 ? (in12 - out12) / in12 : null;
     const rateCard = card({
       label: "Savings rate",
@@ -690,18 +690,18 @@ var cards3 = {
     const ytd = monthsFrom(`${year}-01`, now).filter((x) => x >= first);
     const lastYtd = monthsFrom(`${Number(year) - 1}-01`, addMonths(now, -12)).filter((x) => x >= first);
     const t = monthTotals(rows, [.../* @__PURE__ */ new Set([...before, ...ytd, ...lastYtd, now])]);
-    const sum2 = (months) => months.reduce((s, x) => s + t[x].spending, 0);
-    const avg = before.length ? sum2(before) / before.length : null;
-    const diff = lastYtd.length ? sum2(ytd) - sum2(lastYtd) : null;
+    const sum3 = (months) => months.reduce((s, x) => s + t[x].spending, 0);
+    const avg = before.length ? sum3(before) / before.length : null;
+    const diff = lastYtd.length ? sum3(ytd) - sum3(lastYtd) : null;
     return cardRow(
       card({ label: `Spent in ${monthShort(now)}`, value: m.short(t[now].spending), color: NEUTRAL, note: monthName(now) }),
       card({ label: "Monthly average", value: avg == null ? "\u2013" : m.short(avg), color: NEUTRAL, note: avg == null ? "No earlier month yet" : `The ${before.length} months before ${monthShort(now)}` }),
-      card({ label: `${year} so far`, value: m.short(sum2(ytd)), color: NEUTRAL, note: `Jan to ${monthShort(now)}` }),
+      card({ label: `${year} so far`, value: m.short(sum3(ytd)), color: NEUTRAL, note: `Jan to ${monthShort(now)}` }),
       card({
         label: "Against last year",
         value: diff == null ? "\u2013" : m.signed(diff),
         color: signColor(diff, { goodWhen: "down" }),
-        note: diff == null ? "No data for last year" : `Same months of ${Number(year) - 1}: ${m.short(sum2(lastYtd))}`
+        note: diff == null ? "No data for last year" : `Same months of ${Number(year) - 1}: ${m.short(sum3(lastYtd))}`
       })
     );
   }
@@ -750,7 +750,7 @@ var yearVsYear = {
     if (!thisYear.length) return emptyChart(`No spending in ${year} yet.`);
     const last = new Map(spendingByCategory(rows, lastYtd).map((c) => [c.category, c.value]));
     const shown = thisYear.slice(0, TOP_CATEGORIES).reverse();
-    const span = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
+    const span2 = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
     return {
       grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: MUTED } },
@@ -758,8 +758,8 @@ var yearVsYear = {
       xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
       yAxis: { type: "category", data: shown.map((c) => c.category), axisLabel: { color: MUTED } },
       series: [
-        { name: `${year}${span}`, type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
-        { name: `${year - 1}${span}`, type: "bar", data: shown.map((c) => last.get(c.category) || 0), itemStyle: { color: MUTED, opacity: 0.45, borderRadius: [0, 3, 3, 0] } }
+        { name: `${year}${span2}`, type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
+        { name: `${year - 1}${span2}`, type: "bar", data: shown.map((c) => last.get(c.category) || 0), itemStyle: { color: MUTED, opacity: 0.45, borderRadius: [0, 3, 3, 0] } }
       ]
     };
   }
@@ -806,9 +806,9 @@ var cards4 = {
     const income = months.reduce((s, x) => s + t[x].income, 0);
     const expenses = months.reduce((s, x) => s + t[x].expenses, 0);
     const saved = income - expenses;
-    const span = months.length ? `${monthShort(months[0])} to ${monthShort(months[months.length - 1])}` : "No months yet";
+    const span2 = months.length ? `${monthShort(months[0])} to ${monthShort(months[months.length - 1])}` : "No months yet";
     return cardRow(
-      card({ label: "Income", value: m.short(income), color: GOOD, note: span }),
+      card({ label: "Income", value: m.short(income), color: GOOD, note: span2 }),
       card({ label: "Expenses", value: m.short(expenses), color: BAD, note: "Taxes included" }),
       card({ label: "Saved", value: m.short(saved), color: signColor(saved), note: `${plural(months.length, "month")}` }),
       card({ label: "Savings rate", value: income > 0 ? pct(saved / income) : "\u2013", color: income > 0 ? signColor(saved) : MUTED, note: "Saved as a share of income" })
@@ -1120,10 +1120,317 @@ var review_default = {
   panels: [cards6, list, help]
 };
 
+// src/pages/custom.tsx
+// BOOKBOT-CUSTOM-DASHBOARDS-START
+var CUSTOM_DASHBOARDS_JSON = "[]";
+// BOOKBOT-CUSTOM-DASHBOARDS-END
+var ROOTS = ["Assets", "Liabilities", "Equity", "Income", "Expenses"];
+var CREDIT_ROOTS = ["Income", "Liabilities", "Equity"];
+var DEBIT_ROOTS = ["Assets", "Expenses"];
+var KINDS = ["kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "top_expenses"];
+var WINDOWS = ["this_month", "last_month", "ytd", "last_12_months", "all_time"];
+var WIDTHS = { full: "100%", half: "50%", third: "33.33%" };
+var ACCOUNT = /^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z][A-Za-z0-9-]*)+$/;
+var SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
+var TAG = /^[A-Za-z0-9_-]{1,40}$/;
+var SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var text = (v, most) => typeof v === "string" ? v.slice(0, most) : "";
+var accountOk = (a) => typeof a === "string" && (ROOTS.includes(a) || ACCOUNT.test(a));
+var rootOf = (a) => a.split(":")[0];
+function checkPanel(p) {
+  if (!p || typeof p !== "object" || !KINDS.includes(p.kind)) return null;
+  const accounts2 = Array.isArray(p.accounts) ? p.accounts.filter(accountOk).slice(0, 20) : [];
+  if (!accounts2.length || !text(p.title, 80)) return null;
+  const roots = accounts2.map(rootOf);
+  if (roots.some((r) => CREDIT_ROOTS.includes(r)) && roots.some((r) => DEBIT_ROOTS.includes(r))) return null;
+  return {
+    kind: p.kind,
+    title: text(p.title, 80),
+    accounts: accounts2,
+    window: WINDOWS.includes(p.window) ? p.window : "ytd",
+    months: [6, 12, 24].includes(p.months) ? p.months : 12,
+    chart: p.chart === "line" ? "line" : "bar",
+    payee: text(p.payee, 80).toLowerCase(),
+    tag: typeof p.tag === "string" && TAG.test(p.tag) ? p.tag : "",
+    limit: Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= 50 ? p.limit : 15,
+    width: typeof p.width === "string" && Object.hasOwn(WIDTHS, p.width) ? WIDTHS[p.width] : WIDTHS.half
+  };
+}
+function customSpecs() {
+  let pages;
+  try {
+    pages = JSON.parse(CUSTOM_DASHBOARDS_JSON);
+  } catch (e) {
+    return [];
+  }
+  if (!Array.isArray(pages)) return [];
+  return pages.slice(0, 20).map((page) => {
+    if (!page || typeof page !== "object" || typeof page.id !== "string" || !SLUG.test(page.id)) return null;
+    const panels = (Array.isArray(page.panels) ? page.panels : []).slice(0, 12).map(checkPanel).filter(Boolean);
+    const name = text(page.name, 60);
+    return name && panels.length ? { id: page.id, name, panels } : null;
+  }).filter(Boolean);
+}
+var rootRows = once(async (ledger, root) => {
+  if (!ROOTS.includes(root)) return [];
+  const ccy = ledger.ccy;
+  const rows = await cachedQuery(ledger, `SELECT id, date, payee, narration, tags, account,
+      number(convert(position, ${str(ccy)}, date)) AS n, currency(convert(position, ${str(ccy)}, date)) AS c
+    WHERE account ~ '^${root}:'`);
+  const sign = CREDIT_ROOTS.includes(root) ? -1 : 1;
+  return rows.filter((r) => typeof r.n === "number" && isFinite(r.n)).map((r) => ({
+    id: r.id,
+    date: String(r.date),
+    month: String(r.date).slice(0, 7),
+    payee: r.payee || "",
+    narration: r.narration || "",
+    tags: Array.isArray(r.tags) ? r.tags.map(String) : r.tags && typeof r.tags === "object" ? Object.keys(r.tags) : [],
+    account: String(r.account),
+    priced: r.c === ccy,
+    currency: String(r.c),
+    value: r.c === ccy ? sign * r.n : 0
+  }));
+});
+function prefixOf(account, accounts2) {
+  let best = null;
+  for (const a of accounts2) {
+    if ((account === a || account.startsWith(`${a}:`)) && (best === null || a.length > best.length)) best = a;
+  }
+  return best;
+}
+function categoryOf(account, prefix) {
+  const rest = account === prefix ? "" : account.slice(prefix.length + 1);
+  return rest ? rest.split(":")[0] : prefix.split(":").pop();
+}
+function span(window2, now) {
+  if (window2 === "this_month") return [now, now];
+  if (window2 === "last_month") return [addMonths(now, -1), addMonths(now, -1)];
+  if (window2 === "ytd") return [`${now.slice(0, 4)}-01`, now];
+  if (window2 === "last_12_months") return [addMonths(now, -11), now];
+  return null;
+}
+function windowLabel(window2, now) {
+  const s = span(window2, now);
+  if (!s) return "all time";
+  if (s[0] === s[1]) return monthName(s[0]);
+  if (window2 === "ytd") return `Jan to ${SHORT[Number(now.slice(5, 7)) - 1]} ${now.slice(0, 4)}`;
+  return `${monthName(s[0])} to ${monthName(s[1])}`;
+}
+var inSpan = (r, s) => !s || r.month >= s[0] && r.month <= s[1];
+function scope(panel, now) {
+  if (panel.kind === "monthly_trend") {
+    const first = addMonths(now, -(panel.months - 1));
+    return (r) => r.month >= first && r.month <= now;
+  }
+  if (panel.kind === "yoy_comparison") {
+    const year = Number(now.slice(0, 4));
+    const upto = now.slice(5, 7);
+    return (r) => r.month.slice(5, 7) <= upto && [year, year - 1].includes(Number(r.month.slice(0, 4)));
+  }
+  const s = span(panel.window, now);
+  return (r) => inSpan(r, s);
+}
+function unpricedNote(left, ccy) {
+  if (!left.length) return "";
+  const currencies = [...new Set(left.map((r) => r.currency))].sort();
+  return `${plural(left.length, "posting", "postings")} in ${currencies.join(", ")} left out (no price in ${ccy})`;
+}
+async function selected(ledger, panel) {
+  const roots = [...new Set(panel.accounts.map(rootOf))];
+  const [newest, ...lists] = await Promise.all([newestEntry(ledger), ...roots.map((r) => rootRows(ledger, r))]);
+  const now = newest ? String(newest).slice(0, 7) : "";
+  if (!now) return { rows: [], note: "", now };
+  const inside = scope(panel, now);
+  const rows = [];
+  const left = [];
+  for (const r of lists.flat()) {
+    const prefix = prefixOf(r.account, panel.accounts);
+    if (prefix === null || !inside(r)) continue;
+    if (panel.payee && !(r.payee || r.narration).toLowerCase().includes(panel.payee)) continue;
+    if (panel.tag && !r.tags.includes(panel.tag)) continue;
+    if (r.priced) rows.push({ ...r, prefix });
+    else left.push(r);
+  }
+  return { rows, note: unpricedNote(left, ledger.ccy), now };
+}
+var order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var sum2 = (list2) => list2.reduce((s, r) => s + r.value, 0);
+var NO_DATA = "No entries for this panel.";
+function withNote(option, note2) {
+  if (!note2) return option;
+  const style = { color: MUTED, fontSize: 12, fontWeight: "normal" };
+  const title = { text: note2, left: "center", bottom: 0, textStyle: style };
+  return { ...option, grid: { ...option.grid, bottom: 32 }, title };
+}
+function kpiTotal(panel) {
+  return {
+    title: panel.title,
+    kind: "html",
+    height: "auto",
+    width: panel.width,
+    spec: async ({ ledger }) => {
+      const m = money(ledger.ccy);
+      const { rows, note: note2, now } = await selected(ledger, panel);
+      if (!now) return cardRow(card({ label: panel.title, value: "\u2013", color: MUTED, note: esc(NO_DATA) }));
+      const words = `${windowLabel(panel.window, now)} \xB7 ${plural(rows.length, "entry", "entries")}`;
+      return cardRow(card({
+        label: panel.title,
+        value: m.full(sum2(rows)),
+        color: NEUTRAL,
+        note: esc(note2 ? `${words} \xB7 ${note2}` : words)
+      }));
+    }
+  };
+}
+function monthlyTrend(panel) {
+  return {
+    title: panel.title,
+    kind: "echarts",
+    height: "360px",
+    width: panel.width,
+    spec: async ({ ledger }) => {
+      const m = money(ledger.ccy);
+      const { rows, note: note2, now } = await selected(ledger, panel);
+      if (!now) return emptyChart(NO_DATA);
+      const months = monthsFrom(addMonths(now, -(panel.months - 1)), now);
+      const sums = Object.fromEntries(months.map((x) => [x, 0]));
+      for (const r of rows) sums[r.month] += r.value;
+      const series = [{
+        name: "Amount",
+        type: panel.chart,
+        smooth: false,
+        itemStyle: { color: PALETTE[0] },
+        data: months.map((x) => sums[x])
+      }];
+      return withNote(monthChart({
+        months,
+        labels: months.map(monthShort),
+        axis: m.axis,
+        tooltip: m.short,
+        series,
+        legend: false
+      }), note2);
+    }
+  };
+}
+function categoryBreakdown(panel) {
+  return {
+    title: panel.title,
+    kind: "echarts",
+    height: "400px",
+    width: panel.width,
+    spec: async ({ ledger }) => {
+      const m = money(ledger.ccy);
+      const { rows, note: note2, now } = await selected(ledger, panel);
+      if (!now) return emptyChart(NO_DATA);
+      const sums = /* @__PURE__ */ new Map();
+      for (const r of rows) {
+        const c = categoryOf(r.account, r.prefix);
+        sums.set(c, (sums.get(c) || 0) + r.value);
+      }
+      const items = [...sums].filter(([, v]) => Math.abs(v) >= 5e-3).sort((a, b) => b[1] - a[1] || order(a[0], b[0]));
+      if (!items.length) {
+        return emptyChart(`No entries in ${windowLabel(panel.window, now)}.` + (note2 ? ` ${note2}.` : ""));
+      }
+      const shown = items.slice().reverse();
+      return withNote({
+        grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
+        xAxis: {
+          type: "value",
+          axisLabel: { color: MUTED, formatter: m.axis },
+          splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } }
+        },
+        yAxis: { type: "category", data: shown.map(([c]) => c), axisLabel: { color: MUTED } },
+        series: [{
+          name: "Amount",
+          type: "bar",
+          data: shown.map(([, v]) => v),
+          itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] }
+        }]
+      }, note2);
+    }
+  };
+}
+function yoyComparison(panel) {
+  return {
+    title: panel.title,
+    kind: "echarts",
+    height: "360px",
+    width: panel.width,
+    spec: async ({ ledger }) => {
+      const m = money(ledger.ccy);
+      const { rows, note: note2, now } = await selected(ledger, panel);
+      if (!now) return emptyChart(NO_DATA);
+      const year = Number(now.slice(0, 4));
+      const upto = Number(now.slice(5, 7));
+      const numbers = Array.from({ length: upto }, (_, i) => i + 1);
+      const thisYear = numbers.map(() => 0);
+      const lastYear2 = numbers.map(() => 0);
+      for (const r of rows) {
+        const k = Number(r.month.slice(5, 7));
+        if (Number(r.month.slice(0, 4)) === year) thisYear[k - 1] += r.value;
+        else lastYear2[k - 1] += r.value;
+      }
+      const series = [
+        { name: String(year), type: "bar", data: thisYear, itemStyle: { color: PALETTE[0] } },
+        { name: String(year - 1), type: "bar", data: lastYear2, itemStyle: { color: MUTED, opacity: 0.45 } }
+      ];
+      return withNote(monthChart({
+        months: numbers.map((k) => SHORT[k - 1]),
+        axis: m.axis,
+        tooltip: m.short,
+        series
+      }), note2);
+    }
+  };
+}
+function topExpenses(panel) {
+  return {
+    title: panel.title,
+    kind: "table",
+    height: "auto",
+    width: panel.width,
+    spec: async ({ ledger }) => {
+      const m = money(ledger.ccy);
+      const { rows, note: note2, now } = await selected(ledger, panel);
+      if (!now) return emptyTable(NO_DATA);
+      const top = rows.slice().sort((a, b) => b.value - a.value || -order(a.date, b.date) || order(a.account, b.account) || order(a.payee || a.narration, b.payee || b.narration)).slice(0, panel.limit);
+      if (!top.length) {
+        return emptyTable(`No entries in ${windowLabel(panel.window, now)}.` + (note2 ? ` ${note2}.` : ""));
+      }
+      const shown = note2 ? [...top, { id: "", date: "", payee: note2, narration: "", account: "", value: null }] : top;
+      return table([
+        { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => r.id ? entryUrl(r.id) : "") },
+        { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
+        { field: "account", headerName: "Account", flex: 1, minWidth: 140 },
+        {
+          field: "value",
+          headerName: "Amount",
+          width: 110,
+          align: "right",
+          headerAlign: "right",
+          valueFormatter: (v) => typeof v === "number" ? m.full(v) : ""
+        }
+      ], shown);
+    }
+  };
+}
+var MAKERS = {
+  kpi_total: kpiTotal,
+  monthly_trend: monthlyTrend,
+  category_breakdown: categoryBreakdown,
+  yoy_comparison: yoyComparison,
+  top_expenses: topExpenses
+};
+function customPages() {
+  return customSpecs().map((page) => ({ name: page.name, panels: page.panels.map((p) => MAKERS[p.kind](p)) }));
+}
+
 // src/pages/index.tsx
 var index_default = defineConfig({
   theme: { dashboard: { panel: { style: { borderRadius: "10px" } } } },
-  dashboards: [overview_default, net_worth_default, spending_default, income_and_expenses_default, cash_and_cards_default, review_default]
+  dashboards: [overview_default, net_worth_default, spending_default, income_and_expenses_default, cash_and_cards_default, review_default, ...customPages()]
 });
 export {
   index_default as default

@@ -16,7 +16,8 @@ is: the tool is blocked, in every permission mode. So the lock is made of denies
   allow   the bookbot tools that only read (READ_TOOLS), for the server `books` (.mcp.json) and `bookbot` (the local
           scope and Claude Desktop): Claude Code does not ask before each of these.
 The write tools of bookbot (review_decide, tx_edit, tx_add, accounts_add, rules_add, changes_undo, pipeline_execute,
-...) are not in the allow list: each one still runs its dry run and asks you to type its word.
+dashboards_save, mapping_set, ...) are not in the allow list: each one still runs its dry run and asks you to type
+its word.
 
 What it does not cover: Claude Code's own read tools (Read, Grep, Glob) still work, and so does any other MCP server
 or connector that you turned on (this file does not name them). It locks the Claude Code sessions of this folder; it
@@ -44,7 +45,8 @@ RECORD = ".claude/bookbot-household-lock.json"  # The rules that the lock added:
 # in a URL), and a new worktree.
 DENY = ("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "EnterWorktree")
 READ_TOOLS = ("whoami", "check_all", "review_list", "tx_find", "history_list", "pipeline_plan", "pipeline_status",
-              "pipeline_morning", "periods_list", "report_determinism", "setup_problem")
+              "pipeline_morning", "periods_list", "report_determinism", "setup_problem", "dashboards_list",
+              "mapping_list")
 SERVERS = (setup.PROJECT_SERVER, setup.SERVER)  # books (.mcp.json) and bookbot (local scope, Claude Desktop).
 SCHEMA = "https://json.schemastore.org/claude-code-settings.json"
 NOTE = ("This locks the Claude Code sessions of this folder: Claude cannot run a command, change a file, fetch or "

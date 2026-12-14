@@ -215,7 +215,7 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
     now = now or dt.datetime.now().astimezone()
     pipeline, step = load_step(root, step_id)
     cls = load_connector(step.connector, root)
-    opts = check_options(step.connector, step.options, root)
+    opts = check_options(step.connector, step.options, root, step.id)
     conn = connector or cls()
     book = book_of(root, pipeline, step, opts)
     snap, saved = _take(root, pipeline, step, cls, conn, opts, step.window.days if days is None else days, now, raw,
@@ -238,7 +238,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
     cls = load_connector(step.connector, root)
-    opts = check_options(step.connector, step.options, root)
+    opts = check_options(step.connector, step.options, root, step.id)
     conn = connector or cls()
     book = book_of(root, pipeline, step, opts)
     folder = raw_dir(root, pipeline, step.id)

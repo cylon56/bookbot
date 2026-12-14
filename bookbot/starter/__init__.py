@@ -7,7 +7,7 @@
                                        this year, the MCP server with no token (books.yaml mcp.require_token false:
                                        one person, one computer, stdio), and plain-words Claude Code skills
                                        (.claude/skills/books-household, books-import, books-review, books-edit,
-                                       books-month, books-undo). Not with --demo
+                                       books-month, books-undo, books-dashboard). Not with --demo
   bookbot init mybooks --uv            .mcp.json and the pre-commit hook run `uv run ...` (a uv project). The default
                                        is --uv when the folder has a uv.lock or a pyproject.toml; --no-uv turns it off
 
@@ -91,7 +91,8 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
 
 
 HOUSEHOLD = FILES / "household"
-HOUSEHOLD_SKILLS = ("books-household", "books-import", "books-review", "books-edit", "books-month", "books-undo")
+HOUSEHOLD_SKILLS = ("books-household", "books-import", "books-review", "books-edit", "books-month", "books-undo",
+                    "books-dashboard")
 MCP_BLOCK = re.compile(r"^# The MCP server .*?^  token: [^\n]*\n", re.M | re.S)  # The mcp: section of books.yaml.
 
 

@@ -519,7 +519,7 @@ def test_stdio_server_as_a_process(repo):
 
 @pytest.mark.subprocess
 def test_prompts_and_the_glossary_over_stdio(repo):
-    """A real client over stdio lists the six prompts, gets one, and reads bookbot://glossary."""
+    """A real client over stdio lists the seven prompts, gets one, and reads bookbot://glossary."""
     root, _, token = repo
     params = StdioServerParameters(command=sys.executable, args=["-m", "bookbot", "mcp", "serve", "--root", str(root)],
                                    env=_env(token))
@@ -533,7 +533,7 @@ def test_prompts_and_the_glossary_over_stdio(repo):
 
     prompts, got, glossary = run(go())
     assert prompts == {"import_statement", "review_waiting", "edit_transaction", "monthly_summary", "undo_last",
-                       "help_books"}
+                       "build_dashboard", "help_books"}
     assert "I am looking for: Corner Shop." in got.messages[0].content.text
     assert "**Confirmation box.**" in glossary.contents[0].text
 

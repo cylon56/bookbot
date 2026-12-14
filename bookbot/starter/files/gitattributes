@@ -11,5 +11,6 @@
 *.ofx -text
 *.qfx -text
 *.qbo -text
+*.qif -text
 *.pdf binary
 *.xlsx binary

@@ -15,9 +15,10 @@ Discovery reads the entry points and imports nothing. A plugin loads only when b
 
 The operations of a plugin are named `<plugin>.<op>`. Their surfaces are the ones of the operation, of the manifest
 and of the books.yaml grant, all three. The modules of books.yaml `operations` are the plugin `repo`: their names
-stay as they are, and they have all surfaces. bookbot ships some plugins (BUILTIN: simplefin, csv, ofx, evm): they are
-on unless books.yaml says `enabled: false` (evm, which is experimental, is off until books.yaml lists it: BUILTIN_OFF),
-and they have the surfaces of their manifest unless books.yaml narrows them.
+stay as they are, and they have all surfaces. bookbot ships some plugins (BUILTIN: simplefin, csv, ofx, qif, evm,
+prices): they are on unless books.yaml says `enabled: false` (evm, which is experimental, and prices, which asks a
+public service, are off until books.yaml lists them: BUILTIN_OFF), and they have the surfaces of their manifest
+unless books.yaml narrows them.
 
 Order: core, the plugins of bookbot, repo, then the other plugins by name. The first one with a name keeps it; a later
 operation with that name (or with its MCP tool name) is refused alone, with a message that names both.
@@ -59,10 +60,12 @@ NAME = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 YAML_BOOLEANS = frozenset({"yes", "no", "true", "false", "on", "off"})
 # The plugins that bookbot ships. Name -> its manifest. On by default; books.yaml can turn one off or narrow it.
 BUILTIN = {"csv": "bookbot.connectors.plugin:CSV", "evm": "bookbot.connectors.plugin:EVM",
-           "ofx": "bookbot.connectors.plugin:OFX", "simplefin": "bookbot.connectors.plugin:PLUGIN"}
+           "ofx": "bookbot.connectors.plugin:OFX", "prices": "bookbot.connectors.plugin:PRICES",
+           "qif": "bookbot.connectors.plugin:QIF", "simplefin": "bookbot.connectors.plugin:PLUGIN"}
 # The plugins of bookbot that stay off until books.yaml lists them (`plugins: {evm: {}}`). evm is experimental: its
 # options may change, it sends wallet addresses to a third-party explorer, and it may move to a package of its own.
-BUILTIN_OFF = frozenset({"evm"})
+# prices sends the names of the currencies to a public service, so a repo turns it on by name too.
+BUILTIN_OFF = frozenset({"evm", "prices"})
 # Namespaces of core and of the plugins of bookbot: no other plugin may take one. Core adds operations only in these
 # namespaces, so a new version of bookbot never takes the name of an operation of a plugin.
 RESERVED = frozenset({"accounts", "api", "audit", "books", "bookbot", "changes", "check", "connectors", "core",

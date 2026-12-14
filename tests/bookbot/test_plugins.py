@@ -479,7 +479,8 @@ def test_csv_and_ofx_are_on_by_default_and_evm_is_off_until_listed(tmp_path):
     plain = make_repo(tmp_path / "plain")
     cat = plugins.current(plain, reload=True)
     assert {n: (s.builtin, s.status) for n, s in cat.states.items() if n in plugins.BUILTIN} == {
-        "csv": (True, "ok"), "evm": (True, "available"), "ofx": (True, "ok"), "simplefin": (True, "ok")}
+        "csv": (True, "ok"), "evm": (True, "available"), "ofx": (True, "ok"), "prices": (True, "available"),
+        "qif": (True, "ok"), "simplefin": (True, "ok")}
     assert load_connector("csv", plain) is CsvFile and set(names(plain)) >= {"csv", "ofx", "simplefin"}
     with pytest.raises(ConnectorError, match=r"plugin 'evm' is not turned on in books.yaml. Add `plugins: \{evm"):
         load_connector("evm", plain)
@@ -491,7 +492,7 @@ def test_csv_and_ofx_are_on_by_default_and_evm_is_off_until_listed(tmp_path):
         load_connector("csv", listed)
     typo = plugins.current(make_repo(tmp_path / "typo", plugins={"evn": {}}), reload=True).states["evn"]
     assert typo.status == "missing" and "no installed package" in typo.errors[0]
-    assert {"csv", "evm", "ofx", "simplefin"} <= plugins.RESERVED
+    assert {"csv", "evm", "ofx", "prices", "qif", "simplefin"} <= plugins.RESERVED
 
 
 # Connectors of a plugin.

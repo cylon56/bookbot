@@ -8,8 +8,8 @@ A connector has three parts. Only the first one uses the network.
 
 A step names its connector in sources.yaml (`connector: simplefin`) and gives its settings in `options`. The name is
 looked up in this order (load_connector):
-  1. A bare name of a plugin of bookbot (simplefin, csv, ofx; evm when books.yaml lists it), unless books.yaml turns
-     that plugin off.
+  1. A bare name of a plugin of bookbot (simplefin, csv, ofx, qif; evm and prices when books.yaml lists them), unless
+     books.yaml turns that plugin off.
   2. `<plugin>.<name>`: a connector in the manifest of a plugin (bookbot.plugins) that books.yaml turns on.
   3. A bare name in the entry point group `bookbot.connectors`: the older way for a package to add a connector. It
      still works; plugins.doctor says to publish a `bookbot.plugins` manifest in its place.
@@ -31,7 +31,9 @@ service (ImportedTxn.account_ref). When a service gives an account a new id (a r
 the book has under the old ref is a known id under the new one (bookbot.connectors.post.Remaps).
 
 A connector that reads files and needs no secret sets `needs_secret = False`. A line may suggest its other account in
-`extra["to"]` (and say why in `extra["why"]`): the posting code uses it when no rule matches.
+`extra["to"]` (and say why in `extra["why"]`): the posting code uses it when no rule matches. A connector whose
+records are not lines of an account (prices) gives `post_batch(batch, book, root, opts, *, writes, today, idx)`: the
+step calls it in place of the shared posting (bookbot.connectors.run).
 """
 
 from __future__ import annotations

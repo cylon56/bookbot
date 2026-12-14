@@ -291,7 +291,7 @@ add operations and connectors ([docs/plugins.md](docs/plugins.md), [`examples/bo
 - [All docs](docs/README.md) · [Concepts](docs/concepts.md) ·
   [Personal finance guide](docs/personal-finance-guide.md) · [Config reference](docs/config-reference.md)
 - Data: [Connectors](docs/connectors.md) ([CSV](docs/connectors/csv.md), [OFX](docs/connectors/ofx.md),
-  [EVM](docs/connectors/evm.md)) · [Dashboards](docs/dashboards.md) · [Locks](docs/locks.md) · [Init](docs/init.md)
+  [QIF](docs/connectors/qif.md), [Prices](docs/connectors/prices.md), [EVM](docs/connectors/evm.md)) · [Dashboards](docs/dashboards.md) · [Locks](docs/locks.md) · [Init](docs/init.md)
 - Agents: [Any agent or none](docs/agents.md) · [MCP](docs/mcp.md) · [Setup with Claude](docs/setup-with-claude.md) ·
   [Host kit](docs/host-kit.md)
 - Project: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md)

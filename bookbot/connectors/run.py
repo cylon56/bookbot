@@ -220,8 +220,11 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
     book = book_of(root, pipeline, step, opts)
     snap, saved = _take(root, pipeline, step, cls, conn, opts, step.window.days if days is None else days, now, raw,
                         resolve or secret_refs.resolve)
-    idx = index_book(book, generated_files(root, opts))
-    batch = conn.normalize(snap, apply_remaps(opts, Remaps.of(idx, cls.source)))
+    own = getattr(conn, "post_batch", None)  # A connector that posts itself (prices): no ids, no accounts to remap.
+    idx = index_book(book, generated_files(root, opts) if own is None else [])
+    if own is None:
+        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+    batch = conn.normalize(snap, opts)
     return Fetched(step.id, snap, saved if raw is None else None, batch, 0 if raw is not None else len(snap.responses))
 
 
@@ -251,11 +254,17 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
         out.snapshot = _rel(saved, root)
     with ledger_lock(root, wait=30, purpose=f"connector step {step.id}"):
         # The book first: its remaps give the mapping of an account that the service gave a new id.
-        idx = index_book(book, generated_files(root, opts))
-        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+        # A connector whose records are not lines of an account (prices) posts them itself: `post_batch`, with the
+        # same writes, book index and checks. It reads its own file after its own checks, so the index has none of
+        # the generated files. Every other connector goes through the shared posting.
+        own = getattr(conn, "post_batch", None)
+        idx = index_book(book, generated_files(root, opts) if own is None else [])
+        if own is None:
+            opts = apply_remaps(opts, Remaps.of(idx, cls.source))
         batch = conn.normalize(snap, opts)
-        res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
-                   today=now.date(), idx=idx)
+        res = (own(batch, book, root, opts, writes=step.writes, today=now.date(), idx=idx) if own is not None else
+               post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
+                    today=now.date(), idx=idx))
         changes: dict[Path, str] = {}
         for path, text in sorted(res.files.items()):
             changed = write_generated(path, text, dry_run=dry_run)

@@ -569,3 +569,293 @@ def test_the_summary_says_how_many_lines_were_outside_the_dates_of_the_step():
 
     text = summary("rm", "csv", StepRun(report={"new": 2, "outside": 3}), dry_run=True)
     assert "3 lines outside the dates of the step (since, until) left out" in text
+
+
+# The presets of banks, cards, payment apps and budgeting apps. Each sample is invented, in the column layout of the
+# export of that service.
+
+PRESET_SAMPLES = {
+    "apple-card": (
+        "Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By\n"
+        '12/02/2026,12/03/2026,"BEAN CART 0042 SAN FRANCISCO CA",Bean Cart,Restaurants,Purchase,5.25,Test Owner\n'
+        "12/04/2026,12/04/2026,ACH DEPOSIT INTERNET TRANSFER,Payment,Payment,Payment,-100.00,Test Owner\n",
+        [("2026-12-02", "-5.25", "Bean Cart", "Restaurants"), ("2026-12-04", "100.00", "Payment", "Payment")]),
+    "chase-card": (
+        "Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n"
+        "12/02/2026,12/03/2026,CORNER MARKET #12,Groceries,Sale,-42.10,\n"
+        "12/05/2026,12/05/2026,Payment Thank You-Mobile,,Payment,500.00,\n",
+        [("2026-12-02", "-42.10", None, "Groceries"), ("2026-12-05", "500.00", None, None)]),
+    "chase-bank": (  # Newest first, and a trailing comma on each row (as Chase writes it).
+        "Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n"
+        'DEBIT,12/02/2026,"CITY POWER BILL",-60.00,ACH_DEBIT,940.00,,\n'
+        'CREDIT,12/01/2026,"PAYROLL EXAMPLE CO",1000.00,ACH_CREDIT,1000.00,,\n',
+        [("2026-12-01", "1000.00", None, None), ("2026-12-02", "-60.00", None, None)]),
+    "bofa": (
+        "Description,,Summary Amt.\n"
+        'Beginning balance as of 12/01/2026,,"1,000.00"\n'
+        'Total credits,,"250.00"\n'
+        'Total debits,,"-42.10"\n'
+        'Ending balance as of 12/05/2026,,"1,207.90"\n'
+        "\n"
+        "Date,Description,Amount,Running Bal.\n"
+        '12/01/2026,Beginning balance as of 12/01/2026,,"1,000.00"\n'
+        '12/02/2026,"CORNER MARKET #12","-42.10","957.90"\n'
+        '12/04/2026,"PAYROLL EXAMPLE CO","250.00","1,207.90"\n',
+        [("2026-12-02", "-42.10", None, None), ("2026-12-04", "250.00", None, None)]),
+    "capital-one": (
+        "Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit\n"
+        "2026-12-02,2026-12-03,1234,BEAN CART,Dining,5.00,\n"
+        "2026-12-04,2026-12-04,1234,CAPITAL ONE MOBILE PYMT,Payment/Credit,,50.00\n",
+        [("2026-12-02", "-5.00", None, "Dining"), ("2026-12-04", "50.00", None, "Payment/Credit")]),
+    "amex": (
+        "Date,Description,Amount,Category\n"
+        "12/02/2026,BEAN CART,5.00,Restaurant-Restaurant\n"
+        "12/04/2026,AUTOPAY PAYMENT - THANK YOU,-100.00,\n",
+        [("2026-12-02", "-5.00", None, "Restaurant-Restaurant"), ("2026-12-04", "100.00", None, None)]),
+    "citi": (
+        "Status,Date,Description,Debit,Credit\n"
+        "Cleared,12/02/2026,CORNER MARKET #12,42.10,\n"
+        "Cleared,12/04/2026,PAYMENT THANK YOU,,-100.00\n"
+        "Pending,12/06/2026,BEAN CART,5.00,\n",
+        [("2026-12-02", "-42.10", None, None), ("2026-12-04", "100.00", None, None),
+         ("2026-12-06", "-5.00", None, None, True)]),
+    "wells-fargo": (  # No header row.
+        '"12/02/2026","-42.10","*","","CORNER MARKET #12"\n'
+        '"12/04/2026","1000.00","*","","PAYROLL EXAMPLE CO"\n',
+        [("2026-12-02", "-42.10", None, None), ("2026-12-04", "1000.00", None, None)]),
+    "discover": (
+        "Trans. Date,Post Date,Description,Amount,Category\n"
+        "12/02/2026,12/03/2026,BEAN CART,5.00,Restaurants\n"
+        "12/04/2026,12/04/2026,INTERNET PAYMENT - THANK YOU,-100.00,Payments and Credits\n",
+        [("2026-12-02", "-5.00", None, "Restaurants"), ("2026-12-04", "100.00", None, "Payments and Credits")]),
+    "venmo": (
+        "Account Statement - (@Test-Owner) ,,,,,,,,,,,,,,,,,,,,,\n"
+        "Account Activity,,,,,,,,,,,,,,,,,,,,,\n"
+        ",ID,Datetime,Type,Status,Note,From,To,Amount (total),Amount (tip),Amount (tax),Amount (fee),Tax Rate,"
+        "Tax Exempt,Funding Source,Destination,Beginning Balance,Ending Balance,Statement Period Venmo Fees,"
+        "Terminal Location,Year to Date Venmo Fees,Disclaimer\n"
+        ",,,,,,,,,,,,,,,,$10.00,,,,,\n"
+        ",4100000000000000001,2026-12-02T18:04:11,Payment,Complete,Pizza,Test Owner,Sam Example,- $12.50,,0,,0,,"
+        "Venmo balance,,,,,Venmo,,\n"
+        ",4100000000000000002,2026-12-03T09:15:00,Payment,Complete,Rent share,Alex Example,Test Owner,+ $25.00,,0,,"
+        "0,,,Venmo balance,,,,Venmo,,\n"
+        ",4100000000000000003,2026-12-04T10:00:00,Payment,Pending,Coffee,Test Owner,Sam Example,- $4.00,,0,,0,,"
+        "Venmo balance,,,,,Venmo,,\n"
+        ",4100000000000000004,2026-12-05T08:00:00,Standard Transfer,Issued,,,,- $10.00,,0,,0,,Venmo balance,"
+        "EXAMPLE BANK *1234,,,,Venmo,,\n"
+        ',,,,,,,,,,,,,,,,,$22.50,$0.00,,$0.00,"In case of errors or questions..."\n',
+        [("2026-12-02", "-12.50", None, None), ("2026-12-03", "25.00", None, None),
+         ("2026-12-05", "-10.00", None, None)]),
+    "paypal": (
+        '"Date","Time","TimeZone","Name","Type","Status","Currency","Gross","Fee","Net","From Email Address",'
+        '"To Email Address","Transaction ID","Balance","Balance Impact"\n'
+        '"12/02/2026","10:00:00","PST","Example Shop","Express Checkout Payment","Completed","USD","-20.00","0.00",'
+        '"-20.00","owner@example.com","shop@example.com","1AB23456CD789012E","80.00","Debit"\n'
+        '"12/03/2026","11:00:00","PST","Sam Example","General Payment","Completed","USD","50.00","-1.75","48.25",'
+        '"sam@example.com","owner@example.com","2CD23456CD789012F","128.25","Credit"\n'
+        '"12/04/2026","12:00:00","PST","Example Store","General Authorization","Pending","USD","-5.00","0.00",'
+        '"-5.00","owner@example.com","store@example.com","3EF23456CD789012G","128.25","Memo"\n'
+        '"12/05/2026","09:00:00","PST","Example Store","General Authorization","Completed","USD","-7.00","0.00",'
+        '"-7.00","owner@example.com","store@example.com","4GH23456CD789012H","128.25","Memo"\n',
+        [("2026-12-02", "-20.00", "Example Shop", None), ("2026-12-03", "48.25", "Sam Example", None)]),
+    "monarch": (
+        "Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags\n"
+        "2026-12-02,Bean Cart,Coffee Shops,Rewards Card (...1234),BEAN CART 0042,,-5.00,\n"
+        "2026-12-04,Example Co,Paychecks,Checking (...9876),PAYROLL EXAMPLE CO,,1000.00,\n",
+        [("2026-12-02", "-5.00", "Bean Cart", "Coffee Shops"), ("2026-12-04", "1000.00", "Example Co", "Paychecks")]),
+    "ynab": (
+        '"Account","Flag","Date","Payee","Category Group/Category","Category Group","Category","Memo","Outflow",'
+        '"Inflow","Cleared"\n'
+        '"Checking","","12/02/2026","Corner Market","Everyday Expenses: Groceries","Everyday Expenses","Groceries",'
+        '"",$42.10,$0.00,"Cleared"\n'
+        '"Checking","","12/04/2026","Example Co","Inflow: Ready to Assign","Inflow","Ready to Assign","Paycheck",'
+        '$0.00,"$1,000.00","Cleared"\n',
+        [("2026-12-02", "-42.10", "Corner Market", "Everyday Expenses: Groceries"),
+         ("2026-12-04", "1000.00", "Example Co", "Inflow: Ready to Assign")]),
+    "copilot": (
+        "date,name,amount,status,category,parent category,excluded,tags,type,account,account mask,note,recurring\n"
+        "2026-12-02,Bean Cart,5.00,posted,Coffee,Food,false,,regular,Rewards Card,1234,,\n"
+        "2026-12-04,Example Co,-1000.00,posted,Paycheck,Income,false,,income,Checking,9876,,\n"
+        "2026-12-06,Corner Market,42.10,pending,Groceries,Food,false,,regular,Rewards Card,1234,,\n",
+        [("2026-12-02", "-5.00", "Bean Cart", "Coffee"), ("2026-12-04", "1000.00", "Example Co", "Paycheck"),
+         ("2026-12-06", "-42.10", "Corner Market", "Groceries", True)]),
+}
+PRESET_ACCOUNTS = {"monarch": ["Rewards Card (...1234)", "Checking (...9876)"], "ynab": ["Checking"],
+                   "copilot": ["Rewards Card", "Checking"]}
+
+
+def preset_batch(preset: str, *texts: str, **opts):
+    accounts = {ref: {"account": "Assets:Cash"} for ref in PRESET_ACCOUNTS.get(preset, ["default"])}
+    o = check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "preset": preset, "accounts": accounts,
+                              **opts})
+    snap = Snapshot("csv", "card", NOW.isoformat(), "2026-11-23", 14,
+                    [{"what": "file", "params": {"name": f"{preset}-{n}.csv"}, "status": 200, "body": t}
+                     for n, t in enumerate(texts)])
+    return CsvFile().normalize(snap, o)
+
+
+@pytest.mark.parametrize("preset", sorted(PRESET_SAMPLES))
+def test_each_preset_reads_its_export_with_the_right_sign_date_and_category(preset):
+    text, expected = PRESET_SAMPLES[preset]
+    batch = preset_batch(preset, text)
+    assert not batch.alerts, batch.alerts  # No BAD ROWS: a summary, a heading or a header row is left out.
+    got = sorted(((str(t.date), format(t.amount, "f"), t.payee, t.extra.get("category"), t.pending)
+                  for t in batch.txns), key=lambda x: (x[0], x[1]))
+    want = sorted(((d, Decimal(a).quantize(Decimal("0.01")), p, c, rest[0] if rest else False)
+                   for d, a, p, c, *rest in expected), key=lambda x: (x[0], format(x[1], "f")))
+    assert [(d, Decimal(a), p, c, pend) for d, a, p, c, pend in got] == want
+    # Overlapping exports (the same file twice in one run) give each line once, and the ids are stable.
+    again = preset_batch(preset, text, text)
+    assert [t.import_id for t in again.txns] == [t.import_id for t in batch.txns]
+    assert len({t.import_id for t in batch.txns}) == len(batch.txns)
+
+
+def test_presets_that_give_an_id_column_use_it_and_others_hash_the_line():
+    venmo = preset_batch("venmo", PRESET_SAMPLES["venmo"][0])
+    assert [t.import_id for t in venmo.txns] == ["csv:default/4100000000000000001", "csv:default/4100000000000000002",
+                                                 "csv:default/4100000000000000004"]
+    assert [t.narration for t in venmo.txns] == ["Pizza", "Rent share", "Standard Transfer"]
+    assert venmo.counts["left_out"] == 3  # The beginning and ending balance rows (no ID), and the pending row.
+    paypal = preset_batch("paypal", PRESET_SAMPLES["paypal"][0])
+    assert [t.import_id for t in paypal.txns] == ["csv:default/1AB23456CD789012E", "csv:default/2CD23456CD789012F"]
+    assert all(t.currency == "USD" for t in paypal.txns)
+    monarch = preset_batch("monarch", PRESET_SAMPLES["monarch"][0])
+    assert {t.account_ref for t in monarch.txns} == {"Rewards Card (...1234)", "Checking (...9876)"}
+    assert all("/sha256:" in t.import_id for t in monarch.txns)
+
+
+def test_balance_columns_of_bank_presets_give_the_balance_at_the_start_of_the_newest_day():
+    chase = preset_batch("chase-bank", PRESET_SAMPLES["chase-bank"][0])
+    (b,) = chase.balances
+    assert (str(b.on), b.amount) == ("2026-12-02", Decimal("1000.00"))  # 940.00 after the line of -60.00.
+    bofa = preset_batch("bofa", PRESET_SAMPLES["bofa"][0])
+    (b,) = bofa.balances
+    assert (str(b.on), b.amount) == ("2026-12-04", Decimal("957.90"))
+
+
+def test_a_wells_fargo_file_with_a_header_row_reads_the_same():
+    text = PRESET_SAMPLES["wells-fargo"][0]
+    plain = preset_batch("wells-fargo", text)
+    headed = preset_batch("wells-fargo", "Date,Amount,Star,Check Number,Description\n" + text)
+    assert not headed.alerts and [t.import_id for t in headed.txns] == [t.import_id for t in plain.txns]
+
+
+def test_a_file_without_the_named_header_is_an_alert_not_a_wrong_line():
+    batch = preset_batch("bofa", "Date,Memo,Value\n12/02/2026,X,-1.00\n")
+    assert not batch.txns
+    assert batch.alerts == ["CSV COLUMNS: bofa-0.csv has no header line that starts with 'Date,Description,Amount'. "
+                            "Check `header_starts_with` (or `preset`) of the step."]
+
+
+def test_a_category_of_a_preset_picks_the_other_account_through_the_map():
+    batch = preset_batch("apple-card", PRESET_SAMPLES["apple-card"][0], categories={"restaurants": "Expenses:Dining"})
+    (dining,) = [t for t in batch.txns if t.extra.get("category") == "Restaurants"]
+    assert dining.extra["to"] == "Expenses:Dining" and dining.extra["why"] == "category:Restaurants"
+
+
+def test_an_unknown_preset_names_every_preset():
+    with pytest.raises(ConnectorError) as e:
+        check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "preset": "quicken"})
+    message = str(e.value)
+    assert "no preset 'quicken'. Presets: amex, apple-card, bofa, capital-one, chase-bank, chase-card" in message
+    assert all(name in message for name in PRESET_SAMPLES)
+
+
+def test_only_when_and_an_empty_value_in_skip_when():
+    text = "Date,Description,Amount,Status\n12/01/2026,A,-1.00,Done\n12/02/2026,B,-2.00,Held\n12/03/2026,C,,Done\n"
+    o = {"date_format": "%m/%d/%Y", "columns": {"date": "Date", "amount": "Amount", "description": "Description"},
+         "accounts": {"default": {"account": "Assets:Cash"}}, "files": ["x"], "out": "x/{year}.beancount"}
+    snap = Snapshot("csv", "card", NOW.isoformat(), "2026-11-23", 14,
+                    [{"what": "file", "params": {"name": "a.csv"}, "status": 200, "body": text}])
+    batch = CsvFile().normalize(snap, check_options("csv", {**o, "only_when": {"status": ["done"]},
+                                                            "skip_when": {"Amount": [""]}}))
+    assert [t.narration for t in batch.txns] == ["A"] and not batch.alerts
+    plain = CsvFile().normalize(snap, check_options("csv", o))
+    assert len(plain.txns) == 2 and plain.alerts[0].startswith("BAD ROWS")  # The empty amount, without skip_when.
+
+
+def test_a_bofa_export_posts_and_the_book_checks(repo):
+    write_sources(repo, files=["data/inbox/bofa/*.csv"], preset="bofa",
+                  accounts={"default": {"account": "Liabilities:Card:Example"}})
+    drop(repo, "stmt.csv", PRESET_SAMPLES["bofa"][0], folder="data/inbox/bofa")
+    r = run(repo)
+    assert r.report["new"] == 2 and not [a for a in r.report["alerts"] if a.startswith(("BAD", "CSV"))]
+    assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
+    assert run(repo).report.get("new", 0) == 0
+
+
+# Review 6: amounts, filters, currencies and headers.
+
+
+@pytest.mark.parametrize("text", ["-12,50", "1.234,56", "1e5", "1E5", "12.00 CR", "DR 5.00", "1,23.00", "--5",
+                                  "5.00.00", "12,3456.00"])
+def test_an_amount_in_another_form_is_refused_not_misread(text):
+    with pytest.raises(ValueError):
+        parse_amount(text)
+
+
+@pytest.mark.parametrize("text,value", [("1.234,56", "1234.56"), ("-12,50", "-12.50"), ("12,5", "12.5"),
+                                        ("(1.000,00)", "-1000.00"), ("€ 3,10", "3.10")])
+def test_decimal_comma_amounts(text, value):
+    assert parse_amount(text, decimal_comma=True) == Decimal(value)
+
+
+@pytest.mark.parametrize("text", ["1,234.56", "1.23.4,5", "1e5"])
+def test_decimal_comma_refuses_a_point_decimal(text):
+    with pytest.raises(ValueError):
+        parse_amount(text, decimal_comma=True)
+
+
+@pytest.mark.parametrize("text,value", [("- $12.50", "-12.50"), ("+ $25.00", "25.00"), ("-$5.00", "-5.00"),
+                                        ("$1,000.00", "1000.00"), ("1 000.50", "1000.50"), (".5", "0.5")])
+def test_signs_and_currency_signs(text, value):
+    assert parse_amount(text) == Decimal(value)
+
+
+def test_a_comma_decimal_file_read_with_a_point_is_bad_rows_not_amounts_100_times_too_big(repo):
+    drop(repo, "card.csv", "Date,Description,Amount\n12/01/2026,A,\"-12,50\"\n12/02/2026,B,-1.00\n")
+    write_sources(repo, columns={"date": "Date", "amount": "Amount", "description": "Description"})
+    r = run(repo, dry_run=True)
+    assert r.report["new"] == 1 and "1250" not in r.added[OUT]
+    assert any(a.startswith("BAD ROWS: data/inbox/card/card.csv: 1 row(s)") for a in r.report["alerts"])
+
+
+def test_no_preset_lists_both_day_orders():
+    from bookbot.connectors.csvfile import PRESETS
+
+    for name, preset in PRESETS.items():
+        formats = preset.get("date_format", [])
+        assert not ({"%m/%d/%Y", "%d/%m/%Y"} <= set(formats)), name
+
+
+def test_a_filter_column_that_is_gone_is_an_alert_not_zero_lines():
+    text = PRESET_SAMPLES["paypal"][0].replace('"Status"', '"State"')
+    batch = preset_batch("paypal", text)
+    assert not batch.txns and batch.alerts == ["CSV COLUMNS: paypal-0.csv has no column 'Status'. Check `columns` "
+                                               "and `skip_lines` of the step."]
+    venmo = PRESET_SAMPLES["venmo"][0].replace(",ID,Datetime", ",Ref,Datetime").replace("ID,Datetime", "Ref,Datetime")
+    batch = preset_batch("venmo", venmo, header_starts_with="Ref,Datetime")
+    assert not batch.txns and batch.alerts == ["CSV COLUMNS: venmo-0.csv has no column 'ID'. Check `columns` and "
+                                               "`skip_lines` of the step."]
+
+
+def test_the_currency_column_of_the_file_wins_over_the_account_map():
+    text = PRESET_SAMPLES["paypal"][0].replace('"USD","50.00","-1.75","48.25"', '"EUR","50.00","-1.75","48.25"')
+    o = check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "preset": "paypal",
+                              "accounts": {"default": {"account": "Assets:Cash", "currency": "USD"}}})
+    snap = Snapshot("csv", "card", NOW.isoformat(), "2026-11-23", 14,
+                    [{"what": "file", "params": {"name": "p.csv"}, "status": 200, "body": text}])
+    assert [t.currency for t in CsvFile().normalize(snap, o).txns] == ["USD", "EUR"]
+    # A file with no currency column: the currency of the account map.
+    o = check_options("csv", {"files": ["x"], "out": "x/{year}.beancount", "preset": "amex",
+                              "accounts": {"default": {"account": "Assets:Cash", "currency": "CAD"}}})
+    snap = Snapshot("csv", "card", NOW.isoformat(), "2026-11-23", 14,
+                    [{"what": "file", "params": {"name": "a.csv"}, "status": 200, "body": PRESET_SAMPLES["amex"][0]}])
+    assert {t.currency for t in CsvFile().normalize(snap, o).txns} == {"CAD"}
+
+
+def test_a_quoted_header_matches_header_starts_with():
+    text = PRESET_SAMPLES["venmo"][0].replace(",ID,Datetime,Type,Status,", '"","ID","Datetime","Type","Status",')
+    assert '"ID","Datetime"' in text
+    batch = preset_batch("venmo", text)
+    assert not batch.alerts and len(batch.txns) == 3

@@ -6,7 +6,8 @@ The `csv` connector imports a CSV export of a bank, a card or a budgeting app. Y
 Use it for:
 
 - a bank or card that SimpleFIN does not reach, or a fallback when the feed is down;
-- a one-time move from an app such as Rocket Money or Mint (presets);
+- the CSV download of a US bank, card or payment app (presets: Chase, Bank of America, Venmo, PayPal...);
+- a one-time move from an app such as Rocket Money, Mint, Monarch, YNAB or Copilot (presets);
 - a CSV that an agent wrote from a web page, in a format that you fixed.
 
 ## Set up a step
@@ -60,21 +61,66 @@ gets a `NOT READ` alert that names it, so a step never says "0 new" in silence.
 | `currency`, `balance`, `category`, `pending` | Optional. |
 
 Other options: `delimiter` (one character), `decimal_comma` (`1.234,56`), `skip_lines` (lines before the header),
-`encoding` (default `utf-8-sig`), `skip_when` (column: values that leave a line out; `"*"` is any value),
+`header_starts_with` (the start of the header line: every line before the first line that starts with it is left
+out, so a bank summary of any length is skipped; the case and delimiters or spaces at the start of the line do not
+count), `header` (the column names of a file with no header row; a file that does start with those names is read
+the same way), `encoding` (default `utf-8-sig`), `skip_when` (column: values that leave a line out; `"*"` is any
+value, `""` an empty cell), `only_when` (column: values; a row whose cell is none of them is left out, for example
+`{Status: [Completed]}`; `""` is an empty cell; a column of `only_when`, or of a `skip_when` for `""`, must be in
+the file),
 `currency` (default `USD`), `account_ref` (the account key when there is no account column; default `default`),
 `since` and `until` (leave out lines outside these days), `max_file_mb` (default 20), `raw_keep_days` (default 90).
 
-Amounts can look like `1,234.56`, `$-5.00`, `(12.00)` or `12.00-`.
+Amounts can look like `1,234.56`, `$-5.00`, `(12.00)`, `12.00-` or `- $12.50` (Venmo); with `decimal_comma: true`,
+`1.234,56`. A grouping must be in threes, so `-12,50` in a step that reads a point decimal is a bad row, never an
+amount 100 times too big. An exponent (`1e5`) or letters (`12.00 CR`) make a bad row too.
+
+The `currency` column of a file wins. The `currency` of an `accounts` entry is for a line whose file gives none, and
+`currency` (default `USD`) for the rest.
+
+Rows that `skip_when` or `only_when` leave out are counted (`left_out` in the step report).
 
 ## Presets
 
-`preset: rocket-money` or `preset: mint` fills `columns`, `date_format` and the sign. A key that you give wins over the
-preset.
+A preset fills `columns`, `date_format`, the sign and, where the export needs them, `header_starts_with`, `header`,
+`skip_when` and `only_when`. A key that you give wins over the preset (a `columns` key wins over that column of the
+preset). An unknown preset is an error that lists every preset.
 
-| Preset | Account key | Payee | Sign |
-|---|---|---|---|
-| `rocket-money` | `Institution Name - Account Name` | `Custom Name`, else `Name` | positive is money out |
-| `mint` | `Account Name` | `Description` (the bank text is `Original Description`) | `Transaction Type`: debit is money out |
+| Preset | Export | Account key | Payee | Sign and notes |
+|---|---|---|---|---|
+| `rocket-money` | Rocket Money transactions | `Institution Name - Account Name` | `Custom Name`, else `Name` | positive is money out |
+| `mint` | Mint transactions | `Account Name` | `Description` (the bank text is `Original Description`) | `Transaction Type`: debit is money out |
+| `apple-card` | Apple Card, Export Transactions | `default` | `Merchant` | positive is money out (a purchase); `Category` |
+| `chase-card` | Chase credit card | `default` | none | negative is money out; date `Transaction Date`; `Category` |
+| `chase-bank` | Chase checking or savings | `default` | none | negative is money out; date `Posting Date`; `Balance` |
+| `bofa` | Bank of America checking or savings | `default` | none | negative is money out; the summary before the header and the "Beginning balance" row are left out; `Running Bal.` |
+| `capital-one` | Capital One card | `default` | none | `Debit` (a purchase) and `Credit` (a payment) columns; `Category` |
+| `amex` | American Express | `default` | none | positive is money out; `Category` |
+| `citi` | Citi card | `default` | none | `Debit` and `Credit` columns; `Status` Pending is a pending line |
+| `wells-fargo` | Wells Fargo, comma delimited | `default` | none | no header row (Date, Amount, *, Check Number, Description); negative is money out |
+| `discover` | Discover card | `default` | none | positive is money out; date `Trans. Date`; `Category` |
+| `venmo` | Venmo statement | `default` | none (`Note` is the text) | signed `+ $25.00` / `- $12.50`; id `ID`; title lines and the balance rows (no `ID`) skipped; `Status` Pending, Failed or Cancelled left out (a transfer to a bank, `Issued`, is a line) |
+| `paypal` | PayPal activity | `default` | `Name` | `Net` (after the fee), signed; id `Transaction ID`; `Currency`; only `Status` Completed; `Balance Impact` Memo (an authorization) left out |
+| `monarch` | Monarch Money transactions | `Account` | `Merchant` | negative is money out; text `Original Statement`; `Category` |
+| `ynab` | YNAB register (Export plan) | `Account` | `Payee` | `Outflow` and `Inflow` columns (`$` allowed); `Category Group/Category`; dates month first or ISO (a day-first plan gives `date_format: "%d/%m/%Y"`) |
+| `copilot` | Copilot Money transactions | `account` | `name` | positive is money out; `status` pending is a pending line; `category` |
+
+The presets follow the column layout that each service exports today; the samples in the tests are invented. A
+service can change its export: then the file gives a `CSV COLUMNS` alert, never a wrong line. Run a dry run on your
+first export before a real run.
+
+Notes on some exports:
+
+- **Venmo**: a payment that a card or a bank paid does not change the Venmo balance, and it also comes on that card or
+  bank. If the Venmo step maps the Venmo balance, keep such rows out, for example with
+  `only_when: {"Funding Source": ["Venmo balance", ""]}` (check the values of your export).
+- **Day order**: no preset lists both `%m/%d/%Y` and `%d/%m/%Y`: a date like 05/12 would then depend on the order.
+  An export of the day first gives `date_format: "%d/%m/%Y"`.
+- **YNAB, Monarch, Copilot**: a transfer between two of your accounts is a row in each account. Map only one side of
+  it, or let a rule post both to one transfer account, so that it is not counted twice.
+- **PayPal**: the rows of a currency conversion are lines in their own currency (the `Currency` column).
+- **Wells Fargo**: some downloads use other columns; then give `columns` (and `header: []` when the file has a
+  header row).
 
 A move from an app is a one-time step. Set `schedule: manual`, and `until` to the day before your bank feed starts, so
 that the two do not overlap.
@@ -123,7 +169,8 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
 
 ## Alerts
 
-- `CSV COLUMNS`: a file has no column of `columns`. Check the header and `skip_lines`.
+- `CSV COLUMNS`: a file has no column of `columns`, or no header line that starts with `header_starts_with`.
+  Check the header, `skip_lines` and the preset.
 - `BAD ROWS`: rows with no valid date or amount, with their line numbers. The other rows are imported.
 - `NOT MAPPED`: an account key that is not in `accounts` or `ignore_accounts`.
 - `FILE TOO BIG`: a file over `max_file_mb`.

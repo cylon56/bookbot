@@ -24,7 +24,8 @@ terminal, else the quickstart.
 - [`locks.md`](locks.md): `periods.lock`, `periods.list`, relocks, and the load cache.
 - [`mcp.md`](mcp.md): the MCP server, its tokens, the setup of Claude Code and Claude Desktop, and the audit log.
 - [`connectors.md`](connectors.md) (0.5): connector steps. SimpleFIN bank sync, and the pages of
-  [`csv`](connectors/csv.md), [`ofx`](connectors/ofx.md) and [`evm`](connectors/evm.md).
+  [`csv`](connectors/csv.md), [`ofx`](connectors/ofx.md), [`qif`](connectors/qif.md), [`prices`](connectors/prices.md)
+  and [`evm`](connectors/evm.md).
 - [`plugins.md`](plugins.md) (0.5): turn a plugin on, see what is wrong, write one. The API in `bookbot.api`. An
   example plugin: [`../examples/bookbot-hello`](../examples/bookbot-hello).
 - [`host-kit.md`](host-kit.md) (0.5): for a repo with its own MCP server or ingestion engine. The names in

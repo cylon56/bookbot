@@ -5,6 +5,55 @@ a commit that changes bookbot, and add a part here in the same commit.
 
 ## Unreleased
 
+Connectors: more CSV presets, a QIF connector and an exchange-rate connector. Still no new dependency; every test is
+offline.
+
+- `csv` has presets for US banks and cards (`apple-card`, `chase-card`, `chase-bank`, `bofa`, `capital-one`, `amex`,
+  `citi`, `wells-fargo`, `discover`), payment apps (`venmo`, `paypal`) and budgeting apps (`monarch`, `ynab`,
+  `copilot`), beside `rocket-money` and `mint` (unchanged). An unknown preset is an error that lists every preset.
+  New options for them, usable by any step: `header_starts_with` (skip a summary or title of any length before the
+  header: Bank of America, Venmo), `header` (the column names of a file with no header row: Wells Fargo) and
+  `only_when` (keep only rows whose cell is one of the values: "Completed"). In `skip_when` and `only_when`, `""` now
+  stands for an empty cell. `skip_when` and `only_when` are checked before the date, so a summary row with no date is
+  left out with no `BAD ROWS` alert; rows left out are counted (`left_out`). A column of `only_when` (or of a
+  `skip_when` for an empty cell) must be in the file, else `CSV COLUMNS`: a renamed column never leaves out every row.
+  `header_starts_with` is matched against the cells of a line, so a quoted header (`"ID","Datetime"`) matches. No
+  preset lists both `%m/%d/%Y` and `%d/%m/%Y`; `ynab` reads month-first or ISO dates (a day-first plan gives
+  `date_format`). `venmo` keeps a transfer to a bank (`Issued`) and leaves out the balance rows (no `ID`) and pending,
+  failed or cancelled rows; `paypal` leaves out `Balance Impact: Memo` rows (an authorization that the payment counts
+  again).
+- `csv` (and `qif`) amounts are strict. A thousands grouping must be in threes, so `"-12,50"` or `"1.234,56"` in a step
+  that reads a point decimal is a bad row, not an amount 100 times too big; `decimal_comma: true` reads them. An
+  exponent (`1e5`, which was read as 15) and letters (`12.00 CR`) are refused. Before, letters were dropped.
+- `csv`: the currency column of a file wins over `accounts.<key>.currency`, which is now only for a line with no
+  currency in the file (as the docs said).
+- `qif`, a new connector (on by default): QIF files of bank, card, cash and other asset and liability lists, with
+  `!Account` blocks (the account key is the account name; the account list of `!Option:AutoSwitch` names none), the
+  usual Quicken dates (`12/1'26`, `1/ 5' 6`, `12/01/2026`, `2026-12-01`, or `date_format`), `decimal_comma`, check
+  numbers (in the id), categories (a transfer `[Savings]` kept as written), `categories`, `transfer_account`,
+  `invert_sign`, `since` and `until`. A transfer between two accounts of the step posts each side to
+  `transfer_account`, where the two cancel; a `categories` entry that sends a transfer straight to an account of the
+  step (which would count it twice) is refused, and a line that meets one (a mappings file) waits with a
+  `QIF TRANSFER` alert. A transfer to its own account (Quicken's opening balance) never goes to `transfer_account`:
+  it takes its `categories` entry, or waits with a `QIF OPENING` alert. A file with no `date_format` whose dates start
+  with a number over 12 is not read at all (`QIF DATE`), so no line is read with month and day swapped. Splits that
+  add up post one entry each (`.../s<n>`); splits that do not add up are a `QIF SPLIT` alert and post as one entry of
+  the whole amount. A record or an `!Account` block with no `^` before the next header still counts. An investment
+  list is an alert. Ids: `qif:<account>/sha256:<16 hex>`, stable across overlapping exports. `bookbot init` marks
+  `*.qif -text` in `.gitattributes`.
+- `prices`, a new connector, off until `books.yaml` lists it (`plugins: {prices: {}}`): the daily reference
+  exchange rates of the European Central Bank, from Frankfurter's `/v2/rates` with `providers=ECB` (v1 is deprecated;
+  pinned to the ECB, v2 gives the same numbers), appended as `price` entries to one `out` file, with no API key. Only
+  https to `api.frankfurter.dev` (a user, a password, another port, a redirect elsewhere or to http is refused), a 20
+  second timeout, a 2 MiB cap on an answer, currencies checked whole (`"USD\n"` is refused), rates above 0 only, no
+  price twice for a day and currency (the book's and the file's), lines of `out` never changed, and no price in a
+  closed year or month of any book that loads `out` (counted quietly for the daily window; a `CLOSED PERIOD` alert
+  for `since`). `out` is never a main or locks file, nor a link out of the repo, and its `writes` and include are
+  checked before it is read. No stock or fund prices: no free service answers a script without a key or an anti-bot
+  check, and closes need split and quote-currency care (docs/connectors/prices.md).
+- A connector may post its own records with `post_batch` (`prices` does); `run_step` and `fetch_step` call it in place
+  of the shared posting. The public api (`bookbot.api`) did not change.
+
 Cross-platform hardening and safety fixes. The lock digests, the month digests of the snapshot and the run log text
 did not change.
 

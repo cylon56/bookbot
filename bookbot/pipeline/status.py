@@ -146,7 +146,7 @@ def source_status(pipeline: Pipeline, root: Path, today: dt.date) -> list[Source
         age = (today - dt.date.fromisoformat(last)).days if last else None
         state = ("closed" if s.schedule == "closed" else "unknown" if last is None and s.input
                  else "missing" if last is None
-                 else "old" if s.stale_days and age > s.stale_days else "current")
+                 else "old" if s.stale_days and age is not None and age > s.stale_days else "current")
         out.append(SourceStatus(s.id, s.name, s.book, s.schedule, last or "", age, state, s.stale_days, s.how, len(files)))
     return out
 
@@ -234,11 +234,18 @@ def _handshake(proc: subprocess.Popen, seconds: float) -> str:
     lines: queue.Queue = queue.Queue()
 
     def read() -> None:
+        assert proc.stdout is not None  # start opens it with stdout=PIPE.
         for raw in proc.stdout:
-            lines.put(raw.decode("utf-8", "replace").strip())
+            line = raw.decode("utf-8", "replace").strip()
+            lines.put(line)
+            # Stop right after the handshake line so proc.stdout.close() never blocks on a held BufferedReader lock
+            # when a wrapper (such as Windows' venv python.exe redirector) keeps the pipe write end open.
+            if line in (runlock.HELD, runlock.BUSY) or line.startswith(runlock.FAILED):
+                return
         lines.put(None)
 
-    threading.Thread(target=read, daemon=True).start()
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
     end = time.monotonic() + seconds
     while True:
         try:
@@ -248,6 +255,7 @@ def _handshake(proc: subprocess.Popen, seconds: float) -> str:
         if line is None:
             return ""
         if line in (runlock.HELD, runlock.BUSY) or line.startswith(runlock.FAILED):
+            reader.join(timeout=1.0)
             return line
 
 
@@ -288,6 +296,7 @@ def start(pipeline: Pipeline, root: Path, trigger: str) -> int:
         proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                 env={**os.environ, runlock.BACKGROUND_ENV: "1"}, **platform.detached_kwargs())
     said = _handshake(proc, HANDSHAKE_SECONDS)
+    assert proc.stdout is not None  # stdout=PIPE.
     if said == runlock.HELD:
         proc.stdout.close()
         return proc.pid

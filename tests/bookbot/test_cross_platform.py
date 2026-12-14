@@ -396,6 +396,34 @@ def test_the_child_of_start_holds_the_run_lock_until_the_run_ends_and_passes_no_
     assert "a background run" in (tmp_path / ".ingest" / "run.lock").read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stand-in for Windows venvlauncher.exe")
+def test_start_returns_at_once_when_a_wrapper_keeps_the_handshake_pipe_open(tmp_path, monkeypatch):
+    """A launcher that spawns Python without exec (like Windows' venv python.exe redirector) keeps the pipe's write
+    end open until the run finishes. start() must return right after 'held' instead of blocking in stdout.close()."""
+    import shlex
+    import time
+
+    wrapper = tmp_path / "py-wrapper.sh"
+    wrapper.write_text(f"#!/bin/sh\n{shlex.quote(sys.executable)} \"$@\"\n", encoding="utf-8", newline="\n")
+    wrapper.chmod(0o755)
+    real_exe = sys.executable
+    monkeypatch.setattr(status.sys, "executable", str(wrapper))
+    script = ("import os, time\n"
+              "end = time.monotonic() + 10\n"
+              "while not os.path.exists('stop.flag') and time.monotonic() < end:\n"
+              "    time.sleep(0.05)\n")
+    t0 = time.monotonic()
+    pid = status.start(_fake_pipeline([real_exe, "-c", script]), tmp_path, "cli")
+    elapsed = time.monotonic() - t0
+    try:
+        assert elapsed < 5.0, f"start() blocked for {elapsed:.2f}s waiting on retained pipe writer"
+        assert status.run_lock_held(tmp_path / ".ingest") is True
+    finally:
+        (tmp_path / "stop.flag").write_text("stop\n", encoding="utf-8", newline="\n")
+    _until_free(tmp_path / ".ingest")
+    _reap(pid)
+
+
 def test_start_says_when_the_child_does_not_start(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "BOOT", "import sys; print('boom', flush=True); sys.stderr.write('trace'); sys.exit(3)")
     with pytest.raises(status.RunNotStarted, match="exit 3.*trace"):

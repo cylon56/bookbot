@@ -21,7 +21,7 @@ It writes these files. It refuses when one of them exists, and then it writes no
   books/snapshot.json                 the digests of the closed periods (bookbot snapshot.write)
   docs/decisions.md                   the owner decisions, one dated row each
   AGENTS.md, CLAUDE.md                the rules for agents
-  .gitignore, .mcp.json, .pre-commit-config.yaml
+  .gitignore, .gitattributes, .mcp.json, .pre-commit-config.yaml
   .claude/settings.json               Claude Code: deny rules, so an agent cannot run a real write, a lock, a
                                       snapshot or a token command, or edit the locks and the config files
   .claude/skills/books-setup/SKILL.md a Claude Code skill: how to guide an owner who is new to this through a setup
@@ -62,7 +62,7 @@ class InitError(Exception):
 
 
 def _template(file: str, **values: str) -> str:
-    text = (FILES / file).read_text()
+    text = (FILES / file).read_text(encoding="utf-8")
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
     return text
@@ -81,8 +81,7 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
         server["command"] = "uv"
     hook = files[".pre-commit-config.yaml"]
     hook = "\n".join(line for line in hook.split("\n") if not line.startswith("# In a uv project"))
-    hook = hook.replace("entry: env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all",
-                        "entry: env BOOKBOT_PLUGINS_STRICT=1 uv run bookbot check.all")
+    hook = hook.replace("entry: bookbot --strict-plugins check.all", "entry: uv run bookbot --strict-plugins check.all")
     return {**files, ".mcp.json": json.dumps(mcp, indent=2) + "\n", ".pre-commit-config.yaml": hook}
 
 
@@ -98,7 +97,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         "books.yaml": _template("books.yaml", **v),
         "sources.yaml": _template("sources.yaml", **v),
         f"{book}/main.beancount": _template("main.beancount", **v),
-        f"{book}/dashboards.tsx": DASHBOARDS.read_text(),
+        f"{book}/dashboards.tsx": DASHBOARDS.read_text(encoding="utf-8"),
         f"{book}/accounts.beancount": _template("accounts.beancount", **v),
         f"{book}/prices.beancount": _template("prices.beancount", **v),
         f"{book}/locks.beancount": HEADER,
@@ -109,6 +108,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False) -> dict[str, str
         "AGENTS.md": _template("AGENTS.md.tmpl", **v),
         "CLAUDE.md": _template("CLAUDE.md.tmpl", **v),
         ".gitignore": _template("gitignore", **v),
+        ".gitattributes": _template("gitattributes", **v),
         ".mcp.json": _template("mcp.json", **v),
         ".pre-commit-config.yaml": _template("pre-commit-config.yaml", **v),
         ".claude/settings.json": _template("claude-settings.json", **v),
@@ -123,7 +123,7 @@ def generate_example() -> str:
             "--seed", str(DEMO["seed"])]
     try:
         done = subprocess.run([sys.executable, "-c", GENERATOR, *args], capture_output=True, text=True, timeout=300,
-                              check=False)
+                              check=False, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         raise InitError(f"bean-example did not run: {e}") from None
     if done.returncode != 0 or not done.stdout.strip():
@@ -202,7 +202,7 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
     for rel, text in files.items():
         path = target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "x") as f:  # "x": never over a file that came between the check and the write.
+        with open(path, "x", encoding="utf-8", newline="\n") as f:  # "x": never over a file that came between the check and the write.
             f.write(text)
     (target / "inbox").mkdir(exist_ok=True)  # Where the exports of banks and apps go. Not in git (.gitignore).
     return {**out, **_finish(target.resolve(), name, demo, out["files"])}

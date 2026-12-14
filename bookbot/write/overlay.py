@@ -83,7 +83,7 @@ def overlay(root: Path | str, changes: dict[Path, str], skip: Iterable[str] = ()
             target = folder / rel.name
             if target.is_symlink() or target.exists():
                 target.unlink()  # The link only: the real file stays as it is.
-            target.write_text(text)
+            target.write_text(text, encoding="utf-8", newline="\n")
         yield tmp
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

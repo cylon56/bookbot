@@ -392,6 +392,21 @@ def test_the_cli_warns_on_stderr_and_strict_mode_stops(tmp_path, site):
     assert done.returncode == 2 and "plugins.doctor" in json.loads(done.stdout)["error"]
 
 
+def test_the_strict_plugins_flag_stops_as_the_env_variable_does(tmp_path, site):
+    """`bookbot --strict-plugins check.all`: the pre-commit hook of a new repo, with no `env` (Windows has none)."""
+    make_plugin(site, "bad", manifest_extra="raise RuntimeError('boom')\n")
+    repo = repo_with(tmp_path, {"bad": {}})
+    env = _env(site)
+    env.pop(plugins.STRICT_ENV, None)
+    done = subprocess.run([sys.executable, "-m", "bookbot", "--strict-plugins", "books.list"], cwd=repo, env=env,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 2 and "plugins.doctor" in json.loads(done.stdout)["error"]
+    good = repo_with(tmp_path / "good", {})  # No plugin that fails: the flag changes nothing else.
+    done = subprocess.run([sys.executable, "-m", "bookbot", "--strict-plugins", "books.list"], cwd=good, env=env,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and json.loads(done.stdout)["ok"] is True, done.stderr
+
+
 def test_the_cli_runs_a_plugin_operation_and_refuses_one_not_on_the_cli(tmp_path, site):
     make_plugin(site, extra_ops='''
     @op("hello.agent", In, Out, surfaces=("mcp",))

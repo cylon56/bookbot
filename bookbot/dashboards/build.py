@@ -97,10 +97,10 @@ def build(entry, out, kit=None, root=None, header=DEFAULT_HEADER, npx=None) -> P
             "--legal-comments=none", "--log-level=error", f"--alias:{KIT_ALIAS}={kit_path}", f"--outfile={bundle}",
         ]
         result = subprocess.run(command, capture_output=True, text=True, timeout=180, env=node_env(npx), cwd=root_path,
-                                check=False)
+                                check=False, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or result.stdout.strip())
-        body = bundle.read_text()
+        body = bundle.read_text(encoding="utf-8")
     # One step: a reader (Fava) never sees a file with no header or half a file.
     write_generated(out_path, header.format(entry=os.path.relpath(entry_path, root_path)) + body)
     return out_path
@@ -110,7 +110,7 @@ def differs(entry, out, **options) -> bool:
     """True when `out` is missing or differs from a fresh build of `entry`."""
     with tempfile.TemporaryDirectory() as tmp:
         fresh = build(entry, Path(tmp) / "dashboards.tsx", **options)
-        return not Path(out).exists() or Path(out).read_text() != fresh.read_text()
+        return not Path(out).exists() or Path(out).read_text(encoding="utf-8") != fresh.read_text(encoding="utf-8")
 
 
 def main(argv=None) -> int:
@@ -130,7 +130,7 @@ def main(argv=None) -> int:
             print(f"{args.out} agrees with its sources.")
             return 0
         path = build(args.entry, args.out, **options)
-        print(f"Wrote {path} ({len(path.read_text().splitlines())} lines)")
+        print(f"Wrote {path} ({len(path.read_text(encoding='utf-8').splitlines())} lines)")
         return 0
     except (RuntimeError, FileNotFoundError) as exc:
         print(f"Build failed: {exc}", file=sys.stderr)

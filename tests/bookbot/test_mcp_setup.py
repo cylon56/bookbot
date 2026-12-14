@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from bookbot import config
+from bookbot import config, posix
 from bookbot.connectors import secrets
 from bookbot.mcp import setup
 from bookbot.mcp.cli import main as mcp_cli
@@ -22,6 +22,9 @@ def books(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    # The host does not leak in: a WSL host would refuse Claude Desktop, and a Windows host has its own APPDATA.
+    monkeypatch.setattr(posix, "wsl", lambda *a, **kw: False)
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
     root = tmp_path / "books"
     assert init(root, year=2026)["ok"]
     monkeypatch.setattr(secrets, "resolve", lambda ref, **kw: "bbt_x_y")
@@ -199,3 +202,86 @@ def test_generic_writes_nothing_and_gives_the_entry(books, capsys):
     assert out["server"] == {"command": CMD, "args": ["--root", str(root)]}
     assert json.loads(out["snippet"]) == {"mcpServers": {"books": out["server"]}}
     assert "token" not in json.dumps(out["server"]).lower()
+
+
+# Windows and WSL
+
+
+def test_claude_desktop_on_windows_uses_appdata(tmp_path):
+    appdata = tmp_path / "AppData" / "Roaming"
+    path = setup.desktop_config(tmp_path, "win32", environ={"APPDATA": str(appdata)})
+    assert path == appdata / "Claude" / "claude_desktop_config.json"
+    fallback = setup.desktop_config(tmp_path, "win32", environ={})
+    assert fallback == tmp_path / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
+
+
+def test_claude_desktop_plan_on_windows_writes_the_appdata_config(books):
+    root, home = books
+    changes = setup.plan(root, "claude-desktop", home=home, command=CMD, platform="win32")
+    assert changes[0].path == home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
+    assert changes[0].after["mcpServers"]["bookbot"]["args"] == ["--root", str(root)]
+
+
+def test_setup_on_windows_says_that_tokens_need_wsl_or_an_env_reference(books):
+    root, home = books
+    out = setup.run(root, "claude-desktop", home=home, command=CMD, platform="win32")
+    assert "docs/agents.md#windows" in out["platform_note"] and "env:BOOKBOT_MCP_TOKEN" in out["platform_note"]
+    assert "Note: native Windows is not supported for tokens yet" in setup.text(out)
+    assert "%APPDATA%" in setup.run(root, "claude-desktop", home=home, command=CMD, dry_run=False,
+                                    platform="win32")["next"]
+    assert setup.run(root, "claude-desktop", home=home, command=CMD, platform="darwin")["platform_note"] == ""
+
+
+@pytest.mark.parametrize("environ,version", [({"WSL_DISTRO_NAME": "Ubuntu"}, ""),
+                                             ({}, "Linux version 5.15.153.1-microsoft-standard-WSL2")])
+def test_claude_desktop_in_wsl_is_refused_with_what_to_do(tmp_path, environ, version):
+    proc = tmp_path / "version"
+    proc.write_text(version, encoding="utf-8")
+    from bookbot import posix
+
+    assert posix.wsl(environ, proc_version=str(proc))
+    with pytest.raises(ValueError, match="WSL") as e:
+        setup.desktop_config(tmp_path, "linux", environ=environ, in_wsl=posix.wsl(environ, proc_version=str(proc)))
+    assert isinstance(e.value, setup.SetupError) and "--client claude-code" in str(e.value)
+    assert not (tmp_path / ".config").exists()
+
+
+def test_plain_linux_is_not_wsl(tmp_path):
+    from bookbot import posix
+
+    proc = tmp_path / "version"
+    proc.write_text("Linux version 6.8.0-45-generic (buildd@lcy02-amd64)", encoding="utf-8")
+    assert not posix.wsl({}, proc_version=str(proc))
+    assert not posix.wsl({}, proc_version=str(tmp_path / "missing"))
+    path = setup.desktop_config(tmp_path, "linux", environ={}, in_wsl=False)
+    assert path == tmp_path / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def test_claude_desktop_plan_in_wsl_is_refused_and_writes_nothing(books, monkeypatch):
+    root, home = books
+    monkeypatch.setattr(posix, "wsl", lambda *a, **kw: True)
+    before = files(home)
+    with pytest.raises(setup.SetupError, match="Claude Desktop runs on the Windows side"):
+        setup.plan(root, "claude-desktop", home=home, command=CMD, platform="linux")
+    assert files(home) == before
+
+
+def test_server_command_finds_the_exe_next_to_python_on_windows(tmp_path):
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    (scripts / "python.exe").write_text("", encoding="utf-8")
+    (scripts / "bookbot-mcp.exe").write_text("", encoding="utf-8")
+    found = setup.server_command(executable=str(scripts / "python.exe"), platform="win32", which=lambda name: None)
+    assert found == str(scripts / "bookbot-mcp.exe")
+
+
+def test_server_command_prefers_the_one_on_the_path_of_this_install(tmp_path):
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    (scripts / "bookbot-mcp.exe").write_text("", encoding="utf-8")
+    found = setup.server_command(executable=str(scripts / "python.exe"), platform="win32",
+                                 which=lambda name: str(scripts / "bookbot-mcp.exe"))
+    assert found == str((scripts / "bookbot-mcp.exe").absolute())
+    with pytest.raises(setup.SetupError, match="cannot find"):
+        setup.server_command(executable=str(tmp_path / "empty" / "python.exe"), platform="win32",
+                             which=lambda name: None)

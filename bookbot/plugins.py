@@ -572,7 +572,7 @@ def import_effects(module: str, paths: list[str] | None = None, timeout: int = 6
     """Import a module in a new process and list what the import did: files written, network, programs. A manifest
     or an operation module should do none of it. {"events": [[kind, what], ...], "error": ""}"""
     done = subprocess.run([sys.executable, "-c", _PROBE, module, json.dumps(paths or [])], capture_output=True,
-                          text=True, timeout=timeout, check=False)
+                          text=True, timeout=timeout, check=False, encoding="utf-8", errors="replace")
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

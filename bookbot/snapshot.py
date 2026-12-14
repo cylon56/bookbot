@@ -175,7 +175,7 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
       changed      the file is new or its text changes
       differences  each difference from the old snapshot, open years and metadata too"""
     new = take(books)
-    old = json.loads(path.read_text()) if path.exists() else None
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     refused = closed_changes(old, new) if old is not None and not allow_closed_change else []
     closed = closed_periods(new) if old is None and not (first or allow_closed_change) else []
     if closed:
@@ -207,7 +207,7 @@ def main(argv=None) -> int:
             return 1
         print(json.dumps({"ok": True, "written": str(path)}))
         return 0
-    diffs = compare(json.loads(path.read_text()), take(books), everything=args.all)
+    diffs = compare(json.loads(path.read_text(encoding="utf-8")), take(books), everything=args.all)
     print(json.dumps({"ok": not diffs, "differences": diffs}))
     return 1 if diffs else 0
 

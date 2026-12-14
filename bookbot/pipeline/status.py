@@ -8,6 +8,8 @@ import glob
 import json
 import os
 import subprocess
+import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -59,17 +61,17 @@ def input_date(spec: dict, today: dt.date, root: Path) -> str | None:
     if not path.exists():
         return None
     if spec.get("key"):
-        value = yaml.safe_load(path.read_text()) or {}
+        value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for part in spec["key"].split("."):
             value = value.get(part) if isinstance(value, dict) else None
         return str(value)[:10] if isinstance(value, (dt.date, str)) and value else None
     try:
         r = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-shallow-repository"], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=30, check=False, encoding="utf-8", errors="replace")
         if r.returncode or r.stdout.strip() != "false":
             return None
         r = subprocess.run(["git", "-C", str(root), "log", "--follow", "-M100%", "-n", "20", "--format=%x01%cs",
-                            "--name-status", "--", name], capture_output=True, text=True, timeout=30, check=False)
+                            "--name-status", "--", name], capture_output=True, text=True, timeout=30, check=False, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:
@@ -93,7 +95,7 @@ def log_commit(path: Path | str, run: str) -> str:
     try:
         r = subprocess.run(["git", "-C", str(path.parent), "log", "-n", "1", "--format=%h %p", "-S",
                             f'custom "ingest-run" "{run}"', "--", path.name], capture_output=True, text=True,
-                           timeout=30, check=False)
+                           timeout=30, check=False, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return ""
     sha, _, parents = r.stdout.strip().partition(" ")
@@ -154,21 +156,77 @@ def state_dir(pipeline: Pipeline, root: Path) -> Path:
 def read_state(pipeline: Pipeline, root: Path) -> dict:
     path = state_dir(pipeline, root) / "status.json"
     try:
-        return json.loads(path.read_text()) if path.exists() else {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except ValueError:
         return {}
 
 
-def running(state: dict) -> bool:
-    """True while the process of the status file is alive."""
-    pid = state.get("pid")
-    if not state.get("running") or not pid:
+def run_lock_held(folder: Path) -> bool | None:
+    """Whether another process holds the run lock (`run.lock` in the state folder): True or False, or None when it
+    cannot be known (no lock file, no POSIX locks). The probe takes the lock without waiting and lets it go at once;
+    it does not create the file. A start in the same instant could find the lock taken by the probe: start tries
+    a few times (LOCK_TRIES), and the probe holds the lock for a few microseconds only. Do not call it in a process
+    that holds the lock itself: flock locks belong to an open file, so the probe would see its own lock."""
+    path = Path(folder) / "run.lock"
+    try:
+        fcntl = posix.fcntl("the run lock probe")
+    except posix.NoPosixLocks:
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return None
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+def _pid_alive(pid: int) -> bool:
+    """Whether a process with this id exists. POSIX only: signal 0 checks the process and sends nothing. On Windows
+    os.kill(pid, 0) calls TerminateProcess and ends the process, so this function never calls it there."""
+    if sys.platform == "win32" or not hasattr(os, "getuid"):
         return False
     try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError):
+        os.kill(pid, 0)
+    except (OSError, OverflowError):  # Also EPERM: a process of another user is not a run of this state folder.
         return False
+    return True
+
+
+def running(state: dict, folder: Path | None = None) -> bool:
+    """True while the run of the status file is in progress. folder: the state folder; with it, a run lock held by
+    another process (a background run of `start`) says True at once. Else the process of the status file must be
+    alive (a run started in the foreground holds the ledger lock but not the run lock).
+
+    On Windows there are no POSIX locks, so no run can be in progress there (a run needs the ledger lock), and the
+    process id cannot be checked without harm (os.kill ends the process). A status file that says "running" there
+    (a copy, a run in WSL with its own process ids) gives False. This function never ends or signals a process."""
+    if not state.get("running"):
+        return False
+    raw = state.get("pid")
+    if isinstance(raw, bool):  # JSON true is not a process id (int(True) would be 1).
+        return False
+    try:
+        pid = int(raw or 0)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: int(float("inf")).
+        return False
+    if pid <= 0:
+        return False
+    if folder is not None and run_lock_held(folder):
+        return True
+    return _pid_alive(pid)
+
+
+LOCK_TRIES = 3  # start(): the tries to take the run lock, LOCK_RETRY_SECONDS apart.
+LOCK_RETRY_SECONDS = 0.02
 
 
 class RunBusy(Exception):
@@ -181,17 +239,25 @@ def start(pipeline: Pipeline, root: Path, trigger: str) -> int:
     folder = state_dir(pipeline, root)
     folder.mkdir(exist_ok=True)
     fcntl = posix.fcntl("a background run")
-    with (folder / "run.lock").open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise RunBusy("a refresh is running") from None
+    with (folder / "run.lock").open("w", encoding="utf-8", newline="\n") as lock:
+        # A few tries: a read (pipeline.status, run_lock_held) holds the lock for a few microseconds to probe it, and
+        # must not make a start fail. A run holds it for minutes: then each try fails.
+        for attempt in range(LOCK_TRIES):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if attempt == LOCK_TRIES - 1:
+                    raise RunBusy("a refresh is running") from None
+                time.sleep(LOCK_RETRY_SECONDS)
+        # No folder here: this process holds the run lock now, and a probe would see that lock (flock locks belong to
+        # an open file, and the probe opens its own). Only the pid of the status file can tell of a foreground run.
         if running(read_state(pipeline, root)):
             raise RunBusy("a refresh is running")
         # The output of the run command, as it is: no filter is between the command and this file. The file is not
         # in git (the state folder), and only its owner can read it.
         log_path = folder / "last-run.log"
-        with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as log:
+        with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", newline="\n") as log:
             os.fchmod(log.fileno(), 0o600)
             proc = subprocess.Popen(pipeline.pipeline.argv(trigger), cwd=root, stdout=log, stderr=subprocess.STDOUT,
                                     start_new_session=True, pass_fds=(lock.fileno(),))

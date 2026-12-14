@@ -14,7 +14,7 @@ NO_FCNTL = "import sys; sys.modules['fcntl'] = None  # import fcntl now fails, a
 
 def python(code, cwd):
     done = subprocess.run([sys.executable, "-c", NO_FCNTL + code], cwd=cwd, capture_output=True, text=True,
-                          timeout=120, check=False)
+                          timeout=120, check=False, encoding="utf-8", errors="replace")
     return done.returncode, done.stdout, done.stderr
 
 

@@ -224,7 +224,7 @@ def book_loads(book: Book, path: Path, idx: Index) -> bool:
     if str(path.resolve()) in idx.loaded:
         return True
     main = book.main_path
-    text = main.read_text() if main.exists() else ""
+    text = main.read_text(encoding="utf-8") if main.exists() else ""
     return any(fnmatch.fnmatchcase(str(path.resolve()), str((main.parent / pattern).resolve()))
                for pattern in INCLUDE.findall(text))
 
@@ -602,7 +602,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         check_path(path, root, writes, book, idx)
         block = "\n".join(texts)
         _guard(block)
-        old = path.read_text() if path.exists() else HEADER.format(source=source)
+        old = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=source)
         res.files[path] = old.rstrip("\n") + "\n\n" + block
         res.added[path] = block
     if not res.files and not _any_file(root, opts.out):
@@ -624,7 +624,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
                          f"  {IMPORT_ID}: {quote(t.import_id.replace(source + ':', source + '-pending:', 1))}\n")
             counts["pending"] += 1
         text = PENDING_HEADER.format(source=source) + ("\n" + "\n".join(notes) if notes else "")
-        if (path.read_text() if path.exists() else None) != text:
+        if (path.read_text(encoding="utf-8") if path.exists() else None) != text:
             check_path(path, root, writes, book, idx)
             if notes:
                 _guard("\n".join(notes))

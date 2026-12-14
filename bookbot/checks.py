@@ -74,7 +74,7 @@ def agent_settings_warnings(root) -> list[str]:
         if not path.is_file():
             continue
         try:
-            hooks = (json.loads(path.read_text()) or {}).get("hooks") or {}
+            hooks = (json.loads(path.read_text(encoding="utf-8")) or {}).get("hooks") or {}
         except (OSError, ValueError, AttributeError) as e:
             out.append(f"{rel}: cannot read it ({type(e).__name__}). Check that it has no Elicitation hook.")
             continue
@@ -180,7 +180,7 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     if not snapshot_file.is_file():
         results.append(CheckResult(book=book.id, check="snapshot", ok=True, detail="no snapshot"))
     else:
-        old = json.loads(snapshot_file.read_text())
+        old = json.loads(snapshot_file.read_text(encoding="utf-8"))
         now = {book.id: snapshot.of_book(entries, errors, options)}
         diffs = snapshot.compare({k: v for k, v in old.items() if k == book.id}, now)
         match = "closed years and months match" if "months" in now[book.id] else "closed years match"
@@ -208,7 +208,7 @@ def run_command(check_id: str, run: list[str], root: Path, book: str) -> CheckRe
     """Run one command check from the repo root. It passes when the exit code is 0."""
     start = time.perf_counter()
     try:
-        done = subprocess.run(run, cwd=root, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        done = subprocess.run(run, cwd=root, capture_output=True, text=True, timeout=TIMEOUT, check=False, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return CheckResult(book=book, check=check_id, ok=False, detail=f"timeout after {TIMEOUT} s", seconds=_seconds(start))
     except OSError as exc:

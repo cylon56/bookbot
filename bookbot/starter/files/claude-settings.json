@@ -17,6 +17,7 @@
       "Edit(config/mcp-tokens.yaml)",
       "Edit(.mcp.json)",
       "Edit(.claude/settings.json)",
+      "Edit(.claude/settings.local.json)",
       "Edit(.pre-commit-config.yaml)"
     ]
   }

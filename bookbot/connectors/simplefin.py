@@ -237,7 +237,7 @@ class Budget:
         self.path = state_dir / "simplefin" / f"{step}-usage.json"
         self.limit, self.today = limit, today
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
         self.used = int(data.get("count", 0)) if data.get("day") == str(today) else 0

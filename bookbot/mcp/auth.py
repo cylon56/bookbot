@@ -145,7 +145,7 @@ def load_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
     path = Path(path or s.tokens_path)
     if not path.exists():
         return []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     rows = (data.get("tokens") or []) if isinstance(data, dict) else None
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise ValueError(f"{path}: 'tokens' must be a list of records")
@@ -168,7 +168,7 @@ def save_tokens(s: McpSettings, rows: list[dict], path: Path | None = None) -> N
                           sort_keys=False, default_flow_style=False)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tokens-", suffix=".yaml")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(s.header + body)
         os.replace(tmp, path)
     except BaseException:

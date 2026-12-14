@@ -190,7 +190,7 @@ def _age(as_of: str, now: dt.datetime) -> float | None:
 
 
 def _accounts_from(folder: Path, pipeline, step, opts, path: Path, now: dt.datetime) -> AccountsOut:
-    snap = Snapshot.from_json(path.read_text())
+    snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
     eff, remaps, _ = _book_view(folder, pipeline, step, opts)
     batch = SimpleFIN().normalize(snap, eff.model_copy(update={"accounts": {}, "ignore_accounts": []}))
     budget = Budget(folder / pipeline.pipeline.state_dir, step.id, opts.max_requests_per_day, now.date())
@@ -323,7 +323,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
     seen_new = False
     if last is not None:
         try:
-            batch = SimpleFIN().normalize(Snapshot.from_json(last.read_text()), opts)
+            batch = SimpleFIN().normalize(Snapshot.from_json(last.read_text(encoding="utf-8")), opts)
             seen_new = any(a.id == new for a in batch.accounts)
         except (ConnectorError, ValueError):
             seen_new = False
@@ -337,7 +337,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
                            new_in_last_answer=seen_new)
             note = "" if seen_new else f" Note: {new} is not in the newest saved answer of the step."
             if inp.dry_run:
-                old_text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                old_text = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=SimpleFIN.source)
                 failed = dry_check(folder, pipeline, book, {path: old_text.rstrip("\n") + "\n\n" + entry})
                 if failed:
                     out.ok, out.would_fail = False, True
@@ -348,7 +348,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
                 return out
 
             def write() -> None:
-                text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                text = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=SimpleFIN.source)
                 write_generated(path, text.rstrip("\n") + "\n\n" + entry)
 
             guarded_write([path], write, _check_all(folder, book.id))
@@ -467,7 +467,7 @@ def simplefin_status(inp: StatusIn) -> StatusOut:
     path = newest_snapshot(raw_dir(folder, pipeline, step.id))
     if path is None:
         return out
-    snap = Snapshot.from_json(path.read_text())
+    snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
     out.last_snapshot, out.last_fetch = path.name, snap.fetched_at
     eff, remaps, idx = _book_view(folder, pipeline, step, opts)
     out.remaps = [f"{old} -> {new}" for old, new in sorted(remaps.pairs.items())]

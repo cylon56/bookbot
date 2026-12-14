@@ -49,7 +49,7 @@ class LedgerBusy(RuntimeError):
 def holder(path: Path) -> str:
     """Who holds the lock, from the text in the lock file."""
     try:
-        text = path.read_text().strip()
+        text = path.read_text(encoding="utf-8").strip()
     except OSError:
         text = ""
     return text or "another process"
@@ -86,7 +86,7 @@ def ledger_lock(root: Path, wait: float = 0, purpose: str = ""):
         if not ignore.exists():  # The folder holds run state only. Keep it out of git in every copy of the repo.
             write_generated(ignore, "*\n")
         fcntl = posix.fcntl("the ledger lock")
-        f = open(path, "a+")
+        f = open(path, "a+", encoding="utf-8", newline="\n")
         while True:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -127,7 +127,7 @@ def prints_file(lock) -> Path:
 
 
 def read_prints(path: Path) -> list[str]:
-    return [x.strip() for x in path.read_text().splitlines() if x.strip() and not x.startswith(";")]
+    return [x.strip() for x in path.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith(";")]
 
 
 def _where(e) -> str:

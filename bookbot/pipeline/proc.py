@@ -42,7 +42,7 @@ def sh(cmd: list[str], cwd: Path | str, timeout: float = 120, strip: bool = True
     strip=False keeps leading spaces (a line of git status --porcelain can start with a space).
     group=True runs it in its own process group and stops the whole group at the timeout or at an interrupt."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=group, env=env)
+                            start_new_session=group, env=env, encoding="utf-8", errors="replace")
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except BaseException as exc:  # The timeout, and also Ctrl-C: the signal of the terminal does not reach a new group.

@@ -143,7 +143,7 @@ def reusable_snapshot(folder: Path, since: float) -> Path | None:
         if p.name.startswith("accounts-") or p.stat().st_mtime < since:
             continue
         try:
-            snap = Snapshot.from_json(p.read_text())
+            snap = Snapshot.from_json(p.read_text(encoding="utf-8"))
         except (ConnectorError, ValueError, OSError):
             continue
         if snap.responses and not snap.skipped and all(r.get("status") == 200 for r in snap.responses):
@@ -172,7 +172,7 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, day
     if isinstance(raw, Snapshot):
         snap, saved = raw, None
     elif raw is not None:
-        snap, saved = Snapshot.from_json(Path(raw).read_text()), Path(raw)
+        snap, saved = Snapshot.from_json(Path(raw).read_text(encoding="utf-8")), Path(raw)
     else:
         if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
             raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")

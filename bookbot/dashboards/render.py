@@ -68,7 +68,7 @@ class FavaProcess:
             raise FavaUnavailable("fava is not installed here")
         self.port = free_port()
         self.base = f"http://{HOST}:{self.port}"
-        self.log = open(log, "w")  # Closed in stop().
+        self.log = open(log, "w", encoding="utf-8", newline="\n")  # Closed in stop().
         self.log_path = log
         self.proc = subprocess.Popen(
             [found, "--read-only", "-H", HOST, "-p", str(self.port), *map(str, ledgers)],
@@ -78,7 +78,7 @@ class FavaProcess:
         while time.time() < deadline:
             if self.proc.poll() is not None:
                 self.stop()
-                raise RuntimeError(f"Fava stopped at start: {Path(log).read_text()[-500:]}")
+                raise RuntimeError(f"Fava stopped at start: {Path(log).read_text(encoding='utf-8')[-500:]}")
             try:
                 urllib.request.urlopen(self.base + "/", timeout=2).read()
                 return
@@ -138,7 +138,7 @@ def bundle(npx, env, tmp, name, source):
 def start_run(node_bin, env, bundle_path, base, slug, mode="default"):
     return subprocess.Popen(
         [node_bin, str(NODE_DIR / "render_run.mjs"), str(bundle_path), f"{base}/{slug}", mode, "6"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, encoding="utf-8", errors="replace",
     )
 
 

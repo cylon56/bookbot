@@ -10,7 +10,8 @@ def tracked(paths: Iterable[str], root: Path) -> set[str]:
     paths = sorted(paths)
     if not paths:
         return set()
-    r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *paths], capture_output=True, text=True, check=False)
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *paths], capture_output=True, text=True,
+                       encoding="utf-8", errors="surrogateescape", check=False)
     return {p for p in r.stdout.split("\0") if p}
 
 
@@ -23,10 +24,36 @@ def stageable(paths: Iterable[str], root: Path) -> list[str]:
 
 
 def changed(root: Path) -> set[str]:
-    """Changed and new files that git tracks or would track (.gitignore applies)."""
-    r = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"],
-                       capture_output=True, text=True, check=False)
-    return {line[3:].strip() for line in r.stdout.splitlines() if line.strip()}
+    """Changed and new files that git tracks or would track (.gitignore applies). A rename gives both paths, the new
+    one and the old one: each of them changed.
+
+    The output is the NUL-separated porcelain v1 format (-z) with core.quotepath off: a path with a space, a quote or
+    a non-ASCII letter ("Café.beancount") is the path as it is, never a quoted "Caf\\303\\251" string, and a rename
+    is "XY NEW\\0OLD\\0" (no " -> " to split). The bytes are UTF-8 (git's path encoding), on every system."""
+    r = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(root), "status", "--porcelain=v1", "-z",
+                        "--untracked-files=all"], capture_output=True, text=True, encoding="utf-8",
+                       errors="surrogateescape", check=False)
+    return parse_porcelain_z(r.stdout)
+
+
+def parse_porcelain_z(out: str) -> set[str]:
+    """The paths of `git status --porcelain=v1 -z`: each record is "XY PATH\\0"; a rename or a copy (R or C in X or
+    Y) has one more field, the old path ("XY NEW\\0OLD\\0")."""
+    fields = out.split("\0")
+    paths: set[str] = set()
+    i = 0
+    while i < len(fields):
+        record = fields[i]
+        i += 1
+        if len(record) < 4:  # The empty field after the last NUL.
+            continue
+        xy, path = record[:2], record[3:]
+        paths.add(path)
+        if "R" in xy or "C" in xy:
+            if i < len(fields) and fields[i]:
+                paths.add(fields[i])
+            i += 1
+    return paths
 
 
 def undo(root: Path, touched: Iterable[str], allowed: Callable[[str], bool], keep: Callable[[str], bool]) -> list[str]:

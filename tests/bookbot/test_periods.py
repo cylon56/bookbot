@@ -31,13 +31,13 @@ BASE = """
 def locked_ledger(tmp_path, options=None):
     """Write the ledger, lock 2024 for real and return the path of the ledger file."""
     main = tmp_path / "main.beancount"
-    main.write_text(BASE)
+    main.write_text(BASE, encoding="utf-8", newline="\n")
     entries, _, _ = loader.load_file(str(main))
     scope, customs = parse_options(options)
     prints = sorted(fp for fp, _ in fingerprints(entries, 2024, scope, customs))
     (tmp_path / "locks").mkdir()
-    (tmp_path / "locks" / "2024.txt").write_text("\n".join(prints) + "\n")
-    main.write_text(BASE + f'\n2024-12-31 custom "year-lock" "2024" "{digest_of(prints)}"\n  version: "2"\n')
+    (tmp_path / "locks" / "2024.txt").write_text("\n".join(prints) + "\n", encoding="utf-8", newline="\n")
+    main.write_text(BASE + f'\n2024-12-31 custom "year-lock" "2024" "{digest_of(prints)}"\n  version: "2"\n', encoding="utf-8", newline="\n")
     return main
 
 
@@ -52,7 +52,7 @@ def test_unchanged_lock_holds(tmp_path):
 
 def test_changed_locked_entry_fails_and_names_it(tmp_path):
     main = locked_ledger(tmp_path)
-    main.write_text(main.read_text().replace("500.00", "501.00"))
+    main.write_text(main.read_text(encoding="utf-8").replace("500.00", "501.00"), encoding="utf-8", newline="\n")
     errors = errors_of(main)
     assert len(errors) == 1
     assert "Year 2024 is locked" in errors[0].message
@@ -62,10 +62,10 @@ def test_changed_locked_entry_fails_and_names_it(tmp_path):
 
 def test_the_message_shows_the_relock_command_of_the_repo(tmp_path):
     main = locked_ledger(tmp_path)
-    main.write_text(main.read_text().replace("500.00", "501.00"))
+    main.write_text(main.read_text(encoding="utf-8").replace("500.00", "501.00"), encoding="utf-8", newline="\n")
     (tmp_path / "books.yaml").write_text(
         "names:\n  year_relock_command: tools/lock {year} --again\n"
-        "books:\n  one:\n    main: main.beancount\n    ledger_dir: .\n")
+        "books:\n  one:\n    main: main.beancount\n    ledger_dir: .\n", encoding="utf-8", newline="\n")
     message = errors_of(main)[0].message
     assert message.startswith("Year 2024 is locked, but its entries changed. Do not change 2024 without owner approval. "
                               "Undo the change, or after owner approval run: tools/lock 2024 --again. 1 new or changed")
@@ -73,29 +73,29 @@ def test_the_message_shows_the_relock_command_of_the_repo(tmp_path):
 
 def test_a_config_that_does_not_load_gives_the_general_message(tmp_path):
     main = locked_ledger(tmp_path)
-    main.write_text(main.read_text().replace("500.00", "501.00"))
-    (tmp_path / "books.yaml").write_text("books: [not a mapping\n")
+    main.write_text(main.read_text(encoding="utf-8").replace("500.00", "501.00"), encoding="utf-8", newline="\n")
+    (tmp_path / "books.yaml").write_text("books: [not a mapping\n", encoding="utf-8", newline="\n")
     assert "after owner approval write a new lock for the year." in errors_of(main)[0].message
 
 
 def test_metadata_only_change_passes(tmp_path):
     main = locked_ledger(tmp_path)
-    main.write_text(main.read_text().replace('note: "first"', 'note: "fixed"'))
+    main.write_text(main.read_text(encoding="utf-8").replace('note: "first"', 'note: "fixed"'), encoding="utf-8", newline="\n")
     assert errors_of(main) == []
 
 
 def test_change_in_a_later_year_passes(tmp_path):
     main = locked_ledger(tmp_path)
-    main.write_text(main.read_text().replace("9.00 USD", "10.00 USD"))
+    main.write_text(main.read_text(encoding="utf-8").replace("9.00 USD", "10.00 USD"), encoding="utf-8", newline="\n")
     assert errors_of(main) == []
 
 
 def test_scope_locks_only_matching_accounts(tmp_path):
     options = "scope=^Expenses:Rent"
     main = locked_ledger(tmp_path, options)
-    main.write_text(main.read_text().replace("12.00", "13.00"))
+    main.write_text(main.read_text(encoding="utf-8").replace("12.00", "13.00"), encoding="utf-8", newline="\n")
     assert errors_of(main, options) == []  # Food is out of scope.
-    main.write_text(main.read_text().replace("500.00", "501.00"))
+    main.write_text(main.read_text(encoding="utf-8").replace("500.00", "501.00"), encoding="utf-8", newline="\n")
     assert len(errors_of(main, options)) == 1
 
 
@@ -103,7 +103,7 @@ def test_custom_option_locks_custom_entries(tmp_path):
     options = "custom=tax-return"
     main = locked_ledger(tmp_path, options)
     assert errors_of(main, options) == []
-    main.write_text(main.read_text().replace('"tax-return" "2024"', '"tax-return" "2024" "extra"'))
+    main.write_text(main.read_text(encoding="utf-8").replace('"tax-return" "2024"', '"tax-return" "2024" "extra"'), encoding="utf-8", newline="\n")
     assert len(errors_of(main, options)) == 1
 
 
@@ -115,7 +115,7 @@ def test_parse_options():
 
 def make_book(tmp_path, locks_text=None) -> Book:
     if locks_text is not None:
-        (tmp_path / "locks.beancount").write_text(locks_text)
+        (tmp_path / "locks.beancount").write_text(locks_text, encoding="utf-8", newline="\n")
     return Book(id="t", main="main.beancount", ledger_dir=".", locks="locks.beancount", root=tmp_path)
 
 

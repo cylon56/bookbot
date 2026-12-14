@@ -90,7 +90,11 @@ target-version = "py311"
 extend-include = ["scripts/hooks/pre-push"]  # A Python script with no .py suffix.
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
+select = ["E", "F", "W", "I", "B", "UP", "PLW1514"]
+# PLW1514 (open() and read_text() without an encoding) is a preview rule: without an encoding, Windows reads and
+# writes cp1252. preview turns it on; explicit-preview-rules keeps every other preview rule off.
+preview = true
+explicit-preview-rules = true
 
 [tool.ruff.lint.per-file-ignores]
 "docs/img/src/*.py" = ["E501"]  # SVG text in f-strings: an alt text is one long line.

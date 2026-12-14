@@ -75,7 +75,7 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
                                                    for r in rows if r.due],
                    not_due=sum(1 for r in rows if not r.due),
                    not_due_steps=[DueStep(step=r.step, reason=r.reason) for r in rows if not r.due], gaps=gaps, stale=old,
-                   running=status.running(status.read_state(pipeline, folder)))
+                   running=status.running(status.read_state(pipeline, folder), status.state_dir(pipeline, folder)))
 
 
 @op("pipeline.plan", PlanIn, PlanOut, ui="Refresh plan")
@@ -146,7 +146,7 @@ def pipeline_status(inp: StatusIn) -> StatusOut:
     state = status.read_state(pipeline, folder)
     if not state:
         return _from_log(folder, pipeline)
-    live = status.running(state)
+    live = status.running(state, status.state_dir(pipeline, folder))
     counts: dict[str, int] = {}
     for s in state.get("steps", []):
         counts[s.get("status", "")] = counts.get(s.get("status", ""), 0) + 1

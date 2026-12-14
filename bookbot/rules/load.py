@@ -131,5 +131,5 @@ def load_yaml(path: Path | str, fmt: Format, profile: Profile, section: str = "r
     """Read one section of a YAML rule file. `data`: the parsed file, if the caller has it (the file is not read)."""
     path = Path(path)
     if data is None:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return parse_rules(data.get(section), fmt, profile, source=f"{path} ({section})")

@@ -245,7 +245,7 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     if inp.dry_run:
         return out
 
-    current = locks.read_text() if locks.exists() else HEADER
+    current = locks.read_text(encoding="utf-8") if locks.exists() else HEADER
     if old:
         note = f"; {on.isoformat()}: relocked {period}. Old digest {out.old_digest}. Reason: {reason}\n"
         current, at = _remove_block(current, int(old[0].meta["lineno"]))

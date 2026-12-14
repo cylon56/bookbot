@@ -51,7 +51,7 @@ def test_note_is_a_dry_run_first_and_asks_the_person_on_mcp(tmp_path, site):
     with pytest.raises(OpError, match="NOTE"):
         h.call("hello.note", {"text": "x", "dry_run": False}, surface="api")  # The api needs the word too.
     h.call("hello.note", {"text": "paid the rent", "dry_run": False}, surface="mcp", person_types="NOTE")
-    assert (repo / "notes" / "hello.txt").read_text() == "paid the rent\n"
+    assert (repo / "notes" / "hello.txt").read_text(encoding="utf-8") == "paid the rent\n"
 
 
 def test_a_bad_config_is_an_error_of_this_plugin_only(tmp_path, site):

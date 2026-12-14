@@ -137,6 +137,9 @@ def _mint_to_keychain(books, settings, args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from bookbot.__main__ import utf8_stdio
+
+    utf8_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help")):
         argv = ["serve", *argv]  # `bookbot-mcp --root DIR` serves.

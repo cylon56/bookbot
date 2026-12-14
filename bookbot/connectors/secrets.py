@@ -72,7 +72,7 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
         return value
     cmd = _keychain_cmd(name, platform, env)
     try:
-        out = run(cmd, capture_output=True, text=True, check=False, timeout=30)
+        out = run(cmd, capture_output=True, text=True, check=False, timeout=30, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SecretError(f"cannot read the keychain ({cmd[0]}): {type(e).__name__}") from None
     value = (out.stdout or "").strip()
@@ -114,7 +114,7 @@ def store(ref: str, value: str, *, run: Run = subprocess.run, platform: str = sy
         cmd = ["secret-tool", "store", "--label", f"bookbot {name}", "service", SERVICE, "name", name]
         stdin = value
     try:
-        out = run(cmd, input=stdin, capture_output=True, text=True, check=False, timeout=30)
+        out = run(cmd, input=stdin, capture_output=True, text=True, check=False, timeout=30, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SecretError(f"cannot write the keychain ({cmd[0]}): {type(e).__name__}") from None
     if out.returncode != 0:

@@ -56,7 +56,7 @@ class AuditOut(BaseModel):
 
 
 def _git(root: Path, *args: str) -> str:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120, check=False)
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120, check=False, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise OpError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
     return r.stdout

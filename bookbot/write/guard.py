@@ -124,7 +124,7 @@ class FileBackup:
     """The text of some files, kept so that restore() can put it back. A file that did not exist is removed."""
 
     def __init__(self, paths: Iterable[Path]) -> None:
-        self.texts: dict[Path, str | None] = {p: (p.read_text() if p.exists() else None) for p in paths}
+        self.texts: dict[Path, str | None] = {p: (p.read_text(encoding="utf-8") if p.exists() else None) for p in paths}
 
     def restore(self) -> None:
         for p, text in self.texts.items():

@@ -43,6 +43,80 @@ jobs:
       - name: Build the wheel
         run: uv build --build-constraints scripts/build-constraints.txt --require-hashes
 
+  # The full suite on macOS: the system of most owners (Apple's flock, BSD tools, APFS file names).
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install
+        run: uv sync --python 3.13 --locked
+      - name: Run tests
+        run: uv run --frozen pytest -q
+
+  # Windows has no POSIX locks: bookbot's read commands work there, the writes need WSL (docs/agents.md#windows). This
+  # job runs the tests that hold on native Windows: the digests and lock vectors (the same bytes on each system), LF
+  # and UTF-8 output, the run status that never ends a process, the trust of the user profile, git paths, the
+  # no-fcntl CLI. PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows'
+  # default: the tests must pass with both, by bookbot's explicit encodings and the repo's .gitattributes.
+  test-windows-readonly:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "0"
+      BOOKBOT_NO_NODE: "1"
+    steps:
+      - name: Git as on a Windows machine
+        run: git config --global core.autocrlf true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Install
+        run: uv sync --python 3.13 --locked
+      # Fails closed: a git error fails the step, and so does any tracked text file whose checkout has CRLF.
+      - name: No CRLF in the checkout
+        shell: bash
+        run: |
+          uv run --frozen python - <<'EOF'
+          import subprocess, sys
+          out = subprocess.run(["git", "ls-files", "--eol"], capture_output=True, text=True, encoding="utf-8",
+                               check=True).stdout
+          lines = out.splitlines()
+          bad = [line for line in lines if "w/crlf" in line.split() or "w/mixed" in line.split()]
+          print(f"{len(lines)} tracked files, {len(bad)} with CRLF in the checkout")
+          if not lines or bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          EOF
+      - name: Run the Windows tests (cp1252)
+        run: >-
+          uv run --frozen pytest -q
+          tests/bookbot/test_cross_platform.py
+          tests/bookbot/test_periods.py
+          tests/bookbot/test_rules_load.py
+          tests/bookbot/test_core.py
+          tests/bookbot/test_helpers.py
+          tests/bookbot/test_gitfiles.py
+          tests/bookbot/test_no_fcntl.py
+      # The contract vectors stay as they are (their expected digests must not change). test_month_lock.py writes
+      # "Vendor Ö" with write_text() and no encoding, so under cp1252 the file would not be UTF-8: these three run in
+      # Python's UTF-8 mode. bookbot itself reads and writes UTF-8 either way; only the test's own write differs.
+      - name: Run the contract vectors (UTF-8 mode)
+        env:
+          PYTHONUTF8: "1"
+        run: >-
+          uv run --frozen pytest -q
+          tests/bookbot/test_format_vectors.py
+          tests/bookbot/test_lock_vector.py
+          tests/bookbot/test_month_lock.py
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

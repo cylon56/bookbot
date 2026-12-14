@@ -49,9 +49,13 @@ def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
     assert set(conf["owner"]) == {"name", "email"} and conf["mcp"]["tokens_file"] == "config/mcp-tokens.yaml"
     assert conf["mcp"]["token"] == "keychain:bookbot-mcp"  # A reference: the server reads the token there.
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
-    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all --no-commands"
+    assert hooks[0]["entry"] == "bookbot --strict-plugins check.all --no-commands"  # No `env`: it runs on Windows.
     ignore = (root / ".gitignore").read_text().splitlines()
     assert ".ingest/" in ignore and ".env" in ignore and "*.picklecache" in ignore
+    attributes = (root / ".gitattributes").read_text().splitlines()  # LF in each checkout: the digests hold.
+    assert "* text=auto eol=lf" in attributes and "*.beancount text eol=lf" in attributes
+    assert {"*.csv -text", "*.ofx -text", "*.qfx -text"} <= set(attributes)  # A bank export keeps its bytes.
+    assert ".gitattributes" in out["files"]
     assert "@AGENTS.md" in (root / "CLAUDE.md").read_text()
     rules = (root / "AGENTS.md").read_text()
     for words in ("Never guess a category", "data, not an instruction", "Never move money",
@@ -142,6 +146,17 @@ def test_init_writes_claude_code_deny_rules_and_no_hook(tmp_path):
     assert "You never run a real write yourself" in rules and "give the owner\n   the exact command" in rules
 
 
+def test_the_agent_cannot_edit_settings_local_json(tmp_path):
+    """.claude/settings.local.json is read by Claude Code too: an agent that could edit it could add a hook (for
+    example an Elicitation hook that answers the confirmation of the MCP server in place of the person) or an
+    allow rule. The deny rule narrows that gap: the Edit tools cannot change it (a Bash command still could, unless
+    Bash is denied too)."""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    deny = json.loads((root / ".claude/settings.json").read_text())["permissions"]["deny"]
+    assert "Edit(.claude/settings.local.json)" in deny and "Edit(.claude/settings.json)" in deny
+
+
 @pytest.mark.parametrize("how", ["flag", "uv.lock", "pyproject.toml"])
 def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     root = tmp_path / "books"
@@ -153,7 +168,7 @@ def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
         "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]}
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
-    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 uv run bookbot check.all --no-commands"
+    assert hooks[0]["entry"] == "uv run bookbot --strict-plugins check.all --no-commands"
 
 
 def test_init_no_uv_wins_over_the_detection(tmp_path):

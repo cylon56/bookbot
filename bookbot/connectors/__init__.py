@@ -378,5 +378,5 @@ def write_private(path: Path, text: str) -> None:
     """Write a new file with mode 0600, in a folder with mode 0700. The file must not exist."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)

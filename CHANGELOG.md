@@ -3,6 +3,56 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## Unreleased
+
+Cross-platform hardening and safety fixes. The lock digests, the month digests of the snapshot and the run log text
+did not change.
+
+Changes that a repo should act on:
+
+- The pre-commit hook of a new repo is `bookbot --strict-plugins check.all --no-commands` (no `env`, so it runs on
+  Windows too). An existing repo can change its entry the same way; `BOOKBOT_PLUGINS_STRICT=1` still works.
+- `bookbot init` writes `.gitattributes` (`* text=auto eol=lf`, `*.beancount text eol=lf`; bank exports such as
+  `*.csv`, `*.ofx`, `*.qfx` are `-text`, so a committed one keeps its bytes). Add it to an existing books repo: a CRLF
+  checkout (Git for Windows' default) puts `\r` into a multi-line narration and changes the digest of a closed year.
+  Before you add it, run `git ls-files --eol` and look for `i/crlf` or `i/mixed`: such a file is stored with CRLF,
+  and its digests were taken over that text. Then add the file, run `git add --renormalize .`, and run
+  `bookbot check.all` before you commit. If a closed year's digest changes, stop: that is a change to a closed
+  period, not a task.
+- `.claude/settings.json` of a new repo also denies `Edit(.claude/settings.local.json)`. It narrows a gap: an agent
+  could otherwise add a hook there with its edit tools (an Elicitation hook could answer the MCP server's
+  confirmation in place of the person). A Bash command can still write the file unless Bash is denied too. Add the
+  rule to an existing repo.
+- On Windows, a books folder outside the user's profile is refused (there is no owner id to check). Move the books
+  into the profile, or set `BOOKBOT_TRUST_ROOT=1` if you trust the folder. Before, Windows trusted every folder.
+
+Fixes:
+
+- `pipeline.plan` and `pipeline.status` no longer call `os.kill(pid, 0)` on Windows, where it ends the process
+  (TerminateProcess). A run in progress is now found by its run lock (a background run), else by its process id on
+  Linux and macOS only. A start tries the run lock a few times, so a status read at the same instant does not make
+  it fail.
+- Each text file that bookbot reads or writes is UTF-8, and each file it writes has LF line ends, on every system.
+  The CLI and `bookbot-mcp` write UTF-8 to stdout and stderr (Windows used cp1252: a name like "Café" or "€" could
+  stop a command), and bookbot reads the output of the commands it starts (git, tasks, checks) as UTF-8. ruff's
+  PLW1514 (a preview rule, turned on alone) and a test that walks the code (`(root / "x").read_text()`, which ruff
+  does not see; `text=True` subprocess calls) keep it so.
+- The pipeline reads `git status` with `--porcelain=v1 -z`: a path with a space, a quote or a non-ASCII letter, and
+  both paths of a rename, are now found as they are (before, such a path was quoted or read as "old -> new").
+- The Fava page draws a text box for a field that an operation needs: "Run task" asks for the task name. Before, the
+  button sent no name and always failed with "name: Field required". A task that does not write runs at once, and
+  the page shows that result (no dry run, no word to type, no second run).
+- `bookbot mcp setup --client claude-desktop` writes `%APPDATA%\Claude\claude_desktop_config.json` on Windows and finds
+  `bookbot-mcp.exe`, and says that tokens need WSL or an `env:` reference there (docs/agents.md#windows). Inside WSL
+  it refuses with what to do (Claude Desktop runs on the Windows side and would never read a config written in WSL).
+- `bookbot doctor` warns when the books are in a cloud-synced folder (OneDrive, Dropbox, Google Drive, iCloud Drive)
+  or, in WSL, on a Windows drive (`/mnt/c`); on Linux it says to install `libsecret-tools` when the books use
+  `keychain:` secrets and `secret-tool` is missing; without `lsof` the port check still works (a socket probe).
+- On Windows, a user profile that is a drive root (`C:\`) and a path that cannot be resolved are refused too.
+- CI also runs the full suite on macOS and a Windows subset (LF and UTF-8, git paths, trust, the read commands
+  without fcntl) with `PYTHONUTF8=0` and `core.autocrlf=true`, the lock and format vectors in UTF-8 mode, and a check
+  that no tracked file is checked out with CRLF.
+
 ## 0.5.0 (2026-12-08)
 
 Connectors, plugins, and a setup path for a person who is new to all of this. A step of the pipeline can now name a

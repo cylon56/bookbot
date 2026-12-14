@@ -1,0 +1,15 @@
+# Line endings: LF in git and in each checkout, on every system (git's core.autocrlf on Windows does not apply
+# here). The period locks and books/snapshot.json are digests of the ledger text: a CRLF checkout would change them.
+* text=auto eol=lf
+*.beancount text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+# Exports and statements keep their bytes, also when one is committed (most are not: .gitignore). A bank's CSV
+# or OFX file may have CRLF line ends: the importer reads it as the bank wrote it.
+*.csv -text
+*.ofx -text
+*.qfx -text
+*.qbo -text
+*.pdf binary
+*.xlsx binary

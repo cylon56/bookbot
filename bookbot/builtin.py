@@ -62,7 +62,7 @@ def snapshot_check(inp: SnapshotIn) -> SnapshotOut:
     path = (books.root / (inp.file or books.names.snapshot_file)).resolve()
     if not path.is_relative_to(books.root.resolve()):
         raise OpError("the snapshot file must be inside the repo")
-    diffs = snapshot.compare(json.loads(path.read_text()), snapshot.take(books), everything=inp.everything)
+    diffs = snapshot.compare(json.loads(path.read_text(encoding="utf-8")), snapshot.take(books), everything=inp.everything)
     return SnapshotOut(ok=not diffs, differences=diffs)
 
 

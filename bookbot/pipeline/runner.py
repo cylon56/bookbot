@@ -175,7 +175,7 @@ def log_entries(run: dict, steps: list[dict]) -> str:
 
 
 def write_log(path: Path, run: dict, steps: list[dict], keep: int) -> None:
-    text = path.read_text() if path.exists() else LOG_HEADER
+    text = path.read_text(encoding="utf-8") if path.exists() else LOG_HEADER
     write_generated(path, trim_log(text.rstrip("\n") + "\n" + log_entries(run, steps), keep))
 
 
@@ -257,7 +257,7 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     def not_committed() -> None:
         """The log is written before the commit, with "this commit". If nothing is committed, say so in the log."""
         if log and log.exists():
-            text, mark = log.read_text(), f"committed: {_q('this commit')}"
+            text, mark = log.read_text(encoding="utf-8"), f"committed: {_q('this commit')}"
             i = text.rfind(mark)
             if i >= 0:
                 write_generated(log, text[:i] + f"committed: {_q('')}" + text[i + len(mark):])

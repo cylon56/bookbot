@@ -287,8 +287,18 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
     args = vars(_parser(reg[name]).parse_args(rest))
     out_file = args.pop(OUT_DEST)
     data = json.loads(args.pop("json_input") or "{}")
-    data.update({k: v for k, v in args.items() if v is not None})
     spec = reg[name]
+    if (spec.writes and isinstance(data, dict) and data.get("dry_run", True) is not True
+            and args.get("dry_run") is None):
+        # The flag is the one door of a real write on the command line: the deny rules of an agent
+        # (Bash(*--no-dry-run*)) and SECURITY.md count on it.
+        out = {"ok": False, "error": f"{name}: a real write on the command line needs --no-dry-run, not only "
+                                     "dry_run false in --json. Nothing was written."}
+        print(json.dumps(out))
+        if out_file:
+            write_out(out_file, json.dumps(out))
+        return 2
+    data.update({k: v for k, v in args.items() if v is not None})
     try:
         out = run(name, data, reg)
     except OpError as e:

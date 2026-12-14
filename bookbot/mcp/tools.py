@@ -210,7 +210,8 @@ def dry_run_headline(result: dict) -> str:
 def preview_text(result: dict) -> str:
     """The dry run for the question, in plain words. A result with a `summary` (pipeline.execute): the rest of the
     summary (the counts of each step; its opening is the headline of the question), then the new entries of each
-    previewed step, one line each (new_entries). The rest of the result is not shown: the digest covers it. A result
+    previewed step, one line each (new_entries), then the previews that are plain lines (plain_lines: the ledger
+    edits of bookbot.edit). The rest of the result is not shown: the digest covers it. A result
     with no summary: the result as JSON (its first PREVIEW characters). Redacted. The same result gives the same
     text."""
     if not (isinstance(result.get("summary"), str) and result["summary"].strip()):
@@ -222,7 +223,18 @@ def preview_text(result: dict) -> str:
     entries = new_entries(previews)
     if entries:
         parts.append("\n".join(entries))
+    lines = plain_lines(result.get("previews") or [])
+    if lines:
+        parts.append("\n".join(lines))
     return redact("\n\n".join(p for p in parts if p))
+
+
+def plain_lines(previews: list) -> list[str]:
+    """The previews that are plain lines (the ledger edits of bookbot.edit: "2026-10-12  NEW HOBBY SHOP  38.99 USD
+    -> Expenses:Hobbies"), one line each, EVERY one of them and never cut: each is a change that the caller chose, and
+    the person must see all of them before typing the word. An operation keeps their number small (review.decide
+    takes at most 15 decisions)."""
+    return [" ".join(p.split()) for p in previews if isinstance(p, str) and p.strip()]
 
 
 _CLIPPED = re.compile(r"\n\.\.\. \(\d+ more characters\)\s*$")

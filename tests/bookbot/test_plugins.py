@@ -251,19 +251,20 @@ def fine(inp):
 
 
 def test_a_repo_operation_in_a_reserved_namespace_is_a_warning(tmp_path):
-    """The owner's repo has review.decide and rules.explain; core plans both. Doctor warns before core takes them."""
+    """A repo operation in a namespace of core (here rules.explain: core plans it) loads, and doctor warns before core
+    takes the name. (review.decide was the example until core took it.)"""
     m = _pkg()
     repo = repo_with(tmp_path, operations=[m], files={f"{m}.py": REPO_MODULE + '''
-@op("review.decide", I, O)
-def decide(inp):
+@op("rules.explain", I, O)
+def explain(inp):
     "A repo operation in a namespace of core."
     return O()
 '''})
     cat = plugins.load_catalog(repo)
-    assert cat.states["repo"].status == "ok" and "review.decide" in cat.registry
+    assert cat.states["repo"].status == "ok" and "rules.explain" in cat.registry
     doctor = OpHarness(repo).call("plugins.doctor")
     warn = [p for p in doctor["problems"] if p["plugin"] == "repo" and p["level"] == "warning"]
-    assert doctor["ok"] is True and "namespace 'review'" in warn[0]["text"]
+    assert doctor["ok"] is True and "namespace 'rules'" in warn[0]["text"]
 
 
 def test_an_mcp_tool_name_is_unique_across_repo_and_plugins(tmp_path, site):

@@ -86,3 +86,15 @@ def test_a_result_with_no_summary_is_the_json_as_before():
 def test_another_directive_shows_its_first_line():
     text = preview_text(result('2026-12-04 balance Liabilities:Card:Example  -55.35 USD\n  import-id: "x"', new=0))
     assert "2026-12-04 balance Liabilities:Card:Example -55.35 USD" in text
+
+
+def test_plain_line_previews_follow_the_summary_one_line_each():
+    from bookbot.mcp.tools import plain_lines
+
+    res = {"ok": True, "summary": "Dry run: nothing changed. A real run would decide 2 waiting lines in a.beancount. "
+                                  "The checks pass.", "previews": ["2026-10-12  SHOP  1.00 USD  -> Expenses:A",
+                                                                    "x\ny", {"step": "s", "new": 0}]}
+    assert dry_run_headline(res) == "bookbot will decide 2 waiting lines in a.beancount."
+    assert preview_text(res) == "The checks pass.\n\n2026-10-12 SHOP 1.00 USD -> Expenses:A\nx y"
+    many = plain_lines([f"line {n} " + "x" * 300 for n in range(NEW_ENTRIES + 3)])
+    assert len(many) == NEW_ENTRIES + 3 and all(len(x) > 300 for x in many)  # Each one, whole: never "… N more".

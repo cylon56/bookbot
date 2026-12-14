@@ -10,6 +10,14 @@ did not change.
 
 Changes that a repo should act on:
 
+- Core now keeps the operation namespaces `accounts`, `changes`, `history` and `tx` (with `review` and `rules`, which
+  it kept already). A plugin by one of those names is refused; a repo operation in one of them loads with a warning
+  (`bookbot plugins.doctor`). An MCP server or test that keeps a fixed list of tools sees the new tools below
+  (`bookbot.mcp.table` gives the current list).
+- On the command line a real write needs `--no-dry-run`. `--json '{"dry_run": false}'` alone is refused (exit 2):
+  the deny rule `Bash(*--no-dry-run*)` of an agent's settings and SECURITY.md count on the flag.
+- `report.determinism` counts a line with the metadata `decided` as decided (as each of `provenance.decision_keys`),
+  also when it has a `rule`. `review.decide` writes the first of `decision_keys`, else `decided`.
 - The pre-commit hook of a new repo is `bookbot --strict-plugins check.all --no-commands` (no `env`, so it runs on
   Windows too). An existing repo can change its entry the same way; `BOOKBOT_PLUGINS_STRICT=1` still works.
 - `bookbot init` writes `.gitattributes` (`* text=auto eol=lf`, `*.beancount text eol=lf`; bank exports such as
@@ -26,7 +34,56 @@ Changes that a repo should act on:
 - On Windows, a books folder outside the user's profile is refused (there is no owner id to check). Move the books
   into the profile, or set `BOOKBOT_TRUST_ROOT=1` if you trust the folder. Before, Windows trusted every folder.
 
+New: typed, dry-run-first edits of the books (`bookbot.edit`), so an agent never edits a `.beancount` file by hand.
+Each write refuses a locked year or month, checks that every account exists and is open on the day, never changes
+the date of an entry or its bank or card posting, runs `check.all` after the write (no pickle cache) and puts every
+file back when a check fails. With `commit` it commits only the files that it wrote, and refuses when one of them
+had changes that were not committed; when the commit fails, the files go back too. A repo whose git top level is
+not the books folder (books in a subfolder of a larger repo) never commits or undoes. Each one is on the command line,
+MCP and the api:
+
+- `review.list` (read): the lines that wait (flag `!` or an Uncategorized account), each with a `tx_id` (16 hex
+  characters over the file, the line and the entry: any change makes it stale, so a stale id fails closed), and the
+  open categories. A button on the Fava page ("Review waiting").
+- `review.decide` (word DECIDE): a batch of up to 15 decisions, each a `tx_id` and an open Expenses or Income account
+  (and an optional narration). The flag becomes `*`, the Uncategorized posting gets the category, the entry gets
+  `decided: "<today>"` (or the book's first `provenance.decision_keys`). Comments, tags, links, metadata, the line ends
+  (CRLF too) and the column of the amount stay.
+- `tx.find` (read): any entry by text, date or account, newest first, with its `tx_id`.
+- `tx.edit` (word EDIT): the payee, narration, flag, the other account, or `splits` of the other side (two legs or
+  more that add up exactly, in the currency of the bank or card posting).
+- `tx.add` (word ADD): one entry (a cash payment) into the ledger file of its year; the postings balance exactly, one
+  may leave its amount out. A new year file only when an include glob of the main file loads it.
+- `accounts.add` (word ACCOUNT): an `open` entry in the accounts file of the book (the name and the currency checked).
+- `rules.add` (word RULE): a rule for one exact payee (`payee_exact`, no regex), first in the rules file of the book.
+  Its dry run shows the blast radius: each entry with that payee, the ones booked to another category, and the rules
+  that take that payee too. Comments of the file stay; the new file must read back as the old rules plus one.
+- `history.list` (read): the last commits in plain words, whether `changes.undo` can undo the last, and the last calls
+  of the MCP audit log. A button on the Fava page ("History").
+- `changes.undo` (word UNDO): reverts the last commit with a new commit (history is never rewritten). Data commits
+  only: it refuses a commit that touched books.yaml, sources.yaml, a main file, a lock, the snapshot, a hidden path
+  (`.claude/`, `.mcp.json`, ...), a `.beancount` file outside the folders of the books, a link or a submodule, or any
+  other non-data file; a commit that changed an include, option or plugin line or a custom entry (a period close, a
+  fava-extension); a merge, the first commit, a dirty work tree, and an undo that would change a locked period or
+  reopen a closed one. When anything fails after `git revert --no-commit`, the tree, the index and `REVERT_HEAD` go
+  back as they were.
+
+Payee text, narrations and notes are one line of visible text: a line break, a control, format (zero-width,
+bidirectional), surrogate, private-use or unassigned character is refused; amounts are ASCII digits and days
+YYYY-MM-DD; quotes and backslashes are escaped, and each edited entry is parsed again and compared with what it should
+be. The MCP question of these writes says what the word does in its first line (no bank text in it), then every one
+of the dry run's plain lines (`previews`, never cut), for example `2025-10-12 NEW HOBBY SHOP 38.99 USD ->
+Expenses:Hobbies`. `tx.edit` warns when it moves an amount to a balance-sheet account; `rules.add` warns when no step
+of sources.yaml reads the rules file.
+
+The rule engine has `payee_exact`: the whole payee text (Unicode NFC), case and spaces between words aside, no
+regex (`Store` does not match `Store 2`; `AT&T (Wireless).*` matches only that text). A rule has `payee` or
+`payee_exact`, not both. The connector steps read it (`RULE_FORMAT`).
+
 Fixes:
+
+- A write that fails its checks puts back the exact bytes of each file (`FileBackup` keeps bytes): a CRLF file is no
+  longer written back with LF.
 
 - `pipeline.plan` and `pipeline.status` no longer call `os.kill(pid, 0)` on Windows, where it ends the process
   (TerminateProcess). A run in progress is now found by its run lock (a background run), else by its process id on

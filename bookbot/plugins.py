@@ -65,9 +65,9 @@ BUILTIN = {"csv": "bookbot.connectors.plugin:CSV", "evm": "bookbot.connectors.pl
 BUILTIN_OFF = frozenset({"evm"})
 # Namespaces of core and of the plugins of bookbot: no other plugin may take one. Core adds operations only in these
 # namespaces, so a new version of bookbot never takes the name of an operation of a plugin.
-RESERVED = frozenset({"api", "audit", "books", "bookbot", "check", "connectors", "core", "entries", "fava", "help",
-                      "init", "mcp", "periods", "pipeline", "plugins", "report", "repo", "review", "rules", "schedule",
-                      "snapshot", "task", *BUILTIN})
+RESERVED = frozenset({"accounts", "api", "audit", "books", "bookbot", "changes", "check", "connectors", "core",
+                      "entries", "fava", "help", "history", "init", "mcp", "periods", "pipeline", "plugins", "report",
+                      "repo", "review", "rules", "schedule", "snapshot", "task", "tx", *BUILTIN})
 ALL = ops.ALL_SURFACES
 
 

@@ -234,6 +234,22 @@ def plugin_check(books) -> list[CheckResult]:
                         data={"failed": [s.name for s in cat.failed], "problems": cat.problems})]
 
 
+def run_checks(books, chosen: list[Book], commands: bool = True, load=loader.load_file) -> list[CheckResult]:
+    """The rows of check.all for the chosen books: the built-in checks of each, the command checks of books.yaml
+    (commands), the plugins row. load: the function that loads a main file (a writer that just changed a file gives
+    load_uncached: no pickle cache can hide its change)."""
+    results: list[CheckResult] = []
+    for book in chosen:
+        results += check_book(book, books.root / books.names.snapshot_file, load=load)
+    if commands:
+        wanted = {b.id for b in chosen}
+        for check in books.checks:
+            if check.books and not wanted & set(check.books):
+                continue
+            results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
+    return results + plugin_check(books)
+
+
 @op("check.all", CheckIn, CheckOut, ui="Run all checks")
 def check_all(inp: CheckIn) -> CheckOut:
     """Check the books in one call: load, year locks, snapshot, and the command checks. Exit 1 when one fails."""
@@ -243,16 +259,7 @@ def check_all(inp: CheckIn) -> CheckOut:
     except KeyError as exc:
         raise OpError(str(exc.args[0])) from None
     start = time.perf_counter()
-    results: list[CheckResult] = []
-    for book in chosen:
-        results += check_book(book, books.root / books.names.snapshot_file)
-    if inp.commands:
-        wanted = {b.id for b in chosen}
-        for check in books.checks:
-            if check.books and not wanted & set(check.books):
-                continue
-            results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
-    results += plugin_check(books)
+    results = run_checks(books, chosen, commands=inp.commands)
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
                     at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
                     warnings=agent_settings_warnings(books.root) + mcp_token_warnings(books))

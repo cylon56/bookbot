@@ -60,8 +60,9 @@ HEADER = ("; Imported by bookbot ({source}). Generated: new entries are added at
           '; custom "import-ignore" "<import-id>" to the book.\n')
 PENDING_HEADER = ("; Pending lines from {source}, as notes. Each run writes this file again. "
                   "A note changes no balance.\n")
-# The rule file of a connector step: a payee pattern, optional filters, a target account, an optional narration.
-RULE_FORMAT = Format(name="connector", match=("payee", "accounts", "amount", "since", "until"),
+# The rule file of a connector step: a payee pattern (or a whole payee text, payee_exact), optional filters, a target
+# account, an optional narration.
+RULE_FORMAT = Format(name="connector", match=("payee", "payee_exact", "accounts", "amount", "since", "until"),
                      required=("id", "payee", "to"), extra=("narration",), default_action="post")
 RULE_PROFILE = Profile(id="connector", text={"payee": ("payee", "narration")}, money_out="positive")
 INCLUDE = re.compile(r'^include\s+"([^"]+)"', re.M)

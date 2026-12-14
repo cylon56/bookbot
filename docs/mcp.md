@@ -20,8 +20,8 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH) |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `history_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -29,6 +29,17 @@ A tool of kind read changes no file. Some of them run commands that books.yaml n
 The dry run of `pipeline_execute` says what a real run would do: `summary` (plain words) and `previews` (for a step
 that reads local files, `csv` or `ofx`: the number of new lines, the files, the start of the new text, the lines that
 would wait, and whether the checks pass). Read it to the person before a real run.
+
+The ledger tools (`bookbot.edit`) let an agent keep the books with no hand edit of a `.beancount` file:
+`review_list` gives the lines that wait (flag `!` or an Uncategorized account), each with a `tx_id`, and the open
+categories; `tx_find` finds any entry and its `tx_id`; `review_decide` (a batch of decisions), `tx_edit` (payee,
+narration, flag, account, or splits that add up exactly), `tx_add` (a cash entry), `accounts_add` (a new account),
+`rules_add` (a rule for one exact payee, no regex; its dry run shows each entry with that payee and the ones in another
+category) and `changes_undo` (revert the last commit, data files only) are confirm tools. Each refuses a locked year or
+month and a stale `tx_id`, never changes the date or the bank or card posting of an entry, runs `check.all` after the
+write and puts every file back when it fails, and with `commit` commits only the files it wrote. `history_list` shows
+the last commits in plain words. Their dry run has a `summary` and `previews` (one plain line for each change): the
+question shows them.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never

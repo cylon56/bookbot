@@ -30,8 +30,9 @@ The rules come first. The commands are at the end.
 9. Never write a secret to a file, a commit, a command line or a message: not a token, a password, a bank access
    URL, or an account number. Secrets are in the keychain or in environment variables.
 10. Record each owner decision in `docs/decisions.md`, one row on one line: `| YYYY-MM-DD | text |`.
-11. When a decision repeats, propose a rule for `books/{{name}}/rules/categorize.yaml` (a diff). The owner approves
-    it. Do not add a rule for a payee that sells many kinds of things.
+11. When a decision repeats, propose a rule for that exact payee with `rules.add` (MCP `rules_add`): its dry run
+    shows every entry with that payee. The owner types RULE. Do not add a rule for a payee that sells many kinds of
+    things.
 12. One logical change per commit. Do not force-push. Do not edit a file in `locks/` by hand. Add the files that
     you changed by name, never `git add -A` or `git add .`: `.mcp.json` may hold a path of this machine (after
     `bookbot mcp setup`), and it never goes in a commit.
@@ -40,16 +41,19 @@ The rules come first. The commands are at the end.
 
 Lines that wait for a decision:
 
-1. Find them: entries with the flag `!`, or on `Expenses:Uncategorized`. The metadata `category` of a line is the
-   category of the app (Rocket Money, Mint) that the category map did not have: evidence, not a decision.
-2. For each line, look for evidence in this repo only: earlier lines of the same payee
-   (`bean-query books/{{name}}/main.beancount "SELECT date, payee, account, position WHERE payee ~ 'NAME'"`),
-   the rules, `docs/decisions.md`.
+1. Find them: `bookbot review.list` (MCP: `review_list`). Each line has a `tx_id`, and the result lists the open
+   categories. `category_hint` is the category of the app (Rocket Money, Mint) that the category map did not have:
+   evidence, not a decision.
+2. For each line, look for evidence in this repo only: earlier lines of the same payee (`bookbot tx.find --query
+   NAME`, MCP `tx_find`), the rules, `docs/decisions.md`.
 3. Show the owner one table with a proposal for each line. Wait.
-4. Change only the lines that the owner approved. Add a row to `docs/decisions.md`.
-5. `bookbot check.all`, then commit.
+4. Decide only the lines that the owner approved, in one batch: `review.decide` (MCP `review_decide`, dry run first;
+   the owner types DECIDE), with `commit`. Never edit a `.beancount` file by hand: `tx.edit` changes or splits an
+   entry, `tx.add` adds a cash entry, `changes.undo` undoes the last change. Add a row to `docs/decisions.md`.
+5. When the same decision comes a second time, propose a rule for that exact payee: `rules.add` (its dry run shows
+   every entry with that payee, and the ones in another category). The owner types RULE.
 
-Add an account: propose the `open` line for `books/{{name}}/accounts.beancount`. The owner approves it.
+Add an account: `accounts.add` (MCP `accounts_add`), a dry run first. The owner types ACCOUNT.
 
 Close a year (the owner only, after the year is final, for example after the tax return):
 

@@ -62,11 +62,10 @@ curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v{{version}}/docs/s
 6. The write: over MCP, `pipeline_execute` with `only: [<id>]`, `commit: true`, `dry_run: false`; the owner types
    REFRESH in the form. Or give the owner the command
    `! ~/.local/bin/bookbot pipeline.execute --only <id> --no-dry-run --commit`.
-7. The lines with `!`: `~/.local/bin/bean-query books/<book>/main.beancount "SELECT date, payee, narration,
-   position, entry_meta('category') AS category WHERE flag = '!' AND account ~ 'Uncategorized'"`. `category` is the
-   app's category that the map did not have: a hint, so you need not open the bank file again. A table with a
-   proposal for each. Wait. Change only the approved ones, with `decided: "<today>"`, and a row in
-   `docs/decisions.md`.
+7. The lines with `!`: `~/.local/bin/bookbot review.list` (MCP `review_list`). `category_hint` is the app's
+   category that the map did not have: a hint, so you need not open the bank file again. A table with a proposal for
+   each. Wait. Decide only the approved ones with `review.decide` (MCP `review_decide`; the owner types DECIDE; it
+   writes `decided: "<today>"`), never by hand, and add a row in `docs/decisions.md`.
 
 ## Connect Claude (MCP)
 

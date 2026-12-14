@@ -78,12 +78,17 @@ bookbot is a tool for one person and one machine.
 The command line is the surface of the person. A real write needs `--no-dry-run`, and it asks for no word. So an
 agent with a shell can write. Two things slow it down, and neither is a wall:
 
-- **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code: `--no-dry-run`,
-  `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`, `mcp token`, and edits of the locks,
-  `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file, `.mcp.json`, `.pre-commit-config.yaml` and
-  the settings file itself. A Bash deny rule matches the text of a command, so `sh -c` or a script gets around it.
-  It is a speed bump. Keep Claude Code's permission prompt on for shell commands; do not allow
-  `Bash(bookbot:*)`.
+- **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code (both `Bash(...)` and
+  `PowerShell(...)`): `--no-dry-run`, `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`,
+  `mcp token`, and edits of the locks, `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file,
+  `.mcp.json`, `.pre-commit-config.yaml`, `.claude/bookbot-household-lock.json` and the settings file itself. A
+  shell deny rule matches the text of a command, so `sh -c`, a subshell or a script gets around it. It is a speed
+  bump. Keep Claude Code's permission prompt on for shell commands; do not allow `Bash(bookbot:*)` or
+  `PowerShell(bookbot:*)`.
+- **`bookbot mcp lock-household`** (CLI-only) adds wholesale tool denies (`Bash`, `PowerShell`, `Write`, `Edit`,
+  `NotebookEdit`, `WebFetch`, `WebSearch` and `EnterWorktree`) and pre-approves bookbot's read tools. Deny rules are
+  enforced at the tool level, while allow rules are pre-approvals only and not a boundary. This is still not an OS
+  sandbox: Claude's read tools and any other MCP servers or connectors you enable remain available.
 - **`AGENTS.md`** tells the agent to never run a real write itself: it runs the dry run and gives you the command.
 
 An agent with a shell runs as you. It can import bookbot in Python and call the operation, or edit the ledger files.
@@ -128,9 +133,11 @@ An operation reads `books.yaml` from the repo root.
 - With no root, bookbot searches from the current folder upward. The search stops after the first of: the git top
   level (a folder with a `.git` entry), the home folder, the filesystem root. So a `books.yaml` in `/tmp` or in `/`
   is not found from a repo below it.
-- A `books.yaml` that the search finds must belong to the current user, and its folder too. If not, bookbot stops
-  with an error. If you trust the folder (for example a container that runs as another user id), set
-  `BOOKBOT_TRUST_ROOT=1`, or give the root explicitly.
+- On POSIX (macOS and Linux), a `books.yaml` that the search finds must belong to the current user, and its folder
+  too. On Windows (where POSIX UIDs do not exist), an auto-discovered `books.yaml` must resolve inside the current
+  user's profile folder (`%USERPROFILE%`; a drive root or a path outside the profile is refused). If not, bookbot
+  stops with an error. If you trust the folder (for example a container that runs as another user id, or a dedicated
+  Windows drive outside `%USERPROFILE%`), set `BOOKBOT_TRUST_ROOT=1`, or give the root explicitly.
 - An MCP tool never takes a `root` from its caller. `attach` and `confirming_tool` fix it: to the value that the
   server gives in `fixed`, or to the repo of the server process. They fix `trigger` the same way.
 
@@ -161,6 +168,17 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
   `BOOKBOT_FAVA_WRITES=0` turns the writes off for one Fava process, whatever `books.yaml` says. It cannot turn them
   on. With writes off, a dry run still works, and the operations list shows no confirmation word.
 
+## The static view and browser agents
+
+- **`bookbot view`** is a CLI-only read command (never an MCP tool and never a server). It writes one self-contained
+  HTML file (mode 600 inside `.ingest/` by default) with no `<script>` tags, no external requests, and a
+  `Content-Security-Policy` of `default-src 'none'`.
+- **Browser agents (such as Claude in Chrome).** Payee and description text in a ledger is untrusted bank text and
+  can carry prompt injections across browser tabs. Never open a browser agent on a signed-in bank or SimpleFIN tab,
+  and never point it at writable Fava (`bookbot fava` without `--read-only`). If you let a browser agent read your
+  books, use a separate browser profile with no bank, email or password-manager sign-in, grant access to that single
+  page only, and serve read-only (`bookbot fava --read-only`).
+
 ## The MCP token store
 
 - The store holds a sha256 of each secret, not the secret. A token is shown one time, at mint.
@@ -168,9 +186,10 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
 - A record with a key that bookbot does not know (for example `Role` or `roles`) makes the store unreadable, and
   each token is refused until the record is corrected. A wrong spelling must not make an owner.
 - `mint`, `revoke` and `migrate_from_db` hold a lock on the folder of the store, so two writers do not lose a record.
-- `mint --keychain` stores the new token in the keychain (macOS `security`, through stdin; Linux `secret-tool`) and
-  prints no secret. If the keychain refuses it, the token is revoked at once. No client config needs the token then:
-  `bookbot mcp setup` writes none.
+- `mint --keychain` stores the new token in the OS credential store (macOS `security` through stdin, Linux
+  `secret-tool` through stdin, Windows Credential Manager via `advapi32`) and prints no secret. If the credential
+  store refuses it, the token is revoked at once. No client config needs the token then: `bookbot mcp setup` writes
+  none.
 - A token ends after its days (90 by default). From 14 days before, `whoami`, `check.all` and `mcp token list`
   warn.
 
@@ -217,8 +236,9 @@ can read the balances and lines of each connected account until it is revoked at
 
 - **The secret flow.** `bookbot simplefin.claim --step bank` reads the setup token from the terminal (not shown) or
   from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
-  claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`, Linux
-  `secret-tool`; the value goes on stdin), then reads it back to check it. `sources.yaml` holds only the reference
+  claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`
+  through stdin, Linux `secret-tool` through stdin, Windows Credential Manager via `advapi32`), then reads it back
+  to check it. `sources.yaml` holds only the reference
   (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. A keychain name (NAME, or SERVICE
   and ACCOUNT) is letters, digits, `.`, `_`, `@`, `+` and `-` only, so it cannot change the command that stores the
   secret. The connector process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the
@@ -250,11 +270,11 @@ can read the balances and lines of each connected account until it is revoked at
   and quoted on one line. They go to the rules as text and never become an instruction or a directive. Each
   generated text passes the write guard (`parse_proposed`), which allows only the custom types that bookbot writes.
 
-### The csv, ofx and evm connectors
+### The csv, ofx, qif, evm and prices connectors
 
-- **File connectors** (`csv`, `ofx`) read only the files that match the `files` globs of the step. They make no
-  request and read no secret. The text of each file goes into the raw snapshot, with the same rules as above (0600,
-  not in git, `raw_keep_days`). A file over `max_file_mb` is not read.
+- **File connectors** (`csv`, `ofx`, `qif`) read only the files that match the `files` globs of the step. They make
+  no request and read no secret. The text of each file goes into the raw snapshot, with the same rules as above
+  (0600, not in git, `raw_keep_days`). A file over `max_file_mb` is not read.
 - **OFX account numbers.** The account key is the type and the last 4 characters of the number (`account_digits`).
   The full number is not written to `sources.yaml`, the ledger or the step report. The raw snapshot holds the file
   as it is.
@@ -266,6 +286,10 @@ can read the balances and lines of each connected account until it is revoked at
   runner asks the explorer nothing.
 - Only the tokens in `tokens` are read. A token that is not in the list and a transfer of zero (address poisoning)
   are counted, not posted. Text from the chain is data, like text of the bank.
+- **`prices`** (opt-in) fetches public European Central Bank foreign-exchange rates from `api.frankfurter.dev`
+  (`/v2/rates`, `providers=ECB`). It requires `https` on port 443, refuses credentials in the URL and never follows
+  redirects. Requests contain only the configured ISO currency codes and date range — no account names, payees,
+  amounts or secrets.
 
 ## Plugins
 
@@ -285,9 +309,10 @@ cannot sandbox it. What bookbot controls is exposure:
 - **Names are kept.** A plugin cannot take a namespace of bookbot, the name of an operation that exists, or its MCP
   tool name (`a.b_c` and `a_b.c` are both `a_b_c`); such an operation is refused, alone, with a message that names
   both owners.
-- **The plugins of bookbot.** `simplefin`, `csv` and `ofx` ship with bookbot and are on in each repo, with the
-  surfaces of their manifests; `enabled: false` turns one off, and `surfaces:` narrows it. `evm` is experimental and
-  off until `books.yaml` lists it (`plugins: {evm: {}}`): it sends wallet addresses to an explorer.
+- **The plugins of bookbot.** `simplefin`, `csv`, `ofx` and `qif` ship with bookbot and are on in each repo, with
+  the surfaces of their manifests; `enabled: false` turns one off, and `surfaces:` narrows it. `evm` (experimental;
+  sends wallet addresses to an explorer) and `prices` (sends currency codes and date ranges to `api.frankfurter.dev`)
+  are off until `books.yaml` lists them (`plugins: {evm: {}}` or `plugins: {prices: {}}`).
 - **Code from a file.** `connector: package.module:Class` in `sources.yaml` is imported only when `sources.yaml`
   belongs to the current user (as `books.yaml`).
 - **What it does not cover.** Malicious code in a package you install. Pin the versions (`version:` in `books.yaml`,
@@ -300,7 +325,9 @@ The MCP audit database is made with mode 600, in a new folder with mode 700: it 
 The token store is written with mode 600 (it holds hashes only). The files of `bookbot init` hold no secret and
 follow your umask. The log of a background run is mode 600. The saved answers of a connector are mode 600 in a
 folder of mode 700. `bookbot mcp setup` keeps a copy of each client config that it changes, with mode 600
-(`*.bookbot-backup-*`, in the starter `.gitignore`). `bookbot doctor` writes nothing and never shows a secret.
+(`*.bookbot-backup-*`, in the starter `.gitignore`). `bookbot doctor` writes nothing and never shows a secret. On
+Windows, POSIX mode bits do not restrict NTFS permissions; keep the books folder inside your own Windows user
+profile (`%USERPROFILE%`) rather than a shared or cloud-synced directory.
 
 A whole-file write goes to a temp file with a random name in the same folder, then replaces the file in one step.
 A reader never sees half a file, and a symlink at the path is replaced, not followed. Files that are appended to or

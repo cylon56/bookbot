@@ -37,6 +37,28 @@ dependency.
   `tests/bookbot/test_golden_corpus.py`, which asks beanquery the same questions in BQL and wants the numbers of the
   custom dashboards, `export.summary` and `bookbot view` to agree to the cent.
 
+Docs for a person who is new to all of this:
+
+- `docs/setup-with-claude.md`, and the `books-setup` skill that `bookbot init` writes, cover macOS, Linux and native
+  Windows from start to end: the commands that differ, the safe for secrets of each system, `%USERPROFILE%\books`
+  outside OneDrive, and Windows tested in CI, not yet by hand (an ARM PC uses WSL). Two setups: Solo, and a helper
+  for a household owner (`init --household`, `bookbot shortcut`, and `bookbot mcp lock-household` as the last step).
+  Bank and app exports (the 16 CSV presets, OFX, QFX, QIF with `transfer_account`, `mappings` and `mapping.set`, no
+  PDF statements), SimpleFIN with a clean cutover (`until` on the CSV step, before the first 14-day window), the
+  monthly routine through the bounded tools (`review.decide`, `tx.edit`, `tx.add`, `accounts.add`, `rules.add`,
+  `mapping.set`, `dashboards.save`, `export.summary`, `changes.undo`) in place of file edits, `bookbot view` and
+  `bookbot fava --read-only`, and Claude with Chrome (only on pages that cannot write, in a Chrome profile with no
+  bank, email or password-manager sign-in; never on a bank or SimpleFIN site). New `docs/two-devices.md`: one primary device, a one-way backup, never a synced folder, a read-only view
+  on the second device, and how to move the primary device. The README, `docs/README.md`, `docs/agents.md` and
+  `docs/personal-finance-guide.md` follow. Native Windows in these docs: CI (Python 3.13) runs the locks, writes and
+  their rollback, the edit tools, the Credential Manager, the MCP token store and `bookbot mcp client-check`,
+  mappings, custom dashboards, `init --demo` and `check.all`; `bookbot fava`, `view`, `export` and `shortcut`,
+  `init --household`, `lock-household` and the connectors have not run on Windows yet.
+- `.claude/settings.json` of a new repo denies each `Bash(...)` pattern for Claude Code's `PowerShell` tool too
+  (`PowerShell(*--no-dry-run*)`, `PowerShell(*periods.lock*)`, `PowerShell(*snapshot.write*)`,
+  `PowerShell(*mcp token*)`, ...). Add them to an existing repo whose owner uses Claude Code on Windows. Pattern
+  rules are a speed bump; `bookbot mcp lock-household` denies both tools whole.
+
 Connectors: more CSV presets, a QIF connector and an exchange-rate connector. Still no new dependency; every test is
 offline.
 

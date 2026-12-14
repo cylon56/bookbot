@@ -35,7 +35,7 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 | `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the backups of `bookbot mcp setup`, the load cache, secrets. |
 | `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`, with no token: the server reads it from the keychain (`books.yaml mcp.token`). `bookbot mcp setup` writes the full path of the command. |
 | `.pre-commit-config.yaml` | A hook that runs `bookbot check.all --no-commands` before each commit. |
-| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token`, and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
+| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token` (through its Bash or its PowerShell tool), and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
 | `.claude/skills/books-setup/SKILL.md` | A Claude Code skill: how to guide an owner who is new to this through a setup task (add a bank, import a file, connect Claude). It names `docs/setup-with-claude.md` of this version. |
 
 It also makes the folder `inbox/` (not in git): put each export of a bank or an app in `inbox/<source>/`.

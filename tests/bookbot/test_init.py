@@ -159,6 +159,22 @@ def test_the_agent_cannot_edit_settings_local_json(tmp_path):
     assert "Edit(.claude/settings.local.json)" in deny and "Edit(.claude/settings.json)" in deny
 
 
+def test_each_bash_deny_rule_has_a_powershell_twin(tmp_path):
+    """Claude Code on Windows can run commands with its PowerShell tool as well as Bash. Each Bash pattern rule of the
+    starter settings has the same rule for PowerShell, so neither tool can run a real write, a lock, a snapshot or a
+    token command. (A pattern rule is a speed bump; bookbot mcp lock-household denies both tools whole.)"""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    deny = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    bash = [rule[len("Bash("):] for rule in deny if rule.startswith("Bash(")]
+    shell = [rule[len("PowerShell("):] for rule in deny if rule.startswith("PowerShell(")]
+    assert bash and bash == shell
+    for rule in ("PowerShell(*--no-dry-run*)", "PowerShell(*periods.lock*)", "PowerShell(*snapshot.write*)",
+                 "PowerShell(*mcp token*)"):
+        assert rule in deny
+    assert len(deny) == len(set(deny))
+
+
 @pytest.mark.parametrize("how", ["flag", "uv.lock", "pyproject.toml"])
 def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     root = tmp_path / "books"

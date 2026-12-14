@@ -12,8 +12,14 @@ pen.**
 
 [Start with Claude](#start-with-claude) · [Five-minute demo](#terminal-demo) · [Keep it local](#keep-it-local)
 
-<sub>macOS and Linux. Native Windows comes in the next release, tested in CI (Python 3.13) and not yet by hand; WSL
-works too ([docs/agents.md](docs/agents.md#windows)).</sub>
+<sub>macOS and Linux. Native Windows (Intel and AMD, Python 3.11 to 3.14) comes in the next release: CI tests its
+core on Windows, and it is not yet tested by hand. WSL works too, also on ARM
+([docs/agents.md](docs/agents.md#windows)).</sub>
+
+> **This README describes the upcoming release** (`Unreleased` in [CHANGELOG.md](CHANGELOG.md)). Until it is
+> tagged, `@v0.5.0` installs v0.5.0: 2 CSV presets, no Windows, `--household`, `view`, `export`, `fava`, `shortcut`,
+> `qif` or `lock-household` ([v0.5.0 docs](https://github.com/cylon56/bookbot/tree/v0.5.0)). Install from this
+> branch to try them.
 
 ## See your month
 
@@ -38,14 +44,13 @@ so far is $1,808 below the same months of 2024.
 
 - **The files are the export.** Your books are Beancount files: plain text, double-entry, an open format. No
   account, no cloud, no subscription.
-- **Your rules get first pass.** Bring CSV, OFX or QFX files, a Mint or Rocket Money export, or an optional paid
-  SimpleFIN feed. An import ID from each source skips lines already booked. A line that no rule knows gets the flag
-  `!`. bookbot does not guess.
+- **Your rules get first pass.** Bring CSV exports (presets for 16 banks and apps, from Chase to YNAB), OFX, QFX or
+  QIF files, or an optional paid SimpleFIN feed. An import ID from each source skips lines already booked. A line
+  that no rule knows gets the flag `!`. bookbot does not guess.
 - **Change models without moving your books.** bookbot calls no AI model. It speaks MCP, an open standard. Use
   Claude, OpenCode, Codex, a local model on Ollama, or no AI at all.
-- **You approve the import.** You see a preview first. Then you type `REFRESH` in a form from the bookbot server
-  (named `books`, or `bookbot` in Claude Desktop), which your AI app shows to you, not to the model. Never type it in
-  the chat. A client with no form gets a refusal.
+- **You approve each change.** An import, an edit, a rule or an undo shows a preview first. Then you type its word
+  (`REFRESH`, `DECIDE`, ...) in a form from the bookbot server, which your AI app shows to you, not to the model. Never type it in the chat. A client with no form gets a refusal.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
@@ -66,6 +71,8 @@ explains each step. You decide.
 - **Demo first.** You can stop after the demo.
 - **Before real data,** read [What stays local](#what-stays-local).
 - **Keep command approvals on.** Never paste a password, a bank login or a token.
+- **For someone else?** A household book (`init --household`) adds plain accounts, double-click launchers and
+  plain-words skills, then locks Claude Code down ([docs/init.md](docs/init.md#a-household---household)).
 
 Claude Code is tested and shows the form. Claude Desktop is not tested: keep it read-only until you check
 its form ([docs/mcp.md](docs/mcp.md)).
@@ -74,8 +81,8 @@ its form ([docs/mcp.md](docs/mcp.md)).
 <summary>The Terminal steps, one at a time</summary>
 
 **1. Open Terminal.** On a Mac, press <kbd>⌘</kbd> <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>. On
-Linux, open your terminal app. On Windows, set up WSL first ([docs/agents.md](docs/agents.md#windows)), then open
-Ubuntu.
+Linux, open your terminal app. On Windows (with the release after v0.5.0), open PowerShell; on an ARM PC, or with
+v0.5.0, set up WSL first and open Ubuntu ([docs/agents.md](docs/agents.md#windows)).
 
 **2. Install Claude Code.** It is a different program from the Claude app, but it uses the same plan and the same
 sign-in. This line is Anthropic's official installer, from [claude.com/claude-code](https://claude.com/claude-code).
@@ -84,6 +91,8 @@ Copy it, paste it in Terminal (<kbd>⌘</kbd> <kbd>V</kbd> on a Mac), and press 
 ```
 curl -fsSL https://claude.ai/install.sh | bash
 ```
+
+In Windows PowerShell, the line is `irm https://claude.ai/install.ps1 | iex`.
 
 Close the Terminal window (<kbd>⌘</kbd> <kbd>W</kbd>) and open a new one. On a Mac, if the new window says
 `command not found: claude` at step 3, paste this line, press Return, and try step 3 again:
@@ -96,6 +105,12 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile && exec zsh -l
 
 ```
 mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+```
+
+In Windows PowerShell, the start of the line differs. The books go in `C:\Users\<you>\books`, outside OneDrive:
+
+```
+mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.5.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 That is the only line you paste to start. The first time, Claude Code asks you to pick colors (any choice is fine)
@@ -115,9 +130,10 @@ usage limit, nothing is broken: wait until the time it shows, then continue.
 | 3 | Asks about your banks and cards (names only), where your transactions come from, and the start date. | Answer. |
 | 4 | Makes your books in `~/books`, with your accounts. | Check the account list. |
 | 5 | Is instructed to read only the shape of your bank file (columns and categories, no amounts). Proposes a mapping and shows a test run. | Put the file in `inbox`. Approve the mapping. |
-| 6 | Gives you two commands that connect Claude to your books. | Run them: type `!`, paste, press Return. The token goes straight into your keychain. Claude never sees it. |
+| 6 | Gives you the commands that connect Claude to your books. | Run them: type `!`, paste, press Return. If there is a token, it goes straight into your keychain. Claude never sees it. |
 | 7 | Asks bookbot to import the file. | Read the test run in the form from bookbot, and type `REFRESH`. |
 | 8 | Shows the lines that no rule could place, with a proposal for each. | Decide. When a decision repeats, Claude proposes a rule and you approve it. |
+| 9 | For a household: shows the launchers and the lock-down, and gives you their commands. | Run them. Then Claude in that folder cannot run commands, change files or use the web. |
 
 Claude follows [docs/setup-with-claude.md](docs/setup-with-claude.md). Read it first if you like: it lists what
 Claude must never do.
@@ -130,14 +146,14 @@ Claude must never do.
 
 For people at ease with a terminal. You need git and [uv](https://docs.astral.sh/uv/), which brings its own Python.
 
-| | macOS | Linux |
-|---|---|---|
-| git | `xcode-select --install` | `sudo apt install git` (Debian, Ubuntu) |
-| uv | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | the same line |
-| Open a page | `open http://127.0.0.1:5077` | `xdg-open http://127.0.0.1:5077` |
+| | macOS | Linux | Windows (next release) |
+|---|---|---|---|
+| git | `xcode-select --install` | `sudo apt install git` | `winget install --id Git.Git -e` |
+| uv | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | the same line | `irm https://astral.sh/uv/install.ps1 \| iex` |
 
 **The name `bookbot` on PyPI is another project: never run `pip install bookbot`.** The package is
-`bookbot-ledger`, and it is not on PyPI yet. Install it from the version tag:
+`bookbot-ledger`, and it is not on PyPI yet. Install it from the version tag (these blocks are for macOS, Linux or
+Git Bash; in PowerShell, one line per command, `;` for `&&`):
 
 ```
 uv tool install --with-executables-from beancount,beanquery,fava \
@@ -152,11 +168,12 @@ bookbot init mybooks --demo
 cd mybooks
 git init && git add -A && git commit -m "bookbot init --demo"
 bookbot check.all
-fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
+bookbot fava             # Fava on 127.0.0.1, port 5077 or the next free one
+# with v0.5.0:          fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 ```
 
-`check.all` prints one JSON line with `"ok": true`. Open <http://127.0.0.1:5077> and choose **Dashboards** in the
-sidebar. Ctrl-C stops Fava.
+`check.all` prints one JSON line with `"ok": true`. `bookbot fava` opens the **Dashboards** page in your browser.
+Ctrl-C stops Fava.
 
 **Try breaking last year.** 2024 is locked. In any text editor, change a payee (a text in quotes) in
 `books/personal/years/2024.beancount`, and save. Then:
@@ -176,6 +193,9 @@ The Bookbot page runs operations from buttons. It loads code, so `init` does not
 echo '2024-01-01 custom "fava-extension" "bookbot.fava.ops_ext"' >> books/personal/accounts.beancount
 ```
 
+In Windows PowerShell 5.1, add that line with a text editor instead: its `>>` writes UTF-16, which breaks a
+`.beancount` file.
+
 The buttons run dry runs only, until you set `fava: {writes: true}` in `books.yaml`. Read [SECURITY.md](SECURITY.md)
 first. Use port 5077: port 5000, Fava's default, is often taken by AirPlay on a Mac.
 
@@ -189,9 +209,13 @@ uv run bookbot init .
 `bookbot init` sees the project and writes `.mcp.json` and `.pre-commit-config.yaml` with `uv run ...`
 ([docs/init.md](docs/init.md)).
 
-- Python 3.11 or later, on Linux or macOS. Native Windows is in the next release: CI tests Python 3.13 there
-  (Beancount 3.2.3 has `win_amd64` wheels for Python 3.11 to 3.14). v0.5.0 needs WSL there
-  ([docs/agents.md](docs/agents.md#windows)).
+- Python 3.11 or later, on Linux or macOS. Native Windows is in the next release (Beancount 3.2.3 has `win_amd64`
+  wheels for Python 3.11 to 3.14, so add `--python 3.13` after `uv tool install`; an ARM PC uses WSL). v0.5.0 needs
+  WSL there ([docs/agents.md](docs/agents.md#windows)).
+- On Windows, CI runs Python 3.13: the file locks, writes and their rollback, the edit tools, the Credential
+  Manager, the MCP token store and `bookbot mcp client-check`, mappings, custom dashboards, `init --demo` and
+  `check.all`. Not yet run on Windows: `bookbot fava`, `view`, `export` and `shortcut`, `init --household`,
+  `lock-household`, and the connectors.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 
@@ -206,15 +230,16 @@ uv run bookbot init .
 OpenCode or `ollama launch claude`. Your books go to no model provider. It is slower, and best for the routine. A
 full local session is not tested yet.
 
-**Another cloud agent.** These are not local. Codex CLI, GitHub Copilot and Goose document the form (MCP form
-elicitation), but they are not tested with bookbot yet. OpenCode's config is checked. Without a form, you make each
-change on the command line ([docs/agents.md](docs/agents.md)).
+**Another cloud agent.** These are not local. Codex CLI, GitHub Copilot and Goose document the form, but are not
+tested with bookbot yet; OpenCode's config is checked. Without a form, you make each change on the command line
+([docs/agents.md](docs/agents.md)).
 
 <details>
 <summary>Connect an agent over MCP yourself</summary>
 
-`init` wrote `.mcp.json`: an MCP server named `books` that runs `bookbot-mcp --root .`. On macOS and Linux, its
-token lives in your keychain, and no file or environment variable holds it. On WSL without a keychain, use an
+`init` wrote `.mcp.json`: an MCP server named `books` that runs `bookbot-mcp --root .`. Its token lives in your
+computer's safe for secrets (the macOS Keychain, the Linux Secret Service, or the Windows Credential Manager), and no
+file or environment variable holds it. On WSL without a keychain, use an
 environment variable ([docs/agents.md](docs/agents.md#windows)).
 
 ```
@@ -225,7 +250,9 @@ bookbot mcp setup --client claude-code --no-dry-run
 
 The clients are `claude-code`, `claude-desktop`, `opencode` and `generic`. Start the agent in `mybooks` and ask:
 "Call whoami, then run check_all." If the server cannot start, it serves one tool, `setup_problem`, that says why.
-[docs/mcp.md](docs/mcp.md) has a test for your client.
+`bookbot mcp client-check` starts the real MCP server on a copy of the demo book (`--root .`: a copy of your books)
+and proves its promises with a scripted MCP client; it does not test your AI app's form. [docs/mcp.md](docs/mcp.md)
+has a test for your client.
 
 </details>
 
@@ -250,22 +277,26 @@ undo.</sub>
   refresh.
 - **At close.** Only you lock a period, with `bookbot periods.lock` in your terminal: no MCP tool, no Fava button.
   The lock holds a SHA-256 fingerprint. A snapshot of closed periods must also agree ([docs/locks.md](docs/locks.md)).
-- **History.** The books live in git. A refresh can commit its result, and the guided import does. A commit holds
-  only allowlisted files. The MCP server keeps its own audit log.
+- **History.** The books live in git. A commit holds only allowlisted files, an undo is a new commit, and the MCP
+  server keeps its own audit log.
 
 bookbot is bookkeeping software, not tax or accounting advice.
 
 ## What stays local
 
-Your books stay on your computer, and in your git remote if you add one. bookbot has no cloud service (its MCP
-server runs locally on your computer). CSV and OFX imports make no request. SimpleFIN and EVM steps talk only to
-their own service.
+Your books stay on your computer, and in your git remote if you add one. bookbot has no cloud service: its MCP
+server runs on your computer. File imports (CSV, OFX, QFX, QIF) make no request. SimpleFIN, EVM and exchange-rate
+steps talk only to their own service.
 
 With a cloud AI, the model provider (for Claude, Anthropic) sees each tool result: balances, payees, amounts.
 `--read-only` does not change that. With a local model, your books go to no model provider.
 
 The typed word guards writes through MCP, not commands or file edits by the agent: your agent's approvals guard
 those. [SECURITY.md](SECURITY.md) explains each guard and its limits.
+
+`bookbot view` and `bookbot export` make a read-only page and a CPA pack
+([docs/export-and-view.md](docs/export-and-view.md)). Use Claude in Chrome only on read-only pages, in a profile with
+no bank sign-in ([why](docs/setup-with-claude.md#using-claude-with-chrome-optional)).
 
 ## When to use something else
 
@@ -274,13 +305,13 @@ those. [SECURITY.md](SECURITY.md) explains each guard and its limits.
 - **Only questions about your spending:** Claude's Personal Finance reads, but keeps no books.
 - **Plain-text books, nothing more:** Beancount and Fava alone, or hledger.
 
-bookbot is for one person or one small business, on one computer. At tax time, keep your bank statements: they
-stay the source.
+bookbot is for one person or one small business, on one computer ([two computers](docs/two-devices.md)). At tax
+time, keep your bank statements: they stay the source.
 
 ## Already have a ledger?
 
 Point `books.<id>.main` in `books.yaml` at your main file ([docs/config-reference.md](docs/config-reference.md)).
-A refresh commits only the files listed in `writes` (other modified files are reported and not committed).
+A refresh commits only the files listed in `writes`.
 `bookbot report.determinism` shows, by month, how many imported lines a rule posted and how many a person decided.
 
 The command line, the MCP server and the Fava page call the same typed operations and return the same JSON. Plugins
@@ -289,9 +320,12 @@ add operations and connectors ([docs/plugins.md](docs/plugins.md), [`examples/bo
 ## Docs
 
 - [All docs](docs/README.md) · [Concepts](docs/concepts.md) ·
-  [Personal finance guide](docs/personal-finance-guide.md) · [Config reference](docs/config-reference.md)
+  [Personal finance guide](docs/personal-finance-guide.md) · [Config reference](docs/config-reference.md) ·
+  [Two devices](docs/two-devices.md)
 - Data: [Connectors](docs/connectors.md) ([CSV](docs/connectors/csv.md), [OFX](docs/connectors/ofx.md),
-  [QIF](docs/connectors/qif.md), [Prices](docs/connectors/prices.md), [EVM](docs/connectors/evm.md)) · [Dashboards](docs/dashboards.md) · [Locks](docs/locks.md) · [Init](docs/init.md)
+  [QIF](docs/connectors/qif.md), [ECB exchange rates](docs/connectors/prices.md), [EVM](docs/connectors/evm.md)) ·
+  [Dashboards](docs/dashboards.md) · [Export and view](docs/export-and-view.md) · [Locks](docs/locks.md) ·
+  [Init](docs/init.md)
 - Agents: [Any agent or none](docs/agents.md) · [MCP](docs/mcp.md) · [Setup with Claude](docs/setup-with-claude.md) ·
   [Host kit](docs/host-kit.md)
 - Project: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md)

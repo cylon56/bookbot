@@ -95,7 +95,7 @@ The ledger is the state. There is no side database. A run on another machine giv
 
 ## Data mappings: a file the owner can change
 
-The `accounts`, `categories` (csv) and `ignore_accounts` of a step can also come from a data-only mappings file, so
+The `accounts`, `categories` (csv and qif) and `ignore_accounts` of a step can also come from a data-only mappings file, so
 that the owner (or an agent, with the owner's word) can say "this bank account is my checking account" or "this
 category is groceries" without a change of `sources.yaml`, which is code. The step names the file with the option
 `mappings` (a `.yaml` path inside the repo, from its root):
@@ -126,7 +126,7 @@ time the entry of the step is merged into its options: the inline options win (a
 maps, with the same text, or a category that it maps, in any case, keeps its inline target: only categories ignore
 case), and the ignore lists are joined. No file yet, or no entry for the step: the inline options alone. A file that is
 not valid, or a path that leads out of the repo (a link), stops the step with an error that names it. `categories` apply
-to a `csv` step only.
+to a `csv` or a `qif` step only (in another step, they stop the step with an error).
 
 ```
 bookbot mapping.list                                       # inline and file mappings of each connector step

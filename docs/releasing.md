@@ -122,9 +122,13 @@ gh repo edit cylon56/bookbot \
    - In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)`. Start the part with one or two
      sentences: what the version is for, and whether the lock digests, the month digests of the snapshot and the
      run log text changed. Put "Changes that a repo must act on" first.
-   - The install lines of the docs name the new tag: `grep -rn '@v[0-9]' README.md docs` shows `@vX.Y.Z` only. The
-     paste-in prompt of the README and the skill that `bookbot init` writes fetch `docs/setup-with-claude.md` of
-     that tag.
+   - The install lines and the raw links of the docs name the new tag:
+     `grep -rnE '@v[0-9]|/v[0-9][0-9.]*/docs/' README.md docs` shows `vX.Y.Z` only. The paste-in prompts of the
+     README (macOS and Linux, and PowerShell) and the skill that `bookbot init` writes fetch
+     `docs/setup-with-claude.md` of that tag.
+   - Remove the notes for the time before the tag: `grep -rniE 'upcoming release|next release|after v?0\.[0-9]'
+     README.md docs` lists them (the "Which version?" note of `docs/setup-with-claude.md`, the note at the top of the
+     README, and "Windows (next release)"). Say what the released version does instead.
 3. Check on your machine:
 
    ```

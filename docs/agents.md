@@ -125,6 +125,11 @@ that undo a failed refresh, and git. The agent's own guards are yours to set:
   ```
 
 - **Never paste a secret in the chat** (a bank password, a token). Secrets go from your terminal into the keychain.
+- **A browser agent (Claude in Chrome) sees only pages that cannot write:** `bookbot fava --read-only` or the
+  `bookbot view` page, never Fava with its editor or with `fava: {writes: true}`. Use a Chrome profile with no bank,
+  email or password-manager sign-in, and give the extension that one page only: payees on the page come from bank
+  files, and are untrusted text. Never open a signed-in bank or SimpleFIN tab with a browser agent. See
+  [Using Claude with Chrome](setup-with-claude.md#using-claude-with-chrome-optional).
 
 ## The guided setup with another agent
 
@@ -173,7 +178,11 @@ there only (or with `BOOKBOT_TRUST_ROOT=1`). CI tests it on `windows-latest` wit
 `win_amd64` wheels for Python 3.11 to 3.14); it is not yet tested by hand. `bookbot mcp client-check` proves the MCP
 side on your machine. A pipeline step or a check command must be a Windows program (no `sh -c`). Pick one path for
 each books folder: native Windows (byte locks) and WSL (`flock`) do not see each other's locks, so a run in one and a
-write in the other at the same time are not kept apart.
+write in the other at the same time are not kept apart. The setup guide has the Windows commands
+([setup-with-claude.md](setup-with-claude.md#your-computer-macos-linux-or-windows)); a Windows PC with an ARM
+processor uses WSL. Books on two computers: [two-devices.md](two-devices.md). Claude Code on Windows has a
+`PowerShell` tool beside `Bash`: the starter `.claude/settings.json` denies the same command patterns for both. A
+pattern rule is a speed bump, not a wall, until `bookbot mcp lock-household` denies both tools whole.
 
 With v0.5.0, or if you prefer Linux tools, use WSL (the Windows Subsystem for Linux): it runs Ubuntu inside Windows.
 This path is not tested yet. In short:

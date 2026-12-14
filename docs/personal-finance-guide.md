@@ -1,5 +1,9 @@
 # Keep your personal finances with bookbot
 
+> **This is the terminal guide, for power users.** You type each command and edit the files yourself. New to the
+> terminal, or setting up books for someone else? Use the guided setup instead: an agent follows
+> [setup-with-claude.md](setup-with-claude.md) with you, on macOS, Linux or Windows.
+
 This guide takes you from an empty folder to personal books in Beancount that import your bank files, ask you about
 the lines that no rule can decide, close each month, and let an agent help without letting it write alone.
 

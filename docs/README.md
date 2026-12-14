@@ -10,13 +10,17 @@ terminal, else the quickstart.
 - [`agents.md`](agents.md): use bookbot with any AI agent (OpenCode, Codex, Copilot, ...), a local model, or none;
   and the paths for Windows (native, or WSL).
 - [`setup-with-claude.md`](setup-with-claude.md): the guide for an agent that sets up the books with a person who is
-  new to this. The paste-in prompt of the README fetches it.
+  new to this, on macOS, Linux or Windows: alone, or a helper for a household. Bank exports and SimpleFIN, the
+  guided monthly routine, and Claude with Chrome. The paste-in prompt of the README fetches it.
+- [`two-devices.md`](two-devices.md): two computers (Linux and Windows, or a Mac) without merge conflicts: one primary
+  device, a one-way backup, a read-only view on the other, and how to move the primary device.
 - [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.
 - [`dashboards.md`](dashboards.md) (0.5): the starter dashboards in Fava that `init` writes. What each page shows,
   how the numbers are made, and how to change them.
 - [`export-and-view.md`](export-and-view.md): a summary of a year for your CPA (`export.summary`, `bookbot export`:
   CSV files and a printable page) and `bookbot view`, a read-only page of the books with no server.
-- [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step. The account tree, history
+- [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step, in a terminal (the guide
+  for power users). The account tree, history
   from bank files, rules, balance assertions, the monthly close, the year lock, Fava, agents, scheduling, backups.
 
 ## Reference
@@ -26,8 +30,9 @@ terminal, else the quickstart.
 - [`locks.md`](locks.md): `periods.lock`, `periods.list`, relocks, and the load cache.
 - [`mcp.md`](mcp.md): the MCP server, its tokens, the setup of Claude Code and Claude Desktop, and the audit log.
 - [`connectors.md`](connectors.md) (0.5): connector steps. SimpleFIN bank sync, and the pages of
-  [`csv`](connectors/csv.md), [`ofx`](connectors/ofx.md), [`qif`](connectors/qif.md), [`prices`](connectors/prices.md)
-  and [`evm`](connectors/evm.md).
+  [`csv`](connectors/csv.md) (16 presets of banks and apps), [`ofx`](connectors/ofx.md) (OFX and QFX),
+  [`qif`](connectors/qif.md) (Quicken, Microsoft Money, GnuCash), [`prices`](connectors/prices.md) (the exchange rates
+  of the European Central Bank) and [`evm`](connectors/evm.md).
 - [`plugins.md`](plugins.md) (0.5): turn a plugin on, see what is wrong, write one. The API in `bookbot.api`. An
   example plugin: [`../examples/bookbot-hello`](../examples/bookbot-hello).
 - [`host-kit.md`](host-kit.md) (0.5): for a repo with its own MCP server or ingestion engine. The names in

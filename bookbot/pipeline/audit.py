@@ -17,6 +17,7 @@ its people, and it knows the gap: there, a commit that carries any well-formed s
 
 import datetime as dt
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -53,17 +54,18 @@ class AuditOut(BaseModel):
     commits: int
     violations: list[Violation]
     more_violations: int = 0
+    note: str = ""  # A repo with no sources.yaml: there is no allowlist, so no commit is a violation.
 
 
 def _git(root: Path, *args: str) -> str:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120, check=False)
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120, check=False, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise OpError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
     return r.stdout
 
 
 def audit_commits(root: Path, allowed, since_days: int = 8, authors: list[str] | None = None,
-                  today: dt.date | None = None, trust: list[str] | tuple[str, ...] = ()) -> AuditOut:
+                  today: dt.date | None = None, trust: Sequence[str] = ()) -> AuditOut:
     """The commits of the last since_days that match, and those that changed a path outside `allowed(path)`.
     trust: the signature statuses, of E and U, that are not audited (see the module text). Default: none."""
     unknown = sorted(set(trust) - set(TRUSTABLE))
@@ -92,6 +94,17 @@ def audit_commits(root: Path, allowed, since_days: int = 8, authors: list[str] |
 
 @op("audit.commits", AuditIn, AuditOut, ui="Audit commits")
 def audit_commits_op(inp: AuditIn) -> AuditOut:
-    """List the commits of the last days that changed a path outside the commit allowlist of sources.yaml. It reads git only."""
+    """List the commits of the last days that changed a path outside the commit allowlist of sources.yaml. It reads
+    git only. A repo with no sources.yaml has no pipeline and no allowlist: it counts the commits, and none is a
+    violation."""
+    from bookbot.config import find_root
+    from bookbot.pipeline.sources import SOURCES_NAME
+
+    folder = find_root(Path(inp.root) if inp.root else None)
+    if not (folder / SOURCES_NAME).is_file():
+        out = audit_commits(folder, lambda path: True, inp.since_days, inp.authors)
+        return out.model_copy(update={"note": f"no {SOURCES_NAME} in this repo, so there is no commit allowlist: "
+                                              f"{out.commits} commit(s) of the last {inp.since_days} days were "
+                                              "counted, and none is a violation"})
     folder, pipeline = _load(inp.root)
     return audit_commits(folder, pipeline.allowed, inp.since_days, inp.authors, trust=pipeline.pipeline.audit_trust)

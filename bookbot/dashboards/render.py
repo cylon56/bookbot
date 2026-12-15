@@ -29,7 +29,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from bookbot.dashboards.build import esbuild_command, find_npx, node_env
+from bookbot import platform
+from bookbot.dashboards.build import esbuild_command, find_npx, node_env, node_names
 
 HOST = "127.0.0.1"
 NODE_DIR = Path(__file__).resolve().parent / "node"
@@ -51,34 +52,36 @@ def render_env(npx):
 
 
 def find_node(npx):
-    """The node command: on PATH, or next to npx."""
-    return shutil.which("node") or str(Path(npx).parent / "node")
+    """The node command: on PATH, or next to npx (node.exe on Windows)."""
+    return shutil.which("node") or str(Path(npx).parent / node_names()[0])
 
 
 class FavaProcess:
-    """A read only Fava on a free port. stop() ends the whole process group, so that no child stays.
+    """A read only Fava on a free port. stop() ends the whole process group (on Windows the process tree), so that no
+    child stays.
 
     Raise FavaUnavailable when fava is not installed, RuntimeError when it does not start.
     """
 
     def __init__(self, ledgers, log, cwd=None):
-        binary = Path(sys.executable).parent / "fava"
-        found = str(binary) if binary.exists() else shutil.which("fava")
+        from bookbot.launch import fava_command
+
+        found = fava_command()  # fava (fava.exe on Windows) next to this Python, else on the PATH.
         if not found:
             raise FavaUnavailable("fava is not installed here")
         self.port = free_port()
         self.base = f"http://{HOST}:{self.port}"
-        self.log = open(log, "w")  # Closed in stop().
+        self.log = open(log, "w", encoding="utf-8", newline="\n")  # Closed in stop().
         self.log_path = log
         self.proc = subprocess.Popen(
             [found, "--read-only", "-H", HOST, "-p", str(self.port), *map(str, ledgers)],
-            cwd=cwd, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+            cwd=cwd, stdout=self.log, stderr=subprocess.STDOUT, **platform.group_kwargs(),
         )
         deadline = time.time() + 90
         while time.time() < deadline:
             if self.proc.poll() is not None:
                 self.stop()
-                raise RuntimeError(f"Fava stopped at start: {Path(log).read_text()[-500:]}")
+                raise RuntimeError(f"Fava stopped at start: {Path(log).read_text(encoding='utf-8')[-500:]}")
             try:
                 urllib.request.urlopen(self.base + "/", timeout=2).read()
                 return
@@ -109,6 +112,15 @@ class FavaProcess:
                 if filename.startswith(str(Path(main).resolve().parent))}
 
     def stop(self):
+        if sys.platform == "win32":
+            try:
+                platform.stop_windows_tree(self.proc, 10)
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                self.log.close()
+            return
         try:
             if self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
@@ -138,7 +150,7 @@ def bundle(npx, env, tmp, name, source):
 def start_run(node_bin, env, bundle_path, base, slug, mode="default"):
     return subprocess.Popen(
         [node_bin, str(NODE_DIR / "render_run.mjs"), str(bundle_path), f"{base}/{slug}", mode, "6"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, encoding="utf-8", errors="replace",
     )
 
 

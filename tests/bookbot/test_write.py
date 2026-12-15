@@ -191,6 +191,7 @@ def test_the_guard_checks_come_before_a_validator():
 # The overlay: a temporary copy of a repo with some files changed, for the check of a dry run.
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
 def test_an_overlay_changes_files_in_a_temporary_copy_only_and_is_removed(tmp_path):
     from bookbot.write.overlay import overlay
 

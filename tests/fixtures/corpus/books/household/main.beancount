@@ -1,0 +1,12 @@
+; The example household (golden-oracle corpus; invented data).
+option "title" "Example Household"
+option "operating_currency" "USD"
+
+plugin "bookbot.periods.year_lock"
+
+include "ledger/accounts.beancount"
+include "ledger/prices.beancount"
+include "ledger/locks.beancount"
+include "ledger/closes.beancount"
+include "ledger/2025.beancount"
+include "ledger/2026.beancount"

@@ -39,6 +39,17 @@ def test_operations_lists_each_operation_with_its_schema(client):
     assert rows["check.all"]["ui"] == "Run all checks" and "properties" in rows["check.all"]["input"]
 
 
+def test_operations_lists_the_required_fields_so_the_page_can_ask_for_them(client):
+    """task.run needs `name`: the page draws a box for it (BookbotOps.js). Before, its button sent no name and each
+    click failed with "name: Field required"."""
+    from bookbot import tasks  # noqa: F401  (task.run)
+
+    rows = {o["name"]: o for o in client.get(f"{client.base}/operations", headers=LOCAL).get_json()["operations"]}
+    assert rows["task.run"]["ui"] == "Run task" and rows["task.run"]["required"] == ["name"]
+    assert rows["check.all"]["required"] == []
+    assert all(set(o["required"]) <= set(o["input"].get("properties", {})) for o in rows.values())
+
+
 def test_run_gives_the_same_result_as_the_cli_path(client):
     r = client.post(f"{client.base}/run", headers=POST, json={"name": "check.all", "input": {"commands": False}})
     assert r.status_code == 200
@@ -77,7 +88,7 @@ def test_a_bad_request_is_a_400_with_a_message(client):
 
 def test_the_page_and_its_script_are_served(client):
     page = client.get(f"{client.base}/", headers=LOCAL)
-    assert page.status_code == 200 and b"bookbot-buttons" in page.data
+    assert page.status_code == 200 and b'id="bookbot-result" role="status" aria-live="polite"' in page.data and b"bookbot-write" in page.data
     script = client.get(client.base.replace("/extension/", "/extension_js_module/") + ".js", headers=LOCAL)
     assert script.status_code == 200 and b"onExtensionPageLoad" in script.data
 

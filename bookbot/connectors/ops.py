@@ -20,6 +20,7 @@ import getpass
 import re
 import sys
 from pathlib import Path
+from typing import cast
 
 from pydantic import BaseModel, Field
 
@@ -37,6 +38,7 @@ from bookbot.connectors.post import (
     late_line_causes,
 )
 from bookbot.connectors.run import (
+    StepRun,
     book_of,
     dry_check,
     load_step,
@@ -75,7 +77,7 @@ def _step(root: str | None, step_id: str):
         raise OpError(str(e)) from None
     if step.connector != "simplefin":
         raise OpError(f"step {step_id} does not use the simplefin connector")
-    return folder, pipeline, step, check_options(step.connector, step.options, folder)
+    return folder, pipeline, step, check_options(step.connector, step.options, folder, step.id)
 
 
 def _check_all(folder: Path, book_id: str, failed: list[dict] | None = None):
@@ -103,15 +105,15 @@ def _book_view(folder: Path, pipeline, step, opts):
 
 class ClaimIn(BaseModel):
     step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
-    dry_run: bool = Field(True, description="true: check the token and claim nothing")
-    root: str | None = Field(None, description=ROOT_HELP)
+    dry_run: bool = Field(default=True, description="true: check the token and claim nothing")
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class ClaimOut(BaseModel):
     ok: bool
     claimed: bool = False
     host: str = ""
-    secret: str = Field("", description="the reference where the access URL is stored (never the value)")
+    secret: str = Field(default="", description="the reference where the access URL is stored (never the value)")
     message: str = ""
 
 
@@ -153,7 +155,7 @@ def simplefin_claim(inp: ClaimIn) -> ClaimOut:
 
 class AccountsIn(BaseModel):
     step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
-    root: str | None = Field(None, description=ROOT_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class AccountRow(BaseModel):
@@ -163,7 +165,7 @@ class AccountRow(BaseModel):
     currency: str
     balance: str
     balance_date: str
-    mapped: str = Field("", description="the book account in the step options (or by a remap), or empty")
+    mapped: str = Field(default="", description="the book account in the step options (or by a remap), or empty")
     ignored: bool = False
     remapped_from: list[str] = Field(default_factory=list, description="old ids that a remap gives to this id")
 
@@ -172,9 +174,9 @@ class AccountsOut(BaseModel):
     ok: bool
     accounts: list[AccountRow] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
-    snapshot: str = Field("", description="the saved answer that the list comes from")
-    as_of: str = Field("", description="when the server gave that answer (ISO time)")
-    age_hours: float | None = Field(None, description="how old that answer is, in hours")
+    snapshot: str = Field(default="", description="the saved answer that the list comes from")
+    as_of: str = Field(default="", description="when the server gave that answer (ISO time)")
+    age_hours: float | None = Field(default=None, description="how old that answer is, in hours")
     requests_today: int = 0
     max_requests: int = 0
     message: str = ""
@@ -190,7 +192,7 @@ def _age(as_of: str, now: dt.datetime) -> float | None:
 
 
 def _accounts_from(folder: Path, pipeline, step, opts, path: Path, now: dt.datetime) -> AccountsOut:
-    snap = Snapshot.from_json(path.read_text())
+    snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
     eff, remaps, _ = _book_view(folder, pipeline, step, opts)
     batch = SimpleFIN().normalize(snap, eff.model_copy(update={"accounts": {}, "ignore_accounts": []}))
     budget = Budget(folder / pipeline.pipeline.state_dir, step.id, opts.max_requests_per_day, now.date())
@@ -258,17 +260,17 @@ class RemapIn(BaseModel):
     old: str = Field(description="the account id at the server before the reconnect (the one in the book)")
     new: str = Field(description="the account id at the server now (see simplefin.accounts)")
     dry_run: bool = True
-    root: str | None = Field(None, description=ROOT_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class RemapOut(BaseModel):
     ok: bool
-    entry: str = Field("", description="the entry that is added (or would be)")
+    entry: str = Field(default="", description="the entry that is added (or would be)")
     file: str = ""
-    book_account: str = Field("", description="the book account of the old id, which the new id gets")
-    lines_under_old: int = Field(0, description="imported entries in the book with the old id")
-    new_in_last_answer: bool = Field(False, description="the new id is in the newest saved answer")
-    would_fail: bool = Field(False, description="a dry run: the checks fail on a temporary copy with the entry")
+    book_account: str = Field(default="", description="the book account of the old id, which the new id gets")
+    lines_under_old: int = Field(default=0, description="imported entries in the book with the old id")
+    new_in_last_answer: bool = Field(default=False, description="the new id is in the newest saved answer")
+    would_fail: bool = Field(default=False, description="a dry run: the checks fail on a temporary copy with the entry")
     check_errors: list[str] = Field(default_factory=list, description="the checks that would fail")
     message: str = ""
 
@@ -323,7 +325,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
     seen_new = False
     if last is not None:
         try:
-            batch = SimpleFIN().normalize(Snapshot.from_json(last.read_text()), opts)
+            batch = SimpleFIN().normalize(Snapshot.from_json(last.read_text(encoding="utf-8")), opts)
             seen_new = any(a.id == new for a in batch.accounts)
         except (ConnectorError, ValueError):
             seen_new = False
@@ -337,7 +339,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
                            new_in_last_answer=seen_new)
             note = "" if seen_new else f" Note: {new} is not in the newest saved answer of the step."
             if inp.dry_run:
-                old_text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                old_text = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=SimpleFIN.source)
                 failed = dry_check(folder, pipeline, book, {path: old_text.rstrip("\n") + "\n\n" + entry})
                 if failed:
                     out.ok, out.would_fail = False, True
@@ -348,7 +350,7 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
                 return out
 
             def write() -> None:
-                text = path.read_text() if path.exists() else HEADER.format(source=SimpleFIN.source)
+                text = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=SimpleFIN.source)
                 write_generated(path, text.rstrip("\n") + "\n\n" + entry)
 
             guarded_write([path], write, _check_all(folder, book.id))
@@ -365,10 +367,10 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
 
 class ReplayIn(BaseModel):
     step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
-    raw: str = Field("", description="the snapshot file (default: the newest one of the step). It must be in the "
-                                     "raw folder of the step")
+    raw: str = Field(default="", description="the snapshot file (default: the newest one of the step). It must be "
+                                             "in the raw folder of the step")
     dry_run: bool = True
-    root: str | None = Field(None, description=ROOT_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class ReplayOut(BaseModel):
@@ -376,10 +378,11 @@ class ReplayOut(BaseModel):
     raw: str = ""
     counts: dict[str, int] = Field(default_factory=dict)
     files: list[str] = Field(default_factory=list, description="the files that change (or would change)")
-    preview: str = Field("", description="the start of the text that is added")
+    preview: str = Field(default="", description="the start of the text that is added")
     alerts: list[str] = Field(default_factory=list)
     needs_decision: list[dict] = Field(default_factory=list)
-    would_fail: bool = Field(False, description="a dry run: the checks fail on a temporary copy with the new text")
+    would_fail: bool = Field(default=False,
+                             description="a dry run: the checks fail on a temporary copy with the new text")
     check_errors: list[str] = Field(default_factory=list, description="the checks that would fail")
     message: str = ""
 
@@ -405,8 +408,8 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
                 result = preview
             else:
                 paths = [folder / f for f in preview.files]
-                result = guarded_write(paths, lambda: run_step(folder, pipeline, step, 0, raw=path),
-                                       _check_all(folder, book.id, failed))
+                result = cast(StepRun, guarded_write(paths, lambda: run_step(folder, pipeline, step, 0, raw=path),
+                                                     _check_all(folder, book.id, failed)))
     except LedgerBusy as e:
         return ReplayOut(ok=False, message=str(e))
     except WriteRejected as e:
@@ -429,7 +432,7 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
 
 class StatusIn(BaseModel):
     step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
-    root: str | None = Field(None, description=ROOT_HELP)
+    root: str | None = Field(default=None, description=ROOT_HELP)
 
 
 class AccountState(BaseModel):
@@ -437,8 +440,8 @@ class AccountState(BaseModel):
     name: str
     mapped: str
     balance_date: str
-    last_line: str = Field("", description="the date of the newest imported line in the book")
-    dormant: bool = Field(False, description="no imported line for 45 days or more (a replaced card?)")
+    last_line: str = Field(default="", description="the date of the newest imported line in the book")
+    dormant: bool = Field(default=False, description="no imported line for 45 days or more (a replaced card?)")
 
 
 class StatusOut(BaseModel):
@@ -467,7 +470,7 @@ def simplefin_status(inp: StatusIn) -> StatusOut:
     path = newest_snapshot(raw_dir(folder, pipeline, step.id))
     if path is None:
         return out
-    snap = Snapshot.from_json(path.read_text())
+    snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
     out.last_snapshot, out.last_fetch = path.name, snap.fetched_at
     eff, remaps, idx = _book_view(folder, pipeline, step, opts)
     out.remaps = [f"{old} -> {new}" for old, new in sorted(remaps.pairs.items())]

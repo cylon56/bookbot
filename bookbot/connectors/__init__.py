@@ -8,8 +8,8 @@ A connector has three parts. Only the first one uses the network.
 
 A step names its connector in sources.yaml (`connector: simplefin`) and gives its settings in `options`. The name is
 looked up in this order (load_connector):
-  1. A bare name of a plugin of bookbot (simplefin, csv, ofx; evm when books.yaml lists it), unless books.yaml turns
-     that plugin off.
+  1. A bare name of a plugin of bookbot (simplefin, csv, ofx, qif; evm and prices when books.yaml lists them), unless
+     books.yaml turns that plugin off.
   2. `<plugin>.<name>`: a connector in the manifest of a plugin (bookbot.plugins) that books.yaml turns on.
   3. A bare name in the entry point group `bookbot.connectors`: the older way for a package to add a connector. It
      still works; plugins.doctor says to publish a `bookbot.plugins` manifest in its place.
@@ -31,7 +31,9 @@ service (ImportedTxn.account_ref). When a service gives an account a new id (a r
 the book has under the old ref is a known id under the new one (bookbot.connectors.post.Remaps).
 
 A connector that reads files and needs no secret sets `needs_secret = False`. A line may suggest its other account in
-`extra["to"]` (and say why in `extra["why"]`): the posting code uses it when no rule matches.
+`extra["to"]` (and say why in `extra["why"]`): the posting code uses it when no rule matches. A connector whose
+records are not lines of an account (prices) gives `post_batch(batch, book, root, opts, *, writes, today, idx)`: the
+step calls it in place of the shared posting (bookbot.connectors.run).
 """
 
 from __future__ import annotations
@@ -50,10 +52,15 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from bookbot import bean
+
 GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin manifest is the way now.
-ACCOUNT = re.compile(r"^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$")
+ACCOUNT = bean.ACCOUNT  # The one account rule of bookbot (bookbot.bean): use fullmatch.
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 META_KEY = re.compile(r"^[a-z][a-zA-Z0-9_-]*$")
+# The `mappings` option: a relative POSIX path inside the repo to a .yaml or .yml file, each part plain (no "..", no
+# hidden part, no drive, no backslash).
+MAPPINGS_PATH = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml$")
 
 
 class ConnectorError(Exception):
@@ -177,7 +184,7 @@ class AccountMap(BaseModel):
     @field_validator("account")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
         return v
 
@@ -230,22 +237,34 @@ class PostingOptions(BaseModel):
     pending: Literal["skip", "file"] = "skip"  # file: write pending lines as notes to pending_out.
     pending_out: str = ""
     balances: Literal["verify", "observe", "off"] = "verify"
-    balance_every_days: int = Field(7, ge=1)  # At most one balance entry for an account in this many days.
+    balance_every_days: int = Field(default=7, ge=1)  # At most one balance entry for an account in this many days.
     accounts: dict[str, AccountMap] = Field(default_factory=dict)  # Account id at the service -> book account.
     ignore_accounts: list[str] = Field(default_factory=list)  # Account ids to leave out, with no alert.
     rules: str = ""  # A rule file (YAML, section `rules`), from the repo root. Empty: no rules.
     unmatched_out: str = "Expenses:Uncategorized"  # The other account of money out that no rule matches.
     unmatched_in: str = "Income:Uncategorized"  # The other account of money in that no rule matches.
-    rotation_days: int = Field(3, ge=0)  # A new id with the same account, amount and text within this many days of
-    #                                      a line whose id is gone from the response: a possible duplicate.
+    # A new id with the same account, amount and text within this many days of a line whose id is gone from the
+    # response: a possible duplicate.
+    rotation_days: int = Field(default=3, ge=0)
     timezone: str = ""  # The time zone of the dates (IANA name). Empty: the time zone of this machine.
     known_ids: list[KnownId] = Field(default_factory=list)  # Ids that an older importer wrote (KnownId).
+    # A data-only mappings file (bookbot.connectors.mappings), from the repo root: its entry for this step adds to
+    # `accounts`, `categories` (csv) and `ignore_accounts`. Empty: none.
+    mappings: str = ""
 
     @field_validator("unmatched_out", "unmatched_in")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
+        return v
+
+    @field_validator("mappings")
+    @classmethod
+    def _mappings(cls, v: str) -> str:
+        if v and (not MAPPINGS_PATH.fullmatch(v) or ".." in v.split("/")):
+            raise ValueError("`mappings` is a .yaml path inside the repo, from its root (for example "
+                             "books/personal/rules/mappings.yaml)")
         return v
 
     @field_validator("out")
@@ -259,7 +278,7 @@ class PostingOptions(BaseModel):
 class Connector(Protocol):
     name: ClassVar[str]
     source: ClassVar[str]
-    Options: ClassVar[type[PostingOptions]]
+    Options: ClassVar[type[BaseModel]]
 
     def fetch(self, ctx: FetchContext) -> Snapshot: ...  # ctx.options holds the checked options.
 
@@ -322,7 +341,7 @@ def _target(name: str, root: Path | None) -> str:
                          "plugin is <plugin>.<name>; a connector of the repo is a path package.module:Class")
 
 
-def load_connector(name: str, root: Path | str | None = None) -> type:
+def load_connector(name: str, root: Path | str | None = None) -> type[Connector]:
     """The connector class for a name (see the lookup order at the top), for the repo at root (default: the repo of
     the current folder)."""
     target = _target(name, Path(root) if root else None)
@@ -337,14 +356,22 @@ def load_connector(name: str, root: Path | str | None = None) -> type:
     return cls
 
 
-def check_options(name: str, options: dict, root: Path | str | None = None) -> PostingOptions:
-    """The options of a step, checked by the Options model of its connector."""
+def check_options(name: str, options: dict, root: Path | str | None = None, step: str = "") -> BaseModel:
+    """The options of a step, checked by the Options model of its connector. With the step id and the root, the
+    entry of the step in its `mappings` file (if the options name one and it exists) is merged in
+    (bookbot.connectors.mappings.merged): the inline options win."""
     cls = load_connector(name, root)
     try:
-        return cls.Options.model_validate(options or {})
+        opts = cls.Options.model_validate(options or {})
     except ValidationError as e:
         raise ConnectorError(f"connector {name}: bad options: " + "; ".join(
             f"{'.'.join(map(str, err['loc'])) or 'options'}: {err['msg']}" for err in e.errors())) from None
+    if (step and root is not None and isinstance(opts, PostingOptions)
+            and issubclass(cls.Options, PostingOptions) and opts.mappings):
+        from bookbot.connectors.mappings import merged
+
+        opts = merged(cls.Options, opts, step, Path(root))
+    return opts
 
 
 # Small shared helpers.
@@ -378,5 +405,5 @@ def write_private(path: Path, text: str) -> None:
     """Write a new file with mode 0600, in a folder with mode 0700. The file must not exist."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)

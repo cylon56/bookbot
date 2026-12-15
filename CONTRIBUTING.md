@@ -11,7 +11,8 @@ All people in this project follow the `CODE_OF_CONDUCT.md`.
 
 ## Set up
 
-You need Python 3.11 or later, Linux or macOS, and [uv](https://docs.astral.sh/uv/). On Windows, use WSL.
+You need Python 3.11.5 or later, Linux, macOS, or Windows (provisional; WSL is an untested option), and
+[uv](https://docs.astral.sh/uv/).
 
 ```
 git clone https://github.com/cylon56/bookbot

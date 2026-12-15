@@ -39,7 +39,7 @@ def main(argv=None) -> int:
             print(f"{BUNDLE} agrees with its sources.")
             return 0
         path = build.build(SOURCES / "pages", BUNDLE, **options())
-        print(f"Wrote {path} ({len(path.read_text().splitlines())} lines)")
+        print(f"Wrote {path} ({len(path.read_text(encoding='utf-8').splitlines())} lines)")
         return 0
     except (RuntimeError, FileNotFoundError) as exc:
         print(f"Build failed: {exc}", file=sys.stderr)

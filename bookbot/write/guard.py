@@ -19,7 +19,7 @@ from pathlib import Path
 from beancount.core import data
 from beancount.parser import parser
 
-from bookbot.generated import write_generated
+from bookbot.generated import replace_bytes
 
 ALLOWED_DIRECTIVES = (data.Transaction, data.Balance, data.Price, data.Note, data.Custom)
 # Lines that change what the loader reads. The server never writes them. An include in a year file would load
@@ -121,18 +121,25 @@ def check_closed_years(entries: Iterable, last_closed_year: int, allow_closed_ye
 
 
 class FileBackup:
-    """The text of some files, kept so that restore() can put it back. A file that did not exist is removed."""
+    """The bytes of some files, kept so that restore() can put them back exactly (a CRLF file stays CRLF). A file
+    that did not exist is removed."""
 
     def __init__(self, paths: Iterable[Path]) -> None:
-        self.texts: dict[Path, str | None] = {p: (p.read_text() if p.exists() else None) for p in paths}
+        self.data: dict[Path, bytes | None] = {Path(p): (Path(p).read_bytes() if Path(p).exists() else None)
+                                               for p in paths}
+
+    @property
+    def texts(self) -> dict[Path, str | None]:
+        """The kept files as text (UTF-8)."""
+        return {p: None if b is None else b.decode("utf-8", errors="replace") for p, b in self.data.items()}
 
     def restore(self) -> None:
-        for p, text in self.texts.items():
-            if text is None:
+        for p, content in self.data.items():
+            if content is None:
                 if p.exists():
                     p.unlink()
-            else:
-                write_generated(p, text)  # In one step: a restore that stops in the middle leaves no half file.
+            elif not p.exists() or p.read_bytes() != content:
+                replace_bytes(p, content)  # In one step: a restore that stops in the middle leaves no half file.
 
 
 def guarded_write(files: Iterable[Path], write: Callable[[], object], check: Callable[[], str]) -> object:

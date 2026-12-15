@@ -22,6 +22,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel, Field
 
+from bookbot.dates import date_of
 from bookbot.ops import op
 from bookbot.pipeline import alerts, status
 from bookbot.pipeline.ops import _load, _plan
@@ -78,16 +79,19 @@ class Summary(BaseModel):
     today: str
     newest: RunRow | None = None
     last_runs: list[RunRow] = Field(default_factory=list, description="the last run of each trigger, the newest first")
-    cloud_days: int | None = Field(None, description="days since the last cloud run. None: the log has no cloud run")
-    alerts_run: str = Field("", description="the run whose alerts are compared: the newest run that ran all its steps")
+    cloud_days: int | None = Field(default=None, description="days since the last cloud run. None: the log has no "
+                                   "cloud run")
+    alerts_run: str = Field(default="", description="the run whose alerts are compared: the newest run that ran all "
+                            "its steps")
     new: Alerts = Field(default_factory=Alerts)
     still: Alerts = Field(default_factory=Alerts)
     cleared: Alerts = Field(default_factory=Alerts)
     failed: Names = Field(default_factory=Names)
     skipped: Names = Field(default_factory=Names)
     not_due: Names = Field(default_factory=Names)
-    not_due_logged: bool = Field(True, description="false: the newest run did not log the steps that were not due "
-                                 "(bookbot's own runner does not), so `not_due` is empty because it is not known")
+    not_due_logged: bool = Field(default=True, description="false: the newest run did not log the steps that were "
+                                 "not due (bookbot's own runner does not), so `not_due` is empty because it is not "
+                                 "known")
     fed_elsewhere: Names = Field(default_factory=Names, description="the steps whose data is gathered outside the "
                                  "pipeline (`fed_by`), as \"<step> fed by <who>\" (no brackets: <who> can have "
                                  "its own). They are not in `skipped` or "
@@ -95,8 +99,8 @@ class Summary(BaseModel):
 
 
 class DueNow(BaseModel):
-    trigger: str = Field("", description="the trigger of the newest run (cli when there is no run, as the default "
-                         "of pipeline.plan)")
+    trigger: str = Field(default="", description="the trigger of the newest run (cli when there is no run, as the "
+                         "default of pipeline.plan)")
     steps: Names = Field(default_factory=Names, description="the steps that pipeline.plan with this trigger gives as "
                          "due today")
 
@@ -213,7 +217,7 @@ class MorningOut(Summary):
 def pipeline_morning(inp: MorningIn) -> MorningOut:
     """Give the morning summary of the refresh: the last runs, the alerts that changed, the steps that failed and the old sources. It reads files only."""
     folder, pipeline = _load(inp.root)
-    today = dt.date.fromisoformat(inp.today) if inp.today else dt.date.today()
+    today = date_of(inp.today, "today") if inp.today else dt.date.today()
     log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
     summary = summarize(status.log_entries(log) if log else [], today,
                         fed={s.id: s.fed_by for s in pipeline.steps if s.fed_by})

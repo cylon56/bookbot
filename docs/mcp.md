@@ -20,8 +20,8 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH) |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -29,6 +29,43 @@ A tool of kind read changes no file. Some of them run commands that books.yaml n
 The dry run of `pipeline_execute` says what a real run would do: `summary` (plain words) and `previews` (for a step
 that reads local files, `csv` or `ofx`: the number of new lines, the files, the start of the new text, the lines that
 would wait, and whether the checks pass). Read it to the person before a real run.
+
+The ledger tools (`bookbot.edit`) let an agent keep the books with no hand edit of a `.beancount` file:
+`review_list` gives the lines that wait (flag `!` or an Uncategorized account), each with a `tx_id`, and the open
+categories; `tx_find` finds any entry and its `tx_id`; `review_decide` (a batch of decisions), `tx_edit` (payee,
+narration, flag, account, or splits that add up exactly), `tx_add` (a cash entry), `accounts_add` (a new account),
+`rules_add` (a rule for one exact payee, no regex; its dry run shows each entry with that payee and the ones in another
+category) and `changes_undo` (revert the last commit, data files only; it undoes one change, and a second run reverts
+the revert) are confirm tools. Each refuses a locked year or
+month and a stale `tx_id`, never changes the date or the bank or card posting of an entry, runs `check.all` after the
+write and puts every file back when it fails, and with `commit` commits only the files it wrote. `history_list` shows
+the last commits in plain words. Their dry run has a `summary` and `previews` (one plain line for each change): the
+question shows them.
+
+Custom dashboard pages (`docs/dashboards.md`): `dashboards_list` gives the starter pages and the custom pages of a
+book; `dashboards_save` saves a page (a closed spec: one of five panel kinds, accounts, a window; no code and no
+query text) and its dry run computes the numbers of each panel in Python and shows them; `dashboards_remove` takes
+a page away. Both write `custom-dashboards.yaml` and the one custom-page line of `dashboards.tsx`, never any other
+line. A `dashboards.tsx` with no slot for the pages (older than them, or made by hand) is never changed: then only
+the yaml is saved, with a warning that says how to add the slot.
+
+A summary for a CPA (`docs/export-and-view.md`): `export_summary` gives the income statement, spending by
+category and month (taxes apart), the balance sheet at the end of the period, the tagged lines, whether the period
+is locked, how many lines still wait, and each amount or holding with no price. It reads only. The files of an
+export (`bookbot export --out DIR`) and the page of `bookbot view` are for the command line only: no tool writes a
+file where an agent chooses, and no tool opens a browser.
+
+A bank export file before a step reads it (`docs/connectors.md`): `connectors_peek` gives the kind of a file in the
+repo (or of each file of a folder), its header names, the number of its lines, their first and last day, the csv
+presets that read it, the account keys of an OFX file (`checking-9876`) and the list types of a QIF file (`Bank`,
+`CCard`). It never gives a payee, an amount or an account number, and it reads bank export files of the repo only
+(no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too.
+
+Data mappings (`docs/connectors.md`): `mapping_list` gives the bank accounts, categories and skipped accounts of each
+connector step; `mapping_set` changes them in the data-only mappings file of a step (`<ledger_dir>/rules/`), never in
+`sources.yaml`. Every target must be an open account of the book. The first line of their question is written by
+bookbot ("update data mappings in <file>", "save 1 custom dashboard page in <file>"): a label, a title or a page
+name is in the preview only.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
@@ -68,6 +105,33 @@ gives the command line that makes the same write, for the person to run. A decli
 a cancel or a wrong word writes nothing.
 
 With `--read-only` the tools of kind confirm are not there.
+
+### Instructions, prompts and the glossary
+
+Claude Desktop (and other MCP clients) read no `AGENTS.md` or `CLAUDE.md`. So the server says the rules itself (the
+`instructions` of `initialize`): speak plain personal-finance English and never paste raw JSON; use the bounded tools
+(`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`, `accounts_add`, `rules_add`, `history_list`,
+`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`) and never edit the files or run
+commands to do their job; never ask for a password, a bank login, a token or the confirmation word in the chat.
+
+It also gives seven prompts (in Claude Desktop the "+" menu; in Claude Code `/mcp__books__<name>`) and one resource.
+They are fixed text of bookbot: they read no data of the books, call no tool and change nothing.
+
+| Prompt | What it asks Claude to do |
+|---|---|
+| `import_statement` | Import a bank or card statement from `inbox/`: `pipeline_plan`, then the dry run of `pipeline_execute`, then the real run when the owner says yes. Optional argument `source`. |
+| `review_waiting` | The waiting (`!`) transactions in one table with a proposal each (`review_list`, `tx_find`), then `review_decide` for the approved ones. |
+| `edit_transaction` | Find an entry (`tx_find`) and fix or split it (`tx_edit`), or add a cash purchase (`tx_add`). Optional argument `query`. |
+| `monthly_summary` | `check_all`, then money in and money out by category for a month (`tx_find`), and what still waits. Optional argument `month`. |
+| `undo_last` | The last changes (`history_list`) and the dry run of `changes_undo`. |
+| `build_dashboard` | Build a custom dashboard page with the owner: `dashboards_list`, suggest panels, the dry run of `dashboards_save` (its numbers in a short table), then the real save when the owner says yes. Optional argument `topic`. |
+| `help_books` | A friendly menu of what the owner can ask for. |
+
+The resource `bookbot://glossary` (Markdown) gives plain words for dry run, confirmation box, locked month, waiting
+transactions, rules, dashboards and more.
+
+Each question ends with a calm way out: `Press Escape or Cancel to change nothing — nothing changes unless you type
+<WORD>.` The first line of the question is still written by the server only, never from bank text.
 
 The agent cannot choose the repo. `--root` is fixed when the server starts. No tool takes `root` or `trigger`
 from its caller. If a caller sends them, the server ignores them.
@@ -136,12 +200,20 @@ A second books repo on the same machine needs another name: `token: keychain:boo
 ### Renew a token
 
 A token ends after its days. 14 days before, `whoami`, `bookbot check.all` and `bookbot mcp token list` warn, with
-the commands. Renew it:
+the command. Renew it in one step, in a terminal in the books folder:
 
 ```
-bookbot mcp token mint --name claude-code --keychain    # the new token replaces the old one in the keychain
-bookbot mcp token revoke <old id>
+bookbot mcp token renew --name claude-code --keychain    # a new token in the keychain; the old one is revoked
 ```
+
+It makes a new token for that name, stores it in the keychain (the reference of books.yaml `mcp.token`, or `--keychain
+keychain:NAME`), and only then revokes each older active token with the same name. It prints no secret, only one JSON
+line with the new id and the revoked ids. If the keychain refuses the new token, the new token is revoked, the secret
+that was in the keychain before goes back (or the message says that it could not), and the old tokens still work. A name
+with no active token is refused (a typo must not make a second token): the message lists the names that are there; use
+`token mint` for a new one. `--days` sets the days of the new one (default 90). Without `--keychain` the new token goes
+to stdout one time, as `mint` does. Like `mint`, it is a command for you, never for an agent: the deny rule `Bash(*mcp
+token*)` of `bookbot init` keeps Claude Code from running it.
 
 Then restart the server (Claude Code: `/mcp`, then reconnect; or quit and start again).
 
@@ -171,6 +243,44 @@ mcp:
 
 Then the server also starts with no token. The audit log has the token id `none` for those calls. A token that is
 given is still checked. The default is `true`. A command line option or an env variable cannot turn the token off.
+`bookbot init --household` writes `require_token: false` (one person, one computer, stdio: no token that runs out
+after 90 days), with a comment that says how to turn tokens on for more than one client. Then `bookbot doctor` says
+`mcp token: not required (require_token: false)`, and `bookbot mcp setup` says `The token: not required
+(require_token: false).`
+
+### Lock Claude Code down for a household (after the setup)
+
+When the setup is done, the owner can take from Claude Code, in the books folder, the tools that run commands, change
+files, use the web or make worktrees:
+
+```
+bookbot mcp lock-household                # a dry run: it shows the change of .claude/settings.json
+bookbot mcp lock-household --no-dry-run   # write it, then quit Claude Code and start it again
+bookbot mcp lock-household --unlock --no-dry-run   # take it away again, for a setup task; then lock again
+```
+
+In Claude Code an `allow` rule only skips a question: it is not a boundary. A `deny` rule is: the tool is blocked in
+every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`,
+`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked). The
+deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
+`tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
+`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`), for both server names
+(`mcp__books__...` of `.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry
+run and asks the owner to type its word.
+
+What it does not cover: Claude Code's read tools (`Read`, `Grep`, `Glob`) still work, so Claude can still read the
+files of the folder; and any other MCP server or connector that you turned on is not named in this file, so it is
+not blocked. Turn those off yourself if you want them off.
+
+The lock writes what it added to `.claude/bookbot-household-lock.json` (so `.claude/settings.json` keeps only keys
+that Claude Code knows). `--unlock` takes away only those rules: a rule that was there before the lock always stays.
+With no such record, `--unlock` changes nothing and says so. A settings file that the lock made is removed again (a
+copy is kept), never left as an empty `{}`.
+
+It is a command for the owner, in a terminal: never an MCP tool, and the deny rule `Bash(*--no-dry-run*)` of
+`bookbot init` keeps Claude Code from running it for real. It locks the Claude Code sessions of the folder; it is not
+a wall in the computer. A program of the same user (or the person at the keyboard) can still change the files. For
+that, keep the books in their own user account of the system.
 
 ## Claude Code
 
@@ -242,6 +352,31 @@ rely on it:
 
 Also check that the question comes to you and that the agent cannot answer it. A client that lets the model answer
 an elicitation makes the word useless.
+
+### Check this install: `bookbot mcp client-check`
+
+Before you check a client by hand, check bookbot's side with one command. It never touches your books:
+
+    bookbot mcp client-check              # the demo book of `bookbot init --demo`, in a temporary folder
+    bookbot mcp client-check --root DIR   # a temporary copy of DIR (no .git, no run state); DIR is not changed
+    bookbot mcp client-check --json       # one JSON line, for an agent
+
+The copy gets a token store and an audit log of its own, in a fresh folder inside it, whatever your books.yaml names
+(also an absolute path): your token store and your audit log are never read or written. A book whose files are
+outside its folder cannot be checked. It mints a token in the copy, starts the real server on stdio (`bookbot-mcp`, this Python and this bookbot), and
+drives it with the client of the MCP SDK:
+
+| # | Check | It passes when |
+|---|---|---|
+| 1 | The read tools answer | `whoami` and `check_all` both say ok. |
+| 2 | A dry run of a write changes no file | `accounts_add` with `dry_run: true` gives a preview, and every file of the copy is byte for byte the same. |
+| 3 | A client that cannot ask is refused a real write | With no form elicitation, `dry_run: false` is refused ("this client cannot ask"), and nothing is written. |
+| 4 | A wrong typed word writes nothing | The person is asked once, types another word, and nothing is written. |
+| 5 | The exact word writes, and every call is in the audit log | The person types the word of the question (ACCOUNT): the account is written, `check_all` still passes, and `mcp_audit` has, for `accounts_add`: ok (2), error (3), asked and error (4), asked, pending with the word, and ok (5). |
+
+It prints PASS or FAIL for each and exits 0 only when all five pass. It needs the MCP SDK (`bookbot-ledger[mcp]`). It
+checks the server and the protocol, not your client: a client must still show the question to you and not to the
+agent, so do the check below for each client too.
 
 ### Tested clients
 

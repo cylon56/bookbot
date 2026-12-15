@@ -11,6 +11,7 @@
 from bookbot.rules.engine import (
     CONDITIONS,
     Candidate,
+    ExactText,
     Match,
     Profile,
     Rule,
@@ -18,6 +19,7 @@ from bookbot.rules.engine import (
     RuleSet,
     TextMatch,
     all_failures,
+    exact_key,
     first_match,
     matches,
     rule_amount,
@@ -32,6 +34,7 @@ from bookbot.rules.load import (
 )
 
 __all__ = [
-    "CONDITIONS", "Candidate", "Format", "Match", "Profile", "Rule", "RuleError", "RuleSet", "TextMatch",
-    "all_failures", "first_match", "load_yaml", "matches", "parse_rules", "rule_amount", "target", "text_of", "why_not",
+    "CONDITIONS", "Candidate", "ExactText", "Format", "Match", "Profile", "Rule", "RuleError", "RuleSet", "TextMatch",
+    "all_failures", "exact_key", "first_match", "load_yaml", "matches", "parse_rules", "rule_amount", "target",
+    "text_of", "why_not",
 ]

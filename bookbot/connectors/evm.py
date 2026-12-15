@@ -50,7 +50,7 @@ import time
 import urllib.parse
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -83,7 +83,7 @@ class Wallet(BaseModel):
     @field_validator("account")
     @classmethod
     def _account(cls, v: str) -> str:
-        if not ACCOUNT.match(v):
+        if not ACCOUNT.fullmatch(v):
             raise ValueError(f"{v!r} is not a Beancount account name")
         return v
 
@@ -145,7 +145,7 @@ class Options(PostingOptions):
     def _derive(self):
         if not CURRENCY.match(self.native):
             raise ValueError(f"{self.native!r} is not a Beancount currency")
-        if self.transfer_account and not ACCOUNT.match(self.transfer_account):
+        if self.transfer_account and not ACCOUNT.fullmatch(self.transfer_account):
             raise ValueError(f"{self.transfer_account!r} is not a Beancount account name")
         if self.api == "blockscout" and not self.base_url:
             raise ValueError("give `base_url` for a blockscout api, for example https://eth.blockscout.com/api")
@@ -174,7 +174,7 @@ class Evm:
     name = "evm"
     source = "evm"
     needs_secret = False  # Etherscan needs a key. A Blockscout explorer often does not.
-    Options = Options
+    Options: TypeAlias = Options
 
     def __init__(self, http: Http | None = None, sleep: Callable[[float], None] = time.sleep) -> None:
         self.http, self.sleep = http, sleep  # http None: current_http() at each request (see using_http).
@@ -197,7 +197,7 @@ class Evm:
                 raise ConnectorError(f"the etherscan api needs a key: give `secret` ({e})") from None
         state = {"used": 0}
 
-        def ask(what: str, params: dict) -> object | None:
+        def ask(what: str, params: dict) -> dict | None:
             """One request. The body, or None after an error (with an alert; the run stops)."""
             if state["used"] >= opts.max_requests:
                 snap.alerts.append(f"EVM BUDGET: the step used its {opts.max_requests} requests. The data is not "
@@ -246,7 +246,8 @@ class Evm:
                                         "offset": str(opts.page_size), "sort": "asc"})
                     if body is None:
                         return snap
-                    rows = body.get("result") if isinstance(body.get("result"), list) else []
+                    result = body.get("result")
+                    rows = result if isinstance(result, list) else []
                     if len(rows) < opts.page_size:
                         break
                     last = int(rows[-1].get("blockNumber") or block)
@@ -285,8 +286,9 @@ class Evm:
             elif r.get("what") == "balance" and str(body.get("status")) == "1":
                 now_balance[ref(opts.chain, address, opts.native)] = _units(body.get("result"), 18)
             elif r.get("what") == "tokenbalance" and str(body.get("status")) == "1":
-                cur, token = by_contract.get(str(params.get("contractaddress", "")).lower(), (None, None))
-                if token is not None:
+                found = by_contract.get(str(params.get("contractaddress", "")).lower())
+                if found is not None:
+                    cur, token = found
                     now_balance[ref(opts.chain, address, cur)] = _units(body.get("result"), token.decimals)
         lines: dict[str, ImportedTxn] = {}
         counts = {"unlisted": 0, "zero": 0, "dust": 0, "no_hash": 0}

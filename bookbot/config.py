@@ -21,6 +21,8 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 CONFIG_NAME = "books.yaml"
+# Not a book id: the top-level keys of the snapshot file that record the versions that wrote it (bookbot.snapshot).
+RESERVED_BOOK_IDS = ("bookbot_version", "beancount_version")
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
 
 
@@ -271,22 +273,78 @@ def _home() -> Path | None:
         return None
 
 
+def _profile() -> Path | None:
+    """The folder of the current user's profile on Windows: USERPROFILE, else Path.home()."""
+    value = os.environ.get("USERPROFILE")
+    try:
+        return Path(value).resolve() if value else Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    """True when path is folder or below it. Windows paths do not depend on case, so the parts are compared casefolded."""
+    a = [part.casefold() for part in path.parts]
+    b = [part.casefold() for part in folder.parts]
+    return len(a) >= len(b) and a[:len(b)] == b
+
+
+def _check_windows(paths: list[Path], what: str) -> None:
+    """Windows has no owner id to compare (os.geteuid). A folder inside the user's profile (C:\\Users\\<name>) has
+    an ACL that only that user (and the administrators) can write, by default; a folder outside it (C:\\books, a
+    share, a USB disk) often lets every user write. So bookbot trusts a path inside the profile and refuses the rest
+    (fail closed), with the way out: BOOKBOT_TRUST_ROOT=1."""
+    profile = _profile()
+    if profile is not None and len(profile.parts) <= 1:  # C:\\ or /: a "profile" that holds every folder.
+        raise UntrustedRoot(f"the user profile is a drive root ({profile}), so it says nothing about who can write "
+                            f"{what}. Set USERPROFILE to your profile folder, or, if you trust the books folder, set "
+                            f"{TRUST_ENV}=1.")
+    for path in paths:
+        try:
+            resolved = Path(path).resolve()
+        except (OSError, RuntimeError) as e:  # A path that cannot be resolved is not known to be inside: refuse.
+            raise UntrustedRoot(f"cannot resolve {path} ({e}), so bookbot cannot tell whether it is in your user "
+                                f"profile and does not use {what}. If you trust this folder, set {TRUST_ENV}=1.") from None
+        if profile is None or not _inside(resolved, profile):
+            raise UntrustedRoot(
+                f"{path} is outside your user profile ({profile or 'not known'}). On Windows bookbot cannot check "
+                f"who owns a file, and a folder outside the profile is often writable by other users, so bookbot does "
+                f"not use {what}. Move the books into your profile folder, or, if you trust this folder, set "
+                f"{TRUST_ENV}=1.")
+
+
+def _no_owner_ids() -> bool:
+    """True on a system with no user ids (Windows)."""
+    return not hasattr(os, "geteuid")
+
+
 def check_owner_file(path: Path) -> None:
     """Raise UntrustedRoot when the file at path belongs to another user (as check_owner does for books.yaml). For a
-    file that names code to import, for example a `connector: package.module:Class` of sources.yaml."""
-    if os.environ.get(TRUST_ENV) == "1" or not hasattr(os, "geteuid"):
+    file that names code to import, for example a `connector: package.module:Class` of sources.yaml. On Windows: when
+    the file is outside the user's profile (_check_windows)."""
+    if os.environ.get(TRUST_ENV) == "1":
         return
-    if path.stat().st_uid != os.geteuid():
+    geteuid = getattr(os, "geteuid", None)
+    if _no_owner_ids() or geteuid is None:
+        _check_windows([path], "the code that it names")
+        return
+    if path.stat().st_uid != geteuid():
         raise UntrustedRoot(f"{path} belongs to another user, so bookbot does not import the code that it names. If "
                             f"you trust it, set {TRUST_ENV}=1.")
 
 
 def check_owner(folder: Path) -> None:
     """Raise UntrustedRoot when the books.yaml of folder, or the folder, belongs to another user. A books.yaml names
-    commands and modules that bookbot runs, so a file that another user can write is not safe to use."""
-    if os.environ.get(TRUST_ENV) == "1" or not hasattr(os, "geteuid"):
+    commands and modules that bookbot runs, so a file that another user can write is not safe to use. On Windows:
+    when the folder is outside the user's profile (_check_windows)."""
+    if os.environ.get(TRUST_ENV) == "1":
         return
-    me = os.geteuid()
+    geteuid = getattr(os, "geteuid", None)
+    if _no_owner_ids() or geteuid is None:
+        _check_windows([folder / CONFIG_NAME, folder], f"the {CONFIG_NAME} of {folder}: it names commands and "
+                       "modules that bookbot runs")
+        return
+    me = geteuid()
     for path in (folder / CONFIG_NAME, folder):
         if path.stat().st_uid != me:
             raise UntrustedRoot(
@@ -330,7 +388,7 @@ def _problems(error: ValidationError, where: str = "") -> str:
 def _load(root: str) -> BookSet:
     path = Path(root) / CONFIG_NAME
     try:
-        raw = yaml.safe_load(path.read_text()) or {}
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
     if not isinstance(raw, dict) or not isinstance(raw.get("books") or {}, dict):
@@ -339,6 +397,10 @@ def _load(root: str) -> BookSet:
     for book_id, spec in (raw.get("books") or {}).items():
         if not isinstance(spec or {}, dict):
             raise ConfigError(f"{path}: books.{book_id}: a book must be a mapping")
+        if book_id in RESERVED_BOOK_IDS:
+            raise ConfigError(f"{path}: books.{book_id}: this id is reserved (the snapshot file records the versions "
+                              f"of bookbot and Beancount under {' and '.join(RESERVED_BOOK_IDS)}). Name the book "
+                              "otherwise")
         spec = dict(spec or {})
         fixed = sorted(k for k in ("id", "root") if k in spec)
         if fixed:
@@ -355,9 +417,13 @@ def _load(root: str) -> BookSet:
         # plugins.doctor says to quote the name.
         plugins = {(k if isinstance(k, str) else str(k).lower()): v for k, v in plugins.items()}
     try:
-        return BookSet(root=Path(root), owner=raw.get("owner"), mcp=raw.get("mcp"), checks=raw.get("checks") or [], operations=raw.get("operations") or [],
-                       plugins=plugins,
-                       tasks=raw.get("tasks") or [], names=raw.get("names") or {}, fava=raw.get("fava") or {}, facts=raw.get("facts") or {}, books=books)
+        # The raw values of books.yaml: pydantic validates them into their models (Names, FavaConfig...).
+        fields: dict[str, Any] = {
+            "root": Path(root), "owner": raw.get("owner"), "mcp": raw.get("mcp"), "checks": raw.get("checks") or [],
+            "operations": raw.get("operations") or [], "plugins": plugins, "tasks": raw.get("tasks") or [],
+            "names": raw.get("names") or {}, "fava": raw.get("fava") or {}, "facts": raw.get("facts") or {},
+            "books": books}
+        return BookSet(**fields)
     except ValidationError as e:
         raise ConfigError(f"{path}: {_problems(e)}") from None
 

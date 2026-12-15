@@ -16,6 +16,9 @@ from pydantic import BaseModel, ValidationError
 from bookbot import config, ops, plugins
 from bookbot.testing import OpHarness, fake_dist, make_repo
 
+# A plugin of another package installed here must not change these tests (conftest.hermetic_plugins).
+pytestmark = pytest.mark.usefixtures("hermetic_plugins")
+
 
 def _pkg() -> str:
     return "bbp_" + uuid.uuid4().hex[:8]  # A new package name per test: sys.modules keeps imported modules.
@@ -251,19 +254,20 @@ def fine(inp):
 
 
 def test_a_repo_operation_in_a_reserved_namespace_is_a_warning(tmp_path):
-    """The owner's repo has review.decide and rules.explain; core plans both. Doctor warns before core takes them."""
+    """A repo operation in a namespace of core (here rules.explain: core plans it) loads, and doctor warns before core
+    takes the name. (review.decide was the example until core took it.)"""
     m = _pkg()
     repo = repo_with(tmp_path, operations=[m], files={f"{m}.py": REPO_MODULE + '''
-@op("review.decide", I, O)
-def decide(inp):
+@op("rules.explain", I, O)
+def explain(inp):
     "A repo operation in a namespace of core."
     return O()
 '''})
     cat = plugins.load_catalog(repo)
-    assert cat.states["repo"].status == "ok" and "review.decide" in cat.registry
+    assert cat.states["repo"].status == "ok" and "rules.explain" in cat.registry
     doctor = OpHarness(repo).call("plugins.doctor")
     warn = [p for p in doctor["problems"] if p["plugin"] == "repo" and p["level"] == "warning"]
-    assert doctor["ok"] is True and "namespace 'review'" in warn[0]["text"]
+    assert doctor["ok"] is True and "namespace 'rules'" in warn[0]["text"]
 
 
 def test_an_mcp_tool_name_is_unique_across_repo_and_plugins(tmp_path, site):
@@ -392,6 +396,21 @@ def test_the_cli_warns_on_stderr_and_strict_mode_stops(tmp_path, site):
     assert done.returncode == 2 and "plugins.doctor" in json.loads(done.stdout)["error"]
 
 
+def test_the_strict_plugins_flag_stops_as_the_env_variable_does(tmp_path, site):
+    """`bookbot --strict-plugins check.all`: the pre-commit hook of a new repo, with no `env` (Windows has none)."""
+    make_plugin(site, "bad", manifest_extra="raise RuntimeError('boom')\n")
+    repo = repo_with(tmp_path, {"bad": {}})
+    env = _env(site)
+    env.pop(plugins.STRICT_ENV, None)
+    done = subprocess.run([sys.executable, "-m", "bookbot", "--strict-plugins", "books.list"], cwd=repo, env=env,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 2 and "plugins.doctor" in json.loads(done.stdout)["error"]
+    good = repo_with(tmp_path / "good", {})  # No plugin that fails: the flag changes nothing else.
+    done = subprocess.run([sys.executable, "-m", "bookbot", "--strict-plugins", "books.list"], cwd=good, env=env,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and json.loads(done.stdout)["ok"] is True, done.stderr
+
+
 def test_the_cli_runs_a_plugin_operation_and_refuses_one_not_on_the_cli(tmp_path, site):
     make_plugin(site, extra_ops='''
     @op("hello.agent", In, Out, surfaces=("mcp",))
@@ -463,7 +482,8 @@ def test_csv_and_ofx_are_on_by_default_and_evm_is_off_until_listed(tmp_path):
     plain = make_repo(tmp_path / "plain")
     cat = plugins.current(plain, reload=True)
     assert {n: (s.builtin, s.status) for n, s in cat.states.items() if n in plugins.BUILTIN} == {
-        "csv": (True, "ok"), "evm": (True, "available"), "ofx": (True, "ok"), "simplefin": (True, "ok")}
+        "csv": (True, "ok"), "evm": (True, "available"), "ofx": (True, "ok"), "prices": (True, "available"),
+        "qif": (True, "ok"), "simplefin": (True, "ok")}
     assert load_connector("csv", plain) is CsvFile and set(names(plain)) >= {"csv", "ofx", "simplefin"}
     with pytest.raises(ConnectorError, match=r"plugin 'evm' is not turned on in books.yaml. Add `plugins: \{evm"):
         load_connector("evm", plain)
@@ -475,7 +495,7 @@ def test_csv_and_ofx_are_on_by_default_and_evm_is_off_until_listed(tmp_path):
         load_connector("csv", listed)
     typo = plugins.current(make_repo(tmp_path / "typo", plugins={"evn": {}}), reload=True).states["evn"]
     assert typo.status == "missing" and "no installed package" in typo.errors[0]
-    assert {"csv", "evm", "ofx", "simplefin"} <= plugins.RESERVED
+    assert {"csv", "evm", "ofx", "prices", "qif", "simplefin"} <= plugins.RESERVED
 
 
 # Connectors of a plugin.

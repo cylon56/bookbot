@@ -35,6 +35,7 @@ from bookbot.write.overlay import overlay
 
 TIMEOUT = 300  # Seconds for each command check.
 DETAIL = 200  # Characters in a detail.
+LOAD_DETAIL = 2000  # Characters in the detail of the load row: a broken lock names its entry and the relock command.
 
 
 class CheckIn(BaseModel):
@@ -74,7 +75,7 @@ def agent_settings_warnings(root) -> list[str]:
         if not path.is_file():
             continue
         try:
-            hooks = (json.loads(path.read_text()) or {}).get("hooks") or {}
+            hooks = (json.loads(path.read_text(encoding="utf-8")) or {}).get("hooks") or {}
         except (OSError, ValueError, AttributeError) as e:
             out.append(f"{rel}: cannot read it ({type(e).__name__}). Check that it has no Elicitation hook.")
             continue
@@ -115,9 +116,9 @@ def _json_object(line: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def _short(text: str) -> str:
+def _short(text: str, limit: int = DETAIL) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= DETAIL else text[:DETAIL - 3] + "..."
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
@@ -125,6 +126,23 @@ def _lock_holds(entries, lock: data.Custom, scope, customs) -> bool:
     if lock.meta.get("version") == "2":
         return digest_of(fp for fp, _ in fingerprints(entries, int(lock.values[0].value), scope, customs)) == expected
     return digest(entries, lock.date)[0] == expected
+
+
+def lock_results(entries, options) -> list[tuple[str, str, bool]]:
+    """Each year lock and month lock of a loaded book: (kind "year" or "month", its period, it holds). The digests
+    are computed here from the entries, with the options of the book, whether or not the main file loads the lock
+    plugins: the check of check.all (the `locks` row), and of export.summary."""
+    config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)
+    scope, customs = parse_options(config)
+    out = sorted((("year", str(e.values[0].value), _lock_holds(entries, e, scope, customs)) for e in entries
+                  if isinstance(e, data.Custom) and e.type == "year-lock"), key=lambda x: x[1])
+    # The month locks of a book that closes by month (periods/month_lock.py), with the options of that book.
+    month_opts = month_lock.parse_options(month_lock.book_options(entries, options))
+    for lock in month_lock.locks_of(entries):
+        month = str(lock.values[0].value)
+        prints = digest_of(fp for fp, _ in month_lock.fingerprints(entries, month, month_opts))
+        out.append(("month", month, prints == str(lock.values[1].value)))
+    return out
 
 
 def balance_failures(errors) -> list[dict]:
@@ -158,20 +176,12 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
         detail="0 errors" if not errors else _short(f"{len(errors)} error{'s' if len(errors) != 1 else ''}. " + " | ".join(
-            str(e.message) for e in errors[:3])), data={"balance_failed": failed} if failed else None)]
+            str(e.message) for e in errors[:3]), LOAD_DETAIL), data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
-    config = next((c for name, c in options.get("plugin", []) if name.endswith("year_lock")), None)
-    scope, customs = parse_options(config)
-    locks = [e for e in entries if isinstance(e, data.Custom) and e.type == "year-lock"]
-    broken = sorted(str(e.values[0].value) for e in locks if not _lock_holds(entries, e, scope, customs))
-    # The month locks of a book that closes by month (periods/month_lock.py), with the options of that book.
-    month_opts = month_lock.parse_options(month_lock.book_options(entries, options))
-    for lock in month_lock.locks_of(entries):
-        month = str(lock.values[0].value)
-        locks.append(lock)
-        if digest_of(fp for fp, _ in month_lock.fingerprints(entries, month, month_opts)) != str(lock.values[1].value):
-            broken.append(month)
+    states = lock_results(entries, options)
+    locks = states
+    broken = [period for _, period, holds in states if not holds]
     results.append(CheckResult(
         book=book.id, check="locks", ok=not broken, seconds=_seconds(start),
         detail=("no locks" if not locks else f"{len(locks)} locks hold") if not broken else
@@ -180,9 +190,10 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     if not snapshot_file.is_file():
         results.append(CheckResult(book=book.id, check="snapshot", ok=True, detail="no snapshot"))
     else:
-        old = json.loads(snapshot_file.read_text())
-        now = {book.id: snapshot.of_book(entries, errors, options)}
-        diffs = snapshot.compare({k: v for k, v in old.items() if k == book.id}, now)
+        old = {k: v for k, v in snapshot.books_of(json.loads(snapshot_file.read_text(encoding="utf-8"))).items()
+               if k == book.id}
+        now = {book.id: snapshot.check_of(old.get(book.id), entries, errors, options)}  # The closed years only.
+        diffs = snapshot.compare(old, now)
         match = "closed years and months match" if "months" in now[book.id] else "closed years match"
         results.append(CheckResult(
             book=book.id, check="snapshot", ok=not diffs,
@@ -208,7 +219,7 @@ def run_command(check_id: str, run: list[str], root: Path, book: str) -> CheckRe
     """Run one command check from the repo root. It passes when the exit code is 0."""
     start = time.perf_counter()
     try:
-        done = subprocess.run(run, cwd=root, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        done = subprocess.run(run, cwd=root, capture_output=True, text=True, timeout=TIMEOUT, check=False, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return CheckResult(book=book, check=check_id, ok=False, detail=f"timeout after {TIMEOUT} s", seconds=_seconds(start))
     except OSError as exc:
@@ -234,6 +245,22 @@ def plugin_check(books) -> list[CheckResult]:
                         data={"failed": [s.name for s in cat.failed], "problems": cat.problems})]
 
 
+def run_checks(books, chosen: list[Book], commands: bool = True, load=loader.load_file) -> list[CheckResult]:
+    """The rows of check.all for the chosen books: the built-in checks of each, the command checks of books.yaml
+    (commands), the plugins row. load: the function that loads a main file (a writer that just changed a file gives
+    load_uncached: no pickle cache can hide its change)."""
+    results: list[CheckResult] = []
+    for book in chosen:
+        results += check_book(book, books.root / books.names.snapshot_file, load=load)
+    if commands:
+        wanted = {b.id for b in chosen}
+        for check in books.checks:
+            if check.books and not wanted & set(check.books):
+                continue
+            results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
+    return results + plugin_check(books)
+
+
 @op("check.all", CheckIn, CheckOut, ui="Run all checks")
 def check_all(inp: CheckIn) -> CheckOut:
     """Check the books in one call: load, year locks, snapshot, and the command checks. Exit 1 when one fails."""
@@ -243,16 +270,7 @@ def check_all(inp: CheckIn) -> CheckOut:
     except KeyError as exc:
         raise OpError(str(exc.args[0])) from None
     start = time.perf_counter()
-    results: list[CheckResult] = []
-    for book in chosen:
-        results += check_book(book, books.root / books.names.snapshot_file)
-    if inp.commands:
-        wanted = {b.id for b in chosen}
-        for check in books.checks:
-            if check.books and not wanted & set(check.books):
-                continue
-            results.append(run_command(check.id, check.run, books.root, ",".join(check.books) or "all"))
-    results += plugin_check(books)
+    results = run_checks(books, chosen, commands=inp.commands)
     return CheckOut(ok=all(r.ok for r in results), results=results, seconds=_seconds(start),
                     at=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), bookbot_version=bookbot.__version__,
                     warnings=agent_settings_warnings(books.root) + mcp_token_warnings(books))

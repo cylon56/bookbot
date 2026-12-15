@@ -56,7 +56,7 @@ API = {
     'PeriodPolicy': 'class',
     'Plugin': 'dataclass name api summary ops config connectors surfaces capabilities doctor',
     'PostingOptions': ('model book out pending pending_out balances balance_every_days accounts ignore_accounts rules '
-                       'unmatched_out unmatched_in rotation_days timezone known_ids'),
+                       'unmatched_out unmatched_in rotation_days timezone known_ids mappings'),
     'Profile': 'model id text text_join flags money_out amount accounts placeholders',
     'Rule': 'model id match to action extra',
     'RuleError': 'class',

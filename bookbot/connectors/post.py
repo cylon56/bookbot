@@ -60,8 +60,9 @@ HEADER = ("; Imported by bookbot ({source}). Generated: new entries are added at
           '; custom "import-ignore" "<import-id>" to the book.\n')
 PENDING_HEADER = ("; Pending lines from {source}, as notes. Each run writes this file again. "
                   "A note changes no balance.\n")
-# The rule file of a connector step: a payee pattern, optional filters, a target account, an optional narration.
-RULE_FORMAT = Format(name="connector", match=("payee", "accounts", "amount", "since", "until"),
+# The rule file of a connector step: a payee pattern (or a whole payee text, payee_exact), optional filters, a target
+# account, an optional narration.
+RULE_FORMAT = Format(name="connector", match=("payee", "payee_exact", "accounts", "amount", "since", "until"),
                      required=("id", "payee", "to"), extra=("narration",), default_action="post")
 RULE_PROFILE = Profile(id="connector", text={"payee": ("payee", "narration")}, money_out="positive")
 INCLUDE = re.compile(r'^include\s+"([^"]+)"', re.M)
@@ -224,7 +225,7 @@ def book_loads(book: Book, path: Path, idx: Index) -> bool:
     if str(path.resolve()) in idx.loaded:
         return True
     main = book.main_path
-    text = main.read_text() if main.exists() else ""
+    text = main.read_text(encoding="utf-8") if main.exists() else ""
     return any(fnmatch.fnmatchcase(str(path.resolve()), str((main.parent / pattern).resolve()))
                for pattern in INCLUDE.findall(text))
 
@@ -241,13 +242,24 @@ def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: lis
         if isinstance(e, data.Transaction) and e.date < on:
             for p in e.postings:
                 if _under(p.account, account) and p.units is not None and p.units.currency == currency:
-                    total += p.units.number
+                    number = p.units.number
+                    if number is None:  # A loaded book has every number; None raised TypeError on the sum before.
+                        raise TypeError(f"a posting of {p.account} on {e.date} has no number")
+                    total += number
     return total + sum((a for d, a in extra if d < on), Decimal(0))
+
+
+def _exponent(n: Decimal) -> int:
+    """The exponent of a finite amount. NaN or infinity: TypeError, as comparing its 'n'/'N'/'F' exponent did."""
+    exponent = n.as_tuple().exponent
+    if not isinstance(exponent, int):
+        raise TypeError(f"not a finite amount: {n}")
+    return exponent
 
 
 def _amount(n: Decimal) -> str:
     """Plain digits, at least two after the point: never an exponent ("1E-7"), which Beancount cannot read."""
-    return format(n.quantize(Decimal("0.01")) if n.as_tuple().exponent > -2 else n, "f")
+    return format(n.quantize(Decimal("0.01")) if _exponent(n) > -2 else n, "f")
 
 
 def inactive(idx: Index, account: str, day: dt.date) -> str:
@@ -505,7 +517,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         res.alerts.append(f"CLOSED PERIOD: {counts['closed']} new line(s) in a closed year or month were not imported. "
                           "A person must add them.")
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
-    entries: list[tuple[tuple, str, ImportedTxn]] = []
+    entries: list[tuple[tuple, str, ImportedTxn | None]] = []  # None: a balance or observed entry.
     posted: list[tuple[ImportedTxn, str, str]] = []
     # (account, currency) -> (date, amount): both legs of each new line.
     new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)
@@ -527,7 +539,12 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         hint = "" if rule else str(t.extra.get("to") or "")
         why = "" if rule or not hint else str(t.extra.get("why") or "connector")
         unmatched = opts.unmatched_out if t.amount < 0 else opts.unmatched_in
-        other = (rules.target(rule, cand) if rule else None) or hint or unmatched
+        other = (rules.target(rule, cand) if rule and rules is not None else None) or hint or unmatched
+        if other == account and (rule or hint):  # A rule or a category map that books a line to its own account.
+            res.alerts.append(f"SELF POSTING: {'the rule ' + rule.id if rule else 'the category map'} sends the line "
+                              f"{t.date} {t.import_id} to {account}, its own bank or card account. It waits for a "
+                              "decision (flag !) instead. Fix the rule or the mapping")
+            rule, hint, why, other = None, "", "", unmatched
         if other not in idx.opened:
             res.alerts.append(f"NOT OPEN: {other} is not open in book {book.id}. Line {t.import_id} is not imported.")
             continue
@@ -578,7 +595,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         book_amount = ledger_balance(idx.entries, m.account, b.currency, b.on, extra)
         # Compare at the precision of the reported amount (cents at least): a balance entry is checked to its last
         # digit.
-        places = Decimal(1).scaleb(min(-2, b.amount.as_tuple().exponent))
+        places = Decimal(1).scaleb(min(-2, _exponent(b.amount)))
         holds = book_amount.quantize(places) == b.amount.quantize(places)
         if not holds:  # Each run says it. An entry is written at most once in balance_every_days.
             counts["balances_drift"] += 1
@@ -602,7 +619,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         check_path(path, root, writes, book, idx)
         block = "\n".join(texts)
         _guard(block)
-        old = path.read_text() if path.exists() else HEADER.format(source=source)
+        old = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=source)
         res.files[path] = old.rstrip("\n") + "\n\n" + block
         res.added[path] = block
     if not res.files and not _any_file(root, opts.out):
@@ -624,7 +641,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
                          f"  {IMPORT_ID}: {quote(t.import_id.replace(source + ':', source + '-pending:', 1))}\n")
             counts["pending"] += 1
         text = PENDING_HEADER.format(source=source) + ("\n" + "\n".join(notes) if notes else "")
-        if (path.read_text() if path.exists() else None) != text:
+        if (path.read_text(encoding="utf-8") if path.exists() else None) != text:
             check_path(path, root, writes, book, idx)
             if notes:
                 _guard("\n".join(notes))

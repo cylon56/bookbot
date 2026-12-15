@@ -1,0 +1,51 @@
+# Custom dashboard pages of this book (bookbot dashboards.save and dashboards.remove write this file).
+# Data only: no code, no query. See docs/dashboards.md of bookbot. bookbot rewrites this file in a fixed
+# form, so a comment here does not stay.
+pages:
+- id: household-money
+  name: Household money
+  panels:
+  - kind: kpi_total
+    title: Spending this year
+    accounts:
+    - Expenses
+  - kind: monthly_trend
+    title: Groceries by month
+    accounts:
+    - Expenses:Food:Groceries
+    chart: line
+  - kind: category_breakdown
+    title: Food and home
+    accounts:
+    - Expenses:Food
+    - Expenses:Home
+    window: last_12_months
+  - kind: yoy_comparison
+    title: Eating out, this year against last
+    accounts:
+    - Expenses:Food:Restaurants
+  - kind: top_expenses
+    title: Largest expenses
+    accounts:
+    - Expenses
+    window: last_12_months
+    limit: 10
+    width: full
+- id: tax-items
+  name: Tax items
+  panels:
+  - kind: kpi_total
+    title: Medical, all time
+    accounts:
+    - Expenses:Medical
+    tag: medical
+    window: all_time
+  - kind: kpi_total
+    title: Target this year
+    accounts:
+    - Expenses
+    payee: target
+  - kind: kpi_total
+    title: Income this year
+    accounts:
+    - Income

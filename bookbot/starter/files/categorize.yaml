@@ -4,6 +4,8 @@
 #
 #   id         a unique name. The step writes it on the entry (`rule: "<id>"`), so the determinism report counts it.
 #   payee      a regex, searched in the payee and the bank text, not case sensitive.
+#   payee_exact  in place of payee: the whole payee text, no regex (case and spaces between words do not
+#              count). `bookbot rules.add` writes these, first in the list.
 #   to         the account of the other side. It must be open in accounts.beancount.
 #   accounts   optional: only lines of these book accounts.
 #   amount     optional: {min: .., max: ..}. Money out is positive.

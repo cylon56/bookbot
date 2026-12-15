@@ -1,0 +1,484 @@
+; 2025 of the example household (invented data).
+
+2025-01-01 * "Opening balances" "Start of the books"
+  Assets:Bank:Checking                 5000.00 USD
+  Assets:Bank:Savings                  10000.00 USD
+  Equity:Opening-Balances              -15000.00 USD
+
+2025-01-01 * "Opening balances" "Pounds left from a trip"
+  Assets:Cash:GBP                      200.00 GBP
+  Equity:Opening-Balances              -200.00 GBP
+
+2025-01-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-01-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-01-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              107.37 USD
+  Liabilities:Card:Visa                -107.37 USD
+
+2025-01-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              60.48 USD
+  Liabilities:Card:Visa                -60.48 USD
+
+2025-01-14 * "Blue Door Bistro" "Dinner"
+  Expenses:Food:Restaurants            54.23 USD
+  Liabilities:Card:Visa                -54.23 USD
+
+2025-01-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              96.00 USD
+  Assets:Bank:Checking                 -96.00 USD
+
+2025-01-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                222.08 USD
+  Assets:Bank:Checking                 -222.08 USD
+
+2025-01-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-01-15 * "US Treasury" "Estimated tax payment" #tax
+  Expenses:Taxes:Federal               900.00 USD
+  Assets:Bank:Checking                 -900.00 USD
+
+2025-02-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-02-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-02-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              114.74 USD
+  Liabilities:Card:Visa                -114.74 USD
+
+2025-02-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              67.85 USD
+  Liabilities:Card:Visa                -67.85 USD
+
+2025-02-14 * "Taco Window" "Dinner"
+  Expenses:Food:Restaurants            25.46 USD
+  Liabilities:Card:Visa                -25.46 USD
+
+2025-02-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              44.10 USD
+  Expenses:Home:Supplies               18.75 USD
+  Liabilities:Card:Visa                -62.85 USD
+
+2025-02-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              97.00 USD
+  Assets:Bank:Checking                 -97.00 USD
+
+2025-02-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                270.90 USD
+  Assets:Bank:Checking                 -270.90 USD
+
+2025-02-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-03-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-03-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-03-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              61.11 USD
+  Liabilities:Card:Visa                -61.11 USD
+
+2025-03-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              74.22 USD
+  Liabilities:Card:Visa                -74.22 USD
+
+2025-03-14 * "Noodle House" "Dinner"
+  Expenses:Food:Restaurants            36.69 USD
+  Liabilities:Card:Visa                -36.69 USD
+
+2025-03-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              98.00 USD
+  Assets:Bank:Checking                 -98.00 USD
+
+2025-03-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                172.02 USD
+  Assets:Bank:Checking                 -172.02 USD
+
+2025-03-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-03-28 * "Harbor Savings Bank" "Interest"
+  Assets:Bank:Savings                  8.30 USD
+  Income:Interest                      -8.30 USD
+
+2025-03-12 * "Riverside Clinic" "Doctor visit" #medical #tax-deductible
+  Expenses:Medical                     120.00 USD
+  Assets:Bank:Checking                 -120.00 USD
+
+2025-03-15 * "Brokerage" "Buy index fund"
+  Assets:Invest:Brokerage              10 VTI {250.00 USD}
+  Assets:Bank:Checking                 -2500.00 USD
+
+2025-04-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-04-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-04-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              68.48 USD
+  Liabilities:Card:Visa                -68.48 USD
+
+2025-04-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              81.59 USD
+  Liabilities:Card:Visa                -81.59 USD
+
+2025-04-14 * "Blue Door Bistro" "Dinner"
+  Expenses:Food:Restaurants            47.92 USD
+  Liabilities:Card:Visa                -47.92 USD
+
+2025-04-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              46.10 USD
+  Expenses:Home:Supplies               19.25 USD
+  Liabilities:Card:Visa                -65.35 USD
+
+2025-04-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              99.00 USD
+  Assets:Bank:Checking                 -99.00 USD
+
+2025-04-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                263.34 USD
+  Assets:Bank:Checking                 -263.34 USD
+
+2025-04-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-04-15 * "US Treasury" "Estimated tax payment" #tax
+  Expenses:Taxes:Federal               900.00 USD
+  Assets:Bank:Checking                 -900.00 USD
+
+2025-05-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-05-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-05-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              75.85 USD
+  Liabilities:Card:Visa                -75.85 USD
+
+2025-05-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              88.96 USD
+  Liabilities:Card:Visa                -88.96 USD
+
+2025-05-14 * "Taco Window" "Dinner"
+  Expenses:Food:Restaurants            18.15 USD
+  Liabilities:Card:Visa                -18.15 USD
+
+2025-05-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              100.00 USD
+  Assets:Bank:Checking                 -100.00 USD
+
+2025-05-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                182.96 USD
+  Assets:Bank:Checking                 -182.96 USD
+
+2025-05-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-06-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-06-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-06-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              82.22 USD
+  Liabilities:Card:Visa                -82.22 USD
+
+2025-06-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              95.33 USD
+  Liabilities:Card:Visa                -95.33 USD
+
+2025-06-14 * "Noodle House" "Dinner"
+  Expenses:Food:Restaurants            29.38 USD
+  Liabilities:Card:Visa                -29.38 USD
+
+2025-06-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              48.10 USD
+  Expenses:Home:Supplies               19.75 USD
+  Liabilities:Card:Visa                -67.85 USD
+
+2025-06-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              101.00 USD
+  Assets:Bank:Checking                 -101.00 USD
+
+2025-06-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                274.78 USD
+  Assets:Bank:Checking                 -274.78 USD
+
+2025-06-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-06-28 * "Harbor Savings Bank" "Interest"
+  Assets:Bank:Savings                  8.60 USD
+  Income:Interest                      -8.60 USD
+
+2025-06-15 * "US Treasury" "Estimated tax payment" #tax
+  Expenses:Taxes:Federal               900.00 USD
+  Assets:Bank:Checking                 -900.00 USD
+
+2025-06-20 * "Currency exchange" "Euros for the trip"
+  Assets:Bank:Euro                     1000.00 EUR @ 1.08 USD
+  Assets:Bank:Checking                 -1080.00 USD
+
+2025-07-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-07-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-07-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              89.59 USD
+  Liabilities:Card:Visa                -89.59 USD
+
+2025-07-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              102.70 USD
+  Liabilities:Card:Visa                -102.70 USD
+
+2025-07-14 * "Blue Door Bistro" "Dinner"
+  Expenses:Food:Restaurants            40.61 USD
+  Liabilities:Card:Visa                -40.61 USD
+
+2025-07-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              102.00 USD
+  Assets:Bank:Checking                 -102.00 USD
+
+2025-07-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                232.90 USD
+  Assets:Bank:Checking                 -232.90 USD
+
+2025-07-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-07-05 * "Hotel du Lac" "Two nights" #trip-2025
+  Expenses:Travel                      320.00 EUR
+  Assets:Bank:Euro                     -320.00 EUR
+
+2025-07-07 * "Cafe de la Gare" "Lunch" #trip-2025
+  Expenses:Food:Restaurants            38.40 EUR
+  Assets:Bank:Euro                     -38.40 EUR
+
+2025-08-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-08-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-08-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              96.96 USD
+  Liabilities:Card:Visa                -96.96 USD
+
+2025-08-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              109.07 USD
+  Liabilities:Card:Visa                -109.07 USD
+
+2025-08-14 * "Taco Window" "Dinner"
+  Expenses:Food:Restaurants            51.84 USD
+  Liabilities:Card:Visa                -51.84 USD
+
+2025-08-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              50.10 USD
+  Expenses:Home:Supplies               20.25 USD
+  Liabilities:Card:Visa                -70.35 USD
+
+2025-08-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              103.00 USD
+  Assets:Bank:Checking                 -103.00 USD
+
+2025-08-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                328.22 USD
+  Assets:Bank:Checking                 -328.22 USD
+
+2025-08-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-08-12 * "Riverside Clinic" "Doctor visit" #medical #tax-deductible
+  Expenses:Medical                     245.50 USD
+  Assets:Bank:Checking                 -245.50 USD
+
+2025-09-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-09-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-09-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              103.33 USD
+  Liabilities:Card:Visa                -103.33 USD
+
+2025-09-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              56.44 USD
+  Liabilities:Card:Visa                -56.44 USD
+
+2025-09-14 * "Noodle House" "Dinner"
+  Expenses:Food:Restaurants            22.07 USD
+  Liabilities:Card:Visa                -22.07 USD
+
+2025-09-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              104.00 USD
+  Assets:Bank:Checking                 -104.00 USD
+
+2025-09-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                181.84 USD
+  Assets:Bank:Checking                 -181.84 USD
+
+2025-09-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-09-28 * "Harbor Savings Bank" "Interest"
+  Assets:Bank:Savings                  8.90 USD
+  Income:Interest                      -8.90 USD
+
+2025-09-15 * "US Treasury" "Estimated tax payment" #tax
+  Expenses:Taxes:Federal               900.00 USD
+  Assets:Bank:Checking                 -900.00 USD
+
+2025-10-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-10-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-10-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              110.70 USD
+  Liabilities:Card:Visa                -110.70 USD
+
+2025-10-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              63.81 USD
+  Liabilities:Card:Visa                -63.81 USD
+
+2025-10-14 * "Blue Door Bistro" "Dinner"
+  Expenses:Food:Restaurants            33.30 USD
+  Liabilities:Card:Visa                -33.30 USD
+
+2025-10-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              52.10 USD
+  Expenses:Home:Supplies               20.75 USD
+  Liabilities:Card:Visa                -72.85 USD
+
+2025-10-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              105.00 USD
+  Assets:Bank:Checking                 -105.00 USD
+
+2025-10-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                280.66 USD
+  Assets:Bank:Checking                 -280.66 USD
+
+2025-10-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-11-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-11-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-11-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              57.07 USD
+  Liabilities:Card:Visa                -57.07 USD
+
+2025-11-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              70.18 USD
+  Liabilities:Card:Visa                -70.18 USD
+
+2025-11-14 * "Taco Window" "Dinner"
+  Expenses:Food:Restaurants            44.53 USD
+  Liabilities:Card:Visa                -44.53 USD
+
+2025-11-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              106.00 USD
+  Assets:Bank:Checking                 -106.00 USD
+
+2025-11-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                171.78 USD
+  Assets:Bank:Checking                 -171.78 USD
+
+2025-11-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-11-27 * "Animal Rescue League" "Donation" #charity #tax-deductible
+  Expenses:Charity                     200.00 USD
+  Assets:Bank:Checking                 -200.00 USD
+
+2025-12-01 * "Acme Widgets Inc" "Salary"
+  Assets:Bank:Checking                 4200.00 USD
+  Income:Salary                        -4200.00 USD
+
+2025-12-02 * "Maple Street Rentals" "Rent"
+  Expenses:Home:Rent                   1500.00 USD
+  Assets:Bank:Checking                 -1500.00 USD
+
+2025-12-09 * "Green Basket Grocers" "Groceries"
+  Expenses:Food:Groceries              64.44 USD
+  Liabilities:Card:Visa                -64.44 USD
+
+2025-12-19 * "Corner Market" "Groceries"
+  Expenses:Food:Groceries              77.55 USD
+  Liabilities:Card:Visa                -77.55 USD
+
+2025-12-14 * "Noodle House" "Dinner"
+  Expenses:Food:Restaurants            55.76 USD
+  Liabilities:Card:Visa                -55.76 USD
+
+2025-12-16 * "Target" "Groceries and home supplies"
+  Expenses:Food:Groceries              54.10 USD
+  Expenses:Home:Supplies               21.25 USD
+  Liabilities:Card:Visa                -75.35 USD
+
+2025-12-21 * "City Utilities" "Power and water"
+  Expenses:Home:Utilities              107.00 USD
+  Assets:Bank:Checking                 -107.00 USD
+
+2025-12-25 * "Visa" "Card payment"
+  Liabilities:Card:Visa                273.10 USD
+  Assets:Bank:Checking                 -273.10 USD
+
+2025-12-26 * "Transfer" "Monthly savings"
+  Assets:Bank:Savings                  500.00 USD
+  Assets:Bank:Checking                 -500.00 USD
+
+2025-12-28 * "Harbor Savings Bank" "Interest"
+  Assets:Bank:Savings                  9.20 USD
+  Income:Interest                      -9.20 USD

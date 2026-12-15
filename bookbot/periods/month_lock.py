@@ -48,7 +48,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from beancount import loader
 from beancount.core import data
@@ -137,7 +137,8 @@ def fingerprints(entries, month: str, opts: Options = NO_OPTIONS) -> list[tuple[
     for e in entries:
         if month_of(e.date) != month or not covers(e, opts):
             continue
-        out.append((hashlib.sha256(yl._line(e, opts.customs).encode()).hexdigest()[:16], e))
+        line = cast(str, yl._line(e, opts.customs))  # covers(e): its type is locked, so it has a line.
+        out.append((hashlib.sha256(line.encode()).hexdigest()[:16], e))
     return out
 
 

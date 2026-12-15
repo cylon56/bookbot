@@ -13,10 +13,14 @@ downloads/
 *.QFX
 *.qbo
 *.QBO
+*.qif
+*.QIF
 # The proposals of an agent while it sets up the books with you (docs/setup-with-claude.md of bookbot).
 setup/
 # Your own Claude Code settings for this folder (bookbot mcp setup writes it).
 .claude/settings.local.json
+# The record of `bookbot mcp lock-household` (the rules that the lock added, for --unlock).
+.claude/bookbot-household-lock.json
 # The OpenCode config of this machine (bookbot mcp setup --client opencode writes the full path of bookbot-mcp).
 opencode.json
 # The copies of the old files that `bookbot mcp setup` keeps.

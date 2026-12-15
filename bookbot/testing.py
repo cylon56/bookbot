@@ -73,13 +73,13 @@ def make_repo(folder: Path | str, *, books: dict[str, str] | None = None, plugin
         config["plugins"] = plugins
     if operations is not None:
         config["operations"] = operations
-    (root / "books.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    (root / "books.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8", newline="\n")
     for book, text in books.items():
         (root / book).mkdir(exist_ok=True)
-        (root / book / "main.beancount").write_text('option "operating_currency" "USD"\n\n' + text)
+        (root / book / "main.beancount").write_text('option "operating_currency" "USD"\n\n' + text, encoding="utf-8", newline="\n")
     for rel, text in (files or {}).items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
+        (root / rel).write_text(text, encoding="utf-8", newline="\n")
     if git:
         env = {**os.environ, **no_gpg_env()}
         for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit",
@@ -98,12 +98,12 @@ def fake_dist(site: Path | str, dist: str, version: str, entry_points: dict[str,
     site = Path(site)
     info = site / f"{dist.replace('-', '_')}-{version}.dist-info"
     info.mkdir(parents=True, exist_ok=True)
-    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n")
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n", encoding="utf-8", newline="\n")
     groups = [f"[{group}]\n" + "".join(f"{k} = {v}\n" for k, v in eps.items()) for group, eps in entry_points.items()]
-    (info / "entry_points.txt").write_text("\n".join(groups))
+    (info / "entry_points.txt").write_text("\n".join(groups), encoding="utf-8", newline="\n")
     for rel, text in (files or {}).items():
         (site / rel).parent.mkdir(parents=True, exist_ok=True)
-        (site / rel).write_text(text)
+        (site / rel).write_text(text, encoding="utf-8", newline="\n")
     importlib.invalidate_caches()
     return site
 
@@ -113,9 +113,9 @@ def install_source(site: Path | str, project: Path | str) -> Path:
     entry points from pyproject.toml, and the .py files of its packages (from src/, or from the project folder).
     Put `site` on sys.path. Returns site."""
     project = Path(project)
-    meta = tomllib.loads((project / "pyproject.toml").read_text())["project"]
+    meta = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     src = project / "src" if (project / "src").is_dir() else project
-    files = {str(p.relative_to(src)): p.read_text() for p in sorted(src.rglob("*.py"))
+    files = {str(p.relative_to(src)): p.read_text(encoding="utf-8") for p in sorted(src.rglob("*.py"))
              if "tests" not in p.relative_to(src).parts}
     return fake_dist(site, meta["name"], meta.get("version", "0"), meta.get("entry-points", {}), files)
 

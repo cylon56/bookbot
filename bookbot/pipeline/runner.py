@@ -175,7 +175,7 @@ def log_entries(run: dict, steps: list[dict]) -> str:
 
 
 def write_log(path: Path, run: dict, steps: list[dict], keep: int) -> None:
-    text = path.read_text() if path.exists() else LOG_HEADER
+    text = path.read_text(encoding="utf-8") if path.exists() else LOG_HEADER
     write_generated(path, trim_log(text.rstrip("\n") + "\n" + log_entries(run, steps), keep))
 
 
@@ -257,7 +257,7 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     def not_committed() -> None:
         """The log is written before the commit, with "this commit". If nothing is committed, say so in the log."""
         if log and log.exists():
-            text, mark = log.read_text(), f"committed: {_q('this commit')}"
+            text, mark = log.read_text(encoding="utf-8"), f"committed: {_q('this commit')}"
             i = text.rfind(mark)
             if i >= 0:
                 write_generated(log, text[:i] + f"committed: {_q('')}" + text[i + len(mark):])
@@ -303,13 +303,14 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     state.write(phase="checks")
     problem = ""
     if o.checks:
-        out = ops.run("check.all", {"root": str(root), "commands": True})
-        bad = [f"{r['book']} {r['check']}: {r['detail']}" for r in out["results"] if not r["ok"]]
-        report.checks.append({"name": "check.all", "ok": out["ok"], "message": "; ".join(bad)[:400]})
-        say(f"{'ok' if out['ok'] else 'FAILED':<7} check.all  {'; '.join(bad)[:300]}")
-        if not out["ok"]:
-            problem = "checks failed: " + ", ".join(sorted({f"{r['book']} {r['check']}" for r in out["results"] if not r["ok"]}))
-            report.alerts += [a for a in name_late_lines(report.steps, out["results"]) if a not in report.alerts]
+        got = ops.run("check.all", {"root": str(root), "commands": True})
+        bad = [f"{r['book']} {r['check']}: {r['detail']}" for r in got["results"] if not r["ok"]]
+        report.checks.append({"name": "check.all", "ok": got["ok"], "message": "; ".join(bad)[:400]})
+        say(f"{'ok' if got['ok'] else 'FAILED':<7} check.all  {'; '.join(bad)[:300]}")
+        if not got["ok"]:
+            problem = "checks failed: " + ", ".join(sorted({f"{r['book']} {r['check']}" for r in got["results"]
+                                                           if not r["ok"]}))
+            report.alerts += [a for a in name_late_lines(report.steps, got["results"]) if a not in report.alerts]
         for check in [] if problem else cfg.checks:
             code, text = sh(check.run, root, check.timeout, group=True)
             report.checks.append({"name": check.id, "ok": code == 0, "message": summary_line(text)})

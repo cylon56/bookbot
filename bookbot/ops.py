@@ -46,12 +46,13 @@ import sys
 import types
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Union, get_args, get_origin
+from typing import Any, Union, cast, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
 from bookbot.config import find_root
 from bookbot.generated import replace_file
+from bookbot.mcp.confirm import AskPerson
 
 SURFACES = ("cli", "mcp", "api", "ui")
 ALL_SURFACES = frozenset(SURFACES)
@@ -254,6 +255,19 @@ def _parser(spec: Op) -> argparse.ArgumentParser:
     return ap
 
 
+# The commands that are not operations (bookbot.__main__ runs them): `bookbot help` lists them first.
+COMMANDS = (
+    ("init", "Make a new books repo: bookbot init DIR [--demo | --household]. It needs no books.yaml."),
+    ("doctor", "Check the setup of this machine and of the books, and say what to fix."),
+    ("mcp", "The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token mint|list|revoke, "
+            "bookbot mcp setup, bookbot mcp lock-household."),
+    ("view", "Write a read-only HTML page of the books and open it: bookbot view [--book ID] [--no-browser]."),
+    ("export", "Write a CPA workpaper folder (CSV files, summary.html, manifest.json): bookbot export --out DIR."),
+    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--read-only]."),
+    ("shortcut", "Write double-click launchers for the books (a dry run first): bookbot shortcut [--no-dry-run]."),
+)
+
+
 def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) -> int:
     """`bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. Prints one JSON line. Exit 0, 1 (not
     ok) or 2. `--out FILE` also writes that line to a file (see write_out). `bookbot help --json` prints the
@@ -264,14 +278,13 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
     reg = _REGISTRY if registry is None else registry
     if argv and argv[0] in ("-h", "--help", "help") and "--json" in argv[1:]:
         from bookbot import __version__
-        print(json.dumps({"ok": True, "bookbot_version": __version__, "operations": describe(reg)}, sort_keys=True))
+        print(json.dumps({"ok": True, "bookbot_version": __version__, "operations": describe(reg),
+                          "commands": [{"name": n, "help": h} for n, h in COMMANDS]}, sort_keys=True))
         return 0
     if not argv or argv[0] in ("-h", "--help", "help"):
-        width = max((len(n) for n in reg), default=0)
-        print(f"{'init':<{width}}  Make a new books repo: bookbot init DIR [--demo]. It needs no books.yaml.")
-        print(f"{'doctor':<{width}}  Check the setup of this machine and of the books, and say what to fix.")
-        print(f"{'mcp':<{width}}  The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token "
-              "mint|list|revoke, bookbot mcp setup.")
+        width = max([len(n) for n in reg] + [len(n) for n, _ in COMMANDS])
+        for command, text in COMMANDS:
+            print(f"{command:<{width}}  {text}")
         for spec in operations(reg):
             if spec.on("cli"):
                 print(f"{spec.name:<{width}}  {'(writes) ' if spec.writes else ''}{spec.help.splitlines()[0]}")
@@ -286,9 +299,26 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
         return 2
     args = vars(_parser(reg[name]).parse_args(rest))
     out_file = args.pop(OUT_DEST)
-    data = json.loads(args.pop("json_input") or "{}")
-    data.update({k: v for k, v in args.items() if v is not None})
+    try:
+        data = json.loads(args.pop("json_input") or "{}")
+    except ValueError as e:
+        print(json.dumps({"ok": False, "error": f"--json is not a JSON object: {e}"}))
+        return 2
+    if not isinstance(data, dict):
+        print(json.dumps({"ok": False, "error": "--json is not a JSON object (give {...})"}))
+        return 2
     spec = reg[name]
+    if (spec.writes and isinstance(data, dict) and data.get("dry_run", True) is not True
+            and args.get("dry_run") is None):
+        # The flag is the one door of a real write on the command line: the deny rules of an agent
+        # (Bash(*--no-dry-run*)) and SECURITY.md count on it.
+        out = {"ok": False, "error": f"{name}: a real write on the command line needs --no-dry-run, not only "
+                                     "dry_run false in --json. Nothing was written."}
+        print(json.dumps(out))
+        if out_file:
+            write_out(out_file, json.dumps(out))
+        return 2
+    data.update({k: v for k, v in args.items() if v is not None})
     try:
         out = run(name, data, reg)
     except OpError as e:
@@ -345,14 +375,14 @@ def as_tool(spec: Op, registry: dict[str, Op] | None = None, fixed: dict | None 
                                 default=inspect.Parameter.empty if f.is_required() else f.get_default(
                                     call_default_factory=True))
               for n, f in spec.input.model_fields.items() if n not in fixed]
-    tool.__signature__ = inspect.Signature(params, return_annotation=dict)
+    cast(Any, tool).__signature__ = inspect.Signature(params, return_annotation=dict)
     tool.__annotations__ = {**{p.name: p.annotation for p in params}, "return": dict}
     tool.__name__, tool.__doc__ = spec.tool_name, spec.help
     return tool
 
 
 def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callable], Callable] | None = None,
-           read_only: bool = False, fixed: dict | None = None, *, confirm: Callable | None = None,
+           read_only: bool = False, fixed: dict | None = None, *, confirm: "AskPerson | Callable | None" = None,
            context_type: type | None = None, unconfirmed_writes: bool = False) -> list[str]:
     """Add each operation to an MCP server as a tool. Returns the tool names.
 
@@ -391,6 +421,7 @@ def attach(server, registry: dict[str, Op] | None = None, wrap: Callable[[Callab
         if spec.writes and confirm is not None:
             from bookbot.mcp.tools import confirming_tool  # The kit has no MCP SDK import, so this is cheap.
 
+            assert context_type is not None  # Checked above: confirm= needs context_type=.
             fn = confirming_tool(spec, confirm, context_type, registry, fixed=fixed)
         else:
             fn = as_tool(spec, registry, fixed)

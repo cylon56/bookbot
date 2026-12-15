@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -90,6 +91,8 @@ def test_outside_a_books_folder_it_checks_the_machine(tmp_path, monkeypatch):
 
 def test_each_row_says_what_to_do():
     assert doctor.python_row((3, 10, 1)).status == "fail"
+    assert doctor.python_row((3, 11, 4)).status == "fail"
+    assert doctor.python_row((3, 11, 5)).status == "ok"
     assert doctor.python_row((3, 16, 0)).status == "warn"
     assert doctor.python_row((3, 13, 2)).status == "ok"
     assert doctor.git_row(which=lambda name: None).status == "fail"
@@ -258,3 +261,98 @@ def test_the_port_row_says_what_listens_and_blames_airplay_only_when_it_is_airpl
         for unknown in (row("node server.js"), doctor.port_row(port, root, who=lambda p: None)):
             assert unknown.detail == f"port {port} is taken: something listens on it" and "AirPlay" not in unknown.fix
     assert doctor.port_row(port, root, who=lambda p: None).status == "ok"  # Free again.
+
+
+# The books folder: a cloud-synced folder, a Windows drive in WSL
+
+
+@pytest.mark.parametrize("path,name", [
+    ("/Users/me/Library/CloudStorage/OneDrive-Contoso/books", "a cloud sync app"),
+    ("C:/Users/me/OneDrive - Contoso/books", "OneDrive"),
+    ("/home/me/Dropbox (Personal)/books", "Dropbox"),
+    ("/Users/me/Google Drive/My Drive/books", "Google Drive"),
+    ("/Users/me/Library/Mobile Documents/com~apple~CloudDocs/books", "iCloud Drive"),
+    ("C:/Users/me/OneDrive/books", "OneDrive"),
+    ("/Users/me/books", ""),
+    ("/home/me/code/drop/books", ""),
+    # Not a sync folder: a name that only starts like one.
+    ("/home/me/code/dropbox-importer/books", ""),
+    ("/srv/onedrive-backup/books", ""),
+    ("/home/me/Dropboxes/books", ""),
+    ("/home/me/my drive-thru/books", ""),
+])
+def test_synced_by_names_the_sync_service(path, name):
+    assert doctor.synced_by(Path(path)) == name
+
+
+def test_a_books_folder_in_onedrive_is_a_warning(tmp_path):
+    rows = doctor.folder_row(tmp_path / "OneDrive" / "books", platform="win32", in_wsl=lambda: False)
+    assert [r.status for r in rows] == ["warn"] and "OneDrive" in rows[0].detail and "not synced" in rows[0].fix
+
+
+def test_a_books_folder_under_mnt_c_in_wsl_is_a_warning():
+    rows = doctor.folder_row(Path("/mnt/c/Users/me/books"), platform="linux", in_wsl=lambda: True)
+    assert [r.status for r in rows] == ["warn"] and "WSL" in rows[0].detail and "~/books" in rows[0].fix
+    assert doctor.folder_row(Path("/mnt/c/Users/me/books"), platform="linux", in_wsl=lambda: False)[0].status == "ok"
+    assert doctor.folder_row(Path("/mnt/data/books"), platform="linux", in_wsl=lambda: True)[0].status == "ok"
+
+
+def test_a_local_books_folder_is_ok_and_no_folder_is_no_row(tmp_path):
+    rows = doctor.folder_row(tmp_path, platform="darwin", in_wsl=lambda: False)
+    assert [r.status for r in rows] == ["ok"] and "not in a known synced folder" in rows[0].detail
+    assert doctor.folder_row(None) == []
+
+
+def test_the_folder_row_is_in_the_report(books):
+    root, _ = books
+    assert by_check(doctor.run(root))["folder"]["status"] == "ok"
+
+
+# secret-tool on Linux
+
+
+def test_linux_with_keychain_secrets_and_no_secret_tool_says_how_to_install_it(books):
+    root, _ = books
+    loaded = config.load_books(root)  # A new repo: mcp.token is keychain:bookbot-mcp.
+    rows = doctor.keychain_row(loaded, platform="linux", which=lambda name: None, in_wsl=lambda: False)
+    assert [r.status for r in rows] == ["warn"] and "libsecret-tools" in rows[0].fix
+    wsl = doctor.keychain_row(loaded, platform="linux", which=lambda name: None, in_wsl=lambda: True)
+    assert "env:BOOKBOT_MCP_TOKEN" in wsl[0].fix and "docs/agents.md#windows" in wsl[0].fix
+    ok = doctor.keychain_row(loaded, platform="linux", which=lambda name: f"/usr/bin/{name}", in_wsl=lambda: False)
+    assert [r.status for r in ok] == ["ok"]
+    assert doctor.keychain_row(loaded, platform="darwin", which=lambda name: None) == []  # macOS: `security`.
+    assert doctor.keychain_row(None, platform="linux", which=lambda name: None) == []
+
+
+def test_no_keychain_reference_means_no_secret_tool_row(books):
+    root, _ = books
+    text = (root / "books.yaml").read_text()
+    (root / "books.yaml").write_text(text.replace("token: keychain:bookbot-mcp", "token: env:BOOKS_TOKEN"))
+    config._load.cache_clear()  # load_books keeps each root it read.
+    loaded = config.load_books(root)
+    assert loaded.mcp.token == "env:BOOKS_TOKEN"
+    assert doctor.keychain_row(loaded, platform="linux", which=lambda name: None) == []
+    (root / "sources.yaml").write_text("steps:\n  - id: bank\n    secret: keychain:bookbot-simplefin\n")
+    assert doctor.keychain_row(loaded, platform="linux", which=lambda name: None)[0].status == "warn"
+    (root / "sources.yaml").write_text("# secret: keychain:bookbot-simplefin (a comment)\nsteps: []\n")
+    assert doctor.keychain_row(loaded, platform="linux", which=lambda name: None) == []
+
+
+# The port without lsof
+
+
+def test_the_port_row_without_lsof_says_it_is_taken_but_not_by_what():
+    row = doctor.port_row(5000, None, taken=lambda port: True, which=lambda name: None)
+    assert row.status == "info" and "lsof is not installed" in row.detail and "bookbot fava" in row.fix
+    assert doctor.port_row(5000, None, taken=lambda port: False, which=lambda name: None).status == "ok"
+
+
+def test_the_port_probe_sees_a_listener_without_lsof():
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        assert doctor.port_taken(port)
+    assert not doctor.port_taken(port)

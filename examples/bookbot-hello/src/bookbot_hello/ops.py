@@ -48,7 +48,7 @@ def note(inp: NoteIn) -> NoteOut:
     if "\n" in inp.text or not inp.text.strip():
         raise OpError("text is one line, not empty")
     path = root / settings.notes_file
-    old = path.read_text() if path.is_file() else ""
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
     new = old + inp.text.strip() + "\n"
     if not inp.dry_run:
         with ledger_lock(root, purpose="hello.note"):  # One writer at a time, as bookbot's own writes.

@@ -1,11 +1,12 @@
 # pre-commit (https://pre-commit.com): run `pre-commit install` one time. Then each commit runs these hooks.
-# In a uv project, write the entry as `uv run bookbot check.all --no-commands` (bookbot init --uv does).
+# In a uv project, write the entry as `uv run bookbot --strict-plugins check.all --no-commands` (bookbot init --uv does).
+# --strict-plugins: a plugin that does not load stops the commit. No `env` command, so the hook also runs on Windows.
 repos:
   - repo: local
     hooks:
       - id: bookbot-check
         name: bookbot check.all
-        entry: env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all --no-commands
+        entry: bookbot --strict-plugins check.all --no-commands
         language: system
         pass_filenames: false
         always_run: true

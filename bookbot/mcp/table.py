@@ -50,3 +50,10 @@ def mcp_operations(root: Path | str | None = None, *, hidden: Iterable[str] = ()
     hide = set(hidden)
     return [o for o in ops.operations(dict(registry))
             if o.on("mcp") and o.name not in hide and not (read_only and o.writes)]
+
+
+def tool_kinds(registry: Mapping[str, ops.Op] | None = None, root: Path | str | None = None) -> dict[str, str]:
+    """Each MCP tool of the operations (mcp_operations: the catalog of the repo at root, or this registry) and its
+    kind: tool name -> "read" or "confirm". A host MCP server that keeps a fixed table of its tool kinds can merge
+    this one, so that a new bookbot operation does not break it."""
+    return {o.tool_name: tool_kind(o) for o in mcp_operations(root, registry=registry)}

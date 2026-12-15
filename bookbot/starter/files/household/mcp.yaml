@@ -1,0 +1,11 @@
+# The MCP server (`bookbot-mcp`, docs/mcp.md of bookbot). Household mode (bookbot init --household): one person, one
+# computer, and your Claude app starts the server on this computer (stdio): nothing listens on the network. So the
+# server needs no token, and there is no token that runs out after 90 days. A write still asks you to type a word in
+# your Claude app. For more than one client or device, set `require_token: true`, run `bookbot mcp token mint --name
+# laptop --keychain` in a terminal, and remove the "# " before `token:` below.
+mcp:
+  token_prefix: books
+  tokens_file: config/mcp-tokens.yaml
+  audit_db: .ingest/mcp.db  # The audit log (SQLite). .ingest/ is not in git.
+  require_token: false
+  # token: keychain:bookbot-mcp  # Where the token is: a reference, never the token.

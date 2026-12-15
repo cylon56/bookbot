@@ -23,8 +23,9 @@ token yet.
       ~/.claude.json: the server `bookbot` of this folder (`projects.<folder>.mcpServers`), with the full root.
       .claude/settings.local.json: `books` in `disabledMcpjsonServers`, so the project server does not start too.
   claude-desktop
-      claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Linux: ~/.config/Claude/): the server
-      `bookbot`, with the full root. Other servers stay as they are.
+      claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Windows: %APPDATA%\\Claude\\, Linux:
+      ~/.config/Claude/): the server `bookbot`, with the full root. Other servers stay as they are. Not in WSL:
+      Claude Desktop runs on the Windows side there (the error says what to do).
   opencode
       opencode.json of the books: the server `books` (`mcp.servers.books`, the form that `opencode mcp add` writes),
       a local server with the full path and `--root .`. An opencode.jsonc (JSON with comments) is not rewritten: the
@@ -47,6 +48,9 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from bookbot import platform as _platform
 
 CLIENTS = ("claude-code", "claude-desktop", "opencode", "generic")
 SCOPES = ("project", "local")
@@ -55,7 +59,7 @@ SERVER = "bookbot"  # The name of the server in a config of the person (local sc
 SETTINGS_LOCAL = ".claude/settings.local.json"
 
 
-class SetupError(Exception):
+class SetupError(ValueError):
     """setup cannot go on. Nothing was written."""
 
 
@@ -85,35 +89,59 @@ class Change:
                                               f"{name} (after)", lineterm=""))
 
 
-def server_command(given: str = "") -> str:
-    """The full path of bookbot-mcp: the one on the PATH when it is this install, else the one next to this Python."""
+def server_command(given: str = "", executable: str | None = None, platform: str = sys.platform,
+                   which=shutil.which) -> str:
+    """The full path of bookbot-mcp: the one on the PATH when it is this install, else the one next to this Python.
+    On Windows the command is bookbot-mcp.exe (in the Scripts folder of the environment, next to python.exe)."""
     if given:
         return str(Path(given).expanduser().absolute())
-    here = Path(sys.executable).parent
-    found = shutil.which("bookbot-mcp")
+    here = Path(executable or sys.executable).parent
+    found = which("bookbot-mcp")
     if found and Path(found).resolve().parent == here.resolve():
         return str(Path(found).absolute())
-    if (here / "bookbot-mcp").exists():
-        return str(here / "bookbot-mcp")
+    names = ["bookbot-mcp.exe", "bookbot-mcp"] if platform == "win32" else ["bookbot-mcp", "bookbot-mcp.exe"]
+    for name in names:
+        if (here / name).exists():
+            return str(here / name)
     if found:
         return str(Path(found).absolute())
     raise SetupError("cannot find the command bookbot-mcp. Install bookbot with the [mcp] extra (the install line of "
                      "the README), or give --command /full/path/to/bookbot-mcp")
 
 
-def desktop_config(home: Path, platform: str = sys.platform) -> Path:
+WSL_DESKTOP = ("this is WSL (Linux inside Windows): Claude Desktop runs on the Windows side and does not read a "
+               "config inside WSL, so bookbot does not write one there (it would never be read). Run `bookbot mcp "
+               "setup --client claude-desktop` in Windows itself (PowerShell, where bookbot is installed for Windows), "
+               "or add the server to %APPDATA%\\Claude\\claude_desktop_config.json by hand with the command "
+               "`wsl.exe` and the args [\"-e\", \"<the full path of bookbot-mcp in WSL>\", \"--root\", \"<the books "
+               "folder in WSL>\"]. Claude Code in WSL "
+               "works as it is: use --client claude-code")
+
+
+def desktop_config(home: Path, platform: str = sys.platform, environ=None, in_wsl=None) -> Path:
+    """The config file of Claude Desktop. macOS: ~/Library/Application Support/Claude/; Windows: %APPDATA%\\Claude\\
+    (else ~/AppData/Roaming/Claude/); Linux: ~/.config/Claude/. In WSL: SetupError (a ValueError), because Claude
+    Desktop runs on Windows there (WSL_DESKTOP). environ and in_wsl: for a test."""
+    from bookbot import posix
+
+    environ = os.environ if environ is None else environ
     if platform == "darwin":
         return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    if platform == "win32":
+        appdata = environ.get("APPDATA")
+        return (Path(appdata) if appdata else home / "AppData" / "Roaming") / "Claude" / "claude_desktop_config.json"
     if platform.startswith("linux"):
+        if posix.wsl(environ) if in_wsl is None else in_wsl:
+            raise SetupError(WSL_DESKTOP)
         return home / ".config" / "Claude" / "claude_desktop_config.json"
-    raise SetupError("Claude Desktop setup is for macOS and Linux. On Windows, see docs/mcp.md")
+    raise SetupError(f"Claude Desktop setup is for macOS, Windows and Linux, not {platform}. See docs/mcp.md")
 
 
 def _read(path: Path) -> dict | None:
     if not path.exists():
         return None
     try:
-        doc = json.loads(path.read_text() or "{}")
+        doc = json.loads(path.read_text(encoding="utf-8") or "{}")
     except (OSError, ValueError) as e:
         raise SetupError(f"cannot read {path}: {e}. Fix it or move it away. Nothing was written.") from None
     if not isinstance(doc, dict):
@@ -166,7 +194,7 @@ def plan(root: Path, client: str, scope: str = "project", *, home: Path | None =
                              f'"mcp": {{"servers": ...}} by hand: {entry}')
         path = root / "opencode.json"
         before = _read(path)
-        server = {"type": "local", "command": [cmd, "--root", ".", *extra]}
+        server: dict[str, Any] = {"type": "local", "command": [cmd, "--root", ".", *extra]}
         return [Change(path, before, _with(before, ["mcp", "servers", PROJECT_SERVER], server),
                        view=["mcp", "servers"],
                        what=f"OpenCode starts the server `{PROJECT_SERVER}` of this folder", server=server)]
@@ -218,14 +246,17 @@ def _write(change: Change, stamp: str) -> str:
             f.write(path.read_bytes())
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(change.after, indent=2) + "\n")
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        _platform.replace(tmp, path)  # On Windows: tried again while Claude Desktop has the file open.
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
     return backup
+
+
+NOT_REQUIRED = "not required (require_token: false)"  # The token state when books.yaml turns the token off.
 
 
 def token_state(root: Path) -> tuple[str, str]:
@@ -240,6 +271,8 @@ def token_state(root: Path) -> tuple[str, str]:
     if books.mcp is None or books.owner is None:
         return "", "books.yaml has no `owner:` or no `mcp:` section: the server will not start (see docs/mcp.md)."
     ref = books.mcp.token or ""
+    if not ref and not books.mcp.require_token:
+        return "", NOT_REQUIRED  # Household mode (bookbot init --household): stdio, one person, no token to find.
     if not ref:
         return "", ("books.yaml has no `mcp.token`, so the server needs BOOKBOT_MCP_TOKEN in its environment, and "
                     "this config does not give it. Add `token: keychain:bookbot-mcp` to the mcp: section of "
@@ -258,7 +291,7 @@ def in_git(path: Path) -> bool:
 
     try:
         done = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", path.name],
-                              capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0
@@ -285,15 +318,20 @@ def commit_note(changes: list[Change]) -> str:
 
 
 def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True, home: Path | None = None,
-        command: str = "", read_only: bool = False) -> dict:
-    """Plan the setup and, with dry_run false, write it. The result as data."""
+        command: str = "", read_only: bool = False, platform: str | None = None) -> dict:
+    """Plan the setup and, with dry_run false, write it. The result as data. platform: sys.platform (for a test).
+    `platform_note`: a note for this system, empty when there is none (native Windows has the token store, its lock
+    and the Credential Manager now, so it needs no note)."""
+    platform = platform or sys.platform
     ref, note = token_state(Path(root))
-    changes = plan(root, client, scope, home=home, command=command, read_only=read_only, keep_env=not ref)
+    changes = plan(root, client, scope, home=home, command=command, read_only=read_only, keep_env=not ref,
+                   platform=platform)
+    platform_note = ""
     if client == "generic":
         server = {"command": server_command(command),
                   "args": ["--root", str(Path(root).resolve()), *(["--read-only"] if read_only else [])]}
         return {"ok": True, "dry_run": True, "client": client, "scope": "", "server": server, "changes": [],
-                "backups": [], "token": ref, "token_note": note, "commit_note": "",
+                "backups": [], "token": ref, "token_note": note, "commit_note": "", "platform_note": platform_note,
                 "snippet": json.dumps({"mcpServers": {PROJECT_SERVER: server}}, indent=2),
                 "next": ("Add this server to the MCP config of your agent (a local, stdio server; the key names differ "
                          "by agent: see docs/agents.md of bookbot), then start the agent again. No config needs the "
@@ -302,8 +340,11 @@ def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True
     backups = []
     if not dry_run:
         backups = [b for c in changes if c.changed for b in [_write(c, stamp)] if b]
-    restart = ("Quit Claude Desktop fully (Cmd-Q) and open it again. Its log: "
-               "~/Library/Logs/Claude/mcp-server-bookbot.log." if client == "claude-desktop" else
+    desktop = ("Quit Claude Desktop fully (File > Exit, or Quit from its icon in the tray) and open it again. Its "
+               "logs: %APPDATA%\\Claude\\logs\\." if platform == "win32" else
+               "Quit Claude Desktop fully (Cmd-Q) and open it again. Its log: "
+               "~/Library/Logs/Claude/mcp-server-bookbot.log.")
+    restart = (desktop if client == "claude-desktop" else
                f"Start OpenCode again in the books folder: it reads opencode.json when it starts. The server is "
                f"`{PROJECT_SERVER}`." if client == "opencode" else
                "Quit Claude Code (/exit) and start it again in the books folder: `claude --continue`. Then /mcp shows "
@@ -314,6 +355,7 @@ def run(root: Path, client: str, scope: str = "project", *, dry_run: bool = True
             "changes": [{"file": str(c.path), "what": c.what, "changed": c.changed, "new_file": c.before is None,
                          "diff": c.diff()} for c in changes],
             "backups": backups, "token": ref, "token_note": note, "commit_note": commit_note(changes),
+            "platform_note": platform_note,
             "next": (f"This was a dry run: nothing changed. To write it, run: bookbot mcp setup {flags} --no-dry-run"
                      if dry_run else restart)}
 
@@ -324,8 +366,9 @@ def text(out: dict) -> str:
     lines = [f"bookbot mcp setup: {out['client']}{' (' + out['scope'] + ' scope)' if out['scope'] else ''}"
              f"{': a dry run, nothing changed' if out['dry_run'] and out['changes'] else ''}", "",
              "The server: " + " ".join(s["command"] if isinstance(s["command"], list) else [s["command"], *s["args"]]),
-             f"The token: {'from the keychain (' + out['token'] + ')' if out['token'] else 'not set up'}. No file "
-             "gets the token.", ""]
+             ("The token: " + ("from the keychain (" + out["token"] + ")" if out["token"] else
+                               NOT_REQUIRED if out["token_note"] == NOT_REQUIRED else "not set up")
+              + ". No file gets the token."), ""]
     if out.get("snippet"):
         lines += ["The entry, for a client with an `mcpServers` file:", "", out["snippet"], ""]
     for i, c in enumerate(out["changes"], 1):
@@ -335,10 +378,12 @@ def text(out: dict) -> str:
             lines += ["", c["diff"], ""]
     if out["backups"]:
         lines += ["A copy of each old file: " + ", ".join(out["backups"]), ""]
-    if out["token_note"]:
+    if out["token_note"] and out["token_note"] != NOT_REQUIRED:
         lines += ["Note: " + out["token_note"], ""]
     if out.get("commit_note"):
         lines += ["Note: " + out["commit_note"], ""]
+    if out.get("platform_note"):
+        lines += ["Note: " + out["platform_note"], ""]
     lines.append(out["next"])
     return "\n".join(lines)
 

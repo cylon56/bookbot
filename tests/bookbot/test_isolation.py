@@ -16,12 +16,14 @@ TESTS = Path(__file__).resolve().parent
 # fava brings).
 DEPENDENCIES = {"beancount", "packaging", "pydantic", "yaml", "mcp", "fava", "flask"}
 ALLOWED = {"bookbot"} | DEPENDENCIES | set(sys.stdlib_module_names)
-ALLOWED_IN_TESTS = ALLOWED | {"pytest"}
+# beanquery (which fava brings) is the independent oracle of test_golden_corpus.py: the tests may import it, the code
+# of bookbot may not (it is no dependency of bookbot).
+ALLOWED_IN_TESTS = ALLOWED | {"pytest", "beanquery"}
 
 
 def _imports(path: Path) -> list[str]:
     names = []
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             names += [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0:

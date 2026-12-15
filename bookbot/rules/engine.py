@@ -11,6 +11,7 @@ outcome part (`to`, `action`, `extra`) and does not interpret it, except for the
 
 import datetime as dt
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator
 from decimal import Decimal
 from typing import Any, Literal
@@ -19,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 FLAGS = {"i": re.I, "m": re.M, "s": re.S, "x": re.X}
 # The conditions, in the order that why_not() tests them.
-CONDITIONS = ("since", "until", "text", "accounts", "categories", "multiple_of", "min", "max")
+CONDITIONS = ("since", "until", "text", "exact", "accounts", "categories", "multiple_of", "min", "max")
 
 
 class RuleError(ValueError):
@@ -78,15 +79,40 @@ class TextMatch(_Model):
         return cls(field=field, pattern=regex.pattern, flags="".join(k for k, bit in FLAGS.items() if regex.flags & bit))
 
 
+def exact_key(text: str) -> str:
+    """The form that an exact text match compares: Unicode NFC, one space between words, case folded."""
+    return " ".join(unicodedata.normalize("NFC", str(text)).split()).casefold()
+
+
+class ExactText(_Model):
+    """A text that must equal one named Candidate text field as a whole: no regex, no search. Spaces between words
+    and case do not count ("Trader  JOE'S" equals "trader joe's"); every other character does, so "Store" does not
+    match "Store 2" and "AT&T (Wireless).*" matches only that text. It compares the Candidate field itself, not the
+    joined text of Profile.text."""
+
+    field: str = "payee"
+    value: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _not_blank(self) -> "ExactText":
+        if not exact_key(self.value):
+            raise ValueError("an exact text must not be blank")
+        return self
+
+    def matches(self, candidate: "Candidate") -> bool:
+        return exact_key(candidate.text.get(self.field, "")) == exact_key(self.value)
+
+
 class Match(_Model):
     """The conditions of a rule. An empty or missing condition always holds."""
 
     text: tuple[TextMatch, ...] = ()
+    exact: tuple[ExactText, ...] = ()
     accounts: tuple[str, ...] = ()
     categories: tuple[str, ...] = ()
     min: Decimal | None = None  # Inclusive.
     max: Decimal | None = None  # Inclusive.
-    multiple_of: Decimal | None = Field(None, gt=0)
+    multiple_of: Decimal | None = Field(default=None, gt=0)
     since: dt.date | None = None  # The first day, inclusive.
     until: dt.date | None = None  # The last day, inclusive.
 
@@ -147,6 +173,9 @@ def _failures(rule: Rule, candidate: Candidate, profile: Profile) -> Iterator[tu
     for i, t in enumerate(m.text):
         if not t.regex.search(text_of(t.field, candidate, profile)):
             yield "text", i
+    for i, x in enumerate(m.exact):
+        if not x.matches(candidate):
+            yield "exact", i
     if m.accounts and not _listed(candidate.account, m.accounts, profile):
         yield "accounts", 0
     if m.categories and not _listed(candidate.category, m.categories, profile):
@@ -170,6 +199,9 @@ def _reason(rule: Rule, candidate: Candidate, profile: Profile, condition: str, 
     if condition == "text":
         t = m.text[index]
         return f"{t.field}: the text {text_of(t.field, candidate, profile)!r} does not match {t.pattern!r}"
+    if condition == "exact":
+        x = m.exact[index]
+        return f"{x.field}: the text {candidate.text.get(x.field, '')!r} is not exactly {x.value!r}"
     if condition == "accounts":
         return f"accounts: {candidate.account!r} is not in {list(m.accounts)}"
     if condition == "categories":
@@ -253,7 +285,7 @@ class RuleSet(_Model):
         for index, rule in enumerate(self.rules):
             failed = list(_failures(rule, candidate, self.profile))
             if failed:
-                text_failed = any(c == "text" for c, _ in failed)
+                text_failed = any(c in ("text", "exact") for c, _ in failed)
                 ranked.append((text_failed, len(failed), index, rule, _reason(rule, candidate, self.profile, *failed[0])))
         ranked.sort(key=lambda row: row[:3])
         return [(rule, reason) for *_, rule, reason in ranked[:n]]

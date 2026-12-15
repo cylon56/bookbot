@@ -1,0 +1,2 @@
+; Closed months. A period-close entry closes one month: no edit of bookbot touches it.
+2026-02-05 custom "period-close" "2026-01"

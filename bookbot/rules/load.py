@@ -1,5 +1,8 @@
 """Read a rule file into a RuleSet. A repo says which keys its rule file has (a Format).
 
+`payee` is a regex, searched. `payee_exact` (when the Format lists it) is a whole payee text, no regex: it matches a
+line whose payee is that text, case and spaces between words aside. A rule has one of the two, not both.
+
 A Format says which keys a rule of a file can have. An unknown key, a bad regex, a duplicate id and an `until`
 before a `since` are errors. Each message names the file and the rule id.
 """
@@ -13,10 +16,10 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from bookbot.rules.engine import Match, Profile, Rule, RuleError, RuleSet, TextMatch
+from bookbot.rules.engine import ExactText, Match, Profile, Rule, RuleError, RuleSet, TextMatch
 
 AMOUNT_KEYS = ("min", "max")
-MATCH_KEYS = ("payee", "accounts", "categories", "amount", "multiple_of", "since", "until")
+MATCH_KEYS = ("payee", "payee_exact", "accounts", "categories", "amount", "multiple_of", "since", "until")
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -27,6 +30,7 @@ class Format(BaseModel):
 
     name: str
     match: tuple[str, ...]  # The match keys that the format has (a subset of MATCH_KEYS).
+    # The keys that each rule needs. A format whose match has `payee_exact` takes it in place of a required `payee`.
     required: tuple[str, ...] = ("id", "payee")
     extra: tuple[str, ...] = ()  # Keys that go into Rule.extra as they are.
     actions: tuple[str, ...] = ()  # The values of `action`. Empty: the format has no `action` key.
@@ -66,7 +70,10 @@ def _rule(raw: Any, fmt: Format, profile: Profile) -> Rule:
     unknown = sorted(set(map(str, raw)) - fmt.keys)
     if unknown:
         raise ValueError(f"unknown field {unknown[0]!r} (fields: {', '.join(sorted(fmt.keys))})")
-    missing = [k for k in fmt.required if k not in raw]
+    exact = "payee_exact" in fmt.match and "payee_exact" in raw
+    if exact and "payee" in raw:
+        raise ValueError("give `payee` (a regex) or `payee_exact` (a whole payee text), not both")
+    missing = [k for k in fmt.required if k not in raw and not (k == "payee" and exact)]
     if missing:
         raise ValueError(f"the field {missing[0]!r} is missing")
     amount = raw.get("amount") or {}
@@ -85,10 +92,13 @@ def _rule(raw: Any, fmt: Format, profile: Profile) -> Rule:
         if name not in profile.placeholders:
             raise ValueError(f"unknown placeholder {{{name}}} in `to` (placeholders: "
                              f"{', '.join(profile.placeholders) or 'none'})")
-    if not isinstance(raw["payee"], str):
+    if "payee" in raw and not isinstance(raw["payee"], str):
         raise ValueError(f"`payee` must be a regex text, not {raw['payee']!r}")
+    if exact and not (isinstance(raw["payee_exact"], str) and raw["payee_exact"].strip()):
+        raise ValueError(f"`payee_exact` must be a payee text, not {raw['payee_exact']!r}")
     match = Match(
-        text=(TextMatch(field=fmt.text_name, pattern=raw["payee"], flags=profile.flags),),
+        text=(TextMatch(field=fmt.text_name, pattern=raw["payee"], flags=profile.flags),) if "payee" in raw else (),
+        exact=(ExactText(field="payee", value=raw["payee_exact"]),) if exact else (),
         accounts=_names(raw.get("accounts"), "accounts"),
         categories=_names(raw.get("categories"), "categories"),
         min=_decimal(amount["min"], "amount.min") if "min" in amount else None,
@@ -131,5 +141,5 @@ def load_yaml(path: Path | str, fmt: Format, profile: Profile, section: str = "r
     """Read one section of a YAML rule file. `data`: the parsed file, if the caller has it (the file is not read)."""
     path = Path(path)
     if data is None:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return parse_rules(data.get(section), fmt, profile, source=f"{path} ({section})")

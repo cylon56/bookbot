@@ -518,6 +518,27 @@ def test_stdio_server_as_a_process(repo):
 
 
 @pytest.mark.subprocess
+def test_prompts_and_the_glossary_over_stdio(repo):
+    """A real client over stdio lists the seven prompts, gets one, and reads bookbot://glossary."""
+    root, _, token = repo
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bookbot", "mcp", "serve", "--root", str(root)],
+                                   env=_env(token))
+
+    async def go():
+        async with Client(params, mode="legacy") as c:
+            prompts = {p.name for p in (await c.list_prompts()).prompts}
+            got = await c.get_prompt("edit_transaction", {"query": "Corner Shop"})
+            glossary = await c.read_resource("bookbot://glossary")
+            return prompts, got, glossary
+
+    prompts, got, glossary = run(go())
+    assert prompts == {"import_statement", "review_waiting", "edit_transaction", "monthly_summary", "undo_last",
+                       "build_dashboard", "help_books"}
+    assert "I am looking for: Corner Shop." in got.messages[0].content.text
+    assert "**Confirmation box.**" in glossary.contents[0].text
+
+
+@pytest.mark.subprocess
 def test_stdio_server_refuses_a_bad_token(repo):
     root = repo[0]
     done = subprocess.run([sys.executable, "-m", "bookbot.mcp.cli", "--root", str(root)], env=_env("bbt_x_y"),

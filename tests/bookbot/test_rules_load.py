@@ -33,7 +33,7 @@ def cand(payee, amount="25", account="Card A") -> Candidate:
 
 def write(tmp_path, text):
     path = tmp_path / "rules.yaml"
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 

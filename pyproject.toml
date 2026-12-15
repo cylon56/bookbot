@@ -8,7 +8,7 @@ description = "A framework for Beancount books that agents and people run togeth
 readme = "README.md"
 license = "MIT"  # An SPDX expression (PEP 639). So no "License ::" classifier: PEP 639 deprecates them.
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 keywords = [
     "beancount", "fava", "plaintext accounting", "personal finance", "mcp", "llm agents", "bookkeeping",
 ]
@@ -18,6 +18,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -90,7 +91,11 @@ target-version = "py311"
 extend-include = ["scripts/hooks/pre-push"]  # A Python script with no .py suffix.
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
+select = ["E", "F", "W", "I", "B", "UP", "PLW1514"]
+# PLW1514 (open() and read_text() without an encoding) is a preview rule: without an encoding, Windows reads and
+# writes cp1252. preview turns it on; explicit-preview-rules keeps every other preview rule off.
+preview = true
+explicit-preview-rules = true
 
 [tool.ruff.lint.per-file-ignores]
 "docs/img/src/*.py" = ["E501"]  # SVG text in f-strings: an alt text is one long line.
@@ -100,3 +105,6 @@ max-line-length = 170           # E501 only. Some lines (mostly test data) are l
 
 [tool.ruff.lint.isort]
 known-first-party = ["bookbot"]
+
+[tool.mypy]
+python_version = "3.11"

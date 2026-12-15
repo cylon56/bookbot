@@ -67,7 +67,8 @@ def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
 - The question: `If you type <word>, <headline>` (or `<name> runs: <first sentence of the doc>`), the preview,
   `Tool: <name>. Arguments: <JSON>` (each argument that is not its default, after `redact`, never cut; over
   `args_max` characters, default `ARGS_MAX` = 2000, nobody is asked), `Digest of the arguments and the preview: <16
-  hex>. Request <8 hex>.`, the note, and `Type <word> to confirm.` It is the same text in each round while nothing
+  hex>. Request <8 hex>.`, the note, `Type <word> to confirm.`, and a calm way out: `Press Escape or Cancel to
+  change nothing — nothing changes unless you type <word>.` It is the same text in each round while nothing
   changed.
 - The answer: a form with one field, `confirm`, made for the word of this call (`confirm_schema(word)`). A request
   id takes one answer: an answer that is sent again asks again. A decline, a cancel or another word writes nothing.

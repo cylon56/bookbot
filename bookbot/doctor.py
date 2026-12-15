@@ -11,7 +11,9 @@ bookbot against the newest release tag (with --online only: by default doctor ma
 the books load (the
 built-in checks of check.all), the MCP part (the SDK, owner: and mcp:, the token in the keychain or the env, its
 expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (and what listens on it: a Fava of
-these books is fine), and the plugins.
+these books is fine; without lsof a socket probe), the books folder (not in a cloud-synced folder such as
+OneDrive, Dropbox, Google Drive or iCloud Drive; in WSL not on a Windows drive under /mnt/c), secret-tool on
+Linux when the books use keychain: secrets, and the plugins.
 A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
 client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
@@ -32,8 +34,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import bookbot
+from bookbot.config import BookSet
 
 REPO_URL = "https://github.com/cylon56/bookbot"
+MIN_PYTHON = (3, 11, 5)
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
 INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
            '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
@@ -50,7 +54,7 @@ class Row:
 def _run(cmd: list[str], timeout: float = 10) -> tuple[int, str]:
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, type(e).__name__
     return done.returncode, (done.stdout or done.stderr or "").strip()
@@ -61,9 +65,11 @@ def _run(cmd: list[str], timeout: float = 10) -> tuple[int, str]:
 
 def python_row(version=sys.version_info) -> Row:
     v = tuple(version[:2])
+    v3 = tuple(version[:3])
     text = f"Python {version[0]}.{version[1]}.{version[2]} ({sys.executable})"
-    if v < TESTED[0]:
-        return Row("python", "fail", text, "bookbot needs Python 3.11 or later. Reinstall with uv: it brings its own.")
+    if v3 < MIN_PYTHON:
+        return Row("python", "fail", text,
+                   "bookbot needs Python 3.11.5 or later. Reinstall with uv: it brings its own.")
     if v > TESTED[1]:
         return Row("python", "warn", f"{text}: newer than the Pythons that bookbot is tested on",
                    "If something fails, reinstall with --python 3.13 (uv tool install --force --python 3.13 ...).")
@@ -162,18 +168,37 @@ def listener(port: int) -> tuple[str, str] | None:
     return cmd, cwd
 
 
-def port_row(port: int = 5000, root: Path | None = None,
-             who: Callable[[int], tuple[str, str] | None] = listener) -> Row:
-    """Is the port of Fava free? When it is taken, say by what: a Fava of these books (fine), another Fava, AirPlay
-    Receiver (macOS), or something else. The command line of that process is never shown."""
+def port_taken(port: int, host: str = "127.0.0.1") -> bool:
+    """True when something has the port. A socket probe, with no other program (no lsof): the port is taken when a
+    bind to it fails, or when a connect to it succeeds (a server on another address of the same port, which some
+    systems let a bind share)."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
-            s.bind(("127.0.0.1", port))
+            s.bind((host, port))
         except OSError:
-            pass
-        else:
-            return Row("port", "ok", f"port {port} is free for Fava")
-    other = "Start Fava on another port: fava -p 5077 books/<book>/main.beancount"
+            return True
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        try:
+            s.connect((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def port_row(port: int = 5000, root: Path | None = None,
+             who: Callable[[int], tuple[str, str] | None] = listener,
+             taken: Callable[[int], bool] = port_taken,
+             which: Callable[[str], str | None] = shutil.which) -> Row:
+    """Is the port of Fava free? When it is taken, say by what: a Fava of these books (fine), another Fava, AirPlay
+    Receiver (macOS), or something else. The command line of that process is never shown. Without lsof (Windows,
+    a small Linux), the socket probe still says whether the port is free; the row says that it cannot tell by what."""
+    if not taken(port):
+        return Row("port", "ok", f"port {port} is free for Fava")
+    other = "Start Fava on another free port: bookbot fava (it takes 5077 or the next free one)"
+    if who is listener and not which("lsof"):
+        return Row("port", "info", f"port {port} is taken (lsof is not installed here, so doctor cannot say by what; "
+                   "it may be a Fava of these books)", other)
     found = who(port)
     cmd, cwd = found if found else ("", "")
     if "fava" in cmd.lower():
@@ -185,6 +210,82 @@ def port_row(port: int = 5000, root: Path | None = None,
         return Row("port", "info", f"port {port} is taken by AirPlay Receiver (macOS)",
                    other + ". Or turn off AirPlay Receiver (System Settings, General, AirDrop & Handoff).")
     return Row("port", "info", f"port {port} is taken: something listens on it", other)
+
+
+# A sync client writes a file of its own while git or a lock writes it: conflict copies, a half file, a lock that
+# does not hold. A folder name (casefolded) that is one of these names, or one of them followed by " -" or " (":
+# "OneDrive - Contoso", "Dropbox (Personal)", "Google Drive", "My Drive", macOS's "Mobile Documents" (iCloud Drive)
+# and "CloudStorage" (the folder of the sync apps since macOS 12.3). Not "dropbox-importer" or "onedrive-backup".
+# iCloud's "Desktop & Documents" sync of ~/Documents has no such folder name: doctor cannot see it.
+SYNCED = {"onedrive": "OneDrive", "dropbox": "Dropbox", "google drive": "Google Drive", "googledrive": "Google Drive",
+          "my drive": "Google Drive", "icloud drive": "iCloud Drive", "mobile documents": "iCloud Drive",
+          "com~apple~clouddocs": "iCloud Drive", "cloudstorage": "a cloud sync app", "box sync": "Box",
+          "pcloud drive": "pCloud"}
+
+
+def synced_by(path: Path) -> str:
+    """The name of the sync service of a folder (OneDrive, Dropbox, Google Drive, iCloud Drive), or "" for none."""
+    for part in Path(path).parts:
+        low = part.casefold()
+        for name, service in SYNCED.items():
+            if low == name or low.startswith((name + " -", name + " (")):
+                return service
+    return ""
+
+
+def folder_row(root: Path | None, platform: str = sys.platform, in_wsl: Callable[[], bool] | None = None) -> list[Row]:
+    """Is the books folder in a place that breaks git and the locks? A cloud-synced folder (OneDrive, Dropbox, Google
+    Drive, iCloud Drive), or in WSL a Windows drive (/mnt/c: drvfs, slow, no Linux owners, unsure locks)."""
+    if root is None:
+        return []
+    from bookbot import posix
+
+    root = Path(root)
+    rows = []
+    name = synced_by(root)
+    if name:
+        rows.append(Row("folder", "warn", f"the books are in a folder that {name} syncs ({root}): a sync client can "
+                        "write a conflict copy or half a file while git or a lock writes it",
+                        "Move the books to a folder that is not synced (for example ~/books) and let git (a private "
+                        "remote) be the sync."))
+    wsl = posix.wsl() if in_wsl is None else in_wsl()
+    if platform.startswith("linux") and wsl and re.match(r"^/mnt/[a-zA-Z](/|$)", root.as_posix()):
+        rows.append(Row("folder", "warn", f"the books are on a Windows drive inside WSL ({root}): drvfs is slow, has no "
+                        "Linux owners (each file belongs to you, or to no one), and its file locks are not sure",
+                        "Clone the books into the Linux home of WSL (for example ~/books, not /mnt/c/...). Windows "
+                        "apps can still open them at \\\\wsl$\\<distro>\\home\\<you>\\books."))
+    return rows if rows else [Row("folder", "ok", f"the books are not in a known synced folder ({root})")]
+
+
+def _uses_keychain(books) -> bool:
+    """True when books.yaml (mcp.token) or sources.yaml (a step `secret:`) names a keychain: reference."""
+    if books is None:
+        return False
+    if books.mcp is not None and str(books.mcp.token or "").startswith("keychain:"):
+        return True
+    try:
+        text = (Path(books.root) / "sources.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(re.search(r"^[^#\n]*\bkeychain:", text, re.M))
+
+
+def keychain_row(books, platform: str = sys.platform, which: Callable[[str], str | None] = shutil.which,
+                 in_wsl: Callable[[], bool] | None = None) -> list[Row]:
+    """On Linux a keychain: secret is read with secret-tool (libsecret). Not installed: each keychain secret fails."""
+    if not platform.startswith("linux") or not _uses_keychain(books):
+        return []
+    from bookbot import posix
+
+    if which("secret-tool"):
+        return [Row("keychain", "ok", "secret-tool is installed (the keychain: secrets of these books)")]
+    wsl = posix.wsl() if in_wsl is None else in_wsl()
+    fix = ("Install it: sudo apt install libsecret-tools (Debian, Ubuntu), sudo dnf install libsecret (Fedora). "
+           + ("WSL has no keyring by default: use an env: reference instead, for the MCP token "
+              "`mcp.token: env:BOOKBOT_MCP_TOKEN` (docs/agents.md#windows)." if wsl
+              else "It needs a running keyring (GNOME Keyring or KWallet)."))
+    return [Row("keychain", "warn", "the books use keychain: secrets, and secret-tool (libsecret) is not installed, "
+                "so bookbot cannot read them", fix)]
 
 
 def fava_row() -> Row:
@@ -199,7 +300,7 @@ def fava_row() -> Row:
 # The books
 
 
-def books_rows(root: Path | None) -> tuple[list[Row], object | None]:
+def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     from bookbot.config import ConfigError, find_root, load_books
 
     try:
@@ -231,7 +332,33 @@ def books_rows(root: Path | None) -> tuple[list[Row], object | None]:
                     "the plugins load", "Run `bookbot plugins.doctor`." if plugin_bad else ""))
     for w in result.warnings:
         rows.append(Row("warning", "warn", w[:400]))
+    rows += month_lock_rows(books)
     return rows, books
+
+
+def month_lock_rows(books) -> list[Row]:
+    """A warning for each book with month locks whose main file does not load the plugin
+    bookbot.periods.month_lock: then bean-check (and Fava) do not check those locks; only bookbot check.all does."""
+    import re
+
+    from beancount import loader
+
+    from bookbot.periods import month_lock
+
+    rows = []
+    for book in books:
+        try:
+            entries, _, options = loader.load_file(str(book.main_path))
+        except Exception:  # noqa: BLE001  (a book that does not load has its row above)
+            continue
+        if not month_lock.locks_of(entries):
+            continue
+        names = [name for name, _ in options.get("plugin", [])]
+        if not any(re.search(r"(^|\.)month_lock$", n) for n in names):
+            rows.append(Row("month locks", "warn", f"the book {book.id} has month locks, but {book.main} does not load "
+                            "the plugin bookbot.periods.month_lock: bean-check and Fava do not check them (bookbot "
+                            "check.all does)", f'Add to {book.main}: plugin "bookbot.periods.month_lock"'))
+    return rows
 
 
 def mcp_rows(books, environ=os.environ) -> list[Row]:
@@ -269,8 +396,11 @@ def mcp_rows(books, environ=os.environ) -> list[Row]:
                         "no mcp.token, so doctor cannot check it",
                         "Add `token: <reference>` (keychain:SERVICE/ACCOUNT or env:NAME: where your server reads it) "
                         "to the mcp: section of books.yaml."))
+    elif not token and not books.mcp.require_token:
+        rows.append(Row("mcp token", "ok", "not required (require_token: false): the server starts with no token "
+                        "(one person, one computer, stdio)"))
     elif not token:
-        rows.append(Row("mcp token", "fail" if books.mcp.require_token else "info",
+        rows.append(Row("mcp token", "fail",
                         f"no token at {where}" if ref or raw else
                         "no token: books.yaml has no mcp.token, and BOOKBOT_MCP_TOKEN is not set",
                         mint if ref else "Add `token: keychain:bookbot-mcp` to the mcp: section of books.yaml, then: "
@@ -338,7 +468,7 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
 
     def load(path: Path) -> dict:
         try:
-            doc = json.loads(path.read_text())
+            doc = json.loads(path.read_text(encoding="utf-8"))
             return doc if isinstance(doc, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -407,6 +537,8 @@ def run(root: Path | str | None = None, online: bool = False) -> dict:
     rows += mcp_rows(books)
     own = books is not None and books.mcp is not None and books.mcp.server == "own"
     rows += client_rows(books.root if books is not None else None, own=own)
+    rows += folder_row(books.root if books is not None else None)
+    rows += keychain_row(books)
     rows += [fava_row(), port_row(root=books.root if books is not None else None)]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}

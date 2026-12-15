@@ -35,6 +35,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from bookbot.checks import CheckResult, check_changes
 from bookbot.config import Book, load_books, names_of
@@ -42,6 +43,7 @@ from bookbot.connectors import (
     Batch,
     ConnectorError,
     FetchContext,
+    PostingOptions,
     Snapshot,
     check_options,
     load_connector,
@@ -143,7 +145,7 @@ def reusable_snapshot(folder: Path, since: float) -> Path | None:
         if p.name.startswith("accounts-") or p.stat().st_mtime < since:
             continue
         try:
-            snap = Snapshot.from_json(p.read_text())
+            snap = Snapshot.from_json(p.read_text(encoding="utf-8"))
         except (ConnectorError, ValueError, OSError):
             continue
         if snap.responses and not snap.skipped and all(r.get("status") == 200 for r in snap.responses):
@@ -164,7 +166,7 @@ def would_fail_alert(failed: list[CheckResult]) -> str:
             + "; ".join(f"{r.book} {r.check}: {r.detail}" for r in failed))
 
 
-def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, days: int, now: dt.datetime,
+def _take(root: Path, pipeline: Pipeline, step: Step, cls: Any, conn, opts, days: int, now: dt.datetime,
           raw: Path | str | Snapshot | None, resolve: Callable[[str], str],
           save: bool = True) -> tuple[Snapshot, Path | None]:
     """The snapshot of a step: raw (a saved file or a Snapshot) with no network, or a fetch (its secret, its budget
@@ -172,7 +174,7 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: type, conn, opts, day
     if isinstance(raw, Snapshot):
         snap, saved = raw, None
     elif raw is not None:
-        snap, saved = Snapshot.from_json(Path(raw).read_text()), Path(raw)
+        snap, saved = Snapshot.from_json(Path(raw).read_text(encoding="utf-8")), Path(raw)
     else:
         if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
             raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
@@ -214,14 +216,21 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
     pipeline, step = load_step(root, step_id)
-    cls = load_connector(step.connector, root)
-    opts = check_options(step.connector, step.options, root)
+    cls: Any = load_connector(step.connector, root)  # Duck-typed: name, source, Options, fetch, normalize.
+    opts = check_options(step.connector, step.options, root, step.id)
     conn = connector or cls()
     book = book_of(root, pipeline, step, opts)
     snap, saved = _take(root, pipeline, step, cls, conn, opts, step.window.days if days is None else days, now, raw,
                         resolve or secret_refs.resolve)
-    idx = index_book(book, generated_files(root, opts))
-    batch = conn.normalize(snap, apply_remaps(opts, Remaps.of(idx, cls.source)))
+    own = getattr(conn, "post_batch", None)  # A connector that posts itself (prices): no ids, no accounts to remap.
+    if own is None:
+        if not isinstance(opts, PostingOptions):
+            raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
+        idx = index_book(book, generated_files(root, opts))
+        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+    else:
+        idx = index_book(book, [])
+    batch = conn.normalize(snap, opts)
     return Fetched(step.id, snap, saved if raw is None else None, batch, 0 if raw is not None else len(snap.responses))
 
 
@@ -237,8 +246,8 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     (False: a preview of a file connector, which leaves no trace)."""
     root = Path(root)
     now = now or dt.datetime.now().astimezone()
-    cls = load_connector(step.connector, root)
-    opts = check_options(step.connector, step.options, root)
+    cls: Any = load_connector(step.connector, root)  # Duck-typed: name, source, Options, fetch, normalize.
+    opts = check_options(step.connector, step.options, root, step.id)
     conn = connector or cls()
     book = book_of(root, pipeline, step, opts)
     folder = raw_dir(root, pipeline, step.id)
@@ -251,11 +260,22 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
         out.snapshot = _rel(saved, root)
     with ledger_lock(root, wait=30, purpose=f"connector step {step.id}"):
         # The book first: its remaps give the mapping of an account that the service gave a new id.
-        idx = index_book(book, generated_files(root, opts))
-        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
-        batch = conn.normalize(snap, opts)
-        res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
-                   today=now.date(), idx=idx)
+        # A connector whose records are not lines of an account (prices) posts them itself: `post_batch`, with the
+        # same writes, book index and checks. It reads its own file after its own checks, so the index has none of
+        # the generated files. Every other connector goes through the shared posting.
+        own = getattr(conn, "post_batch", None)
+        if own is None:
+            if not isinstance(opts, PostingOptions):
+                raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
+            idx = index_book(book, generated_files(root, opts))
+            opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+            batch = conn.normalize(snap, opts)
+            res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
+                       today=now.date(), idx=idx)
+        else:
+            idx = index_book(book, [])
+            batch = conn.normalize(snap, opts)
+            res = own(batch, book, root, opts, writes=step.writes, today=now.date(), idx=idx)
         changes: dict[Path, str] = {}
         for path, text in sorted(res.files.items()):
             changed = write_generated(path, text, dry_run=dry_run)
@@ -308,13 +328,23 @@ def _n(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+NOT_MAPPED = re.compile(r"^NOT MAPPED: CSV account '(.+?)': \d+ rows? not read")
+
+
 def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
     """One sentence on a run of a step, in plain words. Pure."""
     counts = out.report
     new, waits = counts.get("new", 0), len(counts.get("needs_decision") or [])
     verb = "would add" if dry_run else "added"
     head = f"{step_id} ({connector}): "
-    if not new:
+    unread = counts.get("unmapped_rows", 0)
+    keys = [m.group(1) for a in counts.get("alerts") or [] if (m := NOT_MAPPED.match(a))]
+    if not new and unread and keys:
+        example = json.dumps({"step": step_id, "accounts": {keys[0]: "Assets:Bank:Checking"}})
+        text = (head + f"nothing read: {_n(unread, 'row')} of {_n(len(keys), 'account')} not mapped yet "
+                f"({', '.join(repr(k) for k in keys[:3])}). Map each one with mapping.set, for example "
+                f"bookbot mapping.set --json '{example}' (a dry run first)")
+    elif not new:
         text = head + "nothing new"
     else:
         text = head + f"{verb} {_n(new, 'new line')}"

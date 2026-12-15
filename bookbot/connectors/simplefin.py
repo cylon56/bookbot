@@ -40,7 +40,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeAlias
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
@@ -237,7 +237,7 @@ class Budget:
         self.path = state_dir / "simplefin" / f"{step}-usage.json"
         self.limit, self.today = limit, today
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
         self.used = int(data.get("count", 0)) if data.get("day") == str(today) else 0
@@ -295,7 +295,7 @@ def windows(start: int, now: int, days: int) -> list[tuple[int, int | None]]:
 class SimpleFIN:
     name = "simplefin"
     source = "simplefin"
-    Options = Options
+    Options: TypeAlias = Options
     window_days = WINDOW_DAYS
 
     def __init__(self, http: Http | None = None) -> None:
@@ -477,11 +477,12 @@ class SimpleFIN:
             # fetch (a bank that posts late) then does not make the balance entry wrong.
             held = [tid for tid, t in a["txns"].items() if not _is_pending(t) and int(t.get("posted") or 0) <= stamp
                     and day_of(t["posted"], tz) == day]
-            if any(amounts[tid] is None for tid in held):
+            held_amounts = [amounts[tid] for tid in held]
+            if any(x is None for x in held_amounts):
                 batch.alerts.append(f"BAD AMOUNT: {m.account}: a line of the balance day has no valid amount, so the "
                                     "balance is not checked this run.")
                 return
-            earlier = sum((amounts[tid] for tid in held), Decimal(0))
+            earlier = sum((x for x in held_amounts if x is not None), Decimal(0))
             batch.balances.append(BalanceObs(account_ref=aid, on=day, amount=amount - earlier,
                                              currency=cur, reported_at=dt.datetime.fromtimestamp(stamp, dt.UTC)))
 

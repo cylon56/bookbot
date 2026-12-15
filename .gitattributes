@@ -1,0 +1,13 @@
+# Line endings: LF in the repo and in each checkout, on every system. A ledger digest (snapshot.json, the period
+# locks) is taken over the text, so a CRLF checkout on Windows must not change a byte of it.
+* text=auto eol=lf
+*.beancount text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+*.png binary
+*.ico binary
+*.pdf binary

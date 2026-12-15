@@ -14,27 +14,29 @@ from bookbot.write.lock import HELD_ENV, LedgerBusy, ledger_lock
 SRC = str(Path(bookbot.__file__).resolve().parents[1])  # The folder that holds the bookbot package.
 
 
-def hold(root: Path, seconds: float, purpose: str = "test holder") -> subprocess.Popen:
-    """A second process that holds the lock for a time. Returns when it has the lock."""
+def hold(root: Path, seconds: float, purpose: str = "test holder") -> tuple[subprocess.Popen, int]:
+    """A second process that holds the lock for a time. Returns (process, real holder pid) once it has the lock."""
     code = textwrap.dedent(f"""
-        import sys, time
+        import os, sys, time
         sys.path.insert(0, {SRC!r})
         from bookbot.write.lock import ledger_lock
         with ledger_lock({str(root)!r}, purpose={purpose!r}):
-            print("held", flush=True)
+            print(f"held {{os.getpid()}}", flush=True)
             time.sleep({seconds})
     """)
-    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
-    assert p.stdout.readline().strip() == "held"
-    return p
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                         errors="replace")
+    line = p.stdout.readline().strip()
+    assert line.startswith("held "), line
+    return p, int(line.split()[1])
 
 
 def test_other_process_gets_busy_with_the_holder_named(tmp_path):
-    p = hold(tmp_path, 5, "nightly import")
+    p, holder_pid = hold(tmp_path, 5, "nightly import")
     try:
         with pytest.raises(LedgerBusy) as exc, ledger_lock(tmp_path):
             pass
-        assert f"pid {p.pid}" in str(exc.value)
+        assert f"pid {holder_pid}" in str(exc.value)
         assert "nightly import" in str(exc.value)
     finally:
         p.kill()
@@ -42,7 +44,7 @@ def test_other_process_gets_busy_with_the_holder_named(tmp_path):
 
 
 def test_wait_succeeds_after_release(tmp_path):
-    p = hold(tmp_path, 1)
+    p, _ = hold(tmp_path, 1)
     try:
         t0 = time.monotonic()
         with ledger_lock(tmp_path, wait=10):
@@ -52,7 +54,7 @@ def test_wait_succeeds_after_release(tmp_path):
 
 
 def test_wait_times_out(tmp_path):
-    p = hold(tmp_path, 5)
+    p, _ = hold(tmp_path, 5)
     try:
         t0 = time.monotonic()
         with pytest.raises(LedgerBusy), ledger_lock(tmp_path, wait=0.3):
@@ -92,7 +94,7 @@ def test_reentrant_in_one_process(tmp_path):
 
 
 def test_env_inheritance_skips_the_lock(tmp_path, monkeypatch):
-    p = hold(tmp_path, 5)
+    p, _ = hold(tmp_path, 5)
     try:
         monkeypatch.setenv(HELD_ENV, "1")
         with ledger_lock(tmp_path):  # The parent holds it for us.

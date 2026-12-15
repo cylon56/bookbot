@@ -34,9 +34,9 @@ def test_the_core_needs_no_extra():
     allowed = {"fava": ("fava/ops_ext.py",), "mcp": ("mcp/server.py",)}
     root = Path(bookbot.__file__).parent
     for path in sorted(root.rglob("*.py")):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         tops = {n.names[0].name.split(".")[0] for n in tree.body if isinstance(n, ast.Import)}
         tops |= {(n.module or "").split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom) and not n.level}
         for name, modules in extra.items():
             if tops & set(modules):
-                assert str(path.relative_to(root)) in allowed[name], f"{path} imports {name} at the top"
+                assert path.relative_to(root).as_posix() in allowed[name], f"{path} imports {name} at the top"

@@ -93,7 +93,7 @@ def test_the_library_knows_one_env_name():
     assert lock.HELD_ENV == lock.GENERIC_HELD_ENV == "BOOKBOT_LEDGER_LOCK_HELD"
     assert lock.held_names() == ["BOOKBOT_LEDGER_LOCK_HELD"]
     import re
-    assert set(re.findall(r"\w+_LEDGER_LOCK_HELD", open(lock.__file__).read())) == {"BOOKBOT_LEDGER_LOCK_HELD"}
+    assert set(re.findall(r"\w+_LEDGER_LOCK_HELD", open(lock.__file__, encoding="utf-8").read())) == {"BOOKBOT_LEDGER_LOCK_HELD"}
 
 
 def test_a_repo_can_name_an_older_env_variable(tmp_path, monkeypatch):
@@ -101,7 +101,7 @@ def test_a_repo_can_name_an_older_env_variable(tmp_path, monkeypatch):
     plain.mkdir()
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "books.yaml").write_text(BOOKS)
+    (repo / "books.yaml").write_text(BOOKS, encoding="utf-8", newline="\n")
     assert lock.held_names(repo) == [lock.HELD_ENV, OLD] and lock.held_names(plain) == [lock.HELD_ENV]
     monkeypatch.setenv(OLD, "1")  # A parent that runs older code holds the lock.
     assert lock.held(repo) and not lock.held(plain) and not lock.held()
@@ -112,7 +112,7 @@ def test_a_repo_can_name_an_older_env_variable(tmp_path, monkeypatch):
 
 
 def test_a_run_sets_each_name_for_its_steps_and_takes_them_away(tmp_path):
-    (tmp_path / "books.yaml").write_text(BOOKS)
+    (tmp_path / "books.yaml").write_text(BOOKS, encoding="utf-8", newline="\n")
     seen = {}
 
     def sh(cmd, root, timeout=0, group=False):

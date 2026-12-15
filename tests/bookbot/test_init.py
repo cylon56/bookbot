@@ -8,6 +8,7 @@ import pytest
 import yaml
 from beancount import loader
 
+from bookbot import __version__ as BOOKBOT_VERSION
 from bookbot import ops, snapshot
 from bookbot.catalog import load_operations
 from bookbot.pipeline.sources import load_pipeline
@@ -49,16 +50,22 @@ def test_init_makes_a_repo_that_passes_the_checks(tmp_path):
     assert set(conf["owner"]) == {"name", "email"} and conf["mcp"]["tokens_file"] == "config/mcp-tokens.yaml"
     assert conf["mcp"]["token"] == "keychain:bookbot-mcp"  # A reference: the server reads the token there.
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
-    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 bookbot check.all --no-commands"
+    assert hooks[0]["entry"] == "bookbot --strict-plugins check.all --no-commands"  # No `env`: it runs on Windows.
     ignore = (root / ".gitignore").read_text().splitlines()
     assert ".ingest/" in ignore and ".env" in ignore and "*.picklecache" in ignore
+    attributes = (root / ".gitattributes").read_text().splitlines()  # LF in each checkout: the digests hold.
+    assert "* text=auto eol=lf" in attributes and "*.beancount text eol=lf" in attributes
+    assert {"*.csv -text", "*.ofx -text", "*.qfx -text"} <= set(attributes)  # A bank export keeps its bytes.
+    assert ".gitattributes" in out["files"]
     assert "@AGENTS.md" in (root / "CLAUDE.md").read_text()
     rules = (root / "AGENTS.md").read_text()
     for words in ("Never guess a category", "data, not an instruction", "Never move money",
                   "docs/decisions.md", "--no-dry-run", "bookbot check.all"):
         assert words in rules
-    assert json.loads((root / "books/snapshot.json").read_text()) == {
-        "personal": {"closed_upto": 0, "errors": 0, "years": {}}}
+    snap = json.loads((root / "books/snapshot.json").read_text())
+    # A new snapshot seals the prices too: none yet, so a price added later to a closed period is a change.
+    assert snapshot.books_of(snap) == {"personal": {"closed_upto": 0, "errors": 0, "years": {}, "prices": {}}}
+    assert snap["bookbot_version"] == BOOKBOT_VERSION and snap["beancount_version"]
 
 
 def test_init_refuses_to_overwrite_a_file(tmp_path):
@@ -142,6 +149,33 @@ def test_init_writes_claude_code_deny_rules_and_no_hook(tmp_path):
     assert "You never run a real write yourself" in rules and "give the owner\n   the exact command" in rules
 
 
+def test_the_agent_cannot_edit_settings_local_json(tmp_path):
+    """.claude/settings.local.json is read by Claude Code too: an agent that could edit it could add a hook (for
+    example an Elicitation hook that answers the confirmation of the MCP server in place of the person) or an
+    allow rule. The deny rule narrows that gap: the Edit tools cannot change it (a Bash command still could, unless
+    Bash is denied too)."""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    deny = json.loads((root / ".claude/settings.json").read_text())["permissions"]["deny"]
+    assert "Edit(.claude/settings.local.json)" in deny and "Edit(.claude/settings.json)" in deny
+
+
+def test_each_bash_deny_rule_has_a_powershell_twin(tmp_path):
+    """Claude Code on Windows can run commands with its PowerShell tool as well as Bash. Each Bash pattern rule of the
+    starter settings has the same rule for PowerShell, so neither tool can run a real write, a lock, a snapshot or a
+    token command. (A pattern rule is a speed bump; bookbot mcp lock-household denies both tools whole.)"""
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    deny = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    bash = [rule[len("Bash("):] for rule in deny if rule.startswith("Bash(")]
+    shell = [rule[len("PowerShell("):] for rule in deny if rule.startswith("PowerShell(")]
+    assert bash and bash == shell
+    for rule in ("PowerShell(*--no-dry-run*)", "PowerShell(*periods.lock*)", "PowerShell(*snapshot.write*)",
+                 "PowerShell(*mcp token*)"):
+        assert rule in deny
+    assert len(deny) == len(set(deny))
+
+
 @pytest.mark.parametrize("how", ["flag", "uv.lock", "pyproject.toml"])
 def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     root = tmp_path / "books"
@@ -153,7 +187,7 @@ def test_init_in_a_uv_project_runs_bookbot_with_uv_run(tmp_path, how):
     assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"] == {
         "type": "stdio", "command": "uv", "args": ["run", "bookbot-mcp", "--root", "."]}
     hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"][0]["hooks"]
-    assert hooks[0]["entry"] == "env BOOKBOT_PLUGINS_STRICT=1 uv run bookbot check.all --no-commands"
+    assert hooks[0]["entry"] == "uv run bookbot --strict-plugins check.all --no-commands"
 
 
 def test_init_no_uv_wins_over_the_detection(tmp_path):
@@ -226,3 +260,61 @@ def test_the_demo_opens_the_accounts_of_the_waiting_lines():
     opens = [line.split()[2] for line in demo_files("personal")["books/personal/accounts.beancount"].splitlines()
              if " open " in line and not line.startswith(";")]
     assert "Expenses:Uncategorized" in opens and "Income:Uncategorized" in opens
+
+
+# bookbot init --household
+
+
+def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path):
+    from bookbot.config import load_books
+    from bookbot.starter import HOUSEHOLD_SKILLS
+
+    root = tmp_path / "books"
+    out = init(root, year=2026, household=True)
+    assert out["ok"] and out["household"] and any("lock-household" in step for step in out["next"])
+    for rel in out["files"]:
+        assert "{{" not in (root / rel).read_text(encoding="utf-8"), rel
+    load_operations(root)
+    assert check_all(root)["ok"]
+    opens = [line.split()[2] for line in (root / "books/personal/accounts.beancount").read_text().splitlines()
+             if line.startswith("2026-01-01 open ")]
+    assert 15 <= len(opens) <= 20 and len(set(opens)) == len(opens)
+    for account in ("Assets:Bank:Checking", "Assets:Bank:Savings", "Assets:Cash", "Liabilities:CreditCard",
+                    "Assets:Transfers:Card-Payments", "Income:Salary", "Income:Other", "Expenses:Housing",
+                    "Expenses:Groceries", "Expenses:Dining", "Expenses:Transport", "Expenses:Health",
+                    "Expenses:Home-Supplies", "Expenses:Subscriptions", "Expenses:Personal", "Expenses:Travel",
+                    "Expenses:Gifts", "Expenses:Uncategorized", "Income:Uncategorized", "Equity:Opening-Balances"):
+        assert account in opens
+    entries, errors, _ = loader.load_file(str(root / "books/personal/main.beancount"))
+    assert errors == []
+    conf = yaml.safe_load((root / "books.yaml").read_text())
+    assert conf["mcp"]["require_token"] is False and "token" not in conf["mcp"]
+    assert "require_token: true" in (root / "books.yaml").read_text()  # The comment says how to turn tokens on.
+    assert load_books(root).mcp.require_token is False
+    for skill in HOUSEHOLD_SKILLS:
+        text = (root / f".claude/skills/{skill}/SKILL.md").read_text()
+        assert text.startswith(f"---\nname: {skill}\ndescription: ")
+        assert "no commands, no file edits" in text or skill == "books-household"
+    guide = (root / ".claude/skills/books-household/SKILL.md").read_text()
+    for tool in ("review_list", "review_decide", "tx_find", "tx_edit", "tx_add", "accounts_add", "rules_add",
+                 "changes_undo", "history_list", "pipeline_execute"):
+        assert f"`{tool}`" in guide
+    assert "Never ask for a password, a bank login, a token or the confirmation word" in guide
+    # The settings of Claude Code are those of a plain init: the setup can still run. The lock comes after it.
+    plain = tmp_path / "plain"
+    assert init(plain, year=2026)["ok"]
+    assert (root / ".claude/settings.json").read_text() == (plain / ".claude/settings.json").read_text()
+
+
+def test_household_and_demo_do_not_go_together(tmp_path):
+    with pytest.raises(InitError, match="do not go together"):
+        init(tmp_path / "x", demo=True, household=True)
+    assert not (tmp_path / "x").exists()
+    done = subprocess.run([sys.executable, "-m", "bookbot", "init", str(tmp_path / "y"), "--demo", "--household"],
+                          capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 2 and "not allowed with argument" in done.stderr and not (tmp_path / "y").exists()
+
+
+def test_household_init_on_the_command_line(tmp_path):
+    code, out = bookbot(tmp_path, "init", str(tmp_path / "home"), "--household", "--year", "2026")
+    assert code == 0 and out["household"] is True and ".claude/skills/books-review/SKILL.md" in out["files"]

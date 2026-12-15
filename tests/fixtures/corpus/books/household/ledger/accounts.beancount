@@ -1,0 +1,24 @@
+; The accounts of the household (invented).
+2025-01-01 open Assets:Bank:Checking USD
+2025-01-01 open Assets:Bank:Savings USD
+2025-01-01 open Assets:Bank:Euro EUR
+2025-01-01 open Assets:Cash:GBP GBP
+2025-01-01 open Assets:Invest:Brokerage
+2025-01-01 open Liabilities:Card:Visa USD
+2025-01-01 open Income:Salary USD
+2025-01-01 open Income:Interest USD
+2025-01-01 open Income:Uncategorized
+2025-01-01 open Expenses:Food:Groceries USD
+2025-01-01 open Expenses:Food:Restaurants
+2025-01-01 open Expenses:Home:Rent USD
+2025-01-01 open Expenses:Home:Supplies USD
+2025-01-01 open Expenses:Home:Utilities USD
+2025-01-01 open Expenses:Medical USD
+2025-01-01 open Expenses:Charity USD
+2025-01-01 open Expenses:Travel
+2025-01-01 open Expenses:Shopping
+2025-01-01 open Expenses:Taxes:Federal USD
+2025-01-01 open Expenses:Uncategorized
+2025-01-01 open Equity:Opening-Balances
+2025-01-01 commodity VTI
+2025-01-01 commodity HOOL

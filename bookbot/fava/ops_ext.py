@@ -86,6 +86,9 @@ class BookbotOps(FavaExtensionBase):
             return self._failed()
         reg = self._registry()
         rows = [r for r in ops.describe(reg) if reg[r["name"]].on("api")]
+        # The fields that a run must have (task.run: name). The page draws a text box for each, so a button never
+        # sends an empty input that fails with "name: Field required".
+        rows = [{**row, "required": list(row["input"].get("required") or [])} for row in rows]
         writes = self.writes_on()
         if not writes:  # No word to read when no write can run.
             rows = [{**row, "confirm": ""} for row in rows]
@@ -94,7 +97,7 @@ class BookbotOps(FavaExtensionBase):
         return jsonify({"ok": True, "writes": writes, "operations": rows, "problems": self.load_problems,
                         "plugins": states})
 
-    @extension_endpoint(methods=["POST"])
+    @extension_endpoint(methods=["POST"])  # type: ignore[arg-type]  # fava types the decorator as a union.
     def run(self):
         why = guard.check(request, post=True)
         if why:

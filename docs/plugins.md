@@ -38,14 +38,16 @@ The rules:
 - Quote a plugin name that YAML reads as a boolean (`on`, `off`, `yes`, `no`, `true`, `false`): `'off': {}`.
   `plugins.doctor` warns about it.
 
-bookbot ships four plugins of its own, one for each connector (see `docs/connectors.md`):
+bookbot ships six built-in plugins, one for each connector (see `docs/connectors.md`):
 
 | Plugin | Default | Operations |
 |---|---|---|
 | `simplefin` | on | `simplefin.accounts`, `.status`, `.remap`, `.replay` (all surfaces); `.claim`, `.fetch_accounts` (command line only) |
 | `csv` | on | none: a connector only |
 | `ofx` | on | none: a connector only |
+| `qif` | on | none: a connector only |
 | `evm` | off until listed | none: a connector only |
+| `prices` | off until listed | none: a connector only (it sends currency names to a public price service) |
 
 A plugin of bookbot that is on needs no line in `books.yaml`, and it has all the surfaces of its manifest.
 `plugins: {simplefin: {enabled: false}}` turns one off, and `surfaces:` narrows it (for example
@@ -95,7 +97,7 @@ One entry point in the group `bookbot.plugins`: the plugin name, then the manife
 [project]
 name = "bookbot-hello"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = ["bookbot-ledger>=0.5,<0.7"]   # The pip range. bookbot also checks the API version of the manifest.
 keywords = ["bookbot-plugin", "beancount"]
 
@@ -104,9 +106,9 @@ hello = "bookbot_hello.plugin:PLUGIN"
 ```
 
 Name the package `bookbot-<name>` and the import package `bookbot_<name>`. A plugin name is lower case letters,
-digits and `-`. It cannot be a name that bookbot keeps for itself: `api audit books bookbot check connectors core
-entries fava help init mcp periods pipeline plugins report repo review rules schedule snapshot task`, and the
-plugins of bookbot: `csv evm ofx simplefin`.
+digits and `-`. It cannot be a name that bookbot keeps for itself: `accounts api audit books bookbot changes check
+connectors core dashboards entries export fava help history init mapping mcp periods pipeline plugins report repo
+review rules schedule snapshot task tx view`, and the plugins of bookbot: `csv evm ofx prices qif simplefin`.
 
 ### The manifest
 
@@ -231,8 +233,9 @@ PLUGIN = Plugin(name="invoicing", api=(1, 0), connectors={"stripe": "bookbot_inv
 ```
 
 A step uses it as `connector: invoicing.stripe`, and only while `books.yaml` turns `invoicing` on. bookbot looks a
-connector name up in this order: a bare name of a plugin of bookbot that is on (`simplefin`, `csv`, `ofx`, and `evm`
-when listed); `<plugin>.<name>` of a plugin that is on; a bare name in the older entry point group
+connector name up in this order: a bare name of a plugin of bookbot that is on (`simplefin`, `csv`, `ofx`, `qif`,
+and `evm` or `prices` when listed); `<plugin>.<name>` of a plugin that is on; a bare name in the older entry point
+group
 `bookbot.connectors` (it still works, and `plugins.doctor` says to publish a manifest); a path
 `package.module:Class` (a connector of the repo: `sources.yaml` must belong to you).
 The connector types are in `bookbot.api` but are provisional: they may change in a minor version until bookbot 1.0.

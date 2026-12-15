@@ -4,7 +4,7 @@
 name = "bookbot-hello"
 version = "0.1.0"
 description = "An example bookbot plugin: a greeting and a notes file."
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = ["bookbot-ledger>=0.5,<0.7"]   # The pip range. bookbot also checks the API version of the manifest.
 keywords = ["bookbot-plugin", "beancount"]
 

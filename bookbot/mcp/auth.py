@@ -34,7 +34,8 @@ from pathlib import Path
 
 import yaml
 
-from bookbot import posix
+from bookbot import platform
+from bookbot.generated import ignored_folder
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mcp_audit (
@@ -66,6 +67,8 @@ STATUSES = ("ok", "error", "pending", "asked", "refused")  # pending: a write st
 FIELDS = ("id", "name", "secret_sha256", "created_at", "expires_at", "revoked_at")
 OPTIONAL_FIELDS = ("role",)  # Written and read only when a record has them.
 OWNER = "owner"
+TOKENS_LOCK = "tokens.lock"  # The lock of the token store, in the run-state folder of the repo (names.lock_dir).
+SIDE_LOCK = ".mcp-tokens.lock"  # The lock next to a store with no repo settings (a test, BOOKBOT_MCP_TOKENS).
 KINDS = ("read", "dry-run", "draft", "confirm")  # The kinds of tool: see the kind of each tool in the server.
 ROLES = {
     "owner": frozenset(KINDS),  # May do all.
@@ -145,7 +148,7 @@ def load_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
     path = Path(path or s.tokens_path)
     if not path.exists():
         return []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     rows = (data.get("tokens") or []) if isinstance(data, dict) else None
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise ValueError(f"{path}: 'tokens' must be a list of records")
@@ -168,28 +171,53 @@ def save_tokens(s: McpSettings, rows: list[dict], path: Path | None = None) -> N
                           sort_keys=False, default_flow_style=False)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tokens-", suffix=".yaml")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(s.header + body)
-        os.replace(tmp, path)
+        platform.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
 
 
+def lock_file(s: McpSettings, path: Path | None = None) -> Path:
+    """The lock file of the token store. In a books repo (the first folder above the store with a books.yaml, before
+    a .git): ROOT/<names.lock_dir>/tokens.lock, in the run-state folder that is not in git. Else (a store with no
+    repo around it): `.mcp-tokens.lock` next to the store."""
+    from bookbot.config import CONFIG_NAME, Names, names_of
+
+    store = Path(os.path.abspath(path or s.tokens_path))
+    for folder in store.parents:
+        if (folder / CONFIG_NAME).is_file():
+            try:
+                lock_dir = names_of(folder).lock_dir
+            except Exception:  # noqa: BLE001  (a books.yaml that does not load: its default folder)
+                lock_dir = Names().lock_dir
+            return folder / lock_dir / TOKENS_LOCK
+        if (folder / ".git").exists():
+            break
+    return store.parent / SIDE_LOCK
+
+
 @contextlib.contextmanager
 def store_lock(s: McpSettings, path: Path | None = None):
     """Hold an exclusive lock for a read-change-write of the token store, so that two writers do not lose a record.
-    The lock is a flock on the folder of the store: no extra file, and it holds across the replace of the store."""
-    fcntl = posix.fcntl("the lock of the token store")
-    folder = Path(path or s.tokens_path).parent
-    folder.mkdir(parents=True, exist_ok=True)
-    fd = os.open(folder, os.O_RDONLY)
+    The lock is on a lock file of its own (lock_file), not on the store, so it holds across the replace of the store;
+    a folder cannot be locked on Windows. It waits for another writer."""
+    lock = lock_file(s, path)
+    Path(path or s.tokens_path).parent.mkdir(parents=True, exist_ok=True)
+    if lock.name == TOKENS_LOCK:
+        ignored_folder(lock.parent)  # .ingest/ of the repo: run state, kept out of git.
+    platform.require_locks("the lock of the token store")
+    f = open(lock, "a+", encoding="utf-8", newline="\n")
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        platform.acquire_lock(f, "the lock of the token store", blocking=True)
+        try:
+            yield
+        finally:
+            platform.release_lock(f)
     finally:
-        os.close(fd)  # Closing the folder releases the lock.
+        f.close()
 
 
 def connect(s: McpSettings, path: Path | None = None) -> sqlite3.Connection:
@@ -275,8 +303,9 @@ def list_tokens(s: McpSettings, path: Path | None = None) -> list[dict]:
 
 
 EXPIRY_WARN_DAYS = 14  # A token that ends in fewer days than this gets a warning.
-RENEW = ("Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder), "
-         "then revoke the old one: `bookbot mcp token revoke {id}`.")
+RENEW = ("Renew it in one step, in a terminal in the books folder: `bookbot mcp token renew --name {name} --keychain`. "
+         "It makes a new token, puts it in the keychain and revokes {id}.")
+MINT = "Make a new one: `bookbot mcp token mint --name {name} --keychain` (in a terminal, in the books folder)."
 
 
 def days_left(expires_at: str | None, now: dt.datetime | None = None) -> int | None:
@@ -314,7 +343,7 @@ def expiry_warnings(s: McpSettings, path: Path | None = None, now: dt.datetime |
              and days_left(r["expires_at"], now) is not None]
     if rows and not alive:
         out.append("Every MCP token has ended or is revoked, so the MCP server refuses to start. "
-                   + RENEW.format(name="laptop", id="<id>").split(", then")[0] + ".")
+                   + MINT.format(name="laptop"))
     return out
 
 
@@ -328,6 +357,48 @@ def revoke(s: McpSettings, token_id: str, path: Path | None = None) -> bool:
                 save_tokens(s, rows, path)
                 return True
     return False
+
+
+def revoke_named(s: McpSettings, name: str, keep: str = "", path: Path | None = None) -> list[str]:
+    """Revoke each active token with this name, except the id `keep`. Return the ids that it revoked, in store
+    order. Under one lock of the store, in one save."""
+    name = (name or "").strip()
+    with store_lock(s, path):
+        rows = load_tokens(s, path)
+        now = _now().isoformat()
+        done = []
+        for r in rows:
+            if r["name"] == name and r["id"] != keep and not r["revoked_at"]:
+                r["revoked_at"] = now
+                done.append(r["id"])
+        if done:
+            save_tokens(s, rows, path)
+    return done
+
+
+def renew_role(s: McpSettings, name: str, path: Path | None = None) -> str:
+    """The role of the newest active token with this name: the role that its renewal gets. ValueError when no active
+    token has the name (a typo must not make a new token and leave the old one working): the message lists the names
+    that are there."""
+    name = (name or "").strip()
+    rows = load_tokens(s, path)
+    alive = [r for r in rows if not r["revoked_at"]]
+    mine = [r for r in alive if r["name"] == name]
+    if not mine:
+        names = sorted({r["name"] for r in alive})
+        raise ValueError(f"no active token is named {name!r}, so there is nothing to renew. Active token names: "
+                         f"{', '.join(names) or 'none'}. Check the name, or make a new token with `bookbot mcp token "
+                         "mint --name <name> --keychain`. Nothing was made or revoked.")
+    return mine[-1].get("role") or OWNER
+
+
+def renew(s: McpSettings, name: str, days: int = 90, path: Path | None = None) -> tuple[str, str, list[str]]:
+    """A fresh token for a name, and each older active token of that name revoked. Return (new id, token, the ids
+    that it revoked). ValueError when no active token has the name (renew_role). The new token has the role of the
+    newest active token of that name. The new one is made first, so a failure in between leaves a token that works."""
+    role = renew_role(s, name, path)
+    token_id, token = mint(s, name, days=days, path=path, role=role)
+    return token_id, token, revoke_named(s, name, keep=token_id, path=path)
 
 
 def migrate_from_db(s: McpSettings, db: Path, path: Path | None = None) -> list[str]:

@@ -1,27 +1,31 @@
 # Connectors
 
 A connector fetches lines for a step of the pipeline: from a bank feed, from files that a person drops in a folder, or
-from a public API. bookbot has four connectors. Each one is in a plugin that bookbot ships (see `docs/plugins.md`):
+from a public API. bookbot has six connectors. Each one is in a plugin that bookbot ships (see `docs/plugins.md`):
 
 | Connector | What it reads | Secret | On by default | Page |
 |---|---|---|---|---|
 | `simplefin` | Banks and cards, through a SimpleFIN server (SimpleFIN Bridge). | the access URL | yes | this page |
-| `csv` | CSV exports of a bank, a card or an app. Presets `rocket-money`, `mint`. | none | yes | [csv](connectors/csv.md) |
+| `csv` | CSV exports of a bank, a card or an app. Presets for Chase, Bank of America, Capital One, Amex, Citi, Wells Fargo, Discover, Apple Card, Venmo, PayPal, Rocket Money, Mint, Monarch, YNAB and Copilot. | none | yes | [csv](connectors/csv.md) |
 | `ofx` | OFX and QFX statement files of a bank or a card. | none | yes | [ofx](connectors/ofx.md) |
+| `qif` | QIF files of Quicken, Microsoft Money, GnuCash and many banks, with splits. | none | yes | [qif](connectors/qif.md) |
 | `evm` | Public wallets on Ethereum and other EVM chains. Experimental. | Etherscan key | no | [evm](connectors/evm.md) |
+| `prices` | Daily exchange rates of the European Central Bank (through Frankfurter), as `price` entries. No stock prices. | none | no | [prices](connectors/prices.md) |
 
 A plugin that is on by default needs no line in `books.yaml`; `plugins: {csv: {enabled: false}}` turns one off. These
 plugins have all the surfaces of their manifests, so the operations of `simplefin` are MCP tools and Fava endpoints
 too; `plugins: {simplefin: {surfaces: [cli]}}` narrows them. (A plugin of another package gets only `[cli]` by
-default: see `plugins.md`.) `evm` is experimental, so it is off until `books.yaml` lists it:
+default: see `plugins.md`.) `evm` is experimental, and `prices` sends the names of your currencies to a public
+service, so each is off until `books.yaml` lists it:
 
 ```yaml
 plugins:
   evm: {}
+  prices: {}
 ```
 
 A step that names a connector whose plugin is off fails when `sources.yaml` loads, with a message that says what to
-add. All four use only the Python standard library. This page tells how a connector step runs, how to set up
+add. All six use only the Python standard library. This page tells how a connector step runs, how to set up
 `simplefin`, and what ships where.
 
 ## How a connector step runs
@@ -72,7 +76,7 @@ The retry: when the connector command fails, the runner runs it once more with `
 fetched and saved a good answer before it failed (for example on a `writes` glob or a book that does not load), the
 retry posts that saved answer again and asks the server nothing. So a retry never spends the request budget twice.
 
-A file connector (`csv`, `ofx`) needs no `secret`. It reads the files that match its `files` globs. It makes no
+A file connector (`csv`, `ofx`, `qif`) needs no `secret`. It reads the files that match its `files` globs. It makes no
 request.
 
 Each run:
@@ -88,6 +92,99 @@ Each run:
    and only files that the book loads.
 
 The ledger is the state. There is no side database. A run on another machine gives no duplicate.
+
+## Data mappings: a file the owner can change
+
+The `accounts`, `categories` (csv and qif) and `ignore_accounts` of a step can also come from a data-only mappings file, so
+that the owner (or an agent, with the owner's word) can say "this bank account is my checking account" or "this
+category is groceries" without a change of `sources.yaml`, which is code. The step names the file with the option
+`mappings` (a `.yaml` path inside the repo, from its root):
+
+```yaml
+    options:
+      files: ["inbox/card/*.csv"]
+      out: "books/personal/imports/{year}.beancount"
+      mappings: books/personal/rules/mappings.yaml
+```
+
+```yaml
+# books/personal/rules/mappings.yaml
+steps:
+  card:                                     # the id of the step
+    accounts:
+      "Example Checking": Assets:Bank:Checking     # or {account: Assets:Bank:Checking}
+    categories:
+      Groceries: Expenses:Food:Groceries
+    ignore_accounts: ["Old Savings"]
+```
+
+The file holds these three keys under each step id and nothing else: every other key (`run`, `command`, `connector`,
+`files`, `out`, `secret`, `url`, `host`, `format`, `rules`, `since`, `until`, ...) is refused, and so is a label with a
+line break, a control or an invisible character, an account that is not an `Assets` or `Liabilities` account
+(`accounts`), and one that is not an `Expenses` or `Income` account or is an Uncategorized one (`categories`). At run
+time the entry of the step is merged into its options: the inline options win (an account label that `sources.yaml`
+maps, with the same text, or a category that it maps, in any case, keeps its inline target: only categories ignore
+case), and the ignore lists are joined. No file yet, or no entry for the step: the inline options alone. A file that is
+not valid, or a path that leads out of the repo (a link), stops the step with an error that names it. `categories` apply
+to a `csv` or a `qif` step only (in another step, they stop the step with an error).
+
+```
+bookbot mapping.list                                       # inline and file mappings of each connector step
+bookbot mapping.set --json '{"step": "card", "categories": {"Groceries": "Expenses:Food:Groceries"}}'   # a dry run
+bookbot mapping.set --json '{"step": "card", "accounts": {"Example Checking": "Assets:Bank:Checking"},
+                             "ignore_accounts": ["Old Savings"]}' --no-dry-run --commit
+```
+
+`mapping.set` writes only the mappings file of the step, and only in `<ledger_dir>/rules/` of the book that the
+step posts into (its `book` option, or the book of the sources it feeds; with no `book` given it takes that one, and a
+`book` of another book is refused) (with no
+`mappings` option, `<ledger_dir>/rules/mappings.yaml`, and a warning that the step does not read it until its
+options name it). Each target must be an open account of the book. An empty value removes a mapping;
+`unignore_accounts` takes labels off the skip list. A label that `sources.yaml` maps inline is refused (change it
+there, by review). Its dry run lists each change in plain words, each label in JSON quotes
+(`Category "Groceries" -> Expenses:Food:Groceries`, `Ignore account: "Old Savings"`); a label with `<<<` or `>>>` is
+refused; the first line of the MCP question is bookbot's own ("update data mappings in
+<file>"). A real write holds the ledger lock, reads the file back, runs `check.all`, and puts the file back when a
+check fails; with `commit` it commits that file only. On MCP and on the api surface it needs the word MAPPING. The
+file is rewritten in a fixed form (sorted, no comments). It is a data file of the book, so `changes.undo` can undo
+it.
+
+## Look at a file before a step reads it
+
+`connectors.peek` (MCP tool `connectors_peek`, the "Inspect export file" button of the Bookbot page) reads a bank
+export file, or a folder of them, and says what it is. It writes nothing and needs no step:
+
+```sh
+bookbot connectors.peek --path inbox/card/december.csv
+bookbot connectors.peek --path inbox                 # each export file under inbox/, at most 20
+```
+
+For each file: `kind` (`csv`, `ofx`, `qif`, `pdf` or `unknown`), `encoding`, `rows` (the lines), `date_min` and
+`date_max` (the first and the last day of the lines), and `notes` (what to do: download again, or set `encoding`,
+`date_format` or `delimiter` in the step). A PDF is named and not read.
+
+- **CSV:** `columns` (the header names), `has_header` and `suggested_presets`: the presets with which the csv connector
+  itself reads the first 300 lines, never a guess by the names; one pass with the best preset then counts the whole
+  file. A header row that no preset knows is shown only when each name is a short label (no number, date, amount,
+  `@`, `:` or `<`) and a later row of the same width has a date or an amount; else `has_header` is false and no cell
+  of the first row comes out. Names are cleaned (no control, hidden or `<` `>` character), a name with five digits
+  in a row or with the words of an instruction is shown as `(name hidden)`, and the names are cut (80 characters
+  each, 64 names, 2000 characters in all). `wells-fargo` (no header row) is suggested only for a first row of its
+  exact five-column shape.
+- **OFX, QFX, QBO:** `account_keys` are the keys of the ofx connector (`checking-9876`, `card-4321`), only of a known
+  account type (`checking`, `savings`, `moneymrkt`, `creditline`, `cd`, `card`, `bank`); another type is left out
+  with a note, and the dry run names it in a `NOT MAPPED` alert.
+- **QIF:** `account_keys` are the list types (`Bank`, `CCard`, `Cash`, `Oth A`, `Oth L`), never the account names. A
+  file that writes the day first (`15/01/2026`) is read that way, with a note to set `date_format: "%d/%m/%Y"`.
+
+It never gives a cell of a line: no payee, memo, amount, total, balance, account number, user name or bank message.
+It reads files of the repo only, and bank exports only: the path is relative to the repo root, with `/` (on Windows a
+`\` is a separator too, and the result shows `/`); an absolute path, `~`, `..`, a drive, a `:` and a null byte are
+refused; a hidden file or folder (`.env`, `.git`, `.ingest`) is refused; a link or a Windows junction must lead to an
+export file of the repo; a file must end in `.csv`, `.ofx`, `.qfx`, `.qbo`, `.qif` or `.pdf`, be a regular file and
+be at most 20 MB (`MAX_FILE_BYTES`). A folder scan skips hidden names and links, and reads at most 40 MB in all
+(`MAX_SCAN_BYTES`). So a locked household session may call it with no question (`bookbot mcp lock-household`
+pre-approves it).
 
 ## A dry run checks what it would write
 
@@ -108,7 +205,7 @@ run.
 
 A dry run of the pipeline shows the lines. `bookbot pipeline.execute --only <step>` (a dry run by default; the MCP tool
 `pipeline_execute` with `dry_run: true`) runs this dry run for each due step whose connector reads local files (`csv`,
-`ofx`). It keeps no snapshot. The result has:
+`ofx`, `qif`). It keeps no snapshot. The result has:
 
 - `summary`: what a real run would do, in plain words. For example: "Dry run: nothing changed. A real run would run
   rocket-money, then the checks, then commit if they pass. rocket-money (csv): would add 19 new lines to
@@ -116,7 +213,7 @@ A dry run of the pipeline shows the lines. `bookbot pipeline.execute --only <ste
   them."
 - `previews`: for each of those steps, `new`, `files`, `new_lines` (the start of the text, at most 6000 characters),
   `waits`, `alerts`, `would_fail` and `check_errors`. `ok` is false when a step would fail.
-- A step that fetches from the network (SimpleFIN, evm) or runs a command is not run in a dry run: the summary says
+- A step that fetches from the network (SimpleFIN, evm, prices) or runs a command is not run in a dry run: the summary says
   so.
 
 The step report of a connector has `summary` too, and a dry run has `new_lines`.
@@ -327,13 +424,15 @@ ui surfaces) writes, runs `check.all`, and puts every file back if a check fails
 
 Connectors come in four tiers.
 
-- **Core** (in `bookbot`, standard library only, each in a plugin of bookbot): `simplefin`, `csv` (with the presets
-  `rocket-money` and `mint`), `ofx`, and `evm` (experimental, off until `books.yaml` lists it). If `evm` leaves the
+- **Core** (in `bookbot`, standard library only, each in a plugin of bookbot): `simplefin`, `csv` (with presets for
+  US banks, cards, payment apps and budgeting apps), `ofx`, `qif`, `prices` (off until `books.yaml` lists it), and
+  `evm` (experimental, off until `books.yaml` lists it). If `evm` leaves the
   core, it moves to `bookbot-crypto`: it uses only the public connector protocol, but its steps then name
   `crypto.evm` (a connector of a plugin is `<plugin>.<name>`).
 - **Extras** (planned; optional dependencies of `bookbot-ledger`): `[import]`, a bridge that runs your beangulp
-  importers; `[prices]`, a step that writes `price` entries with `beanprice`; `[xlsx]`, so `csv` can read `.xlsx`.
-- **Examples** (planned; in the docs, no code in the package): prices with `bean-price` as a `run:` step, a QuickBooks
+  importers; `[xlsx]`, so `csv` can read `.xlsx`. (ECB exchange rates are in the core now: the `prices` connector.)
+- **Examples** (planned; in the docs, no code in the package): stock and fund prices with `bean-price` and an API of
+  your choice as a `run:` step, a QuickBooks
   migration with `csv`, statement PDFs that an agent turns into the fixed CSV format, a card CSV beside SimpleFIN
   (`since` and `until`), and exchange and wallet-app CSV maps.
 - **Separate packages** (planned; own releases, a plugin manifest in `bookbot.plugins`): `bookbot-facts` (email
@@ -356,6 +455,9 @@ optionally `window_days` (the days of a daily fetch). Only `fetch` may use the n
 - A line may suggest its other account in `extra["to"]`, and say why in `extra["why"]` (the `rule` metadata). A rule of
   the step wins over it. `csv` uses it for its `categories` map, `evm` for `transfer_account`.
 - Give a balance at the start of its day, less the lines of that day (see "Balances").
+- A connector whose records are not lines of an account (`prices`) gives `post_batch(batch, book, root, options, *,
+  writes, today, idx) -> Result`: the step then calls it in place of the shared posting, with the same `writes` globs,
+  book index, write guard and dry-run checks. Its `Options` need only `out` and `book`.
 - A network connector takes its HTTP function from `bookbot.connectors.simplefin.current_http()`. A test then wraps
   the step in `with using_http(fake):` and makes no request.
 

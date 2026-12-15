@@ -1,0 +1,8 @@
+# The golden-oracle corpus of the bookbot tests (tests/bookbot/test_golden_corpus.py). All names and amounts are
+# invented. The test copies it, locks 2025 in the copy (periods.lock), and checks bookbot against beanquery.
+books:
+  household:
+    entity: The Example Household
+    main: books/household/main.beancount
+    ledger_dir: books/household/ledger
+    locks: books/household/ledger/locks.beancount

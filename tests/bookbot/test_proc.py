@@ -19,7 +19,7 @@ def alive(pid: int) -> bool:
     stat = Path(f"/proc/{pid}/stat")
     if Path("/proc/self/stat").exists():  # Linux.
         try:
-            return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+            return stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
         except (OSError, IndexError):
             return False  # The process is gone.
     try:
@@ -43,7 +43,7 @@ def live_in_group(pgid: int) -> list[str] | None:
         live = []
         for stat in proc_dir.glob("[0-9]*/stat"):
             try:
-                state, _ppid, pgrp = stat.read_text().rsplit(")", 1)[1].split()[:3]
+                state, _ppid, pgrp = stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[:3]
             except (OSError, ValueError, IndexError):
                 continue  # The process ended while we read.
             if int(pgrp) == pgid and state != "Z":
@@ -96,17 +96,17 @@ def test_a_group_timeout_stops_the_child_of_the_command_too(tmp_path):
     code, out = proc.sh(["sh", "-c", f"sleep 60 & echo $! > {pid_file}; wait"], tmp_path, timeout=1, group=True,
                         kill_wait=1)
     assert code == proc.TIMED_OUT and "Timed out after 1 s" in out
-    child = int(pid_file.read_text())
+    child = int(pid_file.read_text(encoding="utf-8"))
     assert wait_dead(child), "the child of the command still runs"
 
 
 def test_a_group_that_ignores_sigterm_is_killed(tmp_path):
     pid_file = tmp_path / "child.pid"
     script = tmp_path / "stubborn.sh"
-    script.write_text(f"trap '' TERM\necho $$ > {pid_file}\nwhile true; do sleep 1; done\n")
+    script.write_text(f"trap '' TERM\necho $$ > {pid_file}\nwhile true; do sleep 1; done\n", encoding="utf-8", newline="\n")
     code, _ = proc.sh(["sh", str(script)], tmp_path, timeout=1, group=True, kill_wait=1)
     assert code == proc.TIMED_OUT
-    assert wait_dead(int(pid_file.read_text())), "a process that ignores SIGTERM was not killed"
+    assert wait_dead(int(pid_file.read_text(encoding="utf-8"))), "a process that ignores SIGTERM was not killed"
 
 
 def test_stop_group_of_a_process_that_is_already_gone():

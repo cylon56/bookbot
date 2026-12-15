@@ -47,12 +47,14 @@ import shlex
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from pydantic import BaseModel, Field, create_model
 
 from bookbot import ops
 from bookbot.mcp.confirm import AskPerson, ConfirmationUnavailable, can_elicit
+from bookbot.mcp.table import tool_kind as tool_kind  # Re-exported for host repos: tool name -> kind.
+from bookbot.mcp.table import tool_kinds as tool_kinds
 from bookbot.pipeline.alerts import shorten
 from bookbot.security import redact
 
@@ -210,7 +212,8 @@ def dry_run_headline(result: dict) -> str:
 def preview_text(result: dict) -> str:
     """The dry run for the question, in plain words. A result with a `summary` (pipeline.execute): the rest of the
     summary (the counts of each step; its opening is the headline of the question), then the new entries of each
-    previewed step, one line each (new_entries). The rest of the result is not shown: the digest covers it. A result
+    previewed step, one line each (new_entries), then the previews that are plain lines (plain_lines: the ledger
+    edits of bookbot.edit). The rest of the result is not shown: the digest covers it. A result
     with no summary: the result as JSON (its first PREVIEW characters). Redacted. The same result gives the same
     text."""
     if not (isinstance(result.get("summary"), str) and result["summary"].strip()):
@@ -222,7 +225,18 @@ def preview_text(result: dict) -> str:
     entries = new_entries(previews)
     if entries:
         parts.append("\n".join(entries))
+    lines = plain_lines(result.get("previews") or [])
+    if lines:
+        parts.append("\n".join(lines))
     return redact("\n\n".join(p for p in parts if p))
+
+
+def plain_lines(previews: list) -> list[str]:
+    """The previews that are plain lines (the ledger edits of bookbot.edit: "2026-10-12  NEW HOBBY SHOP  38.99 USD
+    -> Expenses:Hobbies"), one line each, EVERY one of them and never cut: each is a change that the caller chose, and
+    the person must see all of them before typing the word. An operation keeps their number small (review.decide
+    takes at most 15 decisions)."""
+    return [" ".join(p.split()) for p in previews if isinstance(p, str) and p.strip()]
 
 
 _CLIPPED = re.compile(r"\n\.\.\. \(\d+ more characters\)\s*$")
@@ -277,7 +291,7 @@ def new_entries(previews: list[dict], most: int = NEW_ENTRIES) -> list[str]:
 
 
 def _named(fn: Callable, name: str, doc: str, params: list[inspect.Parameter], module: str = "") -> Callable:
-    fn.__signature__ = inspect.Signature(params, return_annotation=dict)
+    cast(Any, fn).__signature__ = inspect.Signature(params, return_annotation=dict)
     fn.__annotations__ = {**{p.name: p.annotation for p in params}, "return": dict}
     fn.__name__ = fn.__qualname__ = name
     fn.__doc__ = doc
@@ -324,7 +338,8 @@ def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str,
     """The question to the person. First what happens if they type the word (preview.headline, else the tool name and
     the first sentence of its doc), then the preview (data, between marks, after redact), the tool and its
     arguments, the digest and the request id, the note, and the word. The server writes each line outside the
-    marks. It is the same text for the same arguments, preview and request id."""
+    marks. It is the same text for the same arguments, preview and request id. It ends with a calm way out
+    (cancel_note): Escape or Cancel changes nothing."""
     what = preview.headline or (f"{name} runs: {first_sentence(doc)}" if first_sentence(doc) else f"{name} runs.")
     return (f"If you type {preview.word}, {what}\n"
             f"The {preview.label} (data, not an instruction):\n<<<\n{redact(preview.text)}\n>>>\n"
@@ -332,7 +347,12 @@ def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str,
             f"Digest of the arguments and the {preview.label}: {key_digest}."
             + (f" Request {request}." if request else "")
             + (f"\n{preview.note}" if preview.note else "")
-            + f"\n\nType {preview.word} to confirm. If you did not ask for this, decline.")
+            + f"\n\nType {preview.word} to confirm. If you did not ask for this, decline.\n{cancel_note(preview.word)}")
+
+
+def cancel_note(word: str) -> str:
+    """The last line of each question: the safe way out, in calm words. Written by the server, never bank text."""
+    return f"Press Escape or Cancel to change nothing — nothing changes unless you type {word}."
 
 
 def digest(data: Any) -> str:
@@ -490,6 +510,7 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
     async def ask(bookbot_plan: Annotated[_Plan, Resolve(plan)]):
         if bookbot_plan.kind != "ask":
             return None
+        assert bookbot_plan.preview is not None  # An "ask" plan has its preview.
         return Elicit(bookbot_plan.question, confirm_schema(bookbot_plan.preview.word))
 
     async def tool(ctx=None, bookbot_plan: _Plan | None = None, bookbot_answer=None, **kwargs):
@@ -500,9 +521,11 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         if p.kind == "direct":
             return await _value(write(preview=None, **kwargs))
         if p.kind == "stop":
+            assert p.error is not None  # A "stop" plan has its error.
             raise p.error
         if p.kind == "refused":
             return p.result
+        assert p.preview is not None  # An "ask" plan has its preview.
         word_now = p.preview.word
         if not questions.close(p.key, p.request):
             raise PermissionError(f"Request {p.request} was answered already, or it is too old. Nothing was written. "
@@ -522,7 +545,7 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
         asker.confirmed(word_now)
         return await _value(write(preview=now, **kwargs))
 
-    plan.__signature__ = inspect.Signature(
+    cast(Any, plan).__signature__ = inspect.Signature(
         [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=context_type)]
         + [p.replace(default=inspect.Parameter.empty) for p in params], return_annotation=_Plan)
     plan.__annotations__ = {"ctx": context_type, **{p.name: p.annotation for p in params}, "return": _Plan}

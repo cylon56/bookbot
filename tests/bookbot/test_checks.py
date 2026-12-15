@@ -45,7 +45,10 @@ def test_changed_amount_in_a_closed_year_fails_and_names_the_book(repo):
     assert ("biz", "load") in bad and ("biz", "locks") in bad and ("biz", "snapshot") in bad
     assert not any(book == "home" for book, _ in bad)
     load = next(r for r in out["results"] if (r["book"], r["check"]) == ("biz", "load"))
-    assert "errors" in load["detail"] and len(load["detail"]) <= 200
+    assert "errors" in load["detail"] and len(load["detail"]) <= checks.LOAD_DETAIL
+    # The lock error is not cut at 200 characters: it says what to do in full, and the errors after it too.
+    assert "Year 2024 is locked" in load["detail"] and "new lock" in load["detail"]
+    assert len(load["detail"]) > 200 and not load["detail"].endswith("...")
 
 
 def test_one_book_only(repo):

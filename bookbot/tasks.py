@@ -83,7 +83,7 @@ def task_run(inp: RunIn) -> RunOut:
     start = time.monotonic()
     try:
         done = subprocess.run(task.run, cwd=books.root, check=False, capture_output=True, text=True,
-                              timeout=task.timeout)
+                              timeout=task.timeout, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout or b"").decode(errors="replace")
         return RunOut(ok=False, ran=True, dry_run=inp.dry_run, command=task.run, exit_code=None,

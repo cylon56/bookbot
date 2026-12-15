@@ -1,7 +1,25 @@
-"""Dates from Unix timestamps. Each call names a time zone. This module has no default time zone."""
+"""Dates from Unix timestamps (each call names a time zone: this module has no default time zone), and the one
+parser of a date that a person gives (date_of)."""
 
 import datetime as dt
+import re
 from zoneinfo import ZoneInfo
+
+DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def date_of(text, what: str = "date") -> dt.date:
+    """A day YYYY-MM-DD that a person or an agent gave, ASCII digits only (fromisoformat alone also takes 20250101
+    and other forms). OpError (one line, no traceback) when it is not one."""
+    from bookbot.ops import OpError
+
+    value = str(text).strip()
+    try:
+        if not DATE.fullmatch(value):
+            raise ValueError(value)
+        return dt.date.fromisoformat(value)
+    except ValueError:
+        raise OpError(f"the {what} must be a date YYYY-MM-DD, not {text!r}") from None
 
 
 def _zone(tz: str | dt.tzinfo) -> dt.tzinfo:

@@ -79,7 +79,7 @@ Open Settings, then "Actions", then "General".
 Open Settings, then "Rules", then "Rulesets".
 
 1. A branch ruleset for the default branch: require a pull request, require the status checks `test (3.11)`,
-   `test (3.13)`, `test (3.14)`, `test (3.15)`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
+   `test (3.13)`, `test (3.14)`, `test (3.15)`, `test-macos`, `test-windows`, `lint` and `secrets`, block force pushes and deletions. Add yourself to the
    bypass list if you push release commits directly.
 2. A tag ruleset for `v*`: turn on "Restrict creations", "Restrict updates" and "Restrict deletions", and add
    yourself to the bypass list. A tag starts a release, so only the maintainer may make one. The `pypi`
@@ -122,9 +122,13 @@ gh repo edit cylon56/bookbot \
    - In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)`. Start the part with one or two
      sentences: what the version is for, and whether the lock digests, the month digests of the snapshot and the
      run log text changed. Put "Changes that a repo must act on" first.
-   - The install lines of the docs name the new tag: `grep -rn '@v[0-9]' README.md docs` shows `@vX.Y.Z` only. The
-     paste-in prompt of the README and the skill that `bookbot init` writes fetch `docs/setup-with-claude.md` of
-     that tag.
+   - The install lines and the raw links of the docs name the new tag:
+     `grep -rnE '@v[0-9]|/v[0-9][0-9.]*/docs/' README.md docs` shows `vX.Y.Z` only. The paste-in prompts of the
+     README (macOS and Linux, and PowerShell) and the skill that `bookbot init` writes fetch
+     `docs/setup-with-claude.md` of that tag.
+   - Remove the notes for the time before the tag: `grep -rniE 'upcoming release|next release|after v?0\.[0-9]'
+     README.md docs` lists them (the "Which version?" note of `docs/setup-with-claude.md`, the note at the top of the
+     README, and "Windows (next release)"). Say what the released version does instead.
 3. Check on your machine:
 
    ```
@@ -153,10 +157,13 @@ The tag must be `v` plus `__version__`, or the workflow stops. A signed tag is b
 
 ### The workflow
 
-1. `build`: checks the tag, `__version__` and the CHANGELOG part, runs the tests, builds, and checks the files.
-2. `publish`: waits for you. Open the run in the Actions tab, click "Review deployments", choose `pypi`, and
-   approve. The job uploads to PyPI with trusted publishing. The upload has PEP 740 attestations.
-3. `github-release`: makes the GitHub Release `vX.Y.Z` with the CHANGELOG part and the two files.
+1. `test`: checks the tag, `__version__`, and the CHANGELOG part, and runs the test suite with `uv.lock` (no Node).
+2. `build`: builds the sdist and wheel with hashed `build-constraints.txt` and checks the packaged files.
+3. `smoke`: installs the built wheel on Ubuntu, macOS, and Windows and runs `bookbot --version`, `doctor`,
+   `init --demo`, and `check.all --no-commands`.
+4. `publish`: waits for you (when `PYPI_PUBLISH` is `true`). Open the run in the Actions tab, click "Review
+   deployments", choose `pypi`, and approve. The job uploads to PyPI with trusted publishing and PEP 740 attestations.
+5. `github-release`: makes the GitHub Release `vX.Y.Z` with the CHANGELOG part and the two files.
 
 ### After the release
 

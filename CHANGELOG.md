@@ -3,6 +3,472 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.6.0 (2026-12-14)
+
+Cross-platform support (macOS, Linux, and **provisional native Windows** — core suite and `connectors.peek` tested
+automatically in CI on Windows, awaiting real-world hand-testing), non-technical household accessibility, guided
+declarative custom dashboards, 14 new bank/app CSV presets, QIF and opt-in ECB FX connectors, CPA/tax export
+workpapers, a zero-script static HTML view, privacy-preserving `connectors.peek`, and full `mypy` type checking —
+with zero new dependencies. Read "Changes that a repo must act on" before you move. Existing v0.5.0 year/month lock
+digests, snapshot digests, and run log text did not change.
+
+Changes that a repo must act on:
+
+- **Python 3.11.5 or later** is now required (`requires-python = ">=3.11.5"`), removing the legacy `soupsieve 2.10`
+  resolution under Python 3.11.0–3.11.4. If your books repo is a `uv` project with `requires-python = ">=3.11"` in its
+  `pyproject.toml`, raise it to `">=3.11.5"` before running `uv add` or `uv lock --upgrade`.
+- **Custom MCP servers with an exhaustive `TOOL_KINDS` table:** 0.6.0 adds 16 new MCP operations (`review.list`,
+  `review.decide`, `tx.find`, `tx.edit`, `tx.add`, `accounts.add`, `rules.add`, `history.list`, `changes.undo`,
+  `dashboards.list`, `dashboards.save`, `dashboards.remove`, `mapping.list`, `mapping.set`, `export.summary`,
+  `connectors.peek`). Use `bookbot.mcp.tools.tool_kinds(registry)` to build or merge built-in tool kinds cleanly
+  instead of maintaining a hand-copied table.
+- **Snapshots (`snapshot.write --no-dry-run`):** Upgrade every machine and CI job to 0.6.0 before a snapshot is
+  rewritten. Existing v0.5.0 snapshot files continue to pass `check.all` untouched, and `snapshot.write --no-dry-run`
+  leaves an unchanged v0.5.0 snapshot file untouched until a digest changes (for example at the next lock or edit);
+  once rewritten, the snapshot records `bookbot_version`, `beancount_version`, `"prices"` (per closed year), and
+  `"price_months"` (per closed month), which older v0.5.0 bookbot cannot compare.
+- **CLI writes need `--no-dry-run` in argv:** Passing `--json '{"dry_run": false}'` without `--no-dry-run` is now
+  refused on the CLI.
+- **Period locks (`periods.lock`):** Now refuses periods with `Uncategorized` postings (not just `!` flags), refuses
+  future `--on` dates and unfinished periods by wall-clock date, and records `locked_at` (UTC) in lock metadata.
+- **Reserved names, built-in plugins, and strict inputs:** Core reserves `accounts`, `changes`, `dashboards`,
+  `export`, `history`, `mapping`, `tx`, and `view`, plus built-in plugins `qif` (on by default) and `prices` (off
+  until listed in `books.yaml`: `plugins: {prices: {}}`). Rename any conflicting repo plugin or operation. `tx.find`
+  and the new edit input models forbid unknown keys (`extra="forbid"`).
+- **CSV connector strictness:** Amounts require valid 3-digit thousands grouping (set `decimal_comma: true` for
+  comma decimals; exponents and trailing letters like `CR` are now rejected as bad rows), and a file's currency
+  column now wins over `accounts.<key>.currency`.
+- **MCP confirmation text & Claude Code settings:** Confirming tools add one final line reminding the person to check
+  the arguments; update any repo test matching the exact prompt string. Existing repos using Claude Code can add the
+  new `PowerShell(...)` and `Edit(.claude/bookbot-household-lock.json)` deny rules to `.claude/settings.json`.
+- **Windows line endings & trust boundary:** On Windows, an auto-discovered `books.yaml` must resolve inside
+  `%USERPROFILE%` (or set `BOOKBOT_TRUST_ROOT=1` / pass `--root`). New repos ship `.gitattributes` pinning LF on
+  `.beancount`, `.yaml`, `.json`, and `.md` (plus `* text=auto eol=lf`) and `-text` on raw exports (`.csv`, `.ofx`,
+  `.qfx`, `.qbo`, `.qif`); for an existing repo shared with Windows, check for CRLF first, copy `.gitattributes`, run
+  `git add --renormalize .`, and verify `bookbot check.all` before committing.
+
+Provisional native Windows support: CI runs Python 3.13 on `windows-latest` across the core suite (file locks, writes
+and rollback, edit tools, Windows Credential Manager, MCP token store, live stdio `bookbot mcp client-check`,
+`connectors.peek`, mappings, custom dashboards, `init --demo`, and `check.all`), plus `mypy --platform win32`.
+Native Windows is provisional in 0.6.0: `bookbot fava`, `view`, `export`, `shortcut`, `init --household`,
+`lock-household`, and CSV/OFX/QIF/SimpleFIN imports have not yet run on Windows CI and are awaiting real-world
+hand-testing on a physical Windows PC (ARM Windows PCs use WSL).
+
+New in 0.6.0:
+
+- `connectors.peek` (read only; CLI, MCP tool `connectors_peek`, api, and the "Inspect export file" button of the
+  Bookbot page, which shows each file's header names and notes): a look at a bank export file, or a folder of them
+  (at most 20), before a step reads it. For each file its kind (`csv`, `ofx`, `qif`, `pdf`, `unknown`), encoding,
+  number of lines and first and last day; for a CSV the header names, whether it has a header row, and the presets
+  with which the csv connector itself reads the first 300 lines (a header match alone is not enough; `wells-fargo`
+  only for its exact five-column shape); for OFX, QFX and QBO the account keys of the ofx connector, of a known
+  account type only (`checking-9876`); for QIF the list types (`Bank`, `CCard`), never account names, and day-first
+  dates read as such with a note. It never gives a payee, memo, amount, total, balance, account number, user name,
+  bank message or a cell of a bad row. A first row that no preset knows is shown as names only when each one is a
+  short label and a later row of the same width has a date or an amount; names are cleaned, a name with a long
+  number or the words of an instruction is masked, and all are cut. Notes say what to do (download again, or set
+  `encoding: utf-16`, `date_format` or `delimiter`), and when suggested presets differ on the sign of spending. It
+  reads bank exports of the repo only: no absolute or home path, `..`, drive, `:`, null byte or (but on Windows)
+  backslash, no hidden file or folder, no link or junction out of the repo or to a file that is not an export, no
+  named pipe, a file opened with O_NOFOLLOW (where available) and checked to be the file it stat'ed, nothing over
+  `MAX_FILE_BYTES`
+  (20 MB) and at most `MAX_SCAN_BYTES` (40 MB) for a folder scan. Its work is bounded: one pass over an OFX or QIF
+  file with no tree (statements nested in statements count each line once), the presets tried on a sample, at most
+  1,500,000 CSV lines read. One bad file never stops a scan. It writes nothing and starts no process.
+  `connectors_peek` is in the pre-approved read tools of `bookbot mcp lock-household`, and its tests run on Windows
+  in CI. docs/setup-with-claude.md step 7 uses it in place of the `csv-peek` script: peek, write the step, then the
+  dry run names the accounts.
+- `export.summary` (read only; CLI, MCP tool `export_summary`, api, and the "Tax & CPA summary" button of the Bookbot
+  page): for a year (`--year`) or a period (`--since`, `--until`), the income statement, spending by category and
+  month with taxes on a row of their own, the balance sheet at the last day (each holding with no price listed by
+  name, never dropped), the tagged lines (`--tags medical charity`) and the tags of the period, whether the period is
+  sealed and how many lines still wait. `Locked (verified)` only when every month is sealed by a year or month lock
+  whose digest bookbot checks itself (`checks.lock_results`, the check of `check.all`, also with no lock plugin
+  loaded); a lock that does not hold is `Lock check failed (...)`, and a month closed only by a `period-close` entry is
+  `Closed (not fingerprinted — run bookbot periods.lock to seal)`. Exact amounts; at most 120 months. The balance
+  sheet states its basis (market value at the last price on or before the day). `export_summary` is in the
+  pre-approved read tools of `bookbot mcp lock-household`.
+- `bookbot export --out DIR` (the command line only, never a tool): `income-statement.csv`, `monthly-spending.csv`,
+  `balance-sheet.csv`, `tagged-items.csv` and a printable `summary.html`. A CSV text cell that starts with `=`, `+`,
+  `-`, `@`, a tab or a CR, or whose first visible character is one of these signs or their full-width forms, gets a
+  leading `'` (a payee from a bank file cannot run as a formula); text cells are quoted. The HTML has no script and a
+  CSP of `default-src 'none'; ... base-uri 'none'; form-action 'none'`. Files are 0600, written in one step; `.git`,
+  the books folder, a hidden folder and a ledger folder are refused, and a folder in the repo that git does not ignore
+  gets a warning.
+- `bookbot view [--book ID] [--out FILE] [--no-browser]`: one static, read-only HTML page of the books (default
+  `.ingest/bookbot-view-<book>.html`, 0600) opened in the browser: your month, what waits, spending and income, cash,
+  cards and net worth (unpriced holdings named), every custom dashboard page (all five panel kinds), and the recent
+  history. No script, no event handler, no request; every text escaped; skip link, landmarks, headings in order,
+  4.5:1 contrast in light and dark, a print style in dark on white, axis values, a hatched second series, and a data
+  table under each inline SVG chart; the net worth chart notes months with an unpriced holding. `--out` follows the
+  placement rules of `bookbot export`. An empty book gets a first-steps card. See `docs/export-and-view.md`.
+- `export` and `view` are reserved plugin namespaces.
+- Tests: a golden-oracle corpus (`tests/fixtures/corpus/`, an invented household over two years) and
+  `tests/bookbot/test_golden_corpus.py`, which asks beanquery the same questions in BQL and wants the numbers of the
+  custom dashboards, `export.summary` and `bookbot view` to agree to the cent.
+
+Docs for a person who is new to all of this:
+
+- `docs/setup-with-claude.md`, and the `books-setup` skill that `bookbot init` writes, cover macOS, Linux and native
+  Windows from start to end: the commands that differ, the safe for secrets of each system, `%USERPROFILE%\books`
+  outside OneDrive, and Windows tested in CI, not yet by hand (an ARM PC uses WSL). Two setups: Solo, and a helper
+  for a household owner (`init --household`, `bookbot shortcut`, and `bookbot mcp lock-household` as the last step).
+  Bank and app exports (the 16 CSV presets, OFX, QFX, QIF with `transfer_account`, `mappings` and `mapping.set`, no
+  PDF statements), SimpleFIN with a clean cutover (`until` on the CSV step, before the first 14-day window), the
+  monthly routine through the bounded tools (`review.decide`, `tx.edit`, `tx.add`, `accounts.add`, `rules.add`,
+  `mapping.set`, `dashboards.save`, `export.summary`, `changes.undo`) in place of file edits, `bookbot view` and
+  `bookbot fava --read-only`, and Claude with Chrome (only on pages that cannot write, in a Chrome profile with no
+  bank, email or password-manager sign-in; never on a bank or SimpleFIN site). New `docs/two-devices.md`: one primary device, a one-way backup, never a synced folder, a read-only view
+  on the second device, and how to move the primary device. The README, `docs/README.md`, `docs/agents.md` and
+  `docs/personal-finance-guide.md` follow. Native Windows in these docs (provisional in 0.6.0): CI (Python 3.13) runs
+  the locks, writes and their rollback, the edit tools, the Credential Manager, the MCP token store and
+  `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards, `init --demo` and `check.all`;
+  `bookbot fava`, `view`, `export` and `shortcut`, `init --household`, `lock-household` and CSV/OFX/QIF/SimpleFIN
+  imports have not yet run on Windows CI and await hand-testing.
+- `.claude/settings.json` of a new repo denies each `Bash(...)` pattern for Claude Code's `PowerShell` tool too
+  (`PowerShell(*--no-dry-run*)`, `PowerShell(*periods.lock*)`, `PowerShell(*snapshot.write*)`,
+  `PowerShell(*mcp token*)`, ...). Add them to an existing repo whose owner uses Claude Code on Windows. Pattern
+  rules are a speed bump; `bookbot mcp lock-household` denies both tools whole.
+
+Connectors: more CSV presets, a QIF connector and an exchange-rate connector. Still no new dependency; every test is
+offline.
+
+- `csv` has presets for US banks and cards (`apple-card`, `chase-card`, `chase-bank`, `bofa`, `capital-one`, `amex`,
+  `citi`, `wells-fargo`, `discover`), payment apps (`venmo`, `paypal`) and budgeting apps (`monarch`, `ynab`,
+  `copilot`), beside `rocket-money` and `mint` (unchanged). An unknown preset is an error that lists every preset.
+  New options for them, usable by any step: `header_starts_with` (skip a summary or title of any length before the
+  header: Bank of America, Venmo), `header` (the column names of a file with no header row: Wells Fargo) and
+  `only_when` (keep only rows whose cell is one of the values: "Completed"). In `skip_when` and `only_when`, `""` now
+  stands for an empty cell. `skip_when` and `only_when` are checked before the date, so a summary row with no date is
+  left out with no `BAD ROWS` alert; rows left out are counted (`left_out`). A column of `only_when` (or of a
+  `skip_when` for an empty cell) must be in the file, else `CSV COLUMNS`: a renamed column never leaves out every row.
+  `header_starts_with` is matched against the cells of a line, so a quoted header (`"ID","Datetime"`) matches. No
+  preset lists both `%m/%d/%Y` and `%d/%m/%Y`; `ynab` reads month-first or ISO dates (a day-first plan gives
+  `date_format`). `venmo` keeps a transfer to a bank (`Issued`) and leaves out the balance rows (no `ID`) and pending,
+  failed or cancelled rows; `paypal` leaves out `Balance Impact: Memo` rows (an authorization that the payment counts
+  again).
+- `csv` (and `qif`) amounts are strict. A thousands grouping must be in threes, so `"-12,50"` or `"1.234,56"` in a step
+  that reads a point decimal is a bad row, not an amount 100 times too big; `decimal_comma: true` reads them. An
+  exponent (`1e5`, which was read as 15) and letters (`12.00 CR`) are refused. Before, letters were dropped.
+- `csv`: the currency column of a file wins over `accounts.<key>.currency`, which is now only for a line with no
+  currency in the file (as the docs said).
+- `qif`, a new connector (on by default): QIF files of bank, card, cash and other asset and liability lists, with
+  `!Account` blocks (the account key is the account name; the account list of `!Option:AutoSwitch` names none), the
+  usual Quicken dates (`12/1'26`, `1/ 5' 6`, `12/01/2026`, `2026-12-01`, or `date_format`), `decimal_comma`, check
+  numbers (in the id), categories (a transfer `[Savings]` kept as written), `categories`, `transfer_account`,
+  `invert_sign`, `since` and `until`. A transfer between two accounts of the step posts each side to
+  `transfer_account`, where the two cancel; a `categories` entry that sends a transfer straight to an account of the
+  step (which would count it twice) is refused, and a line that meets one (a mappings file) waits with a
+  `QIF TRANSFER` alert. A transfer to its own account (Quicken's opening balance) never goes to `transfer_account`:
+  it takes its `categories` entry, or waits with a `QIF OPENING` alert. A file with no `date_format` whose dates start
+  with a number over 12 is not read at all (`QIF DATE`), so no line is read with month and day swapped. Splits that
+  add up post one entry each (`.../s<n>`); splits that do not add up are a `QIF SPLIT` alert and post as one entry of
+  the whole amount. A record or an `!Account` block with no `^` before the next header still counts. An investment
+  list is an alert. Ids: `qif:<account>/sha256:<16 hex>`, stable across overlapping exports. `bookbot init` marks
+  `*.qif -text` in `.gitattributes`.
+- `prices`, a new connector, off until `books.yaml` lists it (`plugins: {prices: {}}`): the daily reference
+  exchange rates of the European Central Bank, from Frankfurter's `/v2/rates` with `providers=ECB` (v1 is deprecated;
+  pinned to the ECB, v2 gives the same numbers), appended as `price` entries to one `out` file, with no API key. Only
+  https to `api.frankfurter.dev` (a user, a password, another port, a redirect elsewhere or to http is refused), a 20
+  second timeout, a 2 MiB cap on an answer, currencies checked whole (`"USD\n"` is refused), rates above 0 only, no
+  price twice for a day and currency (the book's and the file's), lines of `out` never changed, and no price in a
+  closed year or month of any book that loads `out` (counted quietly for the daily window; a `CLOSED PERIOD` alert
+  for `since`). `out` is never a main or locks file, nor a link out of the repo, and its `writes` and include are
+  checked before it is read. No stock or fund prices: no free service answers a script without a key or an anti-bot
+  check, and closes need split and quote-currency care (docs/connectors/prices.md).
+- A connector may post its own records with `post_batch` (`prices` does); `run_step` and `fetch_step` call it in place
+  of the shared posting. The public api (`bookbot.api`) did not change.
+
+Cross-platform hardening and safety fixes. The lock digests, the month digests of the snapshot and the run log text
+did not change.
+
+Native Windows, with no WSL (`bookbot.platform`; still no new dependency). It is tested in CI (`windows-latest`) and
+not yet by hand on a Windows PC:
+
+- Every lock works on Windows: the ledger lock, the run lock and the token store lock with `msvcrt.locking` on one
+  byte at offset 2**30 (far after the holder text, which a Windows lock would make unreadable), and `fcntl.flock` on
+  Linux and macOS as before. A Python with neither raises `bookbot.platform.NoFileLocks`, a `NoPosixLocks`, so an
+  `except NoPosixLocks` still catches it.
+- The token store locks a file of its own, `<lock_dir>/tokens.lock` of the repo (`.ingest/`, not in git), or
+  `.mcp-tokens.lock` next to a store with no books repo around it. Before, it locked the folder of the store, which
+  Windows cannot do. `McpSettings` is unchanged.
+- A background run (`pipeline.run`) no longer passes the run lock down as an open file (`pass_fds`). Its child,
+  `bookbot.pipeline.runlock`, takes `run.lock` itself, says so to `start` (or that another run holds it: `RunBusy`),
+  runs the run command with `BOOKBOT_BACKGROUND_LOCK=1`, and holds the lock until the command ends; the system lets it
+  go when the child ends, also after a crash. The child runs with `python -P` (no file of the books folder, such as an
+  `argparse.py`, can stand in for a module); its stderr goes to `start.log` in the state folder, never into the
+  handshake. On Windows the child starts in a new process group with a hidden console
+  (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`: no window flashes up). `status.RunNotStarted` when the child does
+  not start (its whole process group is ended) or the run command cannot start (`failed:<reason>`, with the reason;
+  before, a command that did not exist was reported as started); the `pipeline.run` operation reports it as
+  `started: false`. The pid that `start` returns is the child's.
+- A step that times out (`group=True`) and the Fava of the render check stop their whole tree on Windows too:
+  `CTRL_BREAK_EVENT` to the group, then `taskkill /T /F` (by its full path in System32). POSIX keeps
+  `start_new_session` and `os.killpg`.
+- A replace of a generated file, the token store, an MCP client config or the household record is tried again on a
+  Windows `PermissionError` (another program has the file open for a moment: Defender, the search indexer, Fava), six
+  times over 0.8 s, then fails with a message that names the file. On Linux and macOS it fails at once, as before.
+- A dry run's temporary copy of the repo copies a file or folder where Windows cannot make a link (no Developer Mode):
+  a link inside is copied as what it points to, a broken link or a loop is left out.
+- `keychain:` secrets on Windows go to the Credential Manager: a generic credential `ACCOUNT@SERVICE` (persisted for
+  the user on this machine, DPAPI), through `advapi32` with ctypes and declared signatures, so the value is never in
+  a command line, and every Python on the machine (a uv tool, a venv, the system Python) finds the same credential.
+  bookbot does not use the package `keyring`. A secret over 2,560 bytes (as UTF-16) is refused before the call.
+- `bookbot mcp setup` on Windows no longer says that tokens need WSL. The WSL refusal for Claude Desktop stays.
+- The dashboard tools find `npx.cmd` of nvm-windows (`NVM_SYMLINK`, `NVM_HOME` or `%APPDATA%\nvm`) and of the Node
+  installer, `node.exe` next to it, and `esbuild.exe` for `BOOKBOT_ESBUILD`; the render check finds `fava.exe`.
+- CI runs the Windows tests of each of these (locks, writes and rollback, edit operations, dashboards, mappings, the
+  token store) and `bookbot mcp client-check` on `windows-latest`, and a release smoke-tests the built wheel with
+  `uv tool install`, `bookbot init --demo` and `bookbot check.all` on Linux, macOS and Windows before it publishes.
+  The package lists `Operating System :: Microsoft :: Windows`.
+
+New: `bookbot mcp client-check [--root DIR] [--json]` starts the real `bookbot-mcp` on a temporary copy (the demo
+book, or a copy of DIR: never DIR itself) and proves five promises end to end over stdio: the read tools answer; a
+dry run changes no file; a client with no form elicitation is refused a real write; a wrong word writes nothing; the
+exact word writes, `check_all` still passes, and the audit log has a row for each step (ok, error, asked, pending
+with the word, ok). Exit 0 only when all five pass. See docs/mcp.md.
+
+The snapshot file records `bookbot_version` and `beancount_version` at its top level when a write changes a digest.
+A file with no such keys (0.5.0 and older) reads and checks as before, and a write that changes no digest leaves the
+file as it is. `snapshot.books_of(snap)` gives the books without those keys; the digests did not change.
+
+Changes that a repo should act on:
+
+- `books/snapshot.json` (`names.snapshot_file`) that this version writes has two top-level keys that are not books,
+  `bookbot_version` and `beancount_version`. bookbot 0.5.0 reads each top-level key as a book, so its
+  `snapshot.compare` (and `check.all`) fails on such a file: move every machine and CI of a books repo to this version
+  before a snapshot is written with it. A book can no longer be named `bookbot_version` or `beancount_version`.
+- Core now keeps the operation namespaces `accounts`, `changes`, `history` and `tx` (with `review` and `rules`, which
+  it kept already). A plugin by one of those names is refused; a repo operation in one of them loads with a warning
+  (`bookbot plugins.doctor`). An MCP server or test that keeps a fixed list of tools sees the new tools below
+  (`bookbot.mcp.table` gives the current list).
+- On the command line a real write needs `--no-dry-run`. `--json '{"dry_run": false}'` alone is refused (exit 2):
+  the deny rule `Bash(*--no-dry-run*)` of an agent's settings and SECURITY.md count on the flag.
+- `report.determinism` counts a line with the metadata `decided` as decided (as each of `provenance.decision_keys`),
+  also when it has a `rule`. `review.decide` writes the first of `decision_keys`, else `decided`.
+- The pre-commit hook of a new repo is `bookbot --strict-plugins check.all --no-commands` (no `env`, so it runs on
+  Windows too). An existing repo can change its entry the same way; `BOOKBOT_PLUGINS_STRICT=1` still works.
+- `bookbot init` writes `.gitattributes` (`* text=auto eol=lf`, `*.beancount text eol=lf`; bank exports such as
+  `*.csv`, `*.ofx`, `*.qfx` are `-text`, so a committed one keeps its bytes). Add it to an existing books repo: a CRLF
+  checkout (Git for Windows' default) puts `\r` into a multi-line narration and changes the digest of a closed year.
+  Before you add it, run `git ls-files --eol` and look for `i/crlf` or `i/mixed`: such a file is stored with CRLF,
+  and its digests were taken over that text. Then add the file, run `git add --renormalize .`, and run
+  `bookbot check.all` before you commit. If a closed year's digest changes, stop: that is a change to a closed
+  period, not a task.
+- `.claude/settings.json` of a new repo also denies `Edit(.claude/settings.local.json)`. It narrows a gap: an agent
+  could otherwise add a hook there with its edit tools (an Elicitation hook could answer the MCP server's
+  confirmation in place of the person). A Bash command can still write the file unless Bash is denied too. Add the
+  rule to an existing repo.
+- A host repo whose MCP server or tests keep an exact table of tool kinds (`TOOL_KINDS`, as `ccl-books`): merge
+  `bookbot.mcp.tools.tool_kinds(registry)` (tool name -> `read` or `confirm`, from the operations on the mcp
+  surface) into it when you move from `v0.5.0`, so the new tools (`dashboards_list`, `dashboards_save`,
+  `dashboards_remove`, `mapping_list`, `mapping_set`, and those above) do not break it.
+- On Windows, a books folder outside the user's profile is refused (there is no owner id to check). Move the books
+  into the profile, or set `BOOKBOT_TRUST_ROOT=1` if you trust the folder. Before, Windows trusted every folder.
+
+New for a household, and for an owner who does not use a terminal:
+
+- Custom dashboard pages with no code: `dashboards.list`, `dashboards.save` and `dashboards.remove` (word DASHBOARD)
+  keep a closed, data-only spec in `custom-dashboards.yaml` next to `dashboards.tsx` (five panel kinds: a total, a
+  monthly trend, a breakdown by category, this year against last year, the largest items; accounts, a window, a
+  payee or tag filter). The dry run computes the numbers of each panel in pure Python
+  (`bookbot.dashboards.custom.evaluate_page`). The starter dashboards get `src/pages/custom.tsx`, which renders the
+  pages from one JSON line between `// BOOKBOT-CUSTOM-DASHBOARDS-START` and `// BOOKBOT-CUSTOM-DASHBOARDS-END`; that
+  line is the only one bookbot changes. A `dashboards.tsx` from 0.5 has no slot: it is never changed, the yaml is
+  saved and a warning says how to add the slot (`docs/dashboards.md`). A panel may not mix Income, Liabilities or
+  Equity with Assets or Expenses; page names must give distinct Fava links; a posting with no price is left out and
+  named (`unpriced_count`, `unpriced_currencies`), in the dry run and in Fava. MCP prompt `build_dashboard`,
+  household skill `/books-dashboard`.
+- Data mappings: the option `mappings` of a `csv`, `ofx` or `simplefin` step names a data-only file
+  (`steps: {<id>: {accounts, categories, ignore_accounts}}`, nothing else) that is merged into the step options at
+  run time (the inline options win). `mapping.list` and `mapping.set` (word MAPPING) show and change it, never
+  `sources.yaml` (`docs/connectors.md`). `bookbot.api.PostingOptions` (provisional) has the new field `mappings`, and
+  `check_options` an optional `step` (the step id, for the merge); API_VERSION stays (1, 0).
+- Core keeps the namespaces `dashboards` and `mapping`. `dashboards_list` and `mapping_list` are pre-approved by
+  `bookbot mcp lock-household`. The Bookbot page of Fava says both in plain words.
+
+- `bookbot init --household`: plain starter accounts (Checking, Savings, a credit card, a card-payments transfer
+  account, Salary, Other income, Housing, Groceries, Dining, Transport, Health, Home supplies, Subscriptions,
+  Personal, Travel, Gifts, Uncategorized in and out, Opening balances) opened on 1 January; `mcp: {require_token:
+  false}` (one person, one computer, stdio: no token that ends after 90 days; a comment says how to turn tokens on);
+  and seven Claude Code skills (`books-household`, `/books-import`, `/books-review`, `/books-edit`,
+  `/books-dashboard`, `/books-month`, `/books-undo`) that speak plain personal-finance English and use only the
+  bounded MCP tools. Not with `--demo`.
+  `bookbot mcp setup` no longer asks for a token when books.yaml has `require_token: false` and no `mcp.token`.
+- `bookbot mcp lock-household [--unlock] [--no-dry-run]` (a dry run by default; terminal only, never an MCP tool):
+  after the setup, `.claude/settings.json` denies the whole tools `Bash`, `PowerShell`, `Write`, `Edit`,
+  `NotebookEdit`, `WebFetch`, `WebSearch` and `EnterWorktree` (a deny rule is a real block in Claude Code; an allow
+  rule only skips a question), and pre-approves only the bookbot tools that read, for the servers `books` and
+  `bookbot`. The write tools still ask for their word. It does not cover Claude Code's read tools, or other MCP
+  servers and connectors that the owner turned on. What it added goes to `.claude/bookbot-household-lock.json`;
+  `--unlock` takes away only those rules, never one of the owner's (no record: no change). It is not an OS
+  boundary: the output says so. The starter settings deny `Edit(.claude/bookbot-household-lock.json)`.
+- `bookbot mcp token renew --name NAME [--keychain [REF]] [--days 90]`: a new token for the name, then each older
+  active token of that name is revoked, in one step (`auth.renew`, `auth.revoke_named`). A name with no active token
+  is refused, with the names that are there. With `--keychain` it prints no secret; when the keychain refuses, the
+  new token is revoked, the secret that was in the keychain goes back (`token mint --keychain` does the same now), and
+  the old tokens still work. The expiry warning now names this command.
+- With `mcp.require_token: false`, `bookbot doctor` says `mcp token: not required (require_token: false)` (ok), and
+  `bookbot mcp setup` says the token is not required, with no note to make one.
+- The MCP server tells a client that reads no `AGENTS.md` (Claude Desktop) how to behave: new `instructions` (plain
+  personal-finance English, no raw JSON, the bounded tools instead of file edits, never a password, a token or the
+  word in the chat), seven prompts (`import_statement`, `review_waiting`, `edit_transaction`, `build_dashboard`,
+  `monthly_summary`, `undo_last`, `help_books`) and the resource `bookbot://glossary` (`bookbot.mcp.guide`). They
+  read no data and
+  change nothing.
+- `bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]`: Fava on `127.0.0.1` only, on
+  the port (1024 to 65535) or the next free one, with a plain message, and the Dashboards page in the browser
+  (`bookbot.launch`). Ctrl+C, a SIGTERM or an error stops Fava too: it is never left running alone. `--read-only`
+  passes Fava's own `--read-only` (no editor, and the Bookbot page runs nothing). A book with no
+  transaction opens Fava's main page with "No transactions yet — import your first statement to see your
+  dashboards": fava-dashboards 2.1.0 refuses an empty book in its own Python endpoint, before `dashboards.tsx` runs,
+  so the starter pages cannot catch it. Only this command opens a browser; the MCP server never does.
+- `bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run]` (a dry run by
+  default; `--book` is needed when books.yaml has more than one book, and goes to the Dashboards and Summary
+  launchers): three double-click launchers, "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)"
+  (macOS `.command`, Linux `.desktop`,
+  Windows `.cmd` with CRLF, delayed expansion off and a pause on an error). They never pass a flag that skips Claude
+  Code's questions. Each path is quoted for its platform; a path with a control character (and on Windows a `"`,
+  `%` or `^`) is refused. An existing launcher is never overwritten.
+- The Bookbot page in Fava: two groups, "Check & view" and "Make changes" (labelled "preview only" while writes are
+  off, the default: SECURITY.md is unchanged), plain-English labels ("Check my books", "Review waiting", "Recent
+  changes", "Refresh plan", ...), a visible `<label>` for each required box and a visible hint for each button, the
+  result in plain words first (summary, what it found for each read button, changes, warnings, problems) with the
+  JSON in "Technical details (JSON)" (open when there are no plain words), and a polite live region
+  (`role="status"`, no `aria-busy`). The buttons are off while a run or a question is open, and an answer of an
+  older click is never shown. With writes on, `window.prompt` is gone: an inline form under the result asks for the
+  word, with Cancel first (Escape cancels too); Confirm is `aria-disabled` until the word is right, and a wrong word
+  is said out loud (`role="alert"`).
+
+Changes that a repo should act on, from these:
+
+- The question of a confirming MCP tool has one more last line: `Press Escape or Cancel to change nothing — nothing
+  changes unless you type <WORD>.` A test that checks the end of the question (as the host kit's do) needs it. The
+  first line is as before: written by the server, never bank text.
+- The Bookbot page of Fava uses the boxes `bookbot-read`, `bookbot-write`, `bookbot-confirm` and `bookbot-result`
+  (a `div`, no longer a `pre`). A copy of the old template (one `bookbot-buttons` box) still works.
+
+New: typed, dry-run-first edits of the books (`bookbot.edit`), so an agent never edits a `.beancount` file by hand.
+Each write refuses a locked year or month, checks that every account exists and is open on the day, never changes
+the date of an entry or its bank or card posting, runs `check.all` after the write (no pickle cache) and puts every
+file back when a check fails. With `commit` it commits only the files that it wrote, and refuses when one of them
+had changes that were not committed; when the commit fails, the files go back too. A repo whose git top level is
+not the books folder (books in a subfolder of a larger repo) never commits or undoes. Each one is on the command line,
+MCP and the api:
+
+- `review.list` (read): the lines that wait (flag `!` or an Uncategorized account), each with a `tx_id` (16 hex
+  characters over the file, the line and the entry: any change makes it stale, so a stale id fails closed), and the
+  open categories. A button on the Fava page ("Review waiting").
+- `review.decide` (word DECIDE): a batch of up to 15 decisions, each a `tx_id` and an open Expenses or Income account
+  (and an optional narration). The flag becomes `*`, the Uncategorized posting gets the category, the entry gets
+  `decided: "<today>"` (or the book's first `provenance.decision_keys`). Comments, tags, links, metadata, the line ends
+  (CRLF too) and the column of the amount stay.
+- `tx.find` (read): any entry by text, date or account, newest first, with its `tx_id`.
+- `tx.edit` (word EDIT): the payee, narration, flag, the other account, or `splits` of the other side (two legs or
+  more that add up exactly, in the currency of the bank or card posting).
+- `tx.add` (word ADD): one entry (a cash payment) into the ledger file of its year; the postings balance exactly, one
+  may leave its amount out. A new year file only when an include glob of the main file loads it.
+- `accounts.add` (word ACCOUNT): an `open` entry in the accounts file of the book (the name and the currency checked).
+- `rules.add` (word RULE): a rule for one exact payee (`payee_exact`, no regex), first in the rules file of the book.
+  Its dry run shows the blast radius: each entry with that payee, the ones booked to another category, and the rules
+  that take that payee too. Comments of the file stay; the new file must read back as the old rules plus one.
+- `history.list` (read): the last commits in plain words, whether `changes.undo` can undo the last, and the last calls
+  of the MCP audit log. A button on the Fava page ("History").
+- `changes.undo` (word UNDO): reverts the last commit with a new commit (history is never rewritten). Data commits
+  only: it refuses a commit that touched books.yaml, sources.yaml, a main file, a lock, the snapshot, a hidden path
+  (`.claude/`, `.mcp.json`, ...), a `.beancount` file outside the folders of the books, a link or a submodule, or any
+  other non-data file; a commit that changed an include, option or plugin line or a custom entry (a period close, a
+  fava-extension); a merge, the first commit, a dirty work tree, and an undo that would change a locked period or
+  reopen a closed one. When anything fails after `git revert --no-commit`, the tree, the index and `REVERT_HEAD` go
+  back as they were.
+
+Payee text, narrations and notes are one line of visible text: a line break, a control, format (zero-width,
+bidirectional), surrogate, private-use or unassigned character is refused; amounts are ASCII digits and days
+YYYY-MM-DD; quotes and backslashes are escaped, and each edited entry is parsed again and compared with what it should
+be. The MCP question of these writes says what the word does in its first line (no bank text in it), then every one
+of the dry run's plain lines (`previews`, never cut), for example `2025-10-12 NEW HOBBY SHOP 38.99 USD ->
+Expenses:Hobbies`. `tx.edit` warns when it moves an amount to a balance-sheet account; `rules.add` warns when no step
+of sources.yaml reads the rules file.
+
+The rule engine has `payee_exact`: the whole payee text (Unicode NFC), case and spaces between words aside, no
+regex (`Store` does not match `Store 2`; `AT&T (Wireless).*` matches only that text). A rule has `payee` or
+`payee_exact`, not both. The connector steps read it (`RULE_FORMAT`).
+
+Fixes:
+
+- A write that fails its checks puts back the exact bytes of each file (`FileBackup` keeps bytes): a CRLF file is no
+  longer written back with LF.
+
+- `pipeline.plan` and `pipeline.status` no longer call `os.kill(pid, 0)` on Windows, where it ends the process
+  (TerminateProcess). A run in progress is now found by its run lock (a background run), else by its process id on
+  Linux and macOS only. A start tries the run lock a few times, so a status read at the same instant does not make
+  it fail.
+- Each text file that bookbot reads or writes is UTF-8, and each file it writes has LF line ends, on every system.
+  The CLI and `bookbot-mcp` write UTF-8 to stdout and stderr (Windows used cp1252: a name like "Café" or "€" could
+  stop a command), and bookbot reads the output of the commands it starts (git, tasks, checks) as UTF-8. ruff's
+  PLW1514 (a preview rule, turned on alone) and a test that walks the code (`(root / "x").read_text()`, which ruff
+  does not see; `text=True` subprocess calls) keep it so.
+- The pipeline reads `git status` with `--porcelain=v1 -z`: a path with a space, a quote or a non-ASCII letter, and
+  both paths of a rename, are now found as they are (before, such a path was quoted or read as "old -> new").
+- The Fava page draws a text box for a field that an operation needs: "Run task" asks for the task name. Before, the
+  button sent no name and always failed with "name: Field required". A task that does not write runs at once, and
+  the page shows that result (no dry run, no word to type, no second run).
+- `bookbot mcp setup --client claude-desktop` writes `%APPDATA%\Claude\claude_desktop_config.json` on Windows and finds
+  `bookbot-mcp.exe`. Inside WSL it refuses with what to do (Claude Desktop runs on the Windows side and would never
+  read a config written in WSL).
+- `bookbot doctor` warns when the books are in a cloud-synced folder (OneDrive, Dropbox, Google Drive, iCloud Drive)
+  or, in WSL, on a Windows drive (`/mnt/c`); on Linux it says to install `libsecret-tools` when the books use
+  `keychain:` secrets and `secret-tool` is missing; without `lsof` the port check still works (a socket probe).
+- On Windows, a user profile that is a drive root (`C:\`) and a path that cannot be resolved are refused too.
+- CI also runs the full suite on macOS and a Windows subset (LF and UTF-8, git paths, trust, the read commands
+  without fcntl) with `PYTHONUTF8=0` and `core.autocrlf=true`, the lock and format vectors in UTF-8 mode, and a check
+  that no tracked file is checked out with CRLF.
+
+Final polish from three persona trials (a household, a CPA, an engineer with 5,000 transactions):
+
+- One rule of a waiting line (`bookbot.bean.is_waiting`: the flag `!` or an `...:Uncategorized` posting) for
+  review.list, `periods.lock`, `report.determinism`, `export.summary` and `bookbot view`. `periods.lock` refuses a
+  period with any such line, a lock date in the future, and a period that has not ended by the clock; a lock records
+  `locked_at` (UTC), and with no snapshot file it says to run `snapshot.write --first`.
+- Prices are sealed without changing a digest: a snapshot written now has `"prices"` (a digest for each closed year;
+  `{}` with none) and, for a book that closes by month, `"price_months"` (one for each closed month). A changed or
+  backdated price of a closed year or month is a difference; a new price in an open month is not. Snapshots of 0.5.0
+  still compare as before, and stay as they are until a digest changes.
+- `bookbot export --out DIR` exits 1 and writes nothing when the lock check failed or the book has load errors,
+  unless `--allow-unverified` (then summary.html and manifest.json say NOT VERIFIED; the CSV files stay plain data).
+  It writes `manifest.json` (period, status, commit, lock and price digests, the sha256 of each file,
+  `checks_passed`, and `verified` only for a locked period whose prices are sealed), `excluded-lines.csv` and
+  `waiting-lines.csv` when they have lines, and a DRAFT banner on an unlocked period. A period that is locked but has
+  waiting lines is `Locked (draft: N waiting)`; one whose converted amounts use prices that no snapshot seals is
+  `Locked (prices not sealed — run bookbot snapshot.write)`.
+  Amounts have two places (half to even) with a `Rounding / FX translation` line when needed; a lot with no market
+  price is valued at cost (with `cost_basis`), a holding with neither is `n/p`, never 0.00; a net worth rollforward;
+  tagged lines with `converted_amount`, `price_used` and a subtotal per tag. Spending + taxes + rounding equals the
+  total expenses of the income statement, and each tag subtotal names its rounding. The rollforward shows the Equity
+  postings apart from the computed revaluation, FX and unpriced residual.
+- Household: `changes.undo` takes back an import with its run log (`ingest-run`, `ingest-step`), and the
+  `lock-household` record is git-ignored by `init` (a tracked, changed copy is refused, with the `git rm --cached`
+  hint); `--unlock` has its own note, and both say
+  to commit `.claude/settings.json`. It undoes one change: a second run reverts the revert (the docs say so).
+  `review.decide` and `mapping.set` take transfers (`Assets:Transfers:...`, `Assets:Cash`; never another bank, card
+  or equity account, and never the step's own account), and a rule or category that would book a line to its own
+  account leaves it waiting (a SELF POSTING alert); a refund previews as "refund 12.99 USD"; `tx.edit` splits that
+  take every Uncategorized posting of a `!` line decide it. `init --household` adds `Assets:Cash`; `.gitignore` takes
+  `*.qif`. QIF `P` is the payee and `M` the narration. `accounts.add` needs no `open_date`. A real
+  `pipeline.execute` has a summary; unmapped CSV rows name `mapping.set` with the step and the key. `bookbot
+  shortcut` adds "My Books (Summary)" (`bookbot view`) and repeats `--dest`, `--root`, `--book` in its hint.
+- `bookbot view`: a Periods strip and a draft note, charts from the first month with data, round axis values, money
+  in every table, plain account names, no `$0.00` taxes card, "so far" for a month that is not over, "No 2025 data"
+  for a year-on-year panel with no last year, history with no commit hashes, and no backticks in the page.
+- One account rule (`bookbot.bean.ACCOUNT`, fullmatch): a part may start with a digit (`Assets:US:401k`). One date
+  parser for every date a person gives (`bookbot.dates.date_of`). An unexpected error of an operation is one JSON
+  line (exit 1), never a traceback. `bookbot help` lists `view`, `export`, `fava` and `shortcut` (and `help --json`
+  has `commands`). A broken lock's detail in check.all is no longer cut at 200 characters. `audit.commits` works with
+  no `sources.yaml`; `doctor` warns about month locks whose plugin is not loaded.
+- Faster on 5,000 transactions: a `tx_id` index (review.decide), one `git log` for history.list, one pass for the net
+  worth trend and the facts of the custom pages (view), core digests of the closed years only for the default
+  snapshot check, `books.list` with no snapshot, and `--version` with no import of Beancount.
+
 ## 0.5.0 (2026-12-08)
 
 Connectors, plugins, and a setup path for a person who is new to all of this. A step of the pipeline can now name a

@@ -6,6 +6,7 @@
 bookbot init mybooks                 # an empty book with the id "personal"
 bookbot init mybooks --name home     # the book id is "home"
 bookbot init mybooks --demo          # a book with two years of invented data
+bookbot init mybooks --household     # a household starter kit (see below)
 bookbot init mybooks --dry-run       # list the files, write nothing
 bookbot init mybooks --uv            # .mcp.json and the pre-commit hook run `uv run ...`
 ```
@@ -34,7 +35,7 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 | `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the backups of `bookbot mcp setup`, the load cache, secrets. |
 | `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`, with no token: the server reads it from the keychain (`books.yaml mcp.token`). `bookbot mcp setup` writes the full path of the command. |
 | `.pre-commit-config.yaml` | A hook that runs `bookbot check.all --no-commands` before each commit. |
-| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token`, and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
+| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token` (through its Bash or its PowerShell tool), and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
 | `.claude/skills/books-setup/SKILL.md` | A Claude Code skill: how to guide an owner who is new to this through a setup task (add a bank, import a file, connect Claude). It names `docs/setup-with-claude.md` of this version. |
 
 It also makes the folder `inbox/` (not in git): put each export of a bank or an app in `inbox/<source>/`.
@@ -74,6 +75,40 @@ writes the snapshot.
 Try the lock: change an entry in `years/2024.beancount` and run `bookbot check.all`. The check fails and names the
 entry. Undo the change, and the check passes again.
 
+## A household: `--household`
+
+`bookbot init mybooks --household` is for one person or one family who keeps their own money. It writes what a plain
+`init` writes, and:
+
+- `accounts.beancount` with a plain starter set, opened on 1 January of the year: Checking, Savings, a credit card,
+  a card-payments transfer account, Salary, Other income, Housing (rent or mortgage and utilities), Groceries,
+  Dining, Transport, Health, Home supplies, Subscriptions, Personal, Travel, Gifts, an Uncategorized account for
+  money in and one for money out (the waiting transactions), and Opening balances.
+- `books.yaml` with `mcp: {require_token: false}`: one person, one computer, and the Claude app starts the server
+  over stdio, so there is no token and no 90-day end date. A comment says how to turn tokens on for more than one
+  client (`require_token: true` and a token in the keychain).
+- Seven Claude Code skills in `.claude/skills/`: `books-household` (how to talk: plain personal-finance English, the
+  bookbot tools for every job, never a password, a token or the confirmation word in the chat) and six shortcuts the
+  owner can type: `/books-import`, `/books-review`, `/books-edit`, `/books-month`, `/books-undo`, `/books-dashboard`.
+  Each one uses only the bounded MCP tools (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`,
+  `accounts_add`, `rules_add`, `changes_undo`, `history_list`, `pipeline_execute`, `dashboards_list`,
+  `dashboards_save`, `dashboards_remove`, `mapping_list`, `mapping_set`), a preview first.
+
+`.claude/settings.json` is the same as for a plain `init`, so the setup can still run commands. When the setup is
+done, the owner can lock Claude Code down in the folder: `bookbot mcp lock-household` (a dry run), then
+`--no-dry-run` (`docs/mcp.md`). It blocks commands, file edits, web fetches and searches, and new worktrees; Claude
+Code's read tools, and any other MCP server or connector that you turned on, are not covered. Not with `--demo`.
+
+Three launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
+`bookbot shortcut --no-dry-run` writes "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)" to the
+Desktop (macOS: `.command` files; Linux: `.desktop` files; Windows: `.cmd` files). The first opens Claude Code in the
+books folder, as you would in a terminal: it never passes a flag that skips Claude Code's questions. The second runs
+`bookbot fava`: Fava on `127.0.0.1` only (port 5077, or the next free one), and the dashboards in the browser.
+Ctrl+C in its window stops it. The third runs `bookbot view`: a static, read-only summary page with no server. When
+books.yaml has more than one book, `bookbot shortcut --book ID` says which book the Dashboards and Summary launchers
+open (without it, the command refuses). On Windows a books folder with `"`, `%` or `^` in its path is refused, and
+the `.cmd` files turn delayed expansion off.
+
 ## Next steps
 
 1. `git init`, then commit the files.
@@ -85,7 +120,9 @@ entry. Undo the change, and the check passes again.
    `docs/mcp.md`.
 4. Add accounts to `accounts.beancount`, and entries to the year files.
 5. Add a step to `sources.yaml`: a connector for a CSV or OFX file in `inbox/`, or SimpleFIN (`docs/connectors.md`),
-   or a command of your own.
+   or a command of your own. Give a connector step `mappings: books/<name>/rules/mappings.yaml` (the commented example
+   step has it): then `bookbot mapping.set` (or Claude, with your word MAPPING) can say which bank account or category
+   goes where with no change of `sources.yaml` (`docs/connectors.md`, "Data mappings").
 6. Lock a year when it is final: see `docs/locks.md`.
 7. `bookbot doctor` checks the setup and says what to fix.
 

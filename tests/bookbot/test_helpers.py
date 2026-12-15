@@ -22,7 +22,7 @@ def test_write_generated(tmp_path):
     assert write_generated(p, "a") is True
     assert write_generated(p, "a") is False
     assert write_generated(p, "b") is True
-    assert p.read_text() == "b"
+    assert p.read_text(encoding="utf-8") == "b"
     assert [f.name for f in p.parent.iterdir()] == ["x.txt"]
 
 

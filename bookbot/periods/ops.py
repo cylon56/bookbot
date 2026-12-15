@@ -30,8 +30,9 @@ from beancount import loader
 from beancount.core import data
 from pydantic import BaseModel, Field
 
-from bookbot.bean import quote
+from bookbot.bean import is_waiting, quote
 from bookbot.config import Book, BookSet, load_books
+from bookbot.dates import date_of
 from bookbot.generated import write_generated
 from bookbot.ops import OpError, op
 from bookbot.periods import month_close, month_lock
@@ -47,6 +48,8 @@ HEADER = ("; Locked periods. Written by `bookbot periods.lock`. Do not edit by h
           "; locks/<period>.txt next to this file: short hashes only, no amounts and no names.\n")
 LOCK_TYPES = ("year-lock", "month-lock", month_close.CLOSE_TYPE)
 NEXT = "Write the snapshot (bookbot snapshot.write --no-dry-run), run bookbot check.all, then commit."
+NEXT_FIRST = ("Write the first snapshot (bookbot snapshot.write --first --no-dry-run: the repo has no snapshot file "
+              "yet), run bookbot check.all, then commit.")
 
 
 def book_of(books: BookSet, book_id: str | None) -> Book:
@@ -106,9 +109,15 @@ def _insert(text: str, at: int, block: str) -> str:
     return "".join(lines[:at]) + block + "".join(lines[at:])
 
 
-def _meta_lines(on: dt.date, reason: str, count: int) -> str:
-    return (f'  locked_on: "{on.isoformat()}"\n' + (f"  reason: {quote(reason, oneline=True)}\n" if reason else "")
-            + f'  entries: "{count}"\n')
+def _meta_lines(on: dt.date, reason: str, count: int, at: str = "") -> str:
+    """The metadata of a lock entry. at: when it was made, in UTC (locked_at): the real time, apart from the day
+    that --on may give."""
+    return (f'  locked_on: "{on.isoformat()}"\n' + (f'  locked_at: "{at}"\n' if at else "")
+            + (f"  reason: {quote(reason, oneline=True)}\n" if reason else "") + f'  entries: "{count}"\n')
+
+
+def utc_now() -> str:
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _same_file(a, b: Path) -> bool:
@@ -160,6 +169,7 @@ def periods_lock(inp: LockIn) -> LockOut:
 
 def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     period, reason = inp.period.strip(), " ".join(inp.reason.split())
+    kind: Literal["year", "month"]
     if YEAR.match(period):
         kind, first, last = "year", dt.date(int(period), 1, 1), dt.date(int(period), 12, 31)
     else:
@@ -168,18 +178,20 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
         except ValueError:
             raise OpError(f"the period is a year (YYYY) or a month (YYYY-MM), not {inp.period!r}") from None
         kind, first = "month", last.replace(day=1)
-    try:
-        on = dt.date.fromisoformat(inp.on) if inp.on else dt.date.today()
-    except ValueError:
-        raise OpError(f"--on is a date (YYYY-MM-DD), not {inp.on!r}") from None
+    today = dt.date.today()
+    on = date_of(inp.on, "lock date (--on)") if inp.on else today
+    if on > today:
+        raise OpError(f"the lock date {on} is in the future (today is {today}): a lock records the day it was made. "
+                      "Leave out --on, or give today or a past day")
     locks = book.locks_path
     if locks is None:
         raise OpError(f"the book {book.id} has no locks file: give `locks:` in books.yaml (for example "
                       f"{book.ledger_dir}/locks.beancount), and include that file in {book.main}")
     if inp.relock and not reason:
         raise OpError("a relock needs --reason: why the owner approved the change of the locked period")
-    if on <= last:
-        raise OpError(f"{period} has not ended: the lock date is {on}. Lock a period after its last day")
+    if on <= last or today <= last:
+        raise OpError(f"{period} has not ended: the lock date is {on}, today is {today}, and its last day is {last}. "
+                      "Lock a period after its last day")
 
     entries, errors, options = loader.load_file(str(book.main_path))
     if kind == "year":
@@ -200,9 +212,13 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     if errors:
         raise OpError(f"the book {book.id} has {len(errors)} load errors. Fix them first. "
                       f"The first: {' '.join(str(errors[0].message).split())}")
-    waiting = [e for e in entries if isinstance(e, data.Transaction) and e.flag == "!" and first <= e.date <= last]
+    waiting = [e for e in entries if isinstance(e, data.Transaction) and first <= e.date <= last and is_waiting(e)]
     if waiting:
-        raise OpError(f"{len(waiting)} lines of {period} wait for a decision (flag \"!\"). Decide them first")
+        one = len(waiting) == 1
+        lines = "line that still waits" if one else "lines that still wait"
+        raise OpError(f"{period} has {len(waiting)} {lines} for a "
+                      "decision (flag \"!\" or an Uncategorized account). Decide them first (bookbot review.list, "
+                      "then review.decide), then lock")
 
     warnings = []
     if kind == "year":
@@ -212,7 +228,7 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
         digest = yl.digest_of(prints)
         same = bool(old) and old[0].meta.get("version") == "2" and str(old[0].values[1].value) == digest
         text = (f'{last.isoformat()} custom "year-lock" "{period}" "{digest}"\n  version: "2"\n'
-                + _meta_lines(on, reason, len(prints)))
+                + _meta_lines(on, reason, len(prints), utc_now()))
         plugin = "bookbot.periods.year_lock"
     else:
         loaded, _ = _plugin_config(options, "month_lock")
@@ -220,7 +236,7 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
         entry, prints = month_lock.lock_entry(entries, period, opts)
         digest = yl.digest_of(prints)
         same = bool(old) and old[0].meta.get("version") == month_lock.VERSION and str(old[0].values[1].value) == digest
-        text = entry + _meta_lines(on, reason, len(prints))
+        text = entry + _meta_lines(on, reason, len(prints), utc_now())
         if period not in month_close.closed_months(entries):
             text = f'{on.isoformat()} custom "{month_close.CLOSE_TYPE}" "{period}"\n' + text
         plugin = "bookbot.periods.month_lock"
@@ -241,11 +257,11 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     out = LockOut(ok=True, dry_run=inp.dry_run, written=False, book=book.id, kind=kind, period=period,
                   entries=len(prints), digest=digest, old_digest=str(old[0].values[1].value) if old else "",
                   text=text, locks_file=_rel(books, locks), prints_file=_rel(books, prints_path), warnings=warnings,
-                  next=NEXT)
+                  next=NEXT if (books.root / books.names.snapshot_file).is_file() else NEXT_FIRST)
     if inp.dry_run:
         return out
 
-    current = locks.read_text() if locks.exists() else HEADER
+    current = locks.read_text(encoding="utf-8") if locks.exists() else HEADER
     if old:
         note = f"; {on.isoformat()}: relocked {period}. Old digest {out.old_digest}. Reason: {reason}\n"
         current, at = _remove_block(current, int(old[0].meta["lineno"]))

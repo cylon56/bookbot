@@ -165,7 +165,7 @@ def test_a_token_that_ends_soon_gets_a_warning(tmp_path, keychain, capsys):
     token_id, token = auth.mint(settings, "laptop", days=5)
     (warning,) = auth.expiry_warnings(settings)
     assert f"token {token_id} (laptop) ends in 4 days" in warning or f"token {token_id} (laptop) ends in 5 days" in warning
-    assert "mint --name laptop --keychain" in warning and f"revoke {token_id}" in warning
+    assert "token renew --name laptop --keychain" in warning and f"revokes {token_id}" in warning
     assert mcp_cli(["token", "list", "--root", str(root)]) == 0
     listed = json.loads(capsys.readouterr().out)
     assert listed["warnings"] == [warning] and {t["name"]: t["days_left"] for t in listed["tokens"]}["laptop"] in (4, 5)

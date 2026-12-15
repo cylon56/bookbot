@@ -15,9 +15,10 @@ Discovery reads the entry points and imports nothing. A plugin loads only when b
 
 The operations of a plugin are named `<plugin>.<op>`. Their surfaces are the ones of the operation, of the manifest
 and of the books.yaml grant, all three. The modules of books.yaml `operations` are the plugin `repo`: their names
-stay as they are, and they have all surfaces. bookbot ships some plugins (BUILTIN: simplefin, csv, ofx, evm): they are
-on unless books.yaml says `enabled: false` (evm, which is experimental, is off until books.yaml lists it: BUILTIN_OFF),
-and they have the surfaces of their manifest unless books.yaml narrows them.
+stay as they are, and they have all surfaces. bookbot ships some plugins (BUILTIN: simplefin, csv, ofx, qif, evm,
+prices): they are on unless books.yaml says `enabled: false` (evm, which is experimental, and prices, which asks a
+public service, are off until books.yaml lists them: BUILTIN_OFF), and they have the surfaces of their manifest
+unless books.yaml narrows them.
 
 Order: core, the plugins of bookbot, repo, then the other plugins by name. The first one with a name keeps it; a later
 operation with that name (or with its MCP tool name) is refused alone, with a message that names both.
@@ -59,15 +60,18 @@ NAME = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 YAML_BOOLEANS = frozenset({"yes", "no", "true", "false", "on", "off"})
 # The plugins that bookbot ships. Name -> its manifest. On by default; books.yaml can turn one off or narrow it.
 BUILTIN = {"csv": "bookbot.connectors.plugin:CSV", "evm": "bookbot.connectors.plugin:EVM",
-           "ofx": "bookbot.connectors.plugin:OFX", "simplefin": "bookbot.connectors.plugin:PLUGIN"}
+           "ofx": "bookbot.connectors.plugin:OFX", "prices": "bookbot.connectors.plugin:PRICES",
+           "qif": "bookbot.connectors.plugin:QIF", "simplefin": "bookbot.connectors.plugin:PLUGIN"}
 # The plugins of bookbot that stay off until books.yaml lists them (`plugins: {evm: {}}`). evm is experimental: its
 # options may change, it sends wallet addresses to a third-party explorer, and it may move to a package of its own.
-BUILTIN_OFF = frozenset({"evm"})
+# prices sends the names of the currencies to a public service, so a repo turns it on by name too.
+BUILTIN_OFF = frozenset({"evm", "prices"})
 # Namespaces of core and of the plugins of bookbot: no other plugin may take one. Core adds operations only in these
 # namespaces, so a new version of bookbot never takes the name of an operation of a plugin.
-RESERVED = frozenset({"api", "audit", "books", "bookbot", "check", "connectors", "core", "entries", "fava", "help",
-                      "init", "mcp", "periods", "pipeline", "plugins", "report", "repo", "review", "rules", "schedule",
-                      "snapshot", "task", *BUILTIN})
+RESERVED = frozenset({"accounts", "api", "audit", "books", "bookbot", "changes", "check", "connectors", "core",
+                      "dashboards", "entries", "export", "fava", "help", "history", "init", "mapping", "mcp",
+                      "periods", "pipeline", "plugins", "report", "repo", "review", "rules", "schedule", "snapshot",
+                      "task", "tx", "view", *BUILTIN})
 ALL = ops.ALL_SURFACES
 
 
@@ -227,7 +231,7 @@ def builtin_connectors() -> dict[str, str]:
     return {c: t for b in sorted(BUILTIN) for c, t in _builtin_connectors(b).items()}
 
 
-def api_compatible(wanted: tuple[int, int], have: tuple[int, int] = API_VERSION) -> bool:
+def api_compatible(wanted: tuple[int, ...], have: tuple[int, int] = API_VERSION) -> bool:
     return len(wanted) == 2 and wanted[0] == have[0] and wanted[1] <= have[1]
 
 
@@ -502,7 +506,7 @@ def load_catalog(root: Path | str | None = None) -> Catalog:
         entry = entries.pop(name, None)
         if entry is not None or name not in BUILTIN_OFF:  # One of BUILTIN_OFF that is not listed stays available.
             load(name, entry or PluginEntry())
-    if books is not None and books.operations:
+    if books is not None and folder is not None and books.operations:  # books is not None: folder is not None.
         states["repo"] = _load_repo(folder, books.operations, registry, repo_errors)
     if "repo" in entries:
         entries.pop("repo")
@@ -572,7 +576,7 @@ def import_effects(module: str, paths: list[str] | None = None, timeout: int = 6
     """Import a module in a new process and list what the import did: files written, network, programs. A manifest
     or an operation module should do none of it. {"events": [[kind, what], ...], "error": ""}"""
     done = subprocess.run([sys.executable, "-c", _PROBE, module, json.dumps(paths or [])], capture_output=True,
-                          text=True, timeout=timeout, check=False)
+                          text=True, timeout=timeout, check=False, encoding="utf-8", errors="replace")
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

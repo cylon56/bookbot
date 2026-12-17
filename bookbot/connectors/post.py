@@ -9,6 +9,7 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
      its new ref one account: each id is compared in its newest form (Remaps.id).
   2. For each posted line with a new id (a line whose id is twice in the batch is taken once):
      - in a closed year or a closed month: not posted, an alert;
+     - dated more than FUTURE_DAYS after today: not posted, one FUTURE DATE alert for each account (a balance too);
      - dated before the `open` of one of its two accounts, or after its `close`: not posted, a NOT OPEN alert with
        the date. The other lines are posted. (The book would not load, and the run would be undone.)
      - the same account, amount and text as an entry whose id is gone from the response, within `rotation_days`:
@@ -46,6 +47,7 @@ from beancount.parser import parser
 from bookbot.bean import quote
 from bookbot.config import Book
 from bookbot.connectors import Batch, ConnectorError, ImportedTxn, PostingOptions, amount_of, clean_text
+from bookbot.connectors.identity import LEGACY, for_account, legacy_id
 from bookbot.periods.closed import last_closed_year
 from bookbot.periods.month_close import closed_months
 from bookbot.rules import Candidate, Format, Profile, RuleSet, load_yaml
@@ -55,6 +57,7 @@ IMPORT_ID = "import-id"
 IGNORE_TYPE = "import-ignore"
 REMAP_SUFFIX = "-remap"  # custom "<source>-remap" "<old account ref>" "<new account ref>"
 OBSERVED_TYPE = "observed-balance"
+FUTURE_DAYS = 60  # A line or a balance dated later than this after today is a wrong date, not a scheduled payment.
 HEADER = ("; Imported by bookbot ({source}). Generated: new entries are added at the end.\n"
           "; A person may change an entry: its import-id keeps it from coming back. To keep a deleted line out, add\n"
           '; custom "import-ignore" "<import-id>" to the book.\n')
@@ -283,7 +286,8 @@ def _good(n: Decimal) -> bool:
 
 
 def _closed(idx: Index, day: dt.date) -> bool:
-    return (idx.closed_year is not None and day.year <= idx.closed_year) or day.strftime("%Y-%m") in idx.closed_months
+    return ((idx.closed_year is not None and day.year <= idx.closed_year)
+            or f"{day.year:04d}-{day.month:02d}" in idx.closed_months)
 
 
 def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = "", narration: str = "",
@@ -412,7 +416,8 @@ def _rotations(new: list[tuple[ImportedTxn, str]], idx: Index, seen: set[str], w
         return {}
     used: set[str] = set()
     out: dict[str, str] = {}
-    start = (window_start or dt.date.min) + dt.timedelta(days=1)
+    start = (window_start or dt.date.min)
+    start += dt.timedelta(days=1 if start < dt.date.max else 0)
     for t, account in sorted(new, key=lambda x: (x[0].date, x[0].import_id)):
         text = _key(" ".join(x for x in (t.payee, t.narration) if x))
         options = [k for k in idx.known.get(account, [])
@@ -472,7 +477,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     rules = load_rules(root, opts)
 
     def mapped(ref: str):
-        m = opts.accounts.get(ref)
+        m = for_account(opts.accounts, ref)
         if m is None:
             return None
         missing = [a for a in (m.account,) if a not in idx.opened]
@@ -485,6 +490,16 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     # 1. Lines.
     fresh: list[tuple[ImportedTxn, str]] = []
     alerted: set[str] = set()
+    future: dict[str, list[list[dt.date]]] = defaultdict(lambda: [[], []])  # account -> days of lines, of balances
+
+    def too_late(account: str, day: dt.date, kind: int = 0) -> bool:
+        """True (and noted for the FUTURE DATE alert) for a day that no bank can know yet."""
+        if (day - today).days <= FUTURE_DAYS:
+            return False
+        future[account][kind].append(day)
+        counts["future"] += 1
+        return True
+
     taken: set[str] = set()  # The ids of this batch so far: a line twice in one batch is posted once.
     for t in batch.txns:
         if t.pending:
@@ -494,6 +509,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             alerted.add(t.account_ref)
             continue
         iid = remaps.id(t.import_id)
+        older_iid = remaps.id(legacy_id(str(t.extra.get(LEGACY) or t.import_id)))  # The id that 0.6.0 gave the line.
         if not _good(t.amount):
             res.alerts.append(f"BAD AMOUNT: {m.account}: line {t.import_id} was not imported.")
             continue
@@ -501,10 +517,12 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             counts["dupes"] += 1
             continue
         taken.add(iid)
-        if iid in ignored:
+        if iid in ignored or older_iid in ignored:
             counts["ignored"] += 1
-        elif iid in known_ids or older.has(t.import_id):
+        elif iid in known_ids or older_iid in known_ids or older.has(t.import_id):
             counts["dupes"] += 1
+        elif too_late(m.account, t.date):
+            continue
         elif _closed(idx, t.date):
             counts["closed"] += 1
         elif off := inactive(idx, m.account, t.date):
@@ -576,7 +594,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     # 2. Balances.
     pending_refs = {t.account_ref for t in batch.txns if t.pending}
     for b in sorted(batch.balances, key=lambda b: (b.on, b.account_ref)):
-        m = opts.accounts.get(b.account_ref)
+        m = for_account(opts.accounts, b.account_ref)
         if m is None or not m.balances or opts.balances == "off" or m.account not in idx.opened:
             continue
         if not _good(b.amount):
@@ -588,6 +606,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         bid = f"{source}-balance:{b.account_ref}/{b.on}"
         oid = f"{source}-observed:{b.account_ref}/{b.on}"
         if remaps.id(bid) in known_ids or remaps.id(oid) in known_ids or _closed(idx, b.on):
+            continue
+        if too_late(m.account, b.on, 1):
             continue
         if inactive(idx, m.account, b.on):
             continue  # Beancount refuses a balance entry outside the open dates of its account.
@@ -632,8 +652,9 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         path = root / opts.pending_out
         notes = []
         for t in sorted((t for t in batch.txns if t.pending), key=lambda t: (t.date, t.import_id)):
-            m = opts.accounts.get(t.account_ref)
-            if m is None or m.account not in idx.opened or t.date < idx.open_dates.get(m.account, t.date):
+            m = for_account(opts.accounts, t.account_ref)
+            if m is None or m.account not in idx.opened or t.date < idx.open_dates.get(m.account, t.date) \
+                    or too_late(m.account, t.date):
                 continue  # A note may follow a close, not come before the open.
             what = clean_text(" ".join(x for x in (t.payee, t.narration) if x), 120)
             note = quote(f"Pending: {what} {_amount(t.amount)} {t.currency}", oneline=True)
@@ -649,6 +670,13 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
             res.added[path] = "\n".join(notes)
     else:
         counts["pending"] += sum(1 for t in batch.txns if t.pending)
+    for account, (lines, sums) in sorted(future.items()):
+        what = " and ".join(f"{len(days)} {word}{'' if len(days) == 1 else 's'}"
+                            for days, word in ((lines, "line"), (sums, "balance")) if days)
+        one = len(lines) + len(sums) == 1
+        res.alerts.append(f"FUTURE DATE: {account}: {what} dated more than {FUTURE_DAYS} days after today "
+                          f"{'was' if one else 'were'} not imported (the first: {min(lines + sums)}). Check the dates "
+                          "in the file, and `date_format` of the step (day first or month first).")
     res.counts = dict(counts)
     return res
 

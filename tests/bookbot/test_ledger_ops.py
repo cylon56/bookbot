@@ -506,7 +506,9 @@ def test_an_exact_rule_matches_the_whole_payee_and_regex_characters_literally():
         return rule.id if rule else None
 
     assert first("Store") == "store" and first("  STORE ") == "store"
-    assert first("Store 2") is None and first("My Store") is None and first("", "Store") is None
+    assert first("Store 2") is None and first("My Store") is None
+    # A line with no payee: its narration is what the person sees as the payee. Never in place of a payee that is there.
+    assert first("", "Store") == "store" and first("  ", " STORE") == "store" and first("Other", "Store") is None
     assert first("AT&T (Wireless).*") == "att" and first("AT&T (Wireless) Inc") is None and first("ATxT (Wireless)x") \
         is None
     assert "is not exactly 'Store'" in rules.why_not(rules.get("store"), Candidate(

@@ -11,7 +11,8 @@ last day of the lines, and:
   ofx   the account keys of the ofx connector (`checking-9876`, `card-4321`): a known account type and the last four
         characters. A key of another shape is left out, with a note.
   qif   the list types of the file, as Quicken writes them (`Bank`, `CCard`): never the name of an account.
-  pdf   nothing: a PDF is named and never read.
+  pdf   nothing: a PDF is named and never read. An Excel file (.xlsx, .xls) is named the same way, with the kind
+        `unknown`: both notes say to download a CSV from the bank.
 
 It never gives one cell of a line: no payee, memo, amount, total, balance, account number or name, user name or bank
 message, and no text of a row that cannot be read. The header names are the only text of a file that comes out:
@@ -20,6 +21,8 @@ message, and no text of a row that cannot be read. The header names are the only
   - A first row that no preset knows is a header only when each cell is a short label (letters, no number, no date,
     no amount, no `@ : { } < > " =`) and a later row of the same width has a date or an amount. Else the file has no
     header row, and no cell of its first row comes out.
+  - In a header row that a preset finds, a name that the preset does not know must be such a label too. Else it is
+    shown as "(name hidden)".
 
 A locked household session may call it with no question (bookbot.mcp.household READ_TOOLS), so it reads bank export
 files of the repo only, and it bounds its work:
@@ -29,14 +32,18 @@ files of the repo only, and it bounds its work:
   - A link (or a Windows junction) is followed only when its real target is inside the repo, is no hidden file and
     is an export file too. A file is opened with O_NOFOLLOW and O_NONBLOCK, and it must be the file that was checked
     (the same device and inode) and a regular file (never a named pipe or a device).
-  - A file is read only when its name ends in .csv, .ofx, .qfx, .qbo, .qif or .pdf (any case) and it is at most
-    MAX_FILE_BYTES (read at each call). A folder scan reads at most MAX_SCAN_BYTES in all.
+  - A file is read only when its name ends in .csv, .ofx, .qfx, .qbo or .qif (any case; a .pdf, .xlsx or .xls is
+    named and never opened) and it is at most MAX_FILE_BYTES (read at each call). A folder scan reads at most
+    MAX_SCAN_BYTES in all.
   - CSV: the presets are tried on the first SAMPLE_LINES lines; one pass with the best preset counts the rest. OFX
     and QIF: one pass over the text, with no tree and no list of lines. A CSV file is read to MAX_LINES lines.
   - A folder scan goes down the folder, skips hidden names and every link, and takes at most MAX_FILES export
     files, in the order of their paths. One file that cannot be read never stops it.
 
-It writes nothing, starts no process and opens no socket. The same files give the same result.
+Two notes say before an import what it would refuse: a quote mark that takes rows into one cell (CSV QUOTE, with the
+line of the mark), and days more than FUTURE_DAYS after today (FUTURE DATE).
+
+It writes nothing, starts no process and opens no socket. The same files give the same result on the same day.
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ from __future__ import annotations
 import codecs
 import csv
 import datetime as dt
+import functools
 import html
 import io
 import itertools
@@ -60,11 +68,28 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from bookbot.connectors import CURRENCY, Batch, clean_text
+from bookbot.connectors import CURRENCY, Batch
 from bookbot.connectors import ofx as ofx_format
 from bookbot.connectors import qif as qif_format
-from bookbot.connectors.csvfile import PRESETS, CsvFile, parse_amount, parse_date
+from bookbot.connectors.csvfile import (
+    DOCUMENT_ADVICE,
+    PRESETS,
+    CsvFile,
+    DatedRow,
+    QuoteProblem,
+    RowTest,
+    bare,
+    checked_rows,
+    filtered,
+    header_line,
+    parse_amount,
+    parse_date,
+    quote_reason,
+    used_names,
+    width_of,
+)
 from bookbot.connectors.csvfile import Options as CsvOptions
+from bookbot.connectors.post import FUTURE_DAYS
 from bookbot.ops import ALL_SURFACES, OpError, op
 
 MAX_FILE_BYTES = 20 * 1024 * 1024  # The connectors read 20 MB by default (max_file_mb).
@@ -81,7 +106,10 @@ MAX_TEXT = 600  # Of the summary, of a note and of a warning.
 SAMPLE_LINES = 300  # The lines of a CSV file on which each preset is tried.
 MAX_LINES = 1_500_000  # Lines of one CSV file that are read (blank ones too).
 
-KINDS = {".csv": "csv", ".ofx": "ofx", ".qfx": "ofx", ".qbo": "ofx", ".qif": "qif", ".pdf": "pdf"}
+KINDS = {".csv": "csv", ".ofx": "ofx", ".qfx": "ofx", ".qbo": "ofx", ".qif": "qif", ".pdf": "pdf", ".xlsx": "excel",
+         ".xls": "excel"}  # excel: an inner name. The result says `unknown`, as for any file that bookbot cannot read.
+NEVER_OPENED = ("pdf", "excel")
+HIDDEN = "(name hidden)"
 Kind = Literal["csv", "ofx", "qif", "pdf", "unknown"]
 READ_KINDS: dict[str, Kind] = {"csv": "csv", "ofx": "ofx", "qif": "qif", "pdf": "pdf"}
 # The QIF list types that the qif connector reads, as Quicken writes them (bookbot.connectors.qif LINE_TYPES).
@@ -337,9 +365,9 @@ class _Facts:
 def _look(name: str, data: bytes) -> _Facts:
     """The facts of the bytes of a file whose name says `name`. Never raises."""
     kind = _kind_of(name)
-    if kind == "pdf":
-        return _Facts("pdf", notes=["A PDF: bookbot does not read lines from a PDF and nothing of it was read. "
-                                    "Download the statement as CSV, OFX (QFX, QBO) or QIF from the bank."])
+    if kind in NEVER_OPENED:
+        what = "A PDF" if kind == "pdf" else "An Excel file"
+        return _Facts(kind, notes=[f"{what}: nothing of it was read. {DOCUMENT_ADVICE}."])
     if not data:
         return _Facts(kind, notes=["The file is empty: it has no lines."])
     if data.startswith(b"%PDF-"):
@@ -365,6 +393,9 @@ def _look(name: str, data: bytes) -> _Facts:
     except Exception:  # noqa: BLE001  (a file of a stranger: no error of a parser comes out, and none stops a scan)
         facts = _Facts(kind, notes=[f"The file cannot be read as {kind.upper()}."])
     facts.encoding = encoding
+    if facts.last is not None and (facts.last - dt.date.today()).days > FUTURE_DAYS:
+        facts.notes.append(f"FUTURE DATE: some days are more than {FUTURE_DAYS} days after today. An import leaves "
+                           "those lines out: check the dates, and which of the day and the month comes first.")
     if encoding == "utf-16":
         facts.notes.append("The file is UTF-16 text (often an Excel export). " + (
             "The ofx connector reads UTF-8 or Windows-1252 files only: save it again as UTF-8." if kind == "ofx" else
@@ -393,29 +424,16 @@ class _Trial:
     at: int  # The line of the header row (or of the first row, with no header row).
     good: int
     bad: int
+    marked: bool  # A quote mark is in the name of a column that the preset uses.
 
     @property
     def reads(self) -> bool:
         return self.good > 0 and self.bad < self.good
 
 
-def _starts(line: str, delimiter: str) -> str:
-    """A line as the csv connector compares it with header_starts_with (csvfile._cells)."""
-    try:
-        cells = next(csv.reader([line.lstrip("\ufeff").rstrip("\r\n")], delimiter=delimiter))
-    except (csv.Error, StopIteration):
-        return ""
-    while cells and not cells[0].strip():
-        cells.pop(0)
-    return delimiter.join(c.strip() for c in cells).casefold()
-
-
 def _header_at(lines: list[str], opts: CsvOptions) -> int:
     """The line where the csv connector looks for the header (after a summary, for header_starts_with)."""
-    if not opts.header_starts_with:
-        return 0
-    want = _starts(opts.header_starts_with, opts.delimiter)
-    return next((i for i, line in enumerate(lines) if _starts(line, opts.delimiter).startswith(want)), 0)
+    return header_line(lines, opts) or 0 if opts.header_starts_with else 0
 
 
 def _first_record(lines: list[str], at: int, delimiter: str) -> list[str] | None:
@@ -430,6 +448,7 @@ def _trial(lines: list[str], preset: str) -> _Trial | None:
     a preset of a file with no header row, wells-fargo) when the first row is not a line of that exact shape."""
     opts = _preset_options(preset)
     reader = CsvFile()
+    reader.check_quotes = False  # The lines are a sample, cut anywhere: _quote_note checks the whole file.
     try:
         at = _header_at(lines, opts)
         first = _first_record(lines, at, opts.delimiter)
@@ -444,6 +463,12 @@ def _trial(lines: list[str], preset: str) -> _Trial | None:
         # The parts of CsvFile.normalize that find the rows and read each one, with no account map: the same
         # header search, the same column check, the same date and amount rules.
         rows = reader._rows("".join(lines), "peek", opts, Batch())
+        marked = header is not None and not opts.header and DatedRow(opts).marked(header)
+        if rows is None and marked:  # Its columns are there, but for a quote mark in a name: the import refuses it.
+            plain = csv.writer(out := io.StringIO())
+            plain.writerow([bare(c) for c in header or []])
+            if reader._rows(out.getvalue(), "peek", opts, Batch()) is not None:
+                return _Trial(preset, header, at, 0, 0, marked)
         if rows is None:
             return None
         good = bad = 0
@@ -456,7 +481,7 @@ def _trial(lines: list[str], preset: str) -> _Trial | None:
                 continue
             if txn is not None:
                 good += 1
-        return _Trial(preset, header, at, good, bad)
+        return _Trial(preset, header, at, good, bad, marked)
     except Exception:  # noqa: BLE001  (csv.Error of a cell over the field limit, or any other: no read)
         return None
 
@@ -491,13 +516,17 @@ def _csv(text: str) -> _Facts:
     reading = [t for t in trials if t.reads]
     facts.presets = [t.preset for t in reading]
     best = max(reading, key=lambda t: t.good) if reading else None  # The first of equals: sorted by name.
+    known = best or next((t for t in trials if t.header is not None), None)
+    # More than one preset can know a file. One that misses a column for a quote mark in its name says so.
+    quote, quote_at = _quote_note(text, next((t for t in trials if t.marked), known), lines)
     header: list[str] | None
+    delimiter = ","
     if best is not None:
         header = best.header
         bad = _preset_count(text, best, facts)
         if bad:
-            facts.notes.append(f"{bad} row(s) have no valid date for the preset {best.preset}: the csv connector "
-                               "leaves them out and says BAD ROWS.")
+            facts.notes.append(f"{bad} row(s) have no valid date or lack cells for the preset {best.preset}: the csv "
+                               "connector leaves them out and says BAD ROWS.")
         if header is None:
             facts.notes.append(f"The file has no header row: the preset {best.preset} names its columns.")
         if len({s for s in map(_money_out, facts.presets) if s}) > 1:
@@ -516,18 +545,83 @@ def _csv(text: str) -> _Facts:
         if header is None:
             facts.notes.append("The file has no header row that bookbot can show (its first row may be a line): a step "
                                "gives the column names (`header`) and which column holds what (`columns`).")
-        if facts.rows:
+        if facts.rows and not quote:  # With a quote problem, the rows are not what a preset sees.
             facts.notes.append("No preset of the csv connector reads this file: give `columns` (and `date_format`) in "
                                "the step options.")
         if delimiter != ",":
             name = {";": "semicolon", "\t": "tab", "|": "vertical bar"}.get(delimiter, "other")
             facts.notes.append(f"The cells are split by a {name}, not a comma: give `delimiter` in the step options.")
     if header is not None:
-        facts.columns = _columns(header, facts.notes)
+        header = _names_only(text, header, known.at if known else 0, delimiter, quote_at)
+        facts.columns = _columns(header, facts.notes, _known_names(known.preset) if known is not None else None)
         facts.has_header = bool(facts.columns)
     if not facts.rows and facts.has_header:
         facts.notes.append("The file has a header row and no line.")
+    if quote:
+        facts.notes.insert(0, quote)
     return facts
+
+
+def _names_only(text: str, header: list[str], at: int, delimiter: str, quote_at: int) -> list[str]:
+    """The cells of the header record that are names for certain. One wrong quote mark can join the first row to a
+    header, with each mark in its place. So a header record of several lines gives the names before the first line end
+    only, and none when a quote problem is in it (quote_at: its line) or a later line of it has a day."""
+    src = _lines(text)
+    reader = csv.reader(itertools.islice(src, at, None), delimiter=delimiter)
+    try:
+        next(r for r in reader if any(c.strip() for c in r))
+    except (csv.Error, StopIteration):
+        return []
+    lines = list(itertools.islice(_lines(text), at, at + reader.line_num))
+    if at < quote_at <= at + len(lines) or len(lines) > 1 and any(
+            _day(c.strip()) is not None for line in lines[1:] for c in line.replace('"', "").split(delimiter)):
+        return []
+    return list(itertools.takewhile(lambda c: "\n" not in c and "\r" not in c, header))
+
+
+def _quote_note(text: str, trial: _Trial | None, lines: list[str]) -> tuple[str, int]:
+    """The note for a file that the csv connector refuses with CSV QUOTE (the same test: csvfile.checked_rows), with
+    the line and no text of the file. trial: the preset that knows its columns, if any. ("", 0): none."""
+    at, header = 0, None
+    is_row: RowTest
+    if trial is not None:
+        opts = _preset_options(trial.preset)
+        at, header, delimiter, is_row = trial.at, opts.header or None, opts.delimiter, DatedRow(opts)
+    else:
+        delimiter, is_row = _delimiter(lines), _AnyDay()
+    src = _lines(text)
+    first = itertools.islice(src, at, MAX_LINES)
+    try:
+        for _ in checked_rows(first, delimiter, header, is_row, at):
+            pass
+    except QuoteProblem as e:
+        # When the text was cut at MAX_LINES, its last cell may be open for that reason only: no finding.
+        if next(first, None) is not None or next(src, None) is None:
+            return f"CSV QUOTE: {quote_reason(e)}. The csv connector imports no line of this file.", e.line
+    return "", 0
+
+
+class _AnyDay:
+    """The csvfile.RowTest of a file that no preset knows: one of its cells is a day, and no column is the amount."""
+
+    def marked(self, names: list[str]) -> bool:
+        return False  # Nobody knows which names the step will use.
+
+    def day(self, cell: str) -> bool:
+        return _day(cell) is not None
+
+    def dated(self, names: list[str], cells: list[str]) -> bool:
+        return any(map(self.day, cells))
+
+    def booked(self, names: list[str], cells: list[str]) -> None:
+        return None
+
+
+def _known_names(preset: str) -> set[str]:
+    """The header names that a preset knows, in lower case: its columns, its filters and its own header."""
+    opts = _preset_options(preset)
+    own = (n.strip().casefold() for n in (*opts.header, *opts.header_starts_with.split(opts.delimiter)))
+    return used_names(opts) | {n for n in own if n}
 
 
 def _preset_count(text: str, trial: _Trial, facts: _Facts) -> int:
@@ -539,17 +633,25 @@ def _preset_count(text: str, trial: _Trial, facts: _Facts) -> int:
     names = next(records, []) if trial.header is not None else list(opts.header)
     col = {(n or "").strip().casefold(): i for i, n in enumerate(names)}
     date_i = col.get(opts.columns.date.casefold())
-    skip = [(col.get(c.casefold()), {v.casefold() for v in vs}, "*" in vs) for c, vs in opts.skip_when.items()]
-    only = [(col.get(c.casefold()), {v.casefold() for v in vs}) for c, vs in opts.only_when.items()]
+    decide = [col.get(c.casefold()) for c in (opts.columns.direction, opts.columns.pending) if c]
     days: dict[str, dt.date | None] = {}
     bad = 0
+
+    def named(row: list[str], name: str) -> str:
+        return _cell(row, col.get(name.casefold()))
     head = [h.strip().casefold() for h in opts.header]
     for n, row in enumerate(records):
         if trial.header is None and n == 0 and [c.strip().casefold() for c in row] == head:
             continue  # The file has the header row after all.
-        if any((_cell(row, i) and star) or _cell(row, i).casefold() in values for i, values, star in skip):
+        try:
+            if filtered(opts, functools.partial(named, row)):
+                bad += len(row) < width_of(names)  # As the connector: a row that lacks cells is named.
+                continue
+        except ValueError:  # A quote mark in the cell of the filter.
+            bad += 1
             continue
-        if any(_cell(row, i).casefold() not in values for i, values in only):
+        if any('"' in _cell(row, i) for i in decide):  # `deb"it`: the connector does not guess the sign.
+            bad += 1
             continue
         text_day = _cell(row, date_i)
         if text_day in days:
@@ -584,9 +686,10 @@ def _parse_or_none(text: str, formats: list[str]) -> dt.date | None:
         return None
 
 
-def _columns(header: list[str], notes: list[str]) -> list[str]:
+def _columns(header: list[str], notes: list[str], known: set[str] | None = None) -> list[str]:
     """The header names that may come out: cleaned, with no `<` or `>`, a name with five digits in a row or with the
-    words of an instruction masked, each one cut, and all of them cut to MAX_COLUMNS names and MAX_HEADER_CHARS."""
+    words of an instruction masked, each one cut, and all of them cut to MAX_COLUMNS names and MAX_HEADER_CHARS.
+    known: the names of the preset that found the header. Any other name must be a label (_label), else it is masked."""
     out: list[str] = []
     changed = masked = cut = False
     total = 0
@@ -595,8 +698,9 @@ def _columns(header: list[str], notes: list[str]) -> list[str]:
         changed = changed or name != " ".join(raw.split())
         if not name:
             continue
-        if LONG_NUMBER.search(name) or INSTRUCTION.search(name):
-            name, masked = "(name hidden)", True
+        odd = known is not None and raw.strip().casefold() not in known and not _label(name)
+        if odd or LONG_NUMBER.search(name) or INSTRUCTION.search(name):
+            name, masked = HIDDEN, True
         if len(name) > MAX_COLUMN_CHARS:
             name, cut = name[:MAX_COLUMN_CHARS].strip(), True
         if len(out) >= MAX_COLUMNS or total + len(name) > MAX_HEADER_CHARS:
@@ -608,8 +712,8 @@ def _columns(header: list[str], notes: list[str]) -> list[str]:
     if changed:
         notes.append("Some header names had control, hidden or `<` `>` characters: they were taken out here.")
     if masked:
-        notes.append("Some header names hold a long number or the words of an instruction: they are shown as "
-                     "\"(name hidden)\".")
+        notes.append("Some header names hold a number or the words of an instruction, or do not look like the name of "
+                     f"a column: they are shown as \"{HIDDEN}\".")
     if cut:
         notes.append(f"Some header names are longer than {MAX_COLUMN_CHARS} characters: they were cut here.")
     return out
@@ -759,11 +863,11 @@ def _ofx(text: str) -> _Facts:
     def end(st_: _Statement) -> None:
         counts["statements"] += 1
         number = re.sub(r"\s+", "", st_.acct.get("ACCTID", ""))
-        currency = clean_text(st_.currency or "", 10).upper() or "USD"
+        currency = ofx_format.currency_of(st_.currency or "")
         if st_.acct_depth < 0 or not number or not CURRENCY.match(currency):
             counts["unread"] += 1  # The ofx connector does not read this statement.
             return
-        kind = "card" if st_.card else (clean_text(st_.acct.get("ACCTTYPE", ""), 20).lower() or "bank")
+        kind = ofx_format.account_kind(st_.card, st_.acct.get("ACCTTYPE", ""))  # As the connector makes the key.
         key = f"{kind}-{number[-4:]}"
         if not OFX_KEY.fullmatch(key) or len(key) > MAX_KEY_CHARS:
             counts["odd"] += 1
@@ -1024,7 +1128,7 @@ def _scan(root: Path, folder: Path, shown: str) -> _Scan:
 def _peek_file(path: str, real: Path, st: os.stat_result, named: bool) -> PeekFile:
     """One file. A file that is named and cannot be read is an OpError; in a scan it is a file with a note."""
     data = b""
-    if _kind_of(path) != "pdf":
+    if _kind_of(path) not in NEVER_OPENED:
         try:
             data = _read(real, st)
         except _Unread as e:
@@ -1036,7 +1140,7 @@ def _peek_file(path: str, real: Path, st: os.stat_result, named: bool) -> PeekFi
 
 def _summary(files: list[PeekFile], where: str, folder: bool) -> str:
     if folder and not files:
-        return f"No export file (CSV, OFX, QFX, QBO, QIF or PDF) in {where}."
+        return f"No export file (CSV, OFX, QFX, QBO, QIF, PDF or Excel) in {where}."
     if not folder:
         f = files[0]
         what = {"csv": "a CSV file", "ofx": "an OFX file", "qif": "a QIF file", "pdf": "a PDF",
@@ -1062,10 +1166,11 @@ def _summary(files: list[PeekFile], where: str, folder: bool) -> str:
 def peek(inp: PeekIn) -> PeekOut:
     """Look at a bank export file, or a folder of them, and say what each one is without showing any of its lines.
 
-    For a CSV, OFX, QFX, QBO, QIF or PDF file: its kind, its header names, the number of its lines, their first and
-    last day, the csv presets that read it, and the account keys of an OFX file or the list types of a QIF file. It
-    never shows a payee, a memo, an amount or an account number, and it reads files of the repo only (no hidden
-    file, no link out of the repo, no file that is not a bank export). It writes nothing."""
+    For a CSV, OFX, QFX, QBO or QIF file (a PDF or an Excel file is only named): its kind, its header names, the
+    number of its lines, their first and last day, the csv presets that read it, and the account keys of an OFX file
+    or the list types of a QIF file. It never shows a payee, a memo, an amount or an account number, and it reads
+    files of the repo only (no hidden file, no link out of the repo, no file that is not a bank export). It writes
+    nothing."""
     root = _root(inp.root)
     parts = _parts(inp.path)
     where = "/".join(parts) or "."
@@ -1075,13 +1180,13 @@ def peek(inp: PeekIn) -> PeekOut:
         budget, used, over = MAX_SCAN_BYTES, 0, 0  # Read at each call.
         files: list[PeekFile] = []
         for path, file, fst in scan.files[:MAX_FILES]:
-            if _kind_of(path) != "pdf" and used + fst.st_size > budget:
+            if _kind_of(path) not in NEVER_OPENED and used + fst.st_size > budget:
                 over += 1
                 files.append(_Facts(_kind_of(path), notes=[
                     f"Not read: the scan already read {_size(budget)}, its limit. Name this file to read it."]
                 ).file(path))
                 continue
-            used += fst.st_size if _kind_of(path) != "pdf" else 0
+            used += fst.st_size if _kind_of(path) not in NEVER_OPENED else 0
             files.append(_peek_file(path, file, fst, named=False))
         warnings = []
         if len(scan.files) > MAX_FILES:
@@ -1106,6 +1211,6 @@ def peek(inp: PeekIn) -> PeekOut:
                       "not read")
     if not parts or not _kind_of(parts[-1]) or not _kind_of(real.name):
         raise OpError(f"connectors.peek: {where} is not a bank export file. It reads files whose name ends in .csv, "
-                      ".ofx, .qfx, .qbo, .qif or .pdf only")
+                      ".ofx, .qfx, .qbo or .qif only (and names a .pdf, .xlsx or .xls)")
     f = _peek_file(where, real, st, named=True)
     return PeekOut(ok=True, files=[f], summary=_safe(_summary([f], where, False)))

@@ -38,6 +38,7 @@ HTML has no script, loads nothing from the network, and escapes every value.
 from __future__ import annotations
 
 import argparse
+import calendar
 import csv
 import datetime as dt
 import html
@@ -75,6 +76,7 @@ UNSAFE_START = ("=", "+", "-", "@", "\t", "\r")  # A spreadsheet reads a cell th
 FORMULA_SIGNS = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';"
 PLAIN_NUMBER = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")  # An exact amount of export.summary (amt, number).
+FIRST_DAY = dt.date(1900, 1, 1)  # The first day that since and until take, as `year` does.
 MAX_MONTHS = 120  # The longest period of export.summary (10 years): a read tool never answers with a huge table.
 LOCKED = "Locked (verified)"
 OPEN = "Open (draft — not locked)"
@@ -138,8 +140,9 @@ def months_between(first: dt.date, last: dt.date) -> list[tuple[int, int]]:
 
 
 def month_end(month: tuple[int, int]) -> dt.date:
-    year, mon = custom.add_months(month, 1)
-    return dt.date(year, mon, 1) - dt.timedelta(days=1)
+    """The last day of a month. Not "the first of the next month less a day": December 9999 has no next month."""
+    year, mon = month
+    return dt.date(year, mon, calendar.monthrange(year, mon)[1])
 
 
 def in_period(rows: list[custom.Row], since: dt.date, until: dt.date) -> list[custom.Row]:
@@ -487,6 +490,9 @@ def period_of(ledger: Ledger, inp: SummaryIn) -> tuple[dt.date, dt.date, str]:
     if inp.year is not None or not (inp.since or inp.until):
         year = inp.year if inp.year is not None else (max(e.date for e in txns).year if txns else core.today().year)
         return dt.date(year, 1, 1), dt.date(year, 12, 31), str(year)
+    for what, text in (("since", inp.since), ("until", inp.until)):
+        if text and core.date_of(text, what) < FIRST_DAY:
+            raise OpError(f"{what} ({text.strip()}) is before {FIRST_DAY}: give a later day")
     until = core.date_of(inp.until, "until") if inp.until else (max(e.date for e in txns) if txns else core.today())
     since = core.date_of(inp.since, "since") if inp.since else (min(e.date for e in txns) if txns else until)
     if since > until:
@@ -709,7 +715,8 @@ def summary_of(ledger: Ledger, inp: SummaryIn) -> dict:
     spending["rounding"] = cents(Decimal(statement["expenses_total"]) - Decimal(spending["grand_total"])
                                  - Decimal(spending["taxes_total"]))
     sheet = balances(ledger.entries, ccy, until, price_map)
-    opening = balances(ledger.entries, ccy, since - dt.timedelta(days=1), price_map)
+    # The day before the period. No day is before the first day of year 1: an entry of that day counts as opening.
+    opening = balances(ledger.entries, ccy, since - dt.timedelta(days=1 if since > dt.date.min else 0), price_map)
     items, available, exact = tagged(ledger, since, until, inp.tags, price_map)
     warnings = []
     if price_changes:  # A price of a sealed year changed: the converted numbers are not verified.
@@ -1192,8 +1199,9 @@ def unverified(s: dict, ledger: Ledger) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """`bookbot export`: the files of export.summary in a folder."""
-    ap = argparse.ArgumentParser(prog="bookbot export", description="Write a summary of a year or a period for a CPA "
-                                 "(four CSV files and a printable summary.html) into a folder. It changes no book.")
+    ap = argparse.ArgumentParser(prog="bookbot export", allow_abbrev=False,
+                                 description="Write a summary of a year or a period for a CPA (four CSV files and a "
+                                             "printable summary.html) into a folder. It changes no book.")
     ap.add_argument("--book", default="", help=BOOK_HELP)
     ap.add_argument("--year", type=int, default=None, help="a calendar year (default: the year of the newest entry)")
     ap.add_argument("--since", default="", help="the first day, YYYY-MM-DD")

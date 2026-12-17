@@ -87,11 +87,20 @@ Each run:
    `simplefin:<account id>/<line id>`.
 3. Post. A line whose `import-id` is in the book is skipped. A new line gets the account of the first rule that
    matches it. A line that no rule matches goes to `unmatched_out` or `unmatched_in` with the flag `!`, and the step
-   report lists it in `needs_decision`.
+   report lists it in `needs_decision`. A line or a balance dated more than 60 days after today is not posted.
 4. Write. New entries go to the end of the file of their year. The step writes only files that match its `writes`,
    and only files that the book loads.
 
 The ledger is the state. There is no side database. A run on another machine gives no duplicate.
+
+A rule with `payee_exact` compares the whole payee of a line. When the bank gives no payee, it compares the narration:
+the text that you see as the payee. A narration never stands in for a payee that is there. The texts that a connector
+writes when the bank gives nothing (`(no description)`, `QIF entry`) never match, because lines with nothing in common
+have them. `rules.add` writes such a rule and counts the entries in the same way. Its target is an open category, or an
+open `Assets:Transfers:...` account for a card payment.
+
+When a run ends with a failed check or a failed commit, every file that it changed goes back and the next run reads the
+same lines. A file that had changes of yours before the run has the same bytes after it.
 
 ## Data mappings: a file the owner can change
 
@@ -161,16 +170,19 @@ bookbot connectors.peek --path inbox                 # each export file under in
 
 For each file: `kind` (`csv`, `ofx`, `qif`, `pdf` or `unknown`), `encoding`, `rows` (the lines), `date_min` and
 `date_max` (the first and the last day of the lines), and `notes` (what to do: download again, or set `encoding`,
-`date_format` or `delimiter` in the step). A PDF is named and not read.
+`date_format` or `delimiter` in the step). A PDF and an Excel file (`.xlsx`, `.xls`, of the kind `unknown`) are named
+and never opened, with the advice to download a CSV. Two notes say what an import would refuse: `CSV QUOTE` (a quote
+mark that is wrong or a row that can be read in two ways, with the line) and `FUTURE DATE` (days more than 60 days
+after today).
 
 - **CSV:** `columns` (the header names), `has_header` and `suggested_presets`: the presets with which the csv connector
   itself reads the first 300 lines, never a guess by the names; one pass with the best preset then counts the whole
   file. A header row that no preset knows is shown only when each name is a short label (no number, date, amount,
   `@`, `:` or `<`) and a later row of the same width has a date or an amount; else `has_header` is false and no cell
   of the first row comes out. Names are cleaned (no control, hidden or `<` `>` character), a name with five digits
-  in a row or with the words of an instruction is shown as `(name hidden)`, and the names are cut (80 characters
-  each, 64 names, 2000 characters in all). `wells-fargo` (no header row) is suggested only for a first row of its
-  exact five-column shape.
+  in a row or with the words of an instruction is shown as `(name hidden)`, and so is a name that the preset does not
+  know and that is not such a short label. The names are cut (80 characters each, 64 names, 2000 characters in all).
+  `wells-fargo` (no header row) is suggested only for a first row of its exact five-column shape.
 - **OFX, QFX, QBO:** `account_keys` are the keys of the ofx connector (`checking-9876`, `card-4321`), only of a known
   account type (`checking`, `savings`, `moneymrkt`, `creditline`, `cd`, `card`, `bank`); another type is left out
   with a note, and the dry run names it in a `NOT MAPPED` alert.
@@ -181,7 +193,7 @@ It never gives a cell of a line: no payee, memo, amount, total, balance, account
 It reads files of the repo only, and bank exports only: the path is relative to the repo root, with `/` (on Windows a
 `\` is a separator too, and the result shows `/`); an absolute path, `~`, `..`, a drive, a `:` and a null byte are
 refused; a hidden file or folder (`.env`, `.git`, `.ingest`) is refused; a link or a Windows junction must lead to an
-export file of the repo; a file must end in `.csv`, `.ofx`, `.qfx`, `.qbo`, `.qif` or `.pdf`, be a regular file and
+export file of the repo; a file must end in `.csv`, `.ofx`, `.qfx`, `.qbo` or `.qif`, be a regular file and
 be at most 20 MB (`MAX_FILE_BYTES`). A folder scan skips hidden names and links, and reads at most 40 MB in all
 (`MAX_SCAN_BYTES`). So a locked household session may call it with no question (`bookbot mcp lock-household`
 pre-approves it).
@@ -407,8 +419,15 @@ affects. The mapping of the old id is still the one place that says which book a
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
   say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
   would write". `BAD AMOUNT`: an amount that is not a plain number (NaN, Infinity, more than 15 digits before the
-  point); that line is skipped, the others are posted. `NOT READ` (`csv`, `ofx`): a file in the folder that no glob
-  of `files` reads, for example `Statement.CSV` for `*.csv`.
+  point); that line is skipped, the others are posted.
+- `FUTURE DATE` (every connector): lines or balances dated more than 60 days after today were not posted. One alert for
+  each account gives the count and the first date. The usual cause is a day and a month that are swapped, or a wrong
+  year. A line exactly 60 days ahead is posted.
+- `NOT READ` (`csv`, `ofx`, `qif`): a file that no step reads. A file in the folder that no glob of `files` matches, for
+  example `Statement.CSV` for `*.csv`. A `.pdf`, `.xlsx` or `.xls` file in a folder of the repo that a step reads, also
+  when the step found its own files: download a CSV from the bank. And a bank file directly in `inbox/`: move it into
+  the folder of its bank. A file that a glob of any step matches is not one of them, and a run with many steps names
+  each file once.
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
   mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
   only.
@@ -449,6 +468,9 @@ A connector is a class with `name`, `source` (the first part of each `import-id`
 `bookbot.connectors.PostingOptions`), `fetch(ctx) -> Snapshot` and `normalize(snapshot, options) -> Batch`, and
 optionally `window_days` (the days of a daily fetch). Only `fetch` may use the network.
 
+- Make each part of an `import-id`, each text in the hash of one and the account ref with
+  `bookbot.connectors.identity.identity_text`, never with `clean_text`. `clean_text` is for text that a person reads and
+  may change in a later version; an id that changes imports the line a second time.
 - An `import-id` is `<source>:<account ref>/<line id>`. Then `custom "<source>-remap" "<old ref>" "<new ref>"` works
   for it too.
 - A connector that needs no secret (a file connector) sets `needs_secret = False`.

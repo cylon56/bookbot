@@ -84,11 +84,28 @@ def exact_key(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", str(text)).split()).casefold()
 
 
+# What a connector writes when the bank gives no text at all. Lines with nothing in common have it, so it is never the
+# text of an exact match.
+PLACEHOLDERS = frozenset({"(no description)", "qif entry"})  # As exact_key gives them.
+
+
+def is_placeholder(text: str) -> bool:
+    return exact_key(text) in PLACEHOLDERS
+
+
+def shown_payee(payee: str | None, narration: str | None) -> str:
+    """The text that a person takes as the payee of a line, for an exact match: its payee, or its narration when the
+    payee is empty or blank (many banks give one text only). A narration never stands in for a payee that is there. ""
+    for a placeholder of a connector. The engine and rules.add both use this, so a preview says what a rule does."""
+    text = str(payee or "") if exact_key(payee or "") else str(narration or "")
+    return "" if is_placeholder(text) else text
+
+
 class ExactText(_Model):
     """A text that must equal one named Candidate text field as a whole: no regex, no search. Spaces between words
     and case do not count ("Trader  JOE'S" equals "trader joe's"); every other character does, so "Store" does not
     match "Store 2" and "AT&T (Wireless).*" matches only that text. It compares the Candidate field itself, not the
-    joined text of Profile.text."""
+    joined text of Profile.text. The field `payee` of a line with no payee is its narration (shown_payee)."""
 
     field: str = "payee"
     value: str = Field(min_length=1)
@@ -99,8 +116,14 @@ class ExactText(_Model):
             raise ValueError("an exact text must not be blank")
         return self
 
+    def text_of(self, candidate: "Candidate") -> str:
+        """The text of the line that this condition compares."""
+        if self.field == "payee":
+            return shown_payee(candidate.text.get("payee"), candidate.text.get("narration"))
+        return candidate.text.get(self.field, "")
+
     def matches(self, candidate: "Candidate") -> bool:
-        return exact_key(candidate.text.get(self.field, "")) == exact_key(self.value)
+        return exact_key(self.text_of(candidate)) == exact_key(self.value)
 
 
 class Match(_Model):
@@ -201,7 +224,7 @@ def _reason(rule: Rule, candidate: Candidate, profile: Profile, condition: str, 
         return f"{t.field}: the text {text_of(t.field, candidate, profile)!r} does not match {t.pattern!r}"
     if condition == "exact":
         x = m.exact[index]
-        return f"{x.field}: the text {candidate.text.get(x.field, '')!r} is not exactly {x.value!r}"
+        return f"{x.field}: the text {x.text_of(candidate)!r} is not exactly {x.value!r}"
     if condition == "accounts":
         return f"accounts: {candidate.account!r} is not in {list(m.accounts)}"
     if condition == "categories":

@@ -44,6 +44,8 @@ The key is the account type and the last 4 characters of the account number: `ch
 - The same FITID on two different lines gets `-2` and an alert.
 - A bank that changes its FITIDs is rare. For it, set `id: hash`: the id is then `sha256:` and 16 hex digits of the
   date, the amount and the text, with `-n` for the n-th equal line.
+- The key, the FITID and the text of the hash are made as bookbot 0.6.0 made them, also when the text that you see is
+  cleaned in another way. So a file that you imported before adds nothing.
 
 ## What a line looks like
 
@@ -63,6 +65,8 @@ written only when the book agrees. Otherwise the step writes an `observed-balanc
 
 - `NOT MAPPED`: a statement whose account key is not in `accounts` or `ignore_accounts`.
 - `OFX: ... the bank says ...`: a `STATUS` with a code that is not 0.
+- `FUTURE DATE`: lines or a balance dated more than 60 days after today. They were not imported.
+- `NOT READ`: a PDF, an Excel file or a file in another case in the folder, as for `csv`.
 - `OFX: ... is not an OFX file`, `... has an investment statement`, `... FITID ... is on two different lines`.
 
 Other options: `max_file_mb` (default 20), `raw_keep_days` (default 90). The text of each file is saved in the

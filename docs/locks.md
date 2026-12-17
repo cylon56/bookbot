@@ -54,7 +54,8 @@ A month lock adds two entries: `custom "period-close" "2026-01"` (dated on the l
 - the period is locked already (a relock needs `--relock`),
 - a relock has no `--reason`, or would change nothing.
 
-It writes under the ledger lock. Then it loads the book again. If that load has an error, every file goes back.
+It writes under the ledger lock. Then it loads the book again. If that load has an error, every file goes back. One
+error does not count in a relock: the broken lock of a period that covers the same days (see "A month and its year").
 
 ## Relock after an owner-approved change
 
@@ -75,6 +76,21 @@ the lock and the snapshot must both agree to a change.
 With no snapshot file, there is nothing to compare with. So when the books have a closed year or month and the
 file is missing, `snapshot.write` refuses. If the file was deleted, restore it from git. If this is the first
 snapshot of books that are locked already, give `--first`.
+
+### A month and its year
+
+One approved change can break two locks: a change in March 2025 breaks the lock of 2025-03 and the lock of 2025. Relock
+each one, in any order. The first relock works although the other lock is still broken, and its `next` gives the exact
+command for the other one:
+
+```
+bookbot periods.lock --period 2025-03 --relock --reason "Owner approved: a refund was booked twice" --no-dry-run
+bookbot periods.lock --period 2025 --relock --reason "Owner approved: a refund was booked twice" --no-dry-run
+```
+
+Until both are done, `check.all` fails, and the result says so. A year lock of version 1 (an old one) covers every entry
+up to its date, so it overlaps the months and the years before it too. Any other load error still stops a relock: the
+broken lock of other days, a failed balance, a line that cannot be read.
 
 A repo can name its relock command in books.yaml (`names.year_relock_command`, with `{year}`). The error of a
 broken year lock then shows it. `bookbot init` sets it to `bookbot periods.lock ... --relock`.

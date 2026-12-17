@@ -7,10 +7,14 @@
 changes.undo undoes data only: a commit that changed only ledger files (.beancount, not a main file and not a lock),
 rules files of a book, or docs/decisions.md. It refuses a commit that touched code, config or security files
 (books.yaml, sources.yaml, .claude/, .mcp.json, config/, scripts/, the snapshot, the locks, .pre-commit-config.yaml,
-...), a merge, the first commit, and a work tree with changes that are not committed. Its dry run checks the books as
-they would be after the undo, on a copy; a real undo runs `git revert --no-commit HEAD` under the ledger lock, then
-check.all, and commits only when it passes (else `git revert --abort` puts everything back). On MCP and on the api
-surface a real undo needs the word UNDO.
+...), a merge, the first commit, and a work tree with changes that are not committed. One exception: a setup file
+(SETUP_FILES: the settings of the agent programs, which those programs and lock-household change) may have a change
+that is not committed and not staged. An undo never reads or writes it.
+
+Its dry run checks the books as they would be after the undo, on a copy; a real undo runs `git revert --no-commit HEAD`
+under the ledger lock, then check.all, and commits only the files of the undone commit, and only when the checks pass.
+Else put_back restores those files from the bytes that they had, and nothing else. The preview says in words which
+entries go and which come back. On MCP and on the api surface a real undo needs the word UNDO.
 """
 
 from __future__ import annotations
@@ -18,7 +22,9 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 from collections import Counter
+from collections.abc import Iterable
 from contextlib import nullcontext
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -31,6 +37,7 @@ from bookbot.config import Book, BookSet, load_books
 from bookbot.edit.core import (
     COMMIT_TIMEOUT,
     DRY_HELP,
+    FUNDING,
     ROOT_HELP,
     WriteOut,
     check_all_now,
@@ -44,6 +51,7 @@ from bookbot.ops import OpError, op
 from bookbot.periods import month_close, month_lock
 from bookbot.periods.closed import last_closed_year
 from bookbot.pipeline import gitfiles
+from bookbot.pipeline.alerts import shorten
 from bookbot.write.guard import FORBIDDEN_LINE
 from bookbot.write.lock import LedgerBusy, ledger_lock
 from bookbot.write.overlay import overlay
@@ -58,6 +66,10 @@ LOCK_TYPES = ("year-lock", "month-lock", "month-lock-options", month_close.CLOSE
 # fava-extension, ...) is refused.
 UNDOABLE_CUSTOM = frozenset({"ingest-run", "ingest-step"})
 LOCK_RECORD = ".claude/bookbot-household-lock.json"  # The record of lock-household: git-ignored, never tracked.
+# Settings of the agent programs. A change of one that is not committed does not stop an undo: a fixed list, so that
+# no other file of the repo is ever left out of the check of the work tree.
+SETUP_FILES = frozenset({".mcp.json", ".claude/settings.json", ".claude/settings.local.json", "opencode.json"})
+SHOWN_ENTRIES = 3  # Entries that the preview of an undo names. The others are counted.
 
 
 class HeadCommit(BaseModel):
@@ -148,6 +160,10 @@ def undo_check(root: Path, books: BookSet, *, tree: bool = True) -> UndoCheck:
     if parents > 1:
         return UndoCheck(commit=head, refused="the last commit is a merge: undo it by review")
     bad = [f"{f} ({why})" for f in head.files if (why := data_file(books, f))]
+    if bad and all(f.endswith((".tsx", "custom-dashboards.yaml")) for f in head.files):  # What dashboards.save writes.
+        return UndoCheck(commit=head, refused="the last commit changed files that are not data of the books: a "
+                                              f"dashboard page ({', '.join(head.files[:5])}). To take a page away, "
+                                              "use dashboards_remove (bookbot dashboards.remove)")
     if bad:
         return UndoCheck(commit=head, refused="the last commit changed files that are not data of the books: "
                                               + "; ".join(bad[:5]) + ". Undo it by review")
@@ -163,7 +179,8 @@ def undo_check(root: Path, books: BookSet, *, tree: bool = True) -> UndoCheck:
                                               "lock (" + "; ".join(changed[:5]) + "). Undo it by review")
     if tree:
         r = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=no")
-        dirty = sorted(gitfiles.parse_porcelain_z(r.stdout))
+        dirty = sorted({path for xy, path in gitfiles.porcelain_records(r.stdout)
+                        if not (path in SETUP_FILES and xy[0] == " ")})  # A staged one would go into a commit.
         if dirty:
             hint = (f" ({LOCK_RECORD} should not be in git: `git rm --cached {LOCK_RECORD}`, then commit; init "
                     "git-ignores it)") if LOCK_RECORD in dirty else ""
@@ -394,14 +411,105 @@ def _reverting(root: Path) -> bool:
     return git(root, "rev-parse", "-q", "--verify", "REVERT_HEAD").returncode == 0
 
 
-def put_back(root: Path) -> None:
-    """Undo a `git revert --no-commit` that is not committed: the work tree, the index and REVERT_HEAD as they were.
-    Safe here only because the tracked files had no change before it (undo_check, under the ledger lock)."""
-    if _reverting(root):
-        git(root, "revert", "--abort")
-    git(root, "reset", "-q", "--hard", "HEAD")
+def put_back(root: Path, saved: gitfiles.Saved, index: dict[str, list[bytes]]) -> None:
+    """Undo a `git revert --no-commit` that is not committed: the files of the undone commit, their place in the index
+    and REVERT_HEAD as they were. saved and index: those files before the revert. No other file is read or written (a
+    `git reset --hard` would throw away a setup file that the person changed). OpError when a file or the index cannot
+    go back: then the person must know."""
+    failed = saved.restore()
     if _reverting(root):
         git(root, "revert", "--quit")
+    unstaged = gitfiles.restore_index(root, index)
+    if failed or not unstaged:
+        what = ", ".join(failed) if failed else "the list of files for the next commit (the git index)"
+        raise OpError(f"the undo did not work, and bookbot could not put back {what}: another program holds it. Close "
+                      "other programs that use this folder, then run history.list and check.all")
+
+
+def _money(e: data.Transaction) -> str:
+    """The amount of an entry as a person reads it: what the bank or card side moved. "" when that is not clear (two
+    currencies, two accounts that moved different amounts): no amount is better than a wrong one.
+
+    The entry comes from the parser, so one posting can have no number (Beancount fills it in). When that is the bank
+    or card side, or there is no such side, the amount is the sum of the others."""
+    from bookbot.dashboards import custom
+
+    known: list[tuple[str, Decimal, object]] = []  # (account, number, currency) of each posting with a number.
+    left_out: list[str] = []  # The accounts of the others.
+    plain = True  # No cost and no price: the numbers add up as they are.
+    for p in e.postings:
+        number = getattr(p.units, "number", None)
+        if isinstance(number, Decimal):
+            known.append((p.account, number, getattr(p.units, "currency", None)))
+            plain = plain and p.cost is None and p.price is None
+        else:
+            left_out.append(p.account)
+    bank = [leg for leg in known if leg[0].startswith(FUNDING)]
+    legs, moved = bank, Decimal(0)
+    if len(left_out) == 1 and (not bank or left_out[0].startswith(FUNDING)):
+        legs, moved = known, abs(sum((n for _, n, _ in known), Decimal(0))) if plain else Decimal(0)
+    elif len(left_out) <= 1 and bank:
+        numbers = [n for _, n, _ in bank]
+        if len({n > 0 for n in numbers}) == 1:  # One side, or a payment from two accounts.
+            moved = abs(sum(numbers, Decimal(0)))
+        elif len(numbers) == 2 and sum(numbers, Decimal(0)) == 0:  # A transfer.
+            moved = abs(numbers[0])
+    elif not left_out and plain:
+        legs, moved = known, sum((n for _, n, _ in known if n > 0), Decimal(0))
+    currencies = {c for _, _, c in legs}
+    currency = currencies.pop() if len(currencies) == 1 else None
+    return custom.money(moved, currency) if moved and isinstance(currency, str) else ""
+
+
+def entry_words(e: data.Directive) -> str:
+    """An entry in a few plain words: "Coffee, $4.00, Dec 12"."""
+    from bookbot.dashboards import custom
+
+    day = f"{custom.MONTH_NAMES[e.date.month - 1]} {e.date.day}"
+    if isinstance(e, data.Transaction):
+        who = shorten(" ".join((e.payee or e.narration or "").split()), 60) or "(no payee)"
+        return ", ".join(x for x in (who, _money(e), day) if x)
+    if isinstance(e, data.Open):
+        return f"the new account {e.account}, {day}"
+    if isinstance(e, data.Balance):
+        return f"the balance of {e.account}, {day}"
+    return f"a {type(e).__name__.lower()} entry, {day}"
+
+
+def _changed_accounts(old: data.Transaction, new: data.Transaction) -> str:
+    """" (from Expenses:Hobbies to Expenses:Uncategorized)" when an entry goes to another account, else ""."""
+    was, now = Counter(p.account for p in old.postings), Counter(p.account for p in new.postings)
+    gone, back = sorted((was - now).elements()), sorted((now - was).elements())
+    return f" (from {', '.join(gone)} to {', '.join(back)})" if gone and back else ""
+
+
+def undo_words(root: Path, files: Iterable[str]) -> list[str]:
+    """What an undo of HEAD does, in words, a line for each entry: "undo: ..." for an entry that HEAD added (it goes),
+    "bring back: ..." for one that HEAD removed, "change back: ..." for one that it changed. After SHOWN_ENTRIES
+    entries, the number of the others. The log of a refresh is left out."""
+    rows: list[tuple[Any, int, str]] = []
+    for f in files:
+        if not f.endswith(".beancount"):
+            continue
+        (before, one), (after, two) = _entries_of(_parent_text(root, f)), _entries_of(_head_text(root, f))
+        added = [two[k] for k in (after - before).elements()]
+        removed = [one[k] for k in (before - after).elements()]
+        for e in removed:
+            same = next((a for a in added if type(a) is type(e) and entry_words(a) == entry_words(e)
+                         and a.date == e.date), None)
+            if same is not None:
+                added.remove(same)
+                moved = (_changed_accounts(same, e) if isinstance(same, data.Transaction)
+                         and isinstance(e, data.Transaction) else "")
+                rows.append((e.date, len(rows), f"change back: {entry_words(e)}{moved}"))
+            else:
+                rows.append((e.date, len(rows), f"bring back: {entry_words(e)}"))
+        rows += [(e.date, len(rows) + n, f"undo: {entry_words(e)}") for n, e in enumerate(added)
+                 if not (isinstance(e, data.Custom) and e.type in UNDOABLE_CUSTOM)]
+    rows.sort(key=lambda r: r[:2])
+    more = len(rows) - SHOWN_ENTRIES
+    words = [text for _, _, text in rows[:SHOWN_ENTRIES]]
+    return words + ([f"and {more} more {'entry' if more == 1 else 'entries'}"] if more > 0 else [])
 
 
 def _undo(books: BookSet, dry_run: bool) -> dict:
@@ -419,7 +527,8 @@ def _undo(books: BookSet, dry_run: bool) -> dict:
                       "of a closed period is not a task: the owner decides it, outside bookbot. Nothing was changed")
     base: dict[str, Any] = {
         "ok": True, "dry_run": dry_run, "files": files, "reverted": head.hash, "subject": head.subject,
-        "previews": [f"Undo {head.short} ({head.date}): {head.subject}", *(f"File: {f}" for f in files)]}
+        "previews": [f"Undo {head.short} ({head.date}): {head.subject}", *undo_words(root, files),
+                     *(f"File: {f}" for f in files)]}
     result = {**WriteOut(**base).model_dump(), **base}
     if dry_run:
         problems = []
@@ -432,36 +541,50 @@ def _undo(books: BookSet, dry_run: bool) -> dict:
         return {**result, "ok": not problems, "problems": problems,
                 "summary": f"Dry run: nothing changed. A real run would undo the commit {head.short} with a new "
                            f"commit. {rest}"}
+    with gitfiles.Saved(root, files) as saved:
+        return _revert(books, head, result, saved)
+
+
+def _revert(books: BookSet, head: HeadCommit, result: dict, saved: gitfiles.Saved) -> dict:
+    """The real undo (_undo made the checks): revert, check, commit. saved: the files of the commit as they are now."""
+    root, files = books.root, head.files
+    index = gitfiles.index_entries(root, files)
     before = _head(root)
     message = f'Revert "{head.subject}"\n\nThis reverts commit {head.hash}.\nUndone with bookbot changes.undo.\n'
     try:
         r = git(root, "revert", "--no-commit", head.hash)
         if r.returncode != 0:
-            put_back(root)
-            raise OpError(f"git revert failed, so nothing changed: {' '.join((r.stderr or r.stdout).split())[:300]}")
+            put_back(root, saved, index)
+            why = gitfiles.commit_problem(r.stderr or r.stdout)
+            raise OpError(f"the undo did not start, so nothing changed: {why}")
         bad = check_all_now(books)
         if bad:
-            put_back(root)
+            put_back(root, saved, index)
             return {**result, "ok": False, "problems": bad,
                     "summary": "Nothing changed (the undo was put back): check.all fails without that change: "
                                + "; ".join(bad[:3]) + "."}
-        r = git(root, "commit", "-q", "-m", message, timeout=COMMIT_TIMEOUT)
+        # Only the files of the undone commit, whatever else is staged by now. (gitfiles.literal: a flag of git for the
+        # same would reach the hooks, and change what their own patterns find.)
+        r = git(root, "commit", "-q", "-m", message, "--", *gitfiles.literal(files), timeout=COMMIT_TIMEOUT)
         if r.returncode != 0:
-            put_back(root)
-            return {**result, "ok": False,
-                    "problems": [f"git commit failed: {' '.join((r.stderr or r.stdout).split())[:300]}"],
-                    "summary": "Nothing changed (the undo was put back): git commit failed."}
-    except subprocess.TimeoutExpired as e:
-        if _head(root) == before:
-            put_back(root)
-            raise OpError(f"git did not end in time ({e.cmd[-1] if e.cmd else 'git'}), so the undo was put back. "
-                          "Nothing changed") from None
+            put_back(root, saved, index)
+            why = gitfiles.commit_problem(f"{r.stdout}\n{r.stderr}")
+            return {**result, "ok": False, "problems": [why],
+                    "summary": f"Nothing changed (the undo was put back): {why}."}
+    except subprocess.TimeoutExpired:
+        if _head(root) == before:  # Else the commit was made before the time was over.
+            put_back(root, saved, index)
+            raise OpError("git did not end in time (a check of this folder, or the signing waited for an answer), so "
+                          "the undo was put back. Nothing changed") from None
     except OpError:
+        if _reverting(root):  # Raised between the revert and the commit, not after a put_back.
+            put_back(root, saved, index)
         raise
     except BaseException:
         if _head(root) == before:
-            put_back(root)
+            put_back(root, saved, index)
         raise
+    saved.restore_modes()  # git made the files again with the umask of the process.
     sha = git(root, "rev-parse", "--short", "HEAD").stdout.strip()
     return {**result, "written": True, "committed": sha,
             "summary": f"Done: undid the commit {head.short} (\"{head.subject}\") with the new commit {sha}. "
@@ -473,9 +596,9 @@ def changes_undo(inp: UndoIn) -> dict:
     """Undo the last change of the books (the newest commit) with a new commit that reverts it. Data changes only.
 
     It refuses a commit that touched code, config or security files, links, includes, plugins or lock and close
-    entries; a merge, the first commit, a work tree with uncommitted changes, a repo whose top level is not the books
-    folder, and any undo that would change or reopen a closed period. check.all must pass after the undo, else
-    nothing changes."""
+    entries; a merge, the first commit, a work tree with uncommitted changes (but for the settings of the agent
+    programs, such as .mcp.json, which it never touches), a repo whose top level is not the books folder, and any undo
+    that would change or reopen a closed period. check.all must pass after the undo, else nothing changes."""
     books = load_books(inp.root)
     try:
         with nullcontext() if inp.dry_run else ledger_lock(books.root, purpose="changes.undo"):

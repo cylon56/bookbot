@@ -44,6 +44,7 @@ from bookbot.edit.core import (
 )
 from bookbot.ops import OpError, op
 from bookbot.rules import RuleError, exact_key, load_yaml
+from bookbot.rules.engine import is_placeholder, shown_payee
 
 
 def _loads(ledger: Ledger) -> None:
@@ -822,8 +823,10 @@ def accounts_add(inp: AccountIn) -> dict:
 class RuleIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     book: str = Field("", description=BOOK_HELP)
-    payee: str = Field(description="the exact payee text (no regex; case and spaces between words do not count)")
-    account: str = Field(description="the category for that payee: an open Expenses or Income account")
+    payee: str = Field(description="the exact payee text, or the description of a line that has no payee (no regex; "
+                                   "case and spaces between words do not count)")
+    account: str = Field(description="the category for that payee: an open Expenses or Income account; or an open "
+                                     "Assets:Transfers:... account (a card payment: a transfer, not spending)")
     note: str = Field("", description="why (a comment above the rule)")
     commit: bool = Field(False, description=COMMIT_HELP)
     dry_run: bool = Field(True, description=DRY_HELP)
@@ -833,7 +836,7 @@ class RuleIn(BaseModel):
 class RuleOut(WriteOut):
     rule_id: str = ""
     rules_file: str = ""
-    matched_count: int = 0  # The entries of the book with this payee.
+    matched_count: int = 0  # The entries of the book with this payee (or, with no payee, this description).
     matched_examples: list[str] = Field(default_factory=list)  # The newest of them.
     conflicts: list[str] = Field(default_factory=list)  # Entries with this payee in another category.
     conflict_count: int = 0
@@ -910,14 +913,47 @@ def _readers(ledger: Ledger, rel: str) -> list[str]:
             "`rules` option"]
 
 
+def _rule_target(ledger: Ledger, account: str) -> str:
+    """The target of a rule: an open category (_category), or an open Assets:Transfers:... account, where a card
+    payment meets its other side. Never cash: one payee text is not always an ATM. Never a bank or card account."""
+    account = str(account).strip()
+    if account.startswith(core.TRANSFERS) and not UNCATEGORIZED.match(account):
+        return _open(ledger, account, core.today())
+    if account.startswith(BALANCE_SHEET) and not UNCATEGORIZED.match(account):
+        raise OpError(f"the account of a rule must be an Expenses or Income account (a category) or a transfer account "
+                      f"(Assets:Transfers:..., for a card payment), not {account!r}")
+    return _category(ledger, account, core.today())
+
+
+def _imported_payee(tx) -> str:
+    """The text of an entry that a payee_exact rule compared when it was imported: the payee, else the description of
+    the bank (kept as raw-description when a rule gave the entry another narration)."""
+    return shown_payee(tx.payee, str((tx.meta or {}).get("raw-description") or tx.narration or ""))
+
+
+def _other_side(tx) -> tuple[str, list[str]]:
+    """(the amount on the bank or card side, the accounts of the other side): a transfer account is the other side of
+    a bank or card line, not its bank side."""
+    side = core.funding(tx)
+    bank = next((p for p in side if not core.is_transfer_target(p.account)), side[0] if side else None)
+    others = [p.account for p in tx.postings
+              if not p.account.startswith(FUNDING) or (p is not bank and core.is_transfer_target(p.account))]
+    return core.amount_line(bank) if bank is not None else "", others
+
+
 def _rule_plan(ledger: Ledger, inp: RuleIn) -> Plan:
     from bookbot.connectors.post import RULE_FORMAT, RULE_PROFILE
     from bookbot.rules import Candidate
 
     _loads(ledger)
     payee = core.clean_text(inp.payee, "payee", required=True)
+    if is_placeholder(payee):
+        raise OpError(f"{payee!r} is what bookbot writes when the bank gives no name for a line. Lines that have "
+                      "nothing in common have it, so it cannot be a rule. Decide these lines one by one "
+                      "(review.decide)")
     key = exact_key(payee)
-    target = _category(ledger, inp.account, core.today())
+    target = _rule_target(ledger, inp.account)
+    transfer = target.startswith(core.TRANSFERS)
     note = core.clean_text(inp.note, "note")
     path = rules_file(ledger)
     rel = core.rel_path(ledger.root, path)
@@ -937,9 +973,11 @@ def _rule_plan(ledger: Ledger, inp: RuleIn) -> Plan:
         if any(exact_key(x.value) == key for x in rule.match.exact):
             raise OpError(f"the rule {rule.id!r} of {rel} is for the payee {payee!r} already (to {rule.to}). Change "
                           "that rule by review if its category is wrong")
-    probe = Candidate(text={"payee": payee, "narration": ""}, amount=Decimal(1), date=core.today())
+    # A line can have the text as its payee, or (with no payee) as its narration.
+    probes = [Candidate(text=text, amount=Decimal(1), date=core.today())
+              for text in ({"payee": payee, "narration": ""}, {"payee": "", "narration": payee})]
     also = [f"{r.id} (to {r.to})" for r in old_rules.rules if not r.match.exact and r.match.text
-            and all(t.regex.search(" ".join(probe.text.values())) for t in r.match.text)]
+            and any(all(t.regex.search(" ".join(p.text.values())) for t in r.match.text) for p in probes)]
     rule_id = _rule_id(payee, {r.id for r in old_rules.rules})
     item = [f"# {core.today()}: {note or 'added with bookbot rules.add'}", f"- id: {rule_id}",
             f"  payee_exact: {json.dumps(payee, ensure_ascii=False)}", f"  to: {target}"]
@@ -958,33 +996,32 @@ def _rule_plan(ledger: Ledger, inp: RuleIn) -> Plan:
             rules = load_yaml(path, RULE_FORMAT, RULE_PROFILE, data=new_data)
         except RuleError as e:
             return [str(e)]
-        got = rules.first_match(Candidate(text={"payee": payee, "narration": ""}, amount=Decimal(1),
-                                          date=core.today()))
-        if got is None or got.id != rule_id:
+        found = [rules.first_match(p) for p in probes]
+        if any(got is None or got.id != rule_id for got in found):
             return ["the new rule is not the first rule for its payee"]
         return []
 
     matched, conflicts, waiting_count = [], [], 0
     for tx in sorted(ledger.transactions(), key=lambda e: e.date, reverse=True):
-        if exact_key(tx.payee or "") != key:
+        if exact_key(_imported_payee(tx)) != key:
             continue
-        cats = [p.account for p in tx.postings if not p.account.startswith(FUNDING)]
-        side = core.funding(tx)
-        amount = core.amount_line(side[0]) if side else ""
-        line = f"{tx.date}  {tx.payee}  {amount}  -> {', '.join(cats) or '(no category)'}"
+        amount, cats = _other_side(tx)
+        line = f"{tx.date}  {tx.payee or tx.narration}  {amount}  -> {', '.join(cats) or '(no category)'}"
         matched.append(line)
         if core.waiting(tx):
             waiting_count += 1
         elif set(cats) != {target}:
             conflicts.append(line)
     previews = [f'New rule {rule_id}: payee exactly "{payee}" -> {target} (first in {rel})',
-                "It takes every new imported line whose payee is exactly this text, on any account and with either "
-                "sign (a refund too), and books it to that category with the flag *.",
+                "It takes every new imported line whose payee is exactly this text (or, when the bank gives no payee, "
+                "whose description is), on any account and with either sign"
+                + (", and books it to that account with the flag *: a transfer, not spending." if transfer else
+                   " (a refund too), and books it to that category with the flag *."),
                 f"{len(matched)} {'entry' if len(matched) == 1 else 'entries'} of the book "
                 f"{'has' if len(matched) == 1 else 'have'} this payee: "
-                f"{len(conflicts)} in another category, {waiting_count} waiting. A rule decides new imported lines "
-                "only: it changes no entry that is in the books."]
-    previews += [f"Other category: {c}" for c in conflicts[:10]]
+                f"{len(conflicts)} in another {'account' if transfer else 'category'}, {waiting_count} waiting. A "
+                "rule decides new imported lines only: it changes no entry that is in the books."]
+    previews += [f"Other {'account' if transfer else 'category'}: {c}" for c in conflicts[:10]]
     if also:
         previews.append(f"Rules that take this payee too (the new rule comes first, so it wins): {', '.join(also[:5])}")
     return Plan(changes={path: new_text}, head=f"add 1 exact-payee rule to {rel}",
@@ -1000,6 +1037,7 @@ def _rule_plan(ledger: Ledger, inp: RuleIn) -> Plan:
 def rules_add(inp: RuleIn) -> dict:
     """Add a categorization rule for one exact payee (no regex) to the rules file of the book, first in the list.
 
-    The dry run shows the blast radius: each entry with this payee, and the ones booked to another category. The
-    category must be an open Expenses or Income account. A rule for the same payee is refused."""
+    The dry run shows the blast radius: each entry with this payee (or, with no payee, this description), and the ones
+    booked to another category. The target is an open Expenses or Income account, or an open Assets:Transfers:...
+    account (a card payment). A rule for the same payee is refused."""
     return core.run_plan(inp, "rules.add", lambda ledger: _rule_plan(ledger, inp))

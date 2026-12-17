@@ -326,3 +326,12 @@ def test_one_load_error_is_singular(tmp_path):
     root = make_repo(tmp_path / "books", books={"home": LEDGER + "2026-03-01 balance Assets:Cash 1.00 USD\n"})
     s = ops.run("export.summary", {"root": str(root)})
     assert any("1 load error " in w for w in s["warnings"]) and not any("1 load errors" in w for w in s["warnings"])
+
+
+@pytest.mark.parametrize("flag", ["--allow", "--js", "--yea"])
+def test_a_shortened_flag_is_refused_and_writes_nothing(repo, tmp_path, capsys, flag):
+    """--allow for --allow-unverified: a short form must never turn off a check."""
+    out = tmp_path / "cpa"
+    with pytest.raises(SystemExit) as e:
+        export.main(["--root", str(repo), "--out", str(out), flag, *(["2026"] if flag == "--yea" else [])])
+    assert e.value.code == 2 and "unrecognized arguments" in capsys.readouterr().err and not out.exists()

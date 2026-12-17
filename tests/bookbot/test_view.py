@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import sys
@@ -328,3 +329,66 @@ def test_print_resets_the_colors_and_keeps_the_summaries():
     printing = view.CSS.split("@media print")[1]
     assert "--bg: #ffffff" in printing and "--fg: #111111" in printing and "--muted: #444444" in printing
     assert "summary { display: none" not in view.CSS
+
+
+# The clock bounds the page
+
+
+AHEAD = """
+2026-03-28 * "Plumber" "Planned"
+  Expenses:Food:Groceries  70.00 USD
+  Assets:Bank             -70.00 USD
+
+2062-02-10 ! "Typo" "A wrong year"
+  Expenses:Uncategorized  5000.00 USD
+  Assets:Bank            -5000.00 USD
+"""
+
+
+def test_the_month_and_the_net_worth_stop_at_today(tmp_path):
+    root = make_repo(tmp_path / "books", books={"home": LEDGER + AHEAD})
+    d = view.view_data(root, "home", today=dt.date(2026, 3, 1))
+    assert d["overview"]["month"] == "2026-02" and d["overview"]["as_of"] == "2026-02-13"
+    assert d["overview"]["net_worth"] == "1848.01" and d["spending"]["months"] == ["2026-01", "2026-02"]
+    assert [p["period"] for p in d["periods"]] == ["2026"]
+    assert d["waiting"]["count"] == 2  # A line that waits is named, also one with a wrong year.
+    assert any(w.startswith("2 entries are dated after today (2026-03-01)") for w in d["warnings"])
+    page = view.render_html(d)
+    assert "2 entries are dated after today" in page and "Plumber" not in page
+    d = view.view_data(root, "home", today=dt.date(2026, 3, 28))  # Its day has come.
+    assert d["overview"]["month"] == "2026-03" and d["overview"]["money_out"] == "70.00"
+    assert any(w.startswith("1 entry is dated after today") for w in d["warnings"])
+
+
+def test_a_book_with_no_later_entry_gives_the_same_page_on_any_later_day(tmp_path):
+    root = make_repo(tmp_path / "books", books={"home": LEDGER})
+    days = [dt.date(2026, 2, 13), dt.date(2026, 2, 28), dt.date(2026, 7, 1), dt.date(2031, 1, 1), dt.date(9999, 12, 31)]
+    pages = {view.render_html(view.view_data(root, "home", today=day)) for day in days}
+    assert len(pages) == 1 and "dated after today" not in pages.pop()
+
+
+def test_a_book_with_only_later_entries_is_not_an_error(tmp_path):
+    root = make_repo(tmp_path / "books", books={"home": LEDGER})
+    d = view.view_data(root, "home", today=dt.date(2025, 12, 31))
+    assert not d["empty"] and d["overview"]["month"] == "2025-12" and d["overview"]["net_worth"] == "0.00"
+    assert "5 entries are dated after today" in view.render_html(d)
+
+
+def test_a_custom_page_has_the_month_of_the_page(tmp_path):
+    root = make_repo(tmp_path / "books", books={"home": LEDGER + AHEAD})
+    main = next(root.rglob("*.beancount"))
+    (main.parent / "custom-dashboards.yaml").write_text(
+        "pages:\n- id: m\n  name: Month\n  panels:\n  - kind: kpi_total\n    title: Food\n"
+        "    accounts: [Expenses:Food]\n    window: this_month\n", encoding="utf-8", newline="\n")
+    (panel,) = view.view_data(root, "home", today=dt.date(2026, 3, 1))["custom_pages"][0]["panels"]
+    assert panel["total"] == "42.00" and "Feb 2026" in panel["window"]
+
+
+@pytest.mark.parametrize("flag", ["--no-b", "--no-browse", "--js", "--bo", "--ou"])
+def test_a_shortened_flag_is_refused_and_writes_nothing(tmp_path, capsys, flag):
+    root = make_repo(tmp_path / "books", books={"home": LEDGER})
+    with pytest.raises(SystemExit) as e:
+        view.main(["--root", str(root), flag, *(["x"] if flag in ("--bo", "--ou") else [])],
+                  opener=lambda url: pytest.fail("the browser was opened"))
+    assert e.value.code == 2 and "unrecognized arguments" in capsys.readouterr().err
+    assert not (root / ".ingest").exists()

@@ -6,7 +6,8 @@
 - The locked periods of a book: the years up to its last year lock, the months with a month lock or a period-close
   entry. An edit never touches them.
 - Text edits of one entry: its block of lines (the first line and the indented lines below it) changes, and nothing
-  else of the file. Each edited block is parsed again and compared with what the edit meant to do.
+  else of the file. A line ends at a line feed only, as Beancount counts lines (file_lines). Each edited block is
+  parsed again and compared with what the edit meant to do.
 - A checked write (Plan, apply_plan): a dry run checks the book on a temporary copy with the change; a real write
   holds the ledger lock, writes, runs check.all (no pickle cache) and puts every file back when a check fails. With
   commit it commits only the files that it wrote, and refuses when one of them had changes that were not committed.
@@ -38,7 +39,7 @@ from bookbot.generated import write_generated
 from bookbot.ops import OpError
 from bookbot.periods import month_close, month_lock
 from bookbot.periods.closed import last_closed_year
-from bookbot.periods.ops import book_of
+from bookbot.periods.ops import book_of, file_lines
 from bookbot.pipeline import gitfiles
 from bookbot.security import redact
 from bookbot.write.guard import FORBIDDEN_LINE, FileBackup, WriteRejected, guarded_write
@@ -78,9 +79,9 @@ def today() -> dt.date:
 
 
 def git(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    """A git command in the repo at root. Never raises for an exit code: the caller reads returncode."""
-    return subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(root), *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout, check=False)
+    """A git command in the repo at root. Never raises for an exit code: the caller reads returncode. At the timeout
+    git ends and leaves no lock file (gitfiles.run), then subprocess.TimeoutExpired is raised."""
+    return gitfiles.run(["git", "-c", "core.quotepath=off", "-C", str(root), *args], timeout, root)
 
 
 def is_git_repo(root: Path) -> bool:
@@ -402,7 +403,7 @@ def block_of(ledger: Ledger, e) -> Block:
     if why:
         raise OpError(f"the entry cannot be edited here: {why}")
     text = read_exact(path)
-    lines = text.splitlines(keepends=True)
+    lines = file_lines(text)
     start = lineno - 1
     if start >= len(lines) or not lines[start].startswith(e.date.isoformat()):
         raise OpError(f"{rel_path(ledger.root, path)}:{lineno} is not the entry of {e.date}: the file changed. "
@@ -416,7 +417,7 @@ def block_of(ledger: Ledger, e) -> Block:
 def parse_block(body: list[str] | str) -> data.Transaction:
     """The one transaction of a block of text. OpError for anything else."""
     text = body if isinstance(body, str) else "".join(body)
-    for line in text.splitlines():
+    for line in text.splitlines():  # Every line end that Python knows, not only a line feed: the stricter scan.
         if FORBIDDEN_LINE.match(line):
             raise OpError("the entry text has an include, option or plugin line: refused")
     entries, errors, _ = parser.parse_string(text if text.endswith("\n") else text + "\n")
@@ -583,14 +584,15 @@ def _head(root: Path) -> str:
 
 
 def commit_files(root: Path, rels: list[str], message: str, timeout: int = COMMIT_TIMEOUT) -> tuple[str, str]:
-    """Commit only these files. (short hash, "") or ("", why it failed); after a failure nothing of them stays
-    staged. The repo's hooks and signing apply. A git that times out: when HEAD moved, the commit was made."""
+    """Commit only these files. (short hash, "") or ("", why it failed, in plain words: gitfiles.commit_problem); after
+    a failure nothing of them stays staged. The repo's hooks and signing apply. A git that times out: when HEAD moved,
+    the commit was made."""
     before = _head(root)
     try:
         r = git(root, "add", "--", *rels)
         if r.returncode != 0:
             git(root, "reset", "-q", "--", *rels)
-            return "", f"git add failed: {' '.join(r.stderr.split())[:300]}"
+            return "", gitfiles.commit_problem(r.stderr)
         r = git(root, "commit", "-q", "-m", redact(message), "--", *rels, timeout=timeout)
     except subprocess.TimeoutExpired:
         if _head(root) != before:
@@ -599,7 +601,7 @@ def commit_files(root: Path, rels: list[str], message: str, timeout: int = COMMI
         return "", f"git commit did not end in {timeout} s (a hook, or the signing asked for a passphrase)"
     if r.returncode != 0:
         git(root, "reset", "-q", "--", *rels)
-        return "", f"git commit failed: {' '.join((r.stderr or r.stdout).split())[:300]}"
+        return "", gitfiles.commit_problem(f"{r.stdout}\n{r.stderr}")
     return git(root, "rev-parse", "--short", "HEAD").stdout.strip(), ""
 
 

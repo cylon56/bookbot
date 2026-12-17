@@ -67,6 +67,7 @@ from bookbot.connectors import (
     clean_text,
 )
 from bookbot.connectors.csvfile import canon, parse_amount, read_files
+from bookbot.connectors.identity import for_account, identity_text, is_ignored
 
 # The lists of lines that this connector reads. The key is the text after "!Type:", in lower case with no space.
 LINE_TYPES = {"bank": "bank", "ccard": "card", "cash": "cash", "otha": "asset", "othl": "liability"}
@@ -198,7 +199,7 @@ class _Parser:
 
     def close_account(self) -> None:
         if self.mode == "account" and not self.autoswitch and "N" in self.acct:
-            self.account = clean_text(self.acct["N"], 80)
+            self.account = identity_text(self.acct["N"], 80)  # The account ref: in each id and in the map.
         self.acct = {}
 
     def header(self, line: str) -> None:
@@ -314,8 +315,8 @@ def qif_amount(text: str, decimal_comma: bool = False) -> Decimal:
 
 def category_of(value: str) -> str:
     """The category of an L or S field, with no class ("Food:Groceries/Trip" gives "Food:Groceries"). A transfer keeps
-    its brackets ("[Savings]")."""
-    v = clean_text(value, 120)
+    its brackets ("[Savings]"). Identity: it is compared with the account refs and with the keys of `categories`."""
+    v = identity_text(value, 120)
     if v.startswith("["):
         end = v.find("]")
         return v[:end + 1] if end > 0 else v
@@ -383,9 +384,9 @@ class Qif:
                             continue
                         batch.seen.add(t.import_id)
                         first_day = min(first_day or t.date, t.date)
-                        if ref in opts.ignore_accounts:
+                        if is_ignored(opts.ignore_accounts, ref):
                             continue
-                        m = opts.accounts.get(ref)
+                        m = for_account(opts.accounts, ref)
                         if m is None:
                             unmapped.add(ref)
                             continue
@@ -426,8 +427,8 @@ class Qif:
                                     f"Map \"{clean_text(category, 60)}\" in categories to an equity account (for "
                                     "example Equity:Opening-Balances) to post it.")
             return extra
-        if transfer and opts.transfer_account and category[1:-1].strip().casefold() in {
-                k.casefold() for k in opts.accounts}:
+        if transfer and opts.transfer_account and for_account({k.casefold(): k for k in opts.accounts},
+                                                              category[1:-1].strip().casefold()):
             # The other side is an account of this step too: both sides go to the clearing account, whatever the
             # map says ("[Checking]" there is for the opening balance in Checking).
             extra.update(to=opts.transfer_account, why="qif-transfer")
@@ -454,8 +455,10 @@ class Qif:
         payee = clean_text(f.get("P", ""))
         memo = clean_text(f.get("M", ""))
         check = clean_text(f.get("N", ""), 40)
-        text = " ".join((payee or memo).casefold().split())
-        key = "sha256:" + hashlib.sha256("|".join([day.isoformat(), canon(amount), check, text])
+        # The hash input is identity, apart from the text that a person reads (bookbot.connectors.identity).
+        text = " ".join((identity_text(f.get("P", "")) or identity_text(f.get("M", ""))).casefold().split())
+        number = identity_text(f.get("N", ""), 40)
+        key = "sha256:" + hashlib.sha256("|".join([day.isoformat(), canon(amount), number, text])
                                          .encode()).hexdigest()[:16]
         n = occurrences.get((ref, key), 0) + 1
         occurrences[(ref, key)] = n

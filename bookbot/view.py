@@ -13,6 +13,10 @@ but its own inline style (no request leaves the page), and each text of the book
 escaped. It is a snapshot: nothing on the page can change the books, and it does not update by itself (run
 `bookbot view` again).
 
+The numbers stop at today: an entry with a later date (a wrong year in a bank file, a payment planned ahead) does not
+make "Your month" a month that has not come, and a note counts such entries. A book with none of them gives the same
+page on any later day.
+
 Accessible: a skip link, landmarks (nav, main, sections), one h1 then h2 then h3, light and dark themes, a print
 style, text contrast of 4.5:1 or more, and each chart (inline SVG, role="img" with a label) has its numbers in a table
 under it. The numbers are the ones of bookbot.export and bookbot.dashboards.custom (the same pure Python).
@@ -30,6 +34,7 @@ import re
 import sys
 import webbrowser
 from collections.abc import Callable, Set
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -64,21 +69,36 @@ def _ratio(part: Decimal, whole: Decimal) -> str:
     return str((part / whole * 100).quantize(Decimal("0.1"))) if whole > 0 else ""
 
 
-def view_data(root: str | Path | None = None, book: str = "") -> dict:
-    """Everything the page shows, as plain data (exact amounts as strings). It reads only."""
+def up_to(facts: custom.Facts, day: dt.date, newest: dt.date | None) -> custom.Facts:
+    """The facts of the book with nothing dated after the day. newest: the newest entry up to the day (None: every
+    entry comes later, so the month is that of the day)."""
+    last = newest or day
+    return replace(facts, this_month=(last.year, last.month) if facts.this_month else None,
+                   rows=[r for r in facts.rows if r.date <= day], unpriced=[r for r in facts.unpriced if r.date <= day])
+
+
+def view_data(root: str | Path | None = None, book: str = "", today: dt.date | None = None) -> dict:
+    """Everything the page shows, as plain data (exact amounts as strings). It reads only. today: for a test (default:
+    the clock). It only bounds the page: see the module text."""
+    today = today or core.today()
     books = core.load_books(root)
     ledger = core.load_ledger(books, book)
     ccy = ledger.currency()
     if not ccy:
         raise OpError(custom.NO_CURRENCY)
-    txns = ledger.transactions()
-    facts = custom.facts_of(ledger.entries, ccy)
+    every = ledger.transactions()
+    txns = [e for e in every if e.date <= today]
+    facts = up_to(custom.facts_of(ledger.entries, ccy), today, max((e.date for e in txns), default=None))
     price_map = prices.build_price_map(ledger.entries)
     warnings = ([f"the book has {custom.plural(len(ledger.errors), 'load error', 'load errors')} (bookbot check.all)"]
                 if ledger.errors else [])
+    if len(every) > len(txns):
+        n = len(every) - len(txns)
+        warnings.append(f"{custom.plural(n, 'entry is', 'entries are')} dated after today ({today}): the numbers of "
+                        "this page leave them out until that day. Check their dates if you did not plan them")
     out: dict[str, Any] = {"ok": True, "book": ledger.book.id, "title": ledger.book.entity or ledger.book.id,
-                           "currency": ccy, "empty": not txns, "warnings": warnings}
-    waiting = sorted((e for e in txns if core.waiting(e)), key=lambda e: (e.date, e.meta.get("lineno", 0)))
+                           "currency": ccy, "empty": not every, "warnings": warnings}
+    waiting = sorted((e for e in every if core.waiting(e)), key=lambda e: (e.date, e.meta.get("lineno", 0)))
     from bookbot.edit.ops import _item  # The rows of review.list: the same fields, the same rules.
 
     out["waiting"] = {"count": len(waiting), "items": [_item(ledger, e).model_dump() for e in waiting[:WAITING_MAX]]}
@@ -88,12 +108,12 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     if custom_warning:
         warnings.append(custom_warning)
     out["history"] = _history(books.root)
-    if not txns:
+    if not every:
         out["overview"] = {"waiting_count": len(waiting)}
         return out
     now = facts.this_month
     assert now is not None  # The book has transactions, so it has a newest month.
-    as_of = max(e.date for e in txns)
+    as_of = max((e.date for e in txns), default=today)  # No entry up to today: every one has a later date.
     first = min(r.month for r in [*facts.rows, *facts.unpriced]) if facts.rows or facts.unpriced else now
     out["first_month"] = custom.month_text(first)
     this = [r for r in facts.rows if r.month == now]
@@ -110,7 +130,7 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
                        "savings_rate": _ratio(money_in - money_out, money_in), "net_worth": sheet["net_worth"],
                        "as_of": as_of.isoformat(), "waiting_count": len(waiting), "latest_entry": as_of.isoformat(),
                        # The newest month has entries up to a day before its end: its numbers are "so far" (from
-                       # the books only, never from the clock, so a run on another day gives the same page).
+                       # the books, so a run on a later day gives the same page: the clock only bounds the month).
                        "partial": as_of < export.month_end(now)}
     year = [r for r in facts.rows if months[0] <= r.month <= now]
     spend = [r for r in year if export.root_of(r.account) == "Expenses" and not export.is_taxes(r.account)]
@@ -776,8 +796,9 @@ def default_out(books, book_id: str) -> Path:
 
 def main(argv: list[str] | None = None, *, opener: Callable[[str], object] = webbrowser.open) -> int:
     """`bookbot view`. opener: for a test."""
-    ap = argparse.ArgumentParser(prog="bookbot view", description="Write a read-only page of the books (one HTML "
-                                 "file, no server, no script) and open it in the browser.")
+    ap = argparse.ArgumentParser(prog="bookbot view", allow_abbrev=False,
+                                 description="Write a read-only page of the books (one HTML file, no server, no "
+                                             "script) and open it in the browser.")
     ap.add_argument("--book", default="", help=BOOK_HELP)
     ap.add_argument("--out", default=None, help="the HTML file to write (default: .ingest/bookbot-view-<book>.html "
                                                 "in the books folder, which git ignores)")

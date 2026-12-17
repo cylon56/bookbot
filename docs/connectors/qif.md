@@ -92,6 +92,8 @@ money is dropped.
   (or the memo when there is no payee).
 - The n-th equal line of one file gets `-n`. The files of one run are merged by id, so two overlapping exports give
   each line once, and a second run of the same file adds nothing.
+- The id and the account name are made as bookbot 0.6.0 made them, also when the text that you see is cleaned in another
+  way.
 
 ## Dates of the day first
 
@@ -118,4 +120,4 @@ Other options: `currency` (default `USD`), `invert_sign` (a file that writes mon
 - `QIF TRANSFER`: a transfer that a mappings entry sends straight to an account of the step. Its lines wait.
 - `QIF OPENING`: an opening balance (a transfer to its own account) with no `categories` entry. It waits.
 - `QIF`: a file with no list of lines, or with an investment list.
-- `NOT MAPPED`, `FILE TOO BIG`, `NOT READ`: as for `csv`.
+- `NOT MAPPED`, `FILE TOO BIG`, `FUTURE DATE`, `NOT READ`: as for `csv`.

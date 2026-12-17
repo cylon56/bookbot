@@ -53,6 +53,10 @@ bookbot is a tool for one person and one machine.
   cut), and a digest of the arguments and the whole dry run. A dry run need not echo its inputs, so the arguments
   are always shown. An operation that writes should still make its dry run show what each input does. The server runs the dry run again before the write; if it
   changed, nothing is written.
+- The dry run stands between two marks, `<<<` and `>>>`, and no text in it can hold either mark: bank text cannot end
+  its own quotation and write below it. A hidden character in it (zero-width, bidirectional, private use, a control
+  character) shows as an escape such as `\u202e`. The word to type comes right after the dry run; the tool, the
+  arguments and the digest follow, for checking.
 - On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
   makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a
   state that says the person answered. Each question also has a request id on the server that takes one answer, so
@@ -80,15 +84,19 @@ agent with a shell can write. Two things slow it down, and neither is a wall:
 
 - **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code (both `Bash(...)` and
   `PowerShell(...)`): `--no-dry-run`, `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`,
-  `mcp token`, and edits of the locks, `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file,
+  `mcp token`, `bookbot.snapshot` and `bookbot.connectors.run` (both modules write with no `--no-dry-run` when they
+  run with `python -m`), and edits of the locks, `books/snapshot.json`, `books.yaml`, `sources.yaml`, the token file,
   `.mcp.json`, `.pre-commit-config.yaml`, `.claude/bookbot-household-lock.json` and the settings file itself. A
   shell deny rule matches the text of a command, so `sh -c`, a subshell or a script gets around it. It is a speed
-  bump. Keep Claude Code's permission prompt on for shell commands; do not allow `Bash(bookbot:*)` or
-  `PowerShell(bookbot:*)`.
+  bump. No command of bookbot takes a shortened flag: `--no-dry` is an error, so a short form
+  does not get past a rule that names the whole flag. Keep Claude Code's permission prompt on for shell commands; do
+  not allow `Bash(bookbot:*)` or `PowerShell(bookbot:*)`.
 - **`bookbot mcp lock-household`** (CLI-only) adds wholesale tool denies (`Bash`, `PowerShell`, `Write`, `Edit`,
-  `NotebookEdit`, `WebFetch`, `WebSearch` and `EnterWorktree`) and pre-approves bookbot's read tools. Deny rules are
+  `NotebookEdit`, `WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile` and `RemoteTrigger`: the last
+  three can carry the books off the computer) and pre-approves bookbot's read tools. Deny rules are
   enforced at the tool level, while allow rules are pre-approvals only and not a boundary. This is still not an OS
-  sandbox: Claude's read tools and any other MCP servers or connectors you enable remain available.
+  sandbox: Claude's read tools and any other MCP servers or connectors you enable remain available. It warns when the
+  settings have an `Elicitation` or `ElicitationResult` hook, and leaves the hook there.
 - **`AGENTS.md`** tells the agent to never run a real write itself: it runs the dry run and gives you the command.
 
 An agent with a shell runs as you. It can import bookbot in Python and call the operation, or edit the ledger files.
@@ -219,7 +227,10 @@ each commit that does not have a good signature of a key on the machine (git sta
 
 `bookbot.security.redact` is best effort. It masks a credential in a URL, a secret query value or header, a value
 after a word such as `token` or `password`, and tokens of a known shape (a bookbot MCP token, `ghp_...`,
-`github_pat_...`, `sk-...`). A secret in another form passes with no change.
+`github_pat_...`, `sk-...`). A secret in another form passes with no change. It never masks the date, the amount, the
+currency or an account of a ledger line, also when the payee next to it is a word such as `PASSWORD:`. The limit
+of that: a decimal number followed by a currency-like word in capitals (`12.50 USD`) is taken as an amount and stays
+visible, also when it is a secret.
 
 - The runner puts the text of a step (its alerts, its error line, the names of its counts) in the run log and in
   the commit message after this filter only. A step must not print a secret. A repo that commits its run log needs
@@ -266,7 +277,8 @@ can read the balances and lines of each connected account until it is revoked at
   account names, balances and lines, but no credential: a snapshot with a user and password in a URL is not saved.
   They are deleted after `raw_keep_days` (default 90) each time a fetch saves one. Delete the folder to remove them
   all; a replay then has nothing to read.
-- **Text of the server is data.** Names, payees and descriptions are cleaned (no control characters, a length cap)
+- **Text of the server is data.** Names, payees and descriptions are cleaned (no control characters, a length cap, and
+  no invisible, bidirectional or private-use characters)
   and quoted on one line. They go to the rules as text and never become an instruction or a directive. Each
   generated text passes the write guard (`parse_proposed`), which allows only the custom types that bookbot writes.
 

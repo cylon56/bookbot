@@ -186,7 +186,8 @@ def month_lock(entries, options_map, config=None):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Print the lock entry of a month. It writes only the fingerprint file.")
+    ap = argparse.ArgumentParser(allow_abbrev=False,
+                                 description="Print the lock entry of a month. It writes only the fingerprint file.")
     ap.add_argument("ledger", help="the main file of the book")
     ap.add_argument("month", help="YYYY-MM")
     ap.add_argument("--options", default=None, help="the plugin options (default: those of the book)")

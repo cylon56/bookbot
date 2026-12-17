@@ -240,7 +240,7 @@ def write_out(path: str, text: str) -> None:
 
 
 def _parser(spec: Op) -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog=f"bookbot {spec.name}", description=spec.help)
+    ap = argparse.ArgumentParser(prog=f"bookbot {spec.name}", allow_abbrev=False, description=spec.help)
     ap.add_argument("--json", dest="json_input", default=None, help="the whole input as one JSON object")
     ap.add_argument("--out", dest=OUT_DEST, default=None, metavar="FILE",
                     help="also write the JSON result to this file (the file changes in one step)")

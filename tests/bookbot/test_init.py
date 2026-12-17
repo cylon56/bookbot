@@ -318,3 +318,25 @@ def test_household_and_demo_do_not_go_together(tmp_path):
 def test_household_init_on_the_command_line(tmp_path):
     code, out = bookbot(tmp_path, "init", str(tmp_path / "home"), "--household", "--year", "2026")
     assert code == 0 and out["household"] is True and ".claude/skills/books-review/SKILL.md" in out["files"]
+
+
+@pytest.mark.parametrize("name", ["con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
+                                  *(f"lpt{n}" for n in range(1, 10))])
+def test_a_book_name_that_windows_keeps_for_a_device_is_refused_on_every_system(tmp_path, name, capsys):
+    from bookbot.starter import main
+
+    assert main([str(tmp_path / "books"), "--name", name]) == 2
+    assert "device in Windows" in json.loads(capsys.readouterr().out)["error"] and not (tmp_path / "books").exists()
+
+
+@pytest.mark.parametrize("name", ["com", "com0", "com10", "console", "nul-1", "lpt"])
+def test_a_name_that_only_looks_like_a_device_is_fine(tmp_path, name):
+    assert init(tmp_path / "books", name=name, year=2026, dry_run=True)["ok"]
+
+
+def test_the_modules_that_write_with_no_flag_are_denied_in_both_shells(tmp_path):
+    root = tmp_path / "books"
+    assert init(root, year=2026)["ok"]
+    deny = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    for shell in ("Bash", "PowerShell"):
+        assert f"{shell}(*bookbot.snapshot*)" in deny and f"{shell}(*bookbot.connectors.run*)" in deny

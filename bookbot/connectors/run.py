@@ -377,7 +377,8 @@ def _rel(path: Path, root: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m bookbot.connectors.run", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="python -m bookbot.connectors.run", allow_abbrev=False,
+                                 description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=".", help="the repo root")
     ap.add_argument("--step", required=True, help="the id of the step in sources.yaml")
     ap.add_argument("--days", type=int, default=0, help="days to fetch (default: the window of the step)")

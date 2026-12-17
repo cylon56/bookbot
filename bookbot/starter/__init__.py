@@ -55,6 +55,9 @@ from typing import Any
 FILES = Path(__file__).resolve().parent / "files"
 DASHBOARDS = Path(__file__).resolve().parent / "dashboards" / "dashboards.tsx"  # Built from dashboards/src (build_dashboards).
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+# Names of devices in Windows: no file or folder there can have one. Refused on every system, because a books folder can
+# move to Windows later.
+WINDOWS_NAMES = frozenset({"con", "prn", "aux", "nul", *(f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10))})
 # The demo data: bean-example with these arguments. Two full years; the first one is locked.
 DEMO: dict[str, Any] = {"begin": "2024-01-01", "end": "2025-12-31", "birth": "1980-05-12", "seed": 2024}
 DEMO_LOCK: dict[str, Any] = {"period": "2024", "on": "2025-04-15", "reason": "Demo: the books of 2024 are final"}
@@ -216,6 +219,9 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
     if not NAME.match(name):
         raise InitError(f"the book name is lower case letters, digits, '-' and '_', and starts with a letter: "
                         f"not {name!r}")
+    if name in WINDOWS_NAMES:
+        raise InitError(f"the book name {name!r} is the name of a device in Windows, so no folder there can have it "
+                        "(and a books folder can move to Windows later). Use another name, for example home")
     target = Path(target)
     if target.exists() and not target.is_dir():
         raise InitError(f"{target} exists and is not a folder")
@@ -278,7 +284,7 @@ def _finish(root: Path, name: str, demo: bool, files: list[str]) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="bookbot init", description=__doc__.splitlines()[0],
+    ap = argparse.ArgumentParser(prog="bookbot init", allow_abbrev=False, description=__doc__.splitlines()[0],
                                  epilog="It prints one JSON line. Exit 0, 1 (a check failed) or 2 (nothing written).")
     ap.add_argument("dir", help="the folder of the new repo (new, or one without these files)")
     kind = ap.add_mutually_exclusive_group()

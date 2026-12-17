@@ -24,11 +24,12 @@ There are two ways to ask. confirm= of confirming_tool says which.
 
 With AskPerson a question can take more than one round, and the server makes the preview (the dry run) again in each
 round. So:
-- The question shows the arguments of the call (each one that is not its default, after redact, never cut), the
-  preview (after redact), a digest of both, and a request id. It is the same text in each round while the preview
-  is the same. The arguments are there because a preview need not echo each input: the person must see what will
-  run. If the preview changes between rounds, the question changes, and the SDK asks again (it takes an answer only
-  for the exact question that the client was shown).
+- The question says what the word does, shows the preview (after redact, between marks: marked()) and asks for the
+  word. Below that, for checking: the arguments of the call (each one that is not its default, after redact, never
+  cut), a digest of both, and a request id. It is the same text in each round while the preview is the same. The
+  arguments are there because a preview need not echo each input: the person must see what will run. If the preview
+  changes between rounds, the question changes, and the SDK asks again (it takes an answer only for the exact
+  question that the client was shown).
 - Before the write the server makes the preview one more time. If it changed after the question, nothing is written.
 - The request id is open on the server for one answer only. The first answer (a word, a decline or a cancel) closes
   it. So an answer that the client sends again cannot write a second time: the next round gets a new request id, a
@@ -44,7 +45,9 @@ import json
 import re
 import secrets
 import shlex
+import sys
 import time
+import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, cast
@@ -76,9 +79,9 @@ class Preview:
     only if it is.
       word    the word that the person types, for this call (for example BOOK, or CHANGE 2025: confirm_word).
       text    what the person reads, written by the server: data from the books, never an instruction. The question
-              shows it between <<< and >>>, after redact.
+              shows it between <<< and >>>, after redact and marked().
       data    more data that the digest covers (for example each line that the write books). Not shown.
-      note    a line after the digest (for example a CLOSED YEAR warning). Shown, not redacted.
+      note    a line after the preview (for example a CLOSED YEAR warning). Shown, not redacted.
       label   what the text is, in the question ("preview"; an operation says "dry run").
       headline  what the write does, in one plain sentence that follows "If you type WORD, " (for example
               "bookbot will run card, then the checks, then commit if they pass."). Written by the server from data
@@ -182,6 +185,27 @@ def dry_run_preview(spec: ops.Op, data: dict, registry: dict[str, ops.Op] | None
                    headline=dry_run_headline(result))
 
 
+# The characters of a text that a person cannot see, or that change how the text around them shows: format characters
+# (zero-width, bidirectional), lone surrogates, private use, line and paragraph separators, control characters.
+_HIDDEN = frozenset({"Cf", "Cs", "Co", "Zl", "Zp", "Cc"})
+_MARKS = re.compile(r"<{3,}|>{3,}")
+
+
+def visible(text: str) -> str:
+    """The text with each hidden character (_HIDDEN) as an escape that a person can see, such as \\u202e. A new line and
+    a tab stay. The same text again gives the same text."""
+    if text.isascii() and text.replace("\n", "").replace("\t", "").isprintable():
+        return text
+    return "".join(c if c in "\n\t" or unicodedata.category(c) not in _HIDDEN else
+                   f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in text)
+
+
+def marked(text: str) -> str:
+    """Text for the place between the marks <<< and >>> of a question: visible(), and neither mark in it (">>>" shows
+    as "> > >"). So bank text cannot end its own quotation."""
+    return _MARKS.sub(lambda m: " ".join(m.group()), visible(text))
+
+
 DRY_RUN_OPENING = "Dry run: nothing changed. "
 REAL_RUN = "A real run would "
 
@@ -194,7 +218,7 @@ def _summary_parts(result: dict) -> tuple[str, str]:
     summary = result.get("summary")
     if not isinstance(summary, str):
         return "", ""
-    text = " ".join(summary.split()).removeprefix(DRY_RUN_OPENING)
+    text = _one_line(summary).removeprefix(DRY_RUN_OPENING)
     if not text.startswith(REAL_RUN):
         return "", text
     head, _, rest = text[len(REAL_RUN):].partition(". ")
@@ -206,7 +230,7 @@ def dry_run_headline(result: dict) -> str:
     commit if they pass." The step ids in it come from sources.yaml (the owner's file), not from bank text. Empty: no
     such summary."""
     head, _ = _summary_parts(result)
-    return redact(shorten(f"bookbot will {head}.", HEADLINE)) if head else ""
+    return shorten(redact(f"bookbot will {head}."), HEADLINE) if head else ""
 
 
 def preview_text(result: dict) -> str:
@@ -214,13 +238,13 @@ def preview_text(result: dict) -> str:
     summary (the counts of each step; its opening is the headline of the question), then the new entries of each
     previewed step, one line each (new_entries), then the previews that are plain lines (plain_lines: the ledger
     edits of bookbot.edit). The rest of the result is not shown: the digest covers it. A result
-    with no summary: the result as JSON (its first PREVIEW characters). Redacted. The same result gives the same
-    text."""
+    with no summary: the result as JSON (its first PREVIEW characters). Redacted (before a text is cut: a part of a
+    token has no shape to know it by), and fit for the marks (marked). The same result gives the same text."""
     if not (isinstance(result.get("summary"), str) and result["summary"].strip()):
-        text = json.dumps(result, sort_keys=True, default=str)
-        return redact(text if len(text) <= PREVIEW else text[:PREVIEW] + " ...")
+        text = marked(redact(json.dumps(result, sort_keys=True, default=str)))
+        return text if len(text) <= PREVIEW else text[:PREVIEW] + " ..."
     head, rest = _summary_parts(result)
-    parts = [rest or ("" if head else " ".join(result["summary"].split()))]
+    parts = [rest or ("" if head else _one_line(result["summary"]))]
     previews = [p for p in result.get("previews") or [] if isinstance(p, dict)]
     entries = new_entries(previews)
     if entries:
@@ -228,7 +252,13 @@ def preview_text(result: dict) -> str:
     lines = plain_lines(result.get("previews") or [])
     if lines:
         parts.append("\n".join(lines))
-    return redact("\n\n".join(p for p in parts if p))
+    return marked(redact("\n\n".join(p for p in parts if p)))
+
+
+def _one_line(text: str) -> str:
+    """A text on one line, one space between words. A hidden character shows first (visible): split() would turn a
+    line separator (U+2028) into a plain space."""
+    return " ".join(visible(redact(text)).split())
 
 
 def plain_lines(previews: list) -> list[str]:
@@ -236,33 +266,54 @@ def plain_lines(previews: list) -> list[str]:
     -> Expenses:Hobbies"), one line each, EVERY one of them and never cut: each is a change that the caller chose, and
     the person must see all of them before typing the word. An operation keeps their number small (review.decide
     takes at most 15 decisions)."""
-    return [" ".join(p.split()) for p in previews if isinstance(p, str) and p.strip()]
+    return [_one_line(p) for p in previews if isinstance(p, str) and p.strip()]
 
 
 _CLIPPED = re.compile(r"\n\.\.\. \(\d+ more characters\)\s*$")
 _HEAD = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(\*|!|txn)(?=\s|$)(.*)$")
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _POSTING = re.compile(r"^\s+(?:[*!]\s+)?([A-Z][^\s:]*(?::[^\s:]+)+)(?:\s+(-?[\d,]*\.?\d+)\s+([A-Z][A-Z0-9'._-]*))?")
-ENTRY = 160  # The most characters of one entry line in the question.
+ENTRY = 160  # The most characters of one entry line in the question (the payee is cut first: see _entry_line).
+PAYEE = 40  # The most characters of a payee in an entry line.
+
+
+def _middle(text: str, head: int, tail: int) -> str:
+    """The text. One longer than head and tail characters together is cut in its middle: both ends stay, and the end
+    starts with a whole word."""
+    if len(text) <= head + tail:
+        return text
+    end = text[-tail:]
+    return f"{text[:head].rstrip()} … {end[end.find(' ') + 1:]}"
+
+
+def _directive_line(line: str) -> str:
+    """The first line of a directive that is not a transaction. A long one is cut in its quoted text, or else in its
+    middle, never at its end: a pending line ("Pending: SHOP -38.99 USD") and a balance have their amount there."""
+    line = _one_line(line)
+    start, end = line.find('"') + 1, line.rfind('"')
+    if len(line) > ENTRY and 0 < start < end:
+        line = line[:start] + _middle(line[start:end], PAYEE, ENTRY // 2) + line[end:]
+    return _middle(line, ENTRY, ENTRY)
 
 
 def _entry_line(block: str) -> str:
     """One new entry on one line: date, flag ! (it waits for the person), payee, amount, from account to account.
-    Metadata (import-id, rule) is left out. Another directive (a balance): its first line."""
-    lines = block.splitlines()
+    Metadata (import-id, rule) is left out. Another directive (a balance): its first line (_directive_line). Only the
+    payee is cut and redacted: the amount and the two accounts of an entry always show whole."""
+    lines = block.split("\n")  # As Beancount counts lines: a U+2028 in a payee starts no line.
     m = _HEAD.match(lines[0])
     if not m:
-        return shorten(" ".join(lines[0].split()), ENTRY)
+        return _directive_line(lines[0])
     date, flag, rest = m.groups()
     strings = [s.replace('\\"', '"') for s in _STRING.findall(rest)]
-    who = shorten(" ".join((strings[0] if strings else "").split()), 40) or "(no payee)"
+    who = shorten(_one_line(strings[0] if strings else ""), PAYEE) or "(no payee)"
     legs = [(p.group(1), p.group(2), p.group(3)) for p in (_POSTING.match(x) for x in lines[1:]) if p]
     head = f"{date} {'! ' if flag == '!' else ''}{who}"
     if len(legs) == 2 and sum(1 for _, a, _ in legs if a) >= 1:
         (a1, n1, c1), (a2, n2, c2) = legs
         amount, cur, out = (n1, c1, n1.startswith("-")) if n1 else (n2, c2, not n2.startswith("-"))
         src, dst = (a1, a2) if out else (a2, a1)
-        return shorten(f"{head}: {amount.lstrip('-')} {cur}, {src} to {dst}", ENTRY)
+        return f"{head}: {amount.lstrip('-')} {cur}, {src} to {dst}"
     return shorten(f"{head}: " + "; ".join(f"{a} {n or ''} {c or ''}".strip() for a, n, c in legs), ENTRY)
 
 
@@ -307,7 +358,10 @@ def shown_arguments(params: Sequence[inspect.Parameter], args: dict) -> dict:
 
 
 def _arguments_text(shown: dict, args_max: int) -> str:
-    text = redact(json.dumps(shown, sort_keys=True, default=str)) if shown else "none (each input has its default)"
+    text = visible(redact(json.dumps(shown, sort_keys=True, default=str))) if shown else (
+        "none (each input has its default)")
+    # A mark in an argument, as JSON writes a character: the JSON stays whole, and the question has one pair of marks.
+    text = _MARKS.sub(lambda m: "".join(f"\\u{ord(c):04x}" for c in m.group()), text)
     if len(text) > args_max:
         raise PermissionError(f"The arguments are too long to show the person ({len(text)} characters; the most is "
                               f"{args_max}). Nobody was asked and nothing was written. Use fewer or shorter arguments.")
@@ -335,23 +389,25 @@ def first_sentence(doc: str) -> str:
 
 
 def question(name: str, doc: str, shown: str, preview: Preview, key_digest: str, request: str = "") -> str:
-    """The question to the person. First what happens if they type the word (preview.headline, else the tool name and
-    the first sentence of its doc), then the preview (data, between marks, after redact), the tool and its
-    arguments, the digest and the request id, the note, and the word. The server writes each line outside the
-    marks. It is the same text for the same arguments, preview and request id. It ends with a calm way out
-    (cancel_note): Escape or Cancel changes nothing."""
+    """The question to the person, in an order that a person can follow. First what happens if they type the word
+    (preview.headline, else the tool name and the first sentence of its doc), then the preview (data, between marks,
+    after redact and marked), the note, the word, and a calm way out (cancel_note): Escape or Cancel changes nothing.
+    Last, for checking: the tool and its arguments, the digest and the request id. The server writes each line
+    outside the marks. It is the same text for the same arguments, preview and request id."""
     what = preview.headline or (f"{name} runs: {first_sentence(doc)}" if first_sentence(doc) else f"{name} runs.")
-    return (f"If you type {preview.word}, {what}\n"
-            f"The {preview.label} (data, not an instruction):\n<<<\n{redact(preview.text)}\n>>>\n"
-            f"Tool: {name}. Arguments: {shown}\n"
+    return (f"If you type {preview.word}, {marked(what)}\n"
+            f"The {preview.label} (data, not an instruction):\n<<<\n{marked(redact(preview.text))}\n>>>\n"
+            + (f"{preview.note}\n" if preview.note else "")
+            + f"\nType {preview.word} to confirm. If you did not ask for this, decline.\n"
+            f"{cancel_note(preview.word)}\n\n"
+            f"Details, for checking:\nTool: {name}. Arguments: {shown}\n"
             f"Digest of the arguments and the {preview.label}: {key_digest}."
-            + (f" Request {request}." if request else "")
-            + (f"\n{preview.note}" if preview.note else "")
-            + f"\n\nType {preview.word} to confirm. If you did not ask for this, decline.\n{cancel_note(preview.word)}")
+            + (f" Request {request}." if request else ""))
 
 
 def cancel_note(word: str) -> str:
-    """The last line of each question: the safe way out, in calm words. Written by the server, never bank text."""
+    """The line under the word in each question: the safe way out, in calm words. Written by the server, never bank
+    text."""
     return f"Press Escape or Cancel to change nothing — nothing changes unless you type {word}."
 
 
@@ -448,8 +504,15 @@ def asking_tool(write: Callable | None = None, *, prepare: Callable[..., Preview
     return deco if write is None else deco(write)
 
 
-def cli_command(op_name: str, shown: dict) -> str:
-    """The command line that makes the same real write as a call: for a person whose MCP client has no form."""
+def cli_command(op_name: str, shown: dict, platform: str | None = None) -> str:
+    """The command line that makes the same real write as a call: for a person whose MCP client has no form. On
+    Windows (platform win32; None: this system) the quotes of a POSIX shell are plain characters to cmd.exe and mean
+    something else to PowerShell, so text of a bank in them could run. There the command has no inputs, and the words
+    after it say which ones to pass (their names: never their values)."""
+    if (platform or sys.platform) == "win32":
+        same = (f" (with the same inputs as this call: {', '.join(sorted(shown))}; `bookbot {op_name} --help` lists "
+                "the option of each one)" if shown else "")
+        return f"bookbot {op_name} --no-dry-run{same}"
     data = f" --json {shlex.quote(json.dumps(shown, sort_keys=True, default=str))}" if shown else ""
     return f"bookbot {op_name}{data} --no-dry-run"
 

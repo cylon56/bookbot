@@ -285,3 +285,26 @@ def test_server_command_prefers_the_one_on_the_path_of_this_install(tmp_path):
     with pytest.raises(setup.SetupError, match="cannot find"):
         setup.server_command(executable=str(tmp_path / "empty" / "python.exe"), platform="win32",
                              which=lambda name: None)
+
+
+def test_a_client_config_with_a_bom_is_read_and_written_without_one(tmp_path):
+    path = tmp_path / "c.json"
+    path.write_bytes(b'\xef\xbb\xbf{"a": 1}')
+    before = setup._read(path)
+    assert before == {"a": 1}
+    setup._write(setup.Change(path, before, {"a": 2}), "t")
+    assert path.read_bytes() == b'{\n  "a": 2\n}\n'
+
+
+@pytest.mark.parametrize("step", ["mkstemp", "replace"])
+def test_a_write_that_fails_leaves_the_old_file_and_no_copy(tmp_path, monkeypatch, step):
+    path = tmp_path / "c.json"
+    path.write_bytes(b'{"a": 1}')
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(setup.tempfile if step == "mkstemp" else setup._platform, step, fail)
+    with pytest.raises(OSError, match="disk full"):
+        setup._write(setup.Change(path, {"a": 1}, {"a": 2}), "t")
+    assert [p.name for p in tmp_path.iterdir()] == ["c.json"] and path.read_bytes() == b'{"a": 1}'

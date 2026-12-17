@@ -40,10 +40,10 @@ COMMANDS = ("serve", "setup", "token", "lock-household", "client-check")
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="bookbot mcp", description=__doc__.splitlines()[0],
+    ap = argparse.ArgumentParser(prog="bookbot mcp", allow_abbrev=False, description=__doc__.splitlines()[0],
                                  epilog="See docs/mcp.md.")
     sub = ap.add_subparsers(dest="command", required=True)
-    s = sub.add_parser("serve", help="serve the MCP server on stdio")
+    s = sub.add_parser("serve", allow_abbrev=False, help="serve the MCP server on stdio")
     s.add_argument("--root", default=None, help="the repo root (a folder with books.yaml). Default: the repo of the "
                                                 "current folder. A tool caller can never change it.")
     s.add_argument("--read-only", action="store_true", help="serve the tools that read only: no write tool")
@@ -51,7 +51,8 @@ def _parser() -> argparse.ArgumentParser:
                    "one tool, setup_problem, that tells the client why")
     from bookbot.mcp import setup  # No MCP SDK import.
 
-    u = sub.add_parser("setup", help="write the config of an MCP client for these books (a dry run by default)",
+    u = sub.add_parser("setup", allow_abbrev=False,
+                       help="write the config of an MCP client for these books (a dry run by default)",
                        description=setup.__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
     u.add_argument("--client", required=True, choices=["claude-code", "claude-desktop", "opencode", "generic"])
@@ -64,8 +65,9 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("--json", action="store_true", help="one JSON line, for an agent")
     from bookbot.mcp import household
 
-    h = sub.add_parser("lock-household", help="after the setup: deny Claude Code the tools that run commands or edit "
-                       "files here (a dry run by default)", description=household.__doc__,
+    h = sub.add_parser("lock-household", allow_abbrev=False,
+                       help="after the setup: deny Claude Code the tools that run commands or edit files here "
+                       "(a dry run by default)", description=household.__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
     h.add_argument("--unlock", action="store_true", help="take the rules of the lock away again (for a setup task)")
     h.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
@@ -73,27 +75,29 @@ def _parser() -> argparse.ArgumentParser:
     h.add_argument("--json", action="store_true", help="one JSON line, for an agent")
     from bookbot.mcp import client_check  # No MCP SDK import until it runs.
 
-    k = sub.add_parser("client-check", help="prove the server's promises end to end on a temporary copy (the demo "
-                       "book by default): never on your books", description=client_check.__doc__,
+    k = sub.add_parser("client-check", allow_abbrev=False,
+                       help="prove the server's promises end to end on a temporary copy (the demo book by "
+                       "default): never on your books", description=client_check.__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
     k.add_argument("--root", default=None, help="check a temporary copy of this books folder instead of the demo book")
     k.add_argument("--json", action="store_true", help="one JSON line, for an agent")
-    t = sub.add_parser("token", help="make, renew, list or revoke a token")
+    t = sub.add_parser("token", allow_abbrev=False, help="make, renew, list or revoke a token")
     tsub = t.add_subparsers(dest="token_command", required=True)
-    m = tsub.add_parser("mint", help="make an owner token. Only the token goes to stdout, one time")
+    m = tsub.add_parser("mint", allow_abbrev=False, help="make an owner token. Only the token goes to stdout, one time")
     m.add_argument("--name", required=True, help="the device or the client, for example laptop")
     m.add_argument("--days", type=int, default=90, help="valid for this many days (default: %(default)s)")
     m.add_argument("--keychain", nargs="?", const="", default=None, metavar="REF",
                    help="store the token in the keychain and print no secret. REF: keychain:NAME (default: "
                         "books.yaml mcp.token)")
-    n = tsub.add_parser("renew", help="a fresh token for NAME; each older active token of that name is revoked")
+    n = tsub.add_parser("renew", allow_abbrev=False,
+                        help="a fresh token for NAME; each older active token of that name is revoked")
     n.add_argument("--name", required=True, help="the name of the token to renew, for example laptop")
     n.add_argument("--days", type=int, default=90, help="the new one is valid for this many days (default: %(default)s)")
     n.add_argument("--keychain", nargs="?", const="", default=None, metavar="REF",
                    help="store the new token in the keychain and print no secret. REF: keychain:NAME (default: "
                         "books.yaml mcp.token)")
-    tsub.add_parser("list", help="the tokens, never a secret")
-    r = tsub.add_parser("revoke", help="revoke a token")
+    tsub.add_parser("list", allow_abbrev=False, help="the tokens, never a secret")
+    r = tsub.add_parser("revoke", allow_abbrev=False, help="revoke a token")
     r.add_argument("id", help="the id of the token (see list)")
     for p in (m, n, tsub.choices["list"], r):
         p.add_argument("--root", default=None, help="the repo root (a folder with books.yaml)")

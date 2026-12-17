@@ -15,6 +15,10 @@ In a uv project (the folder has a `uv.lock` or a `pyproject.toml`), `--uv` is th
 
 It prints one JSON line: the files, the checks and the next steps. It needs no network.
 
+The book id is lower case letters, digits, `-` and `_`, and starts with a letter. A name that Windows keeps for a device
+(`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) is refused on every system, because a books folder can
+move to Windows later.
+
 ## What it writes
 
 | File | What it is |
@@ -35,7 +39,7 @@ It prints one JSON line: the files, the checks and the next steps. It needs no n
 | `.gitignore` | The state folder `.ingest/`, bank exports (`inbox/`, `data/`, `exports/`, `downloads/`, OFX and QFX files), `setup/`, `.claude/settings.local.json`, the backups of `bookbot mcp setup`, the load cache, secrets. |
 | `.mcp.json` | The MCP server for this repo: `bookbot-mcp --root .`, with no token: the server reads it from the keychain (`books.yaml mcp.token`). `bookbot mcp setup` writes the full path of the command. |
 | `.pre-commit-config.yaml` | A hook that runs `bookbot check.all --no-commands` before each commit. |
-| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write` or `bookbot mcp token` (through its Bash or its PowerShell tool), and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
+| `.claude/settings.json` | Claude Code deny rules: the agent cannot run `--no-dry-run`, `periods.lock`, `snapshot.write`, `python -m bookbot.snapshot`, `python -m bookbot.connectors.run` or `bookbot mcp token` (through its Bash or its PowerShell tool), and cannot edit the locks, `books.yaml`, `sources.yaml`, the token file, `.mcp.json` or this file. No hook. |
 | `.claude/skills/books-setup/SKILL.md` | A Claude Code skill: how to guide an owner who is new to this through a setup task (add a bank, import a file, connect Claude). It names `docs/setup-with-claude.md` of this version. |
 
 It also makes the folder `inbox/` (not in git): put each export of a bank or an app in `inbox/<source>/`.
@@ -96,8 +100,9 @@ entry. Undo the change, and the check passes again.
 
 `.claude/settings.json` is the same as for a plain `init`, so the setup can still run commands. When the setup is
 done, the owner can lock Claude Code down in the folder: `bookbot mcp lock-household` (a dry run), then
-`--no-dry-run` (`docs/mcp.md`). It blocks commands, file edits, web fetches and searches, and new worktrees; Claude
-Code's read tools, and any other MCP server or connector that you turned on, are not covered. Not with `--demo`.
+`--no-dry-run` (`docs/mcp.md`). It blocks commands, file edits, web fetches and searches, tools that publish or
+send a file, and new worktrees; Claude Code's
+read tools, and any other MCP server or connector that you turned on, are not covered. Not with `--demo`.
 
 Three launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
 `bookbot shortcut --no-dry-run` writes "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)" to the

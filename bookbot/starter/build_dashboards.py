@@ -28,7 +28,8 @@ def options() -> dict:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m bookbot.starter.build_dashboards", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m bookbot.starter.build_dashboards", allow_abbrev=False,
+                                     description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true", help="write nothing; exit 1 when the bundle is out of date")
     args = parser.parse_args(argv)
     try:

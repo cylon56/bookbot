@@ -208,6 +208,18 @@ def test_a_write_is_refused_when_the_client_cannot_ask(repo, mode):
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_on_windows_the_refusal_names_the_inputs_and_holds_no_value(repo, mode, monkeypatch):
+    from types import SimpleNamespace
+
+    from bookbot.mcp import tools
+
+    monkeypatch.setattr(tools, "sys", SimpleNamespace(platform="win32"))
+    result, _ = run(call(server_for(repo), "task_run", WRITE, mode=mode))
+    assert result.is_error and "bookbot task.run --no-dry-run (with the same inputs as this call: name;" in text(result)
+    assert "--json" not in text(result) and "touch" not in text(result).split("The command for this call")[1]
+
+
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("answer", ["BOOK", "run", "decline", "cancel"])
 def test_a_wrong_word_a_decline_or_a_cancel_writes_nothing(repo, answer, mode):
     root, settings, _ = repo

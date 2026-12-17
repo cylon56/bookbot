@@ -57,19 +57,20 @@ def commit_entries(text: str, message: str, *, preview: Preview) -> dict:
   before the write. Sync or async.
 - `Preview(word, text, data=None, note="", label="preview", headline="")`. `word` is the word for this call:
   `confirm_word(closed_years)` gives `BOOK`, or `CHANGE <year>` for a write in a closed year. `text` is what the
-  person reads (after `redact`, between `<<<` and `>>>`). `data` is more data that the digest covers (each line
-  that the write books, for example). `note` is a line after the digest, such as a CLOSED YEAR warning.
+  person reads (after `redact`, between `<<<` and `>>>`; a mark or a hidden character in it shows as `> > >` or as
+  `\u202e`). `data` is more data that the digest covers (each line that the write books, for example). `note` is a
+  line after the preview, such as a CLOSED YEAR warning.
   `headline` is one plain sentence after "If you type <word>, " (for example "this adds 1 line to 2026."): your
   server writes it, never from bank text, since it is outside the marks. Empty: the tool name and the first
   sentence of its doc.
 - `write(**arguments, preview=...)` writes. It gets the preview that the person saw. Its parameters (less
   `preview`) are the inputs of the tool, and the first line of its doc starts the question. Sync or async.
-- The question: `If you type <word>, <headline>` (or `<name> runs: <first sentence of the doc>`), the preview,
-  `Tool: <name>. Arguments: <JSON>` (each argument that is not its default, after `redact`, never cut; over
-  `args_max` characters, default `ARGS_MAX` = 2000, nobody is asked), `Digest of the arguments and the preview: <16
-  hex>. Request <8 hex>.`, the note, `Type <word> to confirm.`, and a calm way out: `Press Escape or Cancel to
-  change nothing — nothing changes unless you type <word>.` It is the same text in each round while nothing
-  changed.
+- The question: `If you type <word>, <headline>` (or `<name> runs: <first sentence of the doc>`), the preview, the
+  note, `Type <word> to confirm.`, and a calm way out: `Press Escape or Cancel to change nothing — nothing changes
+  unless you type <word>.` Last, under `Details, for checking:`, `Tool: <name>. Arguments: <JSON>` (each argument
+  that is not its default, after `redact`, never cut; over `args_max` characters, default `ARGS_MAX` = 2000, nobody is
+  asked) and `Digest of the arguments and the preview: <16 hex>. Request <8 hex>.` It is the same text in each round
+  while nothing changed.
 - The answer: a form with one field, `confirm`, made for the word of this call (`confirm_schema(word)`). A request
   id takes one answer: an answer that is sent again asks again. A decline, a cancel or another word writes nothing.
   A client that cannot ask is refused, and nobody is asked. A preview that changed before the write writes nothing.

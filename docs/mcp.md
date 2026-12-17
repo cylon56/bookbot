@@ -92,17 +92,22 @@ A tool of kind confirm writes only with `dry_run: false`. Then the server:
    operation with no such summary, the tool and the first sentence of its doc). Then the dry run between `<<<` and
    `>>>` (after `redact`): the counts of each step, and the new entries one line each (date, payee, amount, from
    which account to which; the first 15, then "… N more"). An operation with no summary shows its result as JSON, up
-   to 700 characters. Then the tool and the arguments of the call (each one that is not its default, after
-   `redact`, never cut), a digest of the arguments and the whole dry run, a request id, and the word last. The
-   server refuses to ask when the arguments are longer than 2000 characters.
+   to 700 characters. Then the word to type, and how to change nothing. Last, under "Details, for checking": the tool
+   and the arguments of the call (each one that is not its default, after `redact`, never cut), a digest of the
+   arguments and the whole dry run, and a request id. The server refuses to ask when the arguments are longer than
+   2000 characters.
+   Text between the marks cannot end them: `>>>` in a payee shows as `> > >`. A character that a person cannot see, or
+   that turns the text around (a zero-width or a bidirectional one), shows as an escape such as `\u202e`. `redact` never
+   masks the date, the amount, the currency or an account of a line, whatever the payee is.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.
 
 The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
 question to the person. If the client cannot ask, the server refuses the write, and nothing is written: the refusal
-gives the command line that makes the same write, for the person to run. A decline,
-a cancel or a wrong word writes nothing.
+gives the command line that makes the same write, for the person to run. On Windows it gives the operation and
+`--no-dry-run`, and names the inputs to pass, with no values: the quotes of that command line are not safe there for
+text of a bank. A decline, a cancel or a wrong word writes nothing.
 
 With `--read-only` the tools of kind confirm are not there.
 
@@ -130,8 +135,8 @@ They are fixed text of bookbot: they read no data of the books, call no tool and
 The resource `bookbot://glossary` (Markdown) gives plain words for dry run, confirmation box, locked month, waiting
 transactions, rules, dashboards and more.
 
-Each question ends with a calm way out: `Press Escape or Cancel to change nothing — nothing changes unless you type
-<WORD>.` The first line of the question is still written by the server only, never from bank text.
+Each question has a calm way out under the word: `Press Escape or Cancel to change nothing — nothing changes unless
+you type <WORD>.` The first line of the question is still written by the server only, never from bank text.
 
 The agent cannot choose the repo. `--root` is fixed when the server starts. No tool takes `root` or `trigger`
 from its caller. If a caller sends them, the server ignores them.
@@ -226,7 +231,9 @@ Ask the agent to call it. The reason is also the first line on stderr: `bookbot 
 `bookbot mcp serve --no-fallback` exits at once with code 1 instead.
 
 `bookbot doctor` in the books folder checks the rest: the token and its end date, the client configs, the Python,
-git and uv. Each problem has its fix.
+git and uv. It also says when the folder is not the top of a git repo (no undo), when git has no name or email, when
+the signing of commits can ask for a passphrase where nobody sees it, when `fava-dashboards` is missing, if
+`lock-household` is on, and when no snapshot seals the prices of a closed period. Each problem has its fix.
 
 ### With no token
 
@@ -261,10 +268,12 @@ bookbot mcp lock-household --unlock --no-dry-run   # take it away again, for a s
 
 In Claude Code an `allow` rule only skips a question: it is not a boundary. A `deny` rule is: the tool is blocked in
 every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`,
-`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked). The
-deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
+`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked),
+and `Artifact`, `SendUserFile` and `RemoteTrigger` (tools that can carry the books off the computer). The deny
+rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
 `tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
-`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`), for both server names
+`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`, `books_list`,
+`snapshot_check`), for both server names
 (`mcp__books__...` of `.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry
 run and asks the owner to type its word.
 
@@ -275,7 +284,15 @@ not blocked. Turn those off yourself if you want them off.
 The lock writes what it added to `.claude/bookbot-household-lock.json` (so `.claude/settings.json` keeps only keys
 that Claude Code knows). `--unlock` takes away only those rules: a rule that was there before the lock always stays.
 With no such record, `--unlock` changes nothing and says so. A settings file that the lock made is removed again (a
-copy is kept), never left as an empty `{}`.
+copy is kept), never left as an empty `{}`. The record is written before the settings change, and taken away after
+them, so a run that stops in the middle never leaves a lock that `--unlock` cannot take away. A run that fails puts
+both files back.
+
+A folder that an older bookbot locked: run the lock again. It adds the rules that are new, and `--unlock` still gives
+back the settings of before the first lock. `bookbot doctor` says when rules are missing.
+
+The command warns when the settings have an `Elicitation` or `ElicitationResult` hook: it can answer the question of
+the server in your place (`SECURITY.md`). It does not take the hook away.
 
 It is a command for the owner, in a terminal: never an MCP tool, and the deny rule `Bash(*--no-dry-run*)` of
 `bookbot init` keeps Claude Code from running it for real. It locks the Claude Code sessions of the folder; it is not

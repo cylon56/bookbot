@@ -112,7 +112,8 @@ def hold_and_run(folder: Path, root: Path, command: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="bookbot.pipeline.runlock", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="bookbot.pipeline.runlock", allow_abbrev=False,
+                                 description=__doc__.splitlines()[0])
     ap.add_argument("--folder", required=True, help="the state folder (run.lock and last-run.log)")
     ap.add_argument("--root", required=True, help="the repo root: the run command runs there")
     ap.add_argument("command", nargs=argparse.REMAINDER, help="-- and the run command")

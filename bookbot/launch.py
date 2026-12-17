@@ -163,7 +163,7 @@ def fava_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Pop
               opener: Callable[[str], object] = webbrowser.open, listening: Callable[[int], bool] = _listening,
               fava: str | None = None) -> int:
     """`bookbot fava`. popen, opener, listening and fava: for a test."""
-    ap = argparse.ArgumentParser(prog="bookbot fava", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="bookbot fava", allow_abbrev=False, description=__doc__.splitlines()[0])
     ap.add_argument("--book", default="", help="the book id (default: the only book of books.yaml)")
     ap.add_argument("--port", type=int, default=PORT, help=f"the port to try first, {PORTS[0]} to {PORTS[1]} "
                     "(default: %(default)s)")
@@ -397,8 +397,9 @@ def default_dest(home: Path | None = None) -> Path:
 
 def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str | None] = shutil.which) -> int:
     """`bookbot shortcut`."""
-    ap = argparse.ArgumentParser(prog="bookbot shortcut", description="Write three double-click launchers for the "
-                                 "books: Claude Code, the dashboards, and a read-only summary. A dry run by default.")
+    ap = argparse.ArgumentParser(prog="bookbot shortcut", allow_abbrev=False,
+                                 description="Write three double-click launchers for the books: Claude Code, the "
+                                 "dashboards, and a read-only summary. A dry run by default.")
     ap.add_argument("--book", default="", help="the book of the Dashboards launcher (needed when books.yaml has more "
                     "than one book)")
     ap.add_argument("--dest", default=None, help="the folder of the launchers (default: the Desktop)")

@@ -170,7 +170,8 @@ def differs(entry, out, **options) -> bool:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m bookbot.dashboards.build", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m bookbot.dashboards.build", allow_abbrev=False,
+                                     description=__doc__.split("\n")[0])
     parser.add_argument("--entry", required=True, help="the entry source file, or a folder with index.tsx")
     parser.add_argument("--out", required=True, help="the dashboards.tsx to write")
     parser.add_argument("--kit", help=f"the kit folder of the repo, the target of {KIT_ALIAS} (needed: there is no default)")

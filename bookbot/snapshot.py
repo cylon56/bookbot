@@ -332,7 +332,7 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.splitlines()[0])
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--allow-closed-change", action="store_true",
                     help="with --write: write also when a closed year or month changed (owner approval first)")

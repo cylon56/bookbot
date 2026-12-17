@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,6 @@ LOG = "log.beancount"
 NOW = dt.datetime(2026, 11, 30, 6, 30, tzinfo=dt.UTC)
 LINE = '\n2025-12-01 * "Shop" "Paper"\n  Expenses:Office  5.00 USD\n  Assets:Bank:Checking  -5.00 USD\n'
 NEW = '"Shop" "Paper"'  # In the new line only: the fixture has a "Paper Place".
-posix = pytest.mark.skipif(sys.platform == "win32", reason="a git hook and gpg.program here are POSIX shell scripts")
 
 
 def git(root, *args, check=True) -> str:
@@ -41,6 +41,7 @@ def state(root: Path) -> tuple:
 
 
 def script(path: Path, text: str) -> Path:
+    """A hook or a gpg.program. Git for Windows runs it too: it brings an sh, and reads the first line itself."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\n" + text + "\n", encoding="utf-8", newline="\n")
     path.chmod(0o755)
@@ -86,9 +87,9 @@ def no_identity(root, monkeypatch):
 
 def bad_signing(root, monkeypatch):
     git(root, "config", "commit.gpgsign", "true")
-    git(root, "config", "gpg.program", str(script(root.parent / "gpg", (
+    git(root, "config", "gpg.program", script(root.parent / "gpg", (
         'echo "[GNUPG:] KEY_CONSIDERED 0123 0" >&2\necho "gpg: signing failed: Operation cancelled" >&2\n'
-        'echo "[GNUPG:] FAILURE sign 83886179" >&2\nexit 2'))))
+        'echo "[GNUPG:] FAILURE sign 83886179" >&2\nexit 2')).as_posix())
 
 
 def hook(root, monkeypatch):
@@ -105,11 +106,6 @@ CASES = {"no identity": (no_identity, "git does not know who you are"),
          "signing": (bad_signing, "the signing was cancelled or could not run; nothing is wrong with the books"),
          "hook": (hook, "a check of this folder refused the save: the file made.txt is not allowed"),
          "index.lock": (index_lock, "another git program is busy")}
-SCRIPTS = ("signing", "hook")
-
-
-def cases():
-    return [pytest.param(name, marks=posix if name in SCRIPTS else ()) for name in CASES]
 
 
 def execute(root, **data) -> dict:
@@ -117,7 +113,7 @@ def execute(root, **data) -> dict:
 
 
 @pytest.mark.parametrize("dirty", [False, True])
-@pytest.mark.parametrize("case", cases())
+@pytest.mark.parametrize("case", CASES)
 def test_a_failed_commit_of_a_run_puts_everything_back(repo, monkeypatch, case, dirty):
     break_it, why = CASES[case]
     if dirty:  # Changes of a person, one of them staged and then changed again; a removed file; a new file.
@@ -206,6 +202,24 @@ def test_a_commit_that_timed_out_counts_as_made_when_head_moved(repo, moves):
         assert "this commit" in (repo / LOG).read_text(encoding="utf-8")
     else:
         assert not report.ok and report.not_saved.startswith("git did not end in time") and state(repo) == before
+
+
+@pytest.mark.parametrize("what", ["hook", "signing"])
+def test_a_real_commit_that_is_stopped_at_its_timeout_leaves_nothing(repo, monkeypatch, what):
+    """With real git: no lock file stays, and no commit comes later, when the hook ends (it would pass)."""
+    if what == "hook":
+        script(repo / ".git/hooks/pre-commit", "sleep 5")
+    else:
+        git(repo, "config", "commit.gpgsign", "true")
+        git(repo, "config", "gpg.program", script(repo.parent / "gpg", "sleep 5").as_posix())
+    monkeypatch.setattr(runner, "COMMIT_TIMEOUT", 1)
+    before, head = state(repo), git(repo, "rev-parse", "HEAD")
+    out = execute(repo)
+    assert out["summary"].startswith("Nothing was saved: git did not end in time") and not out["commit"]
+    assert not list((repo / ".git").glob("*.lock")) and state(repo) == before
+    time.sleep(6)  # The script of the hook has ended, if it was still there.
+    assert git(repo, "rev-parse", "HEAD") == head and state(repo) == before
+    assert not list((repo / ".git").glob("*.lock"))
 
 
 def test_a_commit_asked_for_outside_a_git_repo_runs_nothing(tmp_path):
@@ -316,7 +330,6 @@ def umask(request):
     os.umask(before)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 @pytest.mark.parametrize("case", ["no identity", "index.lock", "the checks"])
 def test_a_failed_run_gives_each_file_its_mode_back(repo, monkeypatch, umask, case):
     """git checkout makes a file again with the umask: a private ledger became open to the group."""
@@ -330,20 +343,23 @@ def test_a_failed_run_gives_each_file_its_mode_back(repo, monkeypatch, umask, ca
     before = state(repo)
     assert not execute(repo)["ok"]
     (repo / ".git/index.lock").unlink(missing_ok=True)
-    assert {name: (repo / name).stat().st_mode & 0o777 for name in wanted} == wanted and state(repo) == before
+    assert state(repo) == before  # The index, the bytes and the modes.
+    if sys.platform != "win32":  # Windows has no such modes: a chmod sets the read-only flag at most.
+        assert {name: (repo / name).stat().st_mode & 0o777 for name in wanted} == wanted
 
 
-@posix
 @pytest.mark.parametrize("by", ["hook", "pre_commit"])
 def test_a_file_that_a_check_staged_or_made_is_named_and_the_summary_does_not_say_that_all_is_back(repo, by):
-    (repo / "other.txt").write_text("one\n", encoding="utf-8")
+    (repo / "other.txt").write_text("one\n", encoding="utf-8", newline="\n")
     git(repo, "add", "other.txt")
     git(repo, "commit", "-q", "-m", "another file", "--", "other.txt")
-    text = "echo two > other.txt; git add other.txt; echo x > report.log; exit 1"
     if by == "hook":
-        script(repo / ".git/hooks/pre-commit", text)
-    else:
-        set_step(repo, "", pre_commit=["sh", "-c", text])
+        script(repo / ".git/hooks/pre-commit", "echo two > other.txt; git add other.txt; echo x > report.log; exit 1")
+    else:  # With no sh: Windows has none on its PATH.
+        set_step(repo, "", pre_commit=[sys.executable, "-c", (
+            "import pathlib, subprocess, sys; pathlib.Path('other.txt').write_bytes(b'two'); "
+            "subprocess.run(['git', 'add', 'other.txt'], check=True); pathlib.Path('report.log').write_bytes(b'x'); "
+            "sys.exit(1)")])
     out = execute(repo)
     assert out["summary"].startswith("Nothing was saved: ") and "Every file is back" not in out["summary"]
     assert "look at other.txt, report.log. The other files are back" in out["summary"]
@@ -353,23 +369,23 @@ def test_a_file_that_a_check_staged_or_made_is_named_and_the_summary_does_not_sa
     assert NEW not in (repo / YEAR).read_text(encoding="utf-8") and not (repo / "made.txt").exists()
 
 
-@posix
 def test_the_hooks_of_git_do_not_inherit_a_setting_for_patterns(repo, tmp_path, monkeypatch):
     """With GIT_LITERAL_PATHSPECS in its environment, a hook that asks for "*.beancount" finds no file and passes."""
     seen = tmp_path / "seen.txt"
-    script(repo / ".git/hooks/post-checkout", f'echo "checkout ${{GIT_LITERAL_PATHSPECS-none}}" >> "{seen}"')
-    script(repo / ".git/hooks/pre-commit", f'echo "commit ${{GIT_LITERAL_PATHSPECS-none}} '
-                                           "$(git diff --cached --name-only -- '*.beancount' | wc -l)\" "
-                                           f'>> "{seen}"\nexit 1')
+    to = f'>> "{seen.as_posix()}"'
+    script(repo / ".git/hooks/post-checkout", f'echo "checkout ${{GIT_LITERAL_PATHSPECS-none}}" {to}')
+    script(repo / ".git/hooks/pre-commit", "echo commit ${GIT_LITERAL_PATHSPECS-none} "
+                                           f"$(git diff --cached --name-only -- '*.beancount') {to}\nexit 1")
     execute(repo)
     lines = [" ".join(x.split()) for x in seen.read_text(encoding="utf-8").splitlines()]
-    assert "commit none 2" in lines and "checkout none" in lines and not [x for x in lines if " 1 " in x], lines
+    assert f"commit none {YEAR} {LOG}" in lines and "checkout none" in lines, lines
+    assert all(x.split()[1] == "none" for x in lines), lines
 
 
 # The other writes
 
 
-@pytest.mark.parametrize("case", cases())
+@pytest.mark.parametrize("case", CASES)
 def test_a_failed_commit_of_an_edit_says_why_and_puts_everything_back(repo, monkeypatch, case):
     break_it, why = CASES[case]
     break_it(repo, monkeypatch)
@@ -381,13 +397,15 @@ def test_a_failed_commit_of_an_edit_says_why_and_puts_everything_back(repo, monk
     assert "[GNUPG:]" not in json.dumps(out) and state(repo) == before
 
 
-@posix
 def test_git_that_is_stopped_at_its_timeout_leaves_no_index_lock(repo):
-    """subprocess kills git, and a killed git leaves .git/index.lock: every later git command then fails."""
-    script(repo / ".git/hooks/pre-commit", "sleep 20")
+    """subprocess kills git, and a killed git leaves .git/index.lock: every later git command then fails.
+    On Windows bookbot also waited for the hook, as long as it ran."""
+    script(repo / ".git/hooks/pre-commit", "sleep 40")
     (repo / "notes.txt").write_text("x", encoding="utf-8")
     before = state(repo)
+    started = time.monotonic()
     committed, why = core.commit_files(repo, ["notes.txt"], "m", timeout=1)
+    assert time.monotonic() - started < 25
     assert committed == "" and "did not end in 1 s" in why
     assert not list((repo / ".git").glob("*.lock")) and state(repo) == before
 
@@ -412,21 +430,24 @@ def test_undo_restores_with_the_index_locked(repo):
     assert not (repo / "made.txt").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX mode, and a link with no special right")
 def test_saved_files_come_back_with_their_bytes_mode_and_link(tmp_path):
+    posix = sys.platform != "win32"  # Windows has no such modes, and a link needs a special right there.
     (tmp_path / "a").write_bytes(b"a\r\n\x00")
     (tmp_path / "a").chmod(0o640)
-    (tmp_path / "link").symlink_to("a")
-    with gitfiles.Saved(tmp_path, ["a", "link", "none", "folder/"]) as saved:
+    if posix:
+        (tmp_path / "link").symlink_to("a")
+    with gitfiles.Saved(tmp_path, ["a", *(["link"] if posix else []), "none", "folder/"]) as saved:
         folder = saved.folder
         (tmp_path / "a").unlink()
-        (tmp_path / "link").unlink()
-        (tmp_path / "link").write_text("x", encoding="utf-8")
+        if posix:
+            (tmp_path / "link").unlink()
+            (tmp_path / "link").write_text("x", encoding="utf-8")
         (tmp_path / "none").write_text("x", encoding="utf-8")
         assert saved.restore() == []
-        assert folder is not None and folder.stat().st_mode & 0o77 == 0
-    assert (tmp_path / "a").read_bytes() == b"a\r\n\x00" and (tmp_path / "a").stat().st_mode & 0o777 == 0o640
-    assert os.readlink(tmp_path / "link") == "a" and not (tmp_path / "none").exists() and not folder.exists()
+        assert folder is not None and (not posix or folder.stat().st_mode & 0o77 == 0)
+    assert (tmp_path / "a").read_bytes() == b"a\r\n\x00" and not (tmp_path / "none").exists() and not folder.exists()
+    if posix:
+        assert (tmp_path / "a").stat().st_mode & 0o777 == 0o640 and os.readlink(tmp_path / "link") == "a"
 
 
 @pytest.mark.parametrize("text, starts", [

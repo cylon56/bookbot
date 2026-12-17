@@ -208,8 +208,6 @@ def test_a_failed_run_exits_2_and_says_that_nothing_changed(tmp_path, monkeypatc
 
 
 def test_the_mode_of_the_settings_stays_after_a_failed_unlock(tmp_path, monkeypatch):
-    if os.name == "nt":
-        pytest.skip("Windows has no POSIX mode bits")
     root = repo_of(tmp_path, OWN)
     household.run(root, dry_run=False)
     (root / household.SETTINGS).chmod(0o600)
@@ -217,7 +215,8 @@ def test_the_mode_of_the_settings_stays_after_a_failed_unlock(tmp_path, monkeypa
     monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(OSError("denied")))
     with pytest.raises(setup.SetupError, match="Nothing was changed"):
         household.run(root, unlock=True, dry_run=False)
-    assert bytes_of(root) == before and (root / household.SETTINGS).stat().st_mode & 0o777 == 0o600
+    assert bytes_of(root) == before
+    assert os.name == "nt" or (root / household.SETTINGS).stat().st_mode & 0o777 == 0o600  # Windows has no such modes.
 
 
 # A lock of an older bookbot

@@ -3,6 +3,7 @@ launchers that never skip the questions of Claude Code."""
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -132,7 +133,7 @@ def test_launchers_never_skip_the_questions_of_claude_code(root, tmp_path, platf
     for f in plan["files"]:
         assert not any(flag in f["text"] for flag in ("--dangerously-skip-permissions", "--permission-mode",
                                                       "bypassPermissions", "--yes"))
-    claude, dash, summary = (f["text"] for f in plan["files"])
+    claude, dash, summary = (re.sub(r"\\+", "/", f["text"]) for f in plan["files"])  # Windows: C:\\opt\\tools\\claude.
     assert "/opt/tools/claude" in claude and "fava --root" in dash
     assert "view --root" in summary and "fava" not in summary and "/opt/tools/claude" not in summary
 

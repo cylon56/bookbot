@@ -314,7 +314,8 @@ def test_a_file_that_changed_after_the_check_is_not_read(repo):
     assert peek_mod._read(a, os.stat(a)).startswith(b"Date")
 
 
-@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW") or sys.platform == "win32", reason="O_NOFOLLOW")
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW") or sys.platform == "win32",
+                    reason="Windows has no O_NOFOLLOW, the POSIX flag that refuses to open a link")
 def test_a_link_put_in_place_of_a_checked_file_is_not_followed(repo, tmp_path):
     secret = put(tmp_path / "secret.csv", "Date,Amount\n01/02/2026,1.00\n")
     swapped = repo / "inbox/swapped.csv"

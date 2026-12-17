@@ -703,18 +703,19 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    ! ~/.local/bin/bookbot mcp lock-household --no-dry-run
    ```
 
-   Then commit the settings, so the folder has no uncommitted change (`changes.undo` works only on a clean
-   folder; the lock's own record, `.claude/bookbot-household-lock.json`, is git-ignored):
+   Then commit the settings, so that the change is saved with the books (the lock's own record,
+   `.claude/bookbot-household-lock.json`, is git-ignored). `changes.undo` works before this commit too. It takes back
+   only the newest commit, and never this one: undo a wrong change of the books first.
 
    ```sh
    ! git add .claude/settings.json && git commit -m "lock-household"
    ```
 
    Then quit Claude Code and start it again. Explain it honestly:
-   - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`
-     and `EnterWorktree` in this folder: Claude can no longer run commands, change files, use the web, or make
-     worktrees. It pre-approves the bookbot tools that only read. Each bookbot write still shows its dry run and asks
-     for its word.
+   - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`,
+     `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile` and `RemoteTrigger` in this folder: Claude can no longer
+     run commands, change files, use the web, make worktrees, publish or send a file, or start a remote run. It
+     pre-approves the bookbot tools that only read. Each bookbot write still shows its dry run and asks for its word.
    - **It does not cover** Claude Code's read tools (Claude can still read the files of the folder), other MCP
      servers or connectors that the owner turned on, or the computer itself: it is not a wall between users of the
      system. A program, or a person at the keyboard, can still change the files.
@@ -845,8 +846,8 @@ The guardrails, plainly:
 | The server has one tool, `setup_problem` | The server could not start. The tool says why. | Call it, and do the fix with the person. |
 | `no token` | Solo: the safe for secrets has no token yet, or the person minted it for another folder. | Step 8.1. |
 | `invalid token`, `token expired`, `token revoked` | Revoked, ended, or `config/mcp-tokens.yaml` was put back. | `~/.local/bin/bookbot mcp token renew --name claude-code --keychain` (the person runs it), then commit `config/mcp-tokens.yaml` by name. |
-| `File glob "imports/*.beancount" does not match any files` | The imports file is gone. | `git checkout -- books/personal/imports`. |
-| `Year 2024 is locked, but its entries changed` | A locked year changed. | `git checkout -- books`. Never relock to pass a check. |
+| `File glob "imports/*.beancount" does not match any files` | The imports file is gone. | Look at `git status` first. Then bring back only the missing file: `git checkout -- books/personal/imports/2026.beancount` (with the name that `git status` shows). |
+| `Year 2024 is locked, but its entries changed` | A locked year changed. | Look at `git diff -- books`. Then undo the edit of that one file: `git checkout -- books/personal/years/2024.beancount`. This throws away every change of that file that is not committed. Never relock to pass a check. |
 | `this client cannot ask` | The client has no confirm form. | The person runs the command line. |
 | `The person did not type REFRESH` (or another word) | A wrong word, a decline or a cancel. | Nothing changed. Ask what they want. |
 | A tool finds no entry for a `tx_id` | The file changed since the read: the id is stale. | Call `review_list` or `tx_find` again. |

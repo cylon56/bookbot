@@ -38,8 +38,11 @@ jobs:
           PYTHON: ${{ matrix.python }}
           SYNC: ${{ github.event_name == 'schedule' && '--upgrade' || '--locked' }}
         run: uv sync --python "$PYTHON" "$SYNC"
+      # A test that skips because Node, npx or esbuild is missing fails here. -rs lists every other skip.
       - name: Run tests
-        run: uv run --frozen pytest -q
+        env:
+          BOOKBOT_REQUIRE_NODE: "1"
+        run: uv run --frozen pytest -q -rs
       - name: Build the wheel
         run: uv build --build-constraints scripts/build-constraints.txt --require-hashes
 
@@ -57,14 +60,19 @@ jobs:
           node-version: "22"
       - name: Install
         run: uv sync --python 3.13 --locked
+      # A test that skips because Node, npx or esbuild is missing fails here. -rs lists every other skip.
       - name: Run tests
-        run: uv run --frozen pytest -q
+        env:
+          BOOKBOT_REQUIRE_NODE: "1"
+        run: uv run --frozen pytest -q -rs
 
   # Native Windows: the file locks (msvcrt), the background run, the token store and the Credential Manager. This job
   # runs each test file that holds on Windows: the locks and the run lock, writes and their rollback, the edit
   # operations, dashboards and mappings, the token store, a stdio MCP round trip (bookbot mcp client-check), the
   # digests and lock vectors, LF and UTF-8 output, the trust of the user profile, git paths, and a Python with no file
-  # locks. A test that needs a POSIX tool (sh, sleep) or a symlink privilege stays out or skips itself.
+  # locks; and what a household uses: bookbot view, export, shortcut and lock-household, the CSV, OFX and QIF imports,
+  # rules, undo, relock and a commit that fails. A test that needs a POSIX tool (sh, sleep) or a symlink privilege
+  # stays out or skips itself, and -rs lists it with its reason.
   # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
   # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
   # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
@@ -98,9 +106,10 @@ jobs:
               print("\n".join(bad))
               sys.exit(1)
           EOF
+      # With no -q, pytest prints a line for each file with a sign for each of its tests: the log shows that it ran.
       - name: Run the Windows tests (cp1252)
         run: >-
-          uv run --frozen pytest -q
+          uv run --frozen pytest -rs --durations=15
           tests/bookbot/test_platform.py
           tests/bookbot/test_secrets_windows.py
           tests/bookbot/test_cross_platform.py
@@ -123,20 +132,98 @@ jobs:
           tests/bookbot/test_isolation.py
           tests/bookbot/test_connectors_peek.py
           tests/bookbot/test_connectors_peek_hardening.py
+          tests/bookbot/test_view.py
+          tests/bookbot/test_export.py
+          tests/bookbot/test_launch.py
+          tests/bookbot/test_mcp_household.py
+          tests/bookbot/test_connector_csv.py
+          tests/bookbot/test_connector_ofx.py
+          tests/bookbot/test_connector_qif.py
+          tests/bookbot/test_import_rule_roundtrip.py
+          tests/bookbot/test_import_integrity.py
+          tests/bookbot/test_commit_failures.py
+          tests/bookbot/test_undo_setup_files.py
+          tests/bookbot/test_relock_overlap.py
+          tests/bookbot/test_cli_abbrev.py
+          tests/bookbot/test_connector_text.py
+          tests/bookbot/test_confirm_question.py
+          tests/bookbot/test_household_lock_atomic.py
+          tests/bookbot/test_integration_v061.py
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
       # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
       # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.
+      # This step and the next ones run also after a failed test step: one run shows everything.
       - name: bookbot on native Windows, end to end
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           demo="$USERPROFILE\\bookbot-demo"
           uv run --frozen bookbot init "$demo" --demo
           uv run --frozen bookbot check.all --root "$demo" --no-commands
           uv run --frozen bookbot mcp client-check
+      # What a household does, with the real commands: the starter kit, an import from a bank CSV that ends in a commit,
+      # the same import again (no new line), the lock and its undo, the page, the tax files, and the launchers (a dry
+      # run). Each grep fails the step when the command did not do its work.
+      - name: A household on native Windows, end to end
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          home="$USERPROFILE\\bookbot-home"
+          uv run --frozen bookbot init "$home" --household --year 2026
+          git -C "$home" init -q
+          git -C "$home" config user.name "CI"
+          git -C "$home" config user.email "ci@example.com"
+          mkdir -p "$home/inbox/card"
+          {
+            printf 'Date,Description,Amount\r\n12/01/2026,CORNER SHOP,-12.50\r\n'
+            printf '12/02/2026,"CAF\303\211, INC",-3.00\r\n'
+          } > "$home/inbox/card/december.csv"
+          cat > "$home/sources.yaml" <<'EOF'
+          steps:
+            - id: card
+              connector: csv
+              schedule: manual
+              feeds: [history]
+              writes: ["books/personal/imports/*.beancount"]
+              options:
+                files: ["inbox/card/*.csv"]
+                out: "books/personal/imports/{year}.beancount"
+                date_format: "%m/%d/%Y"
+                columns: {date: Date, amount: Amount, description: Description}
+                accounts: {default: {account: Assets:Bank:Checking}}
+          sources:
+            - {id: history, book: personal}
+          EOF
+          git -C "$home" add -A
+          git -C "$home" commit -q -m "bookbot init"
+          ledger="$home/books/personal/imports/2026.beancount"
+          uv run --frozen bookbot pipeline.execute --root "$home" --only card
+          test "$(grep -c 'import-id: ' "$ledger")" = 0
+          uv run --frozen bookbot pipeline.execute --root "$home" --only card --no-dry-run --commit
+          test "$(grep -c 'import-id: ' "$ledger")" = 2
+          grep -q "$(printf 'CAF\303\211, INC')" "$ledger"
+          test "$(git -C "$home" rev-list --count HEAD)" = 2
+          uv run --frozen bookbot pipeline.execute --root "$home" --only card --no-dry-run --commit
+          test "$(grep -c 'import-id: ' "$ledger")" = 2
+          cp "$home/.claude/settings.json" before.json
+          uv run --frozen bookbot mcp lock-household --root "$home"
+          cmp before.json "$home/.claude/settings.json"
+          uv run --frozen bookbot mcp lock-household --root "$home" --no-dry-run
+          grep -q '"RemoteTrigger"' "$home/.claude/settings.json"
+          uv run --frozen bookbot mcp lock-household --root "$home" --unlock --no-dry-run
+          cmp before.json "$home/.claude/settings.json"
+          uv run --frozen bookbot view --root "$home" --no-browser
+          grep -q "CORNER SHOP" "$home/.ingest/bookbot-view-personal.html"
+          uv run --frozen bookbot export --root "$home" --year 2026 --out "$USERPROFILE\\bookbot-tax"
+          test -s "$USERPROFILE/bookbot-tax/summary.html"
+          uv run --frozen bookbot shortcut --root "$home" | tee shortcut.txt
+          grep -q "a dry run, nothing written" shortcut.txt
+          uv run --frozen bookbot check.all --root "$home" --no-commands
       # The contract vectors stay as they are (their expected digests must not change). test_month_lock.py writes
       # "Vendor Ö" with write_text() and no encoding, so under cp1252 the file would not be UTF-8: these three run in
       # Python's UTF-8 mode. bookbot itself reads and writes UTF-8 either way; only the test's own write differs.
       - name: Run the contract vectors (UTF-8 mode)
+        if: ${{ !cancelled() }}
         env:
           PYTHONUTF8: "1"
         run: >-

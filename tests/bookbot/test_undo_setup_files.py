@@ -262,12 +262,13 @@ def test_the_amount_of_an_entry_is_what_the_bank_side_moved_or_nothing(postings,
     assert errors == [] and history.entry_words(entry) == ", ".join(x for x in ("Shop", amount, "Dec 12") if x)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 @pytest.mark.parametrize("mask", [0o002, 0o077], ids=["umask 0002", "umask 0077"])
 @pytest.mark.parametrize("ending", ["success", "check"])
 def test_an_undo_keeps_the_mode_of_a_private_ledger(repo, monkeypatch, mask, ending):
+    first = (repo / YEAR).read_bytes()
     add(repo, COFFEE)
     (repo / YEAR).chmod(0o640)
+    last = (repo / YEAR).read_bytes()
     if ending == "check":
         monkeypatch.setattr(history, "check_all_now", lambda books: ["biz load: boom"])
     before = os.umask(mask)
@@ -275,14 +276,14 @@ def test_an_undo_keeps_the_mode_of_a_private_ledger(repo, monkeypatch, mask, end
         assert undo(repo, dry_run=False)["written"] is (ending == "success")
     finally:
         os.umask(before)
-    assert (repo / YEAR).stat().st_mode & 0o777 == 0o640
+    assert (repo / YEAR).read_bytes() == (first if ending == "success" else last)
+    assert os.name == "nt" or (repo / YEAR).stat().st_mode & 0o777 == 0o640  # Windows has no such modes.
 
 
-@pytest.mark.skipif(os.name == "nt", reason="a git hook here is a POSIX shell script")
 def test_a_hook_with_a_pattern_still_finds_the_files_of_an_undo(repo, tmp_path):
     add(repo, COFFEE)
     write(repo / ".git/hooks/pre-commit", ("#!/bin/sh\necho \"${GIT_LITERAL_PATHSPECS-none} "
-          f"$(git diff --cached --name-only -- '*.beancount')\" > '{tmp_path / 'seen'}'\n").encode())
+          f"$(git diff --cached --name-only -- '*.beancount')\" > '{(tmp_path / 'seen').as_posix()}'\n").encode())
     (repo / ".git/hooks/pre-commit").chmod(0o755)
     assert undo(repo, dry_run=False)["written"]
     assert (tmp_path / "seen").read_text(encoding="utf-8").strip() == f"none {YEAR}"

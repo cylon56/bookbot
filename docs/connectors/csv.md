@@ -43,7 +43,8 @@ folder, and two exports can overlap.
 Keep the exports out of git: they hold account numbers and every line. `bookbot init` puts `inbox/` (and `data/`,
 `exports/`, `downloads/`, `*.ofx`, `*.qfx`) in `.gitignore`. Check `git status` before a commit.
 
-A glob is exact about case: `*.csv` does not read `Statement.CSV`. A file in the folder of a glob that no glob reads
+A glob is exact about case on macOS and Linux: `*.csv` does not read `Statement.CSV`. On Windows it does. Give both
+cases, as above, and the step works on each system. A file in the folder of a glob that no glob reads
 gets a `NOT READ` alert that names it, so a step never says "0 new" in silence. A PDF or an Excel file in the folder is
 always named, also when the step found a CSV: bookbot does not read them, so download the same days as a CSV.
 
@@ -269,7 +270,8 @@ So compare the new balance with the bank after an import.
 - `NOT MAPPED`: an account key that is not in `accounts` or `ignore_accounts`.
 - `FILE TOO BIG`: a file over `max_file_mb`.
 - `NOT READ`: a file in the folder of a glob that no glob reads. A name in another case (`Statement.CSV` for `*.csv`)
-  is always named, with the glob to add. A PDF, an Excel file and a bank file directly in `inbox/` are always named too.
+  is always named, with the glob to add (not on Windows, where the glob reads it). A PDF,
+  an Excel file and a bank file directly in `inbox/` are always named too.
   Any other file is named only when the step read no file.
 
 The text of each file is saved in the snapshot (`.ingest/raw/<step>/`, mode 0600, not in git). A replay needs no file.

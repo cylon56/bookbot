@@ -75,10 +75,13 @@ UNLOCK_NOTE = ("This takes away only the rules that the lock added: Claude Code 
 
 
 def commit_step(unlock: bool) -> str:
-    """The step after a real lock or unlock: commit the settings, so that changes.undo finds a clean folder."""
+    """The step after a real lock or unlock: commit the settings. changes.undo works before that commit too (it leaves
+    the settings as they are), but it never takes that commit back, so the last change of the books is out of its reach
+    after it."""
     message = "lock-household --unlock" if unlock else "lock-household"
-    return (f'Then commit {SETTINGS} (git add {SETTINGS} && git commit -m "{message}"), so that the books folder '
-            "has no uncommitted change: changes.undo works only on a clean folder.")
+    return (f'Then commit {SETTINGS} (git add {SETTINGS} && git commit -m "{message}"), so that the change is '
+            "saved with the books. changes.undo works before this commit too, and leaves the settings as they are. It "
+            "takes back only the newest commit, and never this one: undo a wrong change of the books first.")
 
 
 def allow_rules() -> list[str]:

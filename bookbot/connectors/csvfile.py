@@ -415,11 +415,12 @@ def unread_documents(root: Path, patterns: list[str]) -> list[str]:
 
 def unread_files(root: Path, patterns: list[str], read_nothing: bool = False) -> list[str]:
     """A NOT READ alert for each folder of a glob that has a file that no glob matches. A file whose name matches a
-    glob in another case (STATEMENT.CSV for *.csv) is always named: that is a mistake, not another file. Any other
-    file is named only when the step read nothing (read_nothing), so that "0 new" is never silent; a folder that
-    other steps share stays quiet when this step found its files. A file of another step is never named, and the
-    globs of all the steps that read the folder are in the text. Dot files are left out, and so are the files of
-    unread_documents. Only globs whose last part is the only part with a wildcard are looked at (not `**`)."""
+    glob in another case (STATEMENT.CSV for *.csv) is always named: that is a mistake, not another file (on Windows
+    the glob reads it, so it is not named there). Any other file is named only when the step read nothing
+    (read_nothing), so that "0 new" is never silent; a folder that other steps share stays quiet when this step found
+    its files. A file of another step is never named, and the globs of all the steps that read the folder are in the
+    text. Dot files are left out, and so are the files of unread_documents. Only globs whose last part
+    is the only part with a wildcard are looked at (not `**`)."""
     mine = _folders(root, patterns)
     every = _folders(root, step_globs(root, patterns))
     alerts = []
@@ -431,7 +432,7 @@ def unread_files(root: Path, patterns: list[str], read_nothing: bool = False) ->
         for path in sorted(folder.iterdir()):
             if path.name.startswith(".") or not path.is_file():
                 continue
-            if any(fnmatch.fnmatchcase(path.name, n) for n in names):
+            if any(fnmatch.fnmatch(path.name, n) for n in names):  # As glob does: on Windows any case matches.
                 continue
             case = _other_case(path.name, names)
             if case is not None:

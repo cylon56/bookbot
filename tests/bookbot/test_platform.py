@@ -341,7 +341,7 @@ def test_stop_group_on_windows_goes_through_the_tree_stop(monkeypatch):
 # The copy when no link can be made (Windows with no Developer Mode)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="makes symlinks")
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
 def test_the_overlay_copies_when_no_link_can_be_made_and_follows_no_nested_link(tmp_path, monkeypatch):
     from bookbot.write import overlay
 

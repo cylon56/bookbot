@@ -308,6 +308,7 @@ file and does not say that everything is back.
 | `BOOKBOT_LEDGER_LOCK_HELD=1` | Set by a parent that holds the ledger lock, for its children. Do not set it by hand: a process that has it writes without the lock. |
 | `BOOKBOT_ESBUILD=<path>` | A local esbuild for the dashboard build, in place of `npx`. |
 | `BOOKBOT_NO_NODE=1` | Tests of bookbot: skip the tests that need Node. |
+| `BOOKBOT_REQUIRE_NODE=1` | Tests of bookbot: a test that would skip because Node, `npx` or esbuild is missing fails. CI sets it on Linux and macOS. |
 | `BOOKBOT_PRIVATE_WORDS=<file>` | The maintainer's pre-push hook (`scripts/hooks/pre-push`): the list of private words. Default: `~/.config/bookbot/private-words.txt`. |
 | `BEANCOUNT_DISABLE_LOAD_CACHE=1` | Beancount's own variable: no load cache. Use it for the first check after an upgrade (see the README). |
 

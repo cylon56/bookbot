@@ -24,10 +24,10 @@ PARSERS = ("ops.py", "doctor.py", "launch.py", "snapshot.py", "mcp/cli.py", "con
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    root = copy_repo(FIXTURE, tmp_path / "repo")
+    (tmp_path / "home").mkdir()
+    root = copy_repo(FIXTURE, tmp_path / "home/repo")  # On Windows a command trusts a folder of the profile only.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-    (tmp_path / "home").mkdir()
     monkeypatch.chdir(root)
     catalog.load_operations(root)
     return root

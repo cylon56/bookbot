@@ -3,9 +3,12 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
+from bookbot import platform
 from bookbot.pipeline import proc
 
 # Helpers that tell whether a process runs.
@@ -122,3 +125,32 @@ def test_stop_group_stops_a_running_group(tmp_path):
     proc.stop_group(p, wait=2)
     assert p.returncode is not None
     assert live_in_group(p.pid) in ([], None)
+
+
+def test_the_pipes_of_a_stopped_process_are_dropped_with_no_wait_for_the_read_of_a_thread():
+    """communicate() of Windows reads in a thread, and a close() waits for that read: a git hook that hangs made
+    bookbot hang too, long after its timeout. The same wait can be made on every system with a thread."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+    reader = threading.Thread(target=child.stdout.read, daemon=True)
+    reader.start()
+    time.sleep(0.3)  # The thread is in its read now.
+    try:
+        started = time.monotonic()
+        platform.drop_pipes(child, "win32")
+        assert time.monotonic() - started < 5 and reader.is_alive()
+    finally:
+        child.kill()
+        child.wait()
+        reader.join(timeout=10)
+    platform.drop_pipes(child, "linux")
+    assert child.stdout.closed
+
+
+def test_a_command_with_no_group_is_killed_with_its_children_on_windows():
+    calls = []
+    child = SimpleNamespace(pid=4321)
+    platform.kill_windows_tree(child, system="linux", run=lambda cmd, **kw: calls.append(cmd))
+    assert calls == []
+    platform.kill_windows_tree(child, system="win32", run=lambda cmd, **kw: calls.append(cmd))
+    assert calls == [platform.taskkill_command(4321)] and calls[0][1:] == ["/T", "/F", "/PID", "4321"]

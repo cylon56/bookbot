@@ -877,7 +877,7 @@ Read `SECURITY.md`. The short form:
 | `{"ok": false, "error": ".../books.yaml: books.personal.mian: Extra inputs are not permitted"}` | A key of `books.yaml` is wrong. The error names it. |
 | `{"ok": false, "error": ".../sources.yaml: steps.0.bogus: Extra inputs are not permitted"}` | A key of `sources.yaml` is wrong. The error names it. |
 | `no books.yaml in ... or above it` | Run the command in the repo, or give `--root`. |
-| `Year 2025 is locked, but its entries changed` | Undo the change (`git checkout -- FILE`). If you approve the change, relock (section 12). |
+| `Year 2025 is locked, but its entries changed` | Look at the change (`git diff -- FILE`), then undo it in that one file (`git checkout -- FILE` throws away every change of it that is not committed). If you approve the change, relock (section 12). |
 | `Balance failed for 'Assets:...': expected X != accumulated Y` | A line is missing, double, or has the wrong sign. Query the account (section 10). |
 | `REFRESH RESULT: FAILED. checks failed: ... Not committed.` | The run put its files back. Run `uv run bookbot check.all` to see the cause. |
 | `... lines of 2026-10 wait for a decision (flag "!"). Decide them first` | Decide the waiting lines (section 9), then lock. |

@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
+from bookbot import platform
 from bookbot.generated import replace_bytes
 from bookbot.security import redact
 
@@ -314,6 +315,7 @@ def english() -> Iterator[None]:
 def run(cmd: list[str], timeout: float, root: Path) -> subprocess.CompletedProcess:
     """Run a git command with a timeout. subprocess.run kills git at the timeout, and a killed git leaves its
     index.lock, which stops every later git command. So ask git to end first (it then takes its locks away).
+    Windows has no such signal: there git and its hooks are killed, and the locks of this git are removed here.
     Raise subprocess.TimeoutExpired, when git is gone."""
     started = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
@@ -321,20 +323,20 @@ def run(cmd: list[str], timeout: float, root: Path) -> subprocess.CompletedProce
     try:
         out, err = proc.communicate(timeout=timeout)
     except BaseException:
+        platform.kill_windows_tree(proc)  # The hooks too: one that goes on could change files that were put back.
         proc.terminate()
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        for pipe in (proc.stdout, proc.stderr):  # A hook that still runs may hold them: do not wait for it.
-            if pipe is not None:
-                pipe.close()
+        platform.drop_pipes(proc)  # A hook that still runs may hold them: do not wait for it.
         if os.name == "nt" or proc.returncode == -9:  # Killed with no goodbye: the lock that it made is nobody's.
-            lock = Path(root) / ".git" / "index.lock"
-            with contextlib.suppress(OSError):
-                if lock.stat().st_mtime >= started:
-                    lock.unlink()
+            folder = Path(root) / ".git"  # A commit of some paths has a second lock, next-index-<pid>.lock.
+            for lock in (folder / "index.lock", *folder.glob("next-index-*.lock")):
+                with contextlib.suppress(OSError):
+                    if lock.stat().st_mtime >= started:
+                        lock.unlink()
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 

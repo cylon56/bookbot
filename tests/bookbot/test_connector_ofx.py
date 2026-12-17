@@ -76,13 +76,21 @@ XML = """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 """
 
 
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def write_sources(root: Path, **options) -> None:
     base = {"files": ["data/inbox/ofx/*.ofx", "data/inbox/ofx/*.qfx"], "out": "home/sync/ofx/{year}.beancount",
             "accounts": {"card-9876": {"account": "Liabilities:Card:Example"},
                          "checking-2222": {"account": "Assets:Bank:Checking"}}}
     step = {"id": "ofx", "name": "OFX downloads", "connector": "ofx", "feeds": ["ofx-home"],
             "writes": ["home/sync/ofx/*.beancount"], "options": {**base, **options}}
-    (root / "sources.yaml").write_text(yaml.safe_dump({
+    write(root / "sources.yaml", yaml.safe_dump({
         "pipeline": {"log": "log.beancount", "retry_wait": 0}, "steps": [step],
         "sources": [{"id": "ofx-home", "name": "OFX", "book": "home", "files": ["home/sync/ofx/*.beancount"]}]}))
 
@@ -92,9 +100,9 @@ def repo(tmp_path):
     load_operations(tmp_path)
     root = copy_repo(FIXTURES / "bookbot_repo", tmp_path / "repo")
     main = root / "home" / "main.beancount"
-    main.write_text(main.read_text() + 'include "ledger/ofx-accounts.beancount"\ninclude "sync/ofx/*.beancount"\n')
-    (root / "home" / "ledger" / "ofx-accounts.beancount").write_text("".join(f"2026-01-01 open {a}\n" for a in OPENS))
-    (root / ".gitignore").write_text(".ingest/\n*.picklecache\n")
+    write(main, read(main) + 'include "ledger/ofx-accounts.beancount"\ninclude "sync/ofx/*.beancount"\n')
+    write(root / "home" / "ledger" / "ofx-accounts.beancount", "".join(f"2026-01-01 open {a}\n" for a in OPENS))
+    write(root / ".gitignore", ".ingest/\n*.picklecache\n")
     write_sources(root)
     return root
 
@@ -148,7 +156,7 @@ EXPECTED_CARD = f'''2026-12-02 ! "CORNER MARKET #12"
 def test_an_ofx_1_card_statement_gives_exactly_this_text(repo):
     drop(repo, "card.qfx", SGML)
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert text.split("\n\n", 1)[1] == EXPECTED_CARD
     assert r.report["new"] == 5 and r.report["balances_ok"] == 1
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
@@ -157,7 +165,7 @@ def test_an_ofx_1_card_statement_gives_exactly_this_text(repo):
 def test_an_ofx_2_bank_statement_and_a_second_download_give_no_duplicate(repo):
     drop(repo, "bank.ofx", XML)
     first = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert '"CITY POWER BILL"' in text and '"ofx:checking-2222/K-77"' in text and '"CHECK 1042"' in text
     # The book has 8355.35 at the start of the month: 8355.35 - 60.00 - 120.00 = 8175.35.
     assert "balance Assets:Bank:Checking" in text and first.report["balances_ok"] == 1
@@ -169,7 +177,7 @@ def test_an_ofx_2_bank_statement_and_a_second_download_give_no_duplicate(repo):
 def test_the_full_account_number_is_not_in_the_ledger(repo):
     drop(repo, "card.qfx", SGML)
     run(repo)
-    assert "4000000000009876" not in (repo / OUT).read_text()
+    assert "4000000000009876" not in read(repo / OUT)
 
 
 def test_an_unknown_account_and_an_error_status_are_alerts(repo):

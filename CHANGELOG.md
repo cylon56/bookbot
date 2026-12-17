@@ -3,6 +3,92 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## Unreleased
+
+For a household: an import, a rule, an undo and a relock do what they say or change nothing, the confirmation question
+is easier to read and harder to fake, and CI on Windows runs what a household uses. No new dependency. The lock
+digests, the snapshot digests and the run log text did not change, and neither did the import-id of any line: a file
+that 0.6.0 imported adds no line.
+
+Changes that a repo must act on:
+
+- **No command takes a shortened flag.** `--no-dry` was read as `--no-dry-run`, and so got past the deny rules of
+  Claude Code. Each command, and each module that runs with `python -m`, now stops with exit 2 at a short form. Write
+  the whole flag in your scripts (`--year`, not `--yea`).
+- **The confirmation question has a new order.** The word to type comes right after the dry run. The tool, the
+  arguments and the digest follow under "Details, for checking". Update a test of your repo that matches the text.
+- **`payee_exact` also matches the description of a line that has no payee** (many banks give none). Before, such a
+  rule never matched. Look at your `payee_exact` rules: one that did nothing can now book lines.
+- **New deny rules for `.claude/settings.json`.** `bookbot init` writes them in a new repo. Add them to an existing
+  one: `Bash(*bookbot.snapshot*)`, `Bash(*bookbot.connectors.run*)`, `PowerShell(*bookbot.snapshot*)` and
+  `PowerShell(*bookbot.connectors.run*)`. Both modules write with no `--no-dry-run`.
+- **Run `bookbot mcp lock-household --no-dry-run` again in a folder that is locked.** The lock now also blocks
+  `Artifact`, `SendUserFile` and `RemoteTrigger`, which can carry the books off the computer. `bookbot doctor` says
+  when a lock lacks them.
+- **A refresh whose commit fails puts its files back,** and so does one whose `pre_commit` command fails. Before, the
+  imported lines stayed in the work tree. The steps of that run are `failed` in the run log, so the next run reads the
+  same lines. `pipeline.execute --commit` in a folder that is not a git repo runs nothing and says why.
+- **A CSV file that can be read in two ways is refused as a whole** (`CSV QUOTE`): a quote mark out of place, a quote
+  mark in the name of a column that the step uses, or a row with more cells than the file is wide. Before, rows could
+  be lost, or an amount cut at its comma, with no alert. The alert names the line and says what to do. Some files that
+  0.6.0 took are refused now. Harmless marks, such as `="0012"`, import as before. docs/connectors/csv.md has the
+  rules, and the cases that nobody can see in the file: compare the balance with the bank after an import.
+- **Lines and balances dated more than 60 days after today are not imported** (`FUTURE DATE`). Check `date_format`.
+
+Security:
+
+- Text of a bank cannot end its quotation in the confirmation question, and a hidden character in it shows as an
+  escape such as `\u202e`. A long line in it keeps its date, its account and its amount.
+- `lock-household` warns of an `Elicitation` hook, which can answer the question in place of the person.
+- On Windows, a client that cannot ask gets a command with the names of the inputs, not their values.
+
+Imports and rules:
+
+- Imported text loses its invisible, bidirectional and private-use characters. The import-ids do not depend on that.
+- A CSV row is named in `BAD ROWS`, and not imported, when a quote mark is in the cell that decides its sign or its
+  pending state, or changes the answer of `skip_when` or `only_when`. A damaged row that a filter leaves out is named
+  too.
+- A PDF, an Excel file, and a bank file directly in `inbox/` are always named (`NOT READ`). A long id of a CSV is
+  never shortened, so two lines cannot get one id.
+- On Windows, `*.csv` also reads `Statement.CSV`, and bookbot no longer says that such a file was not read.
+- `rules.add` takes an open `Assets:Transfers:...` account, and refuses the texts that stand for "no description".
+- `connectors.peek` names Excel files, notes `CSV QUOTE` and `FUTURE DATE`, and hides a header name that does not look
+  like one.
+
+Undo, locks and commits:
+
+- `changes.undo` works while `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json` or `opencode.json`
+  has a change that is not committed, for example right after `lock-household`, and leaves that file as it is. It no
+  longer runs `git reset --hard`. Its preview names the entries in words ("undo: Coffee, $4.00, Dec 12").
+- `periods.lock --relock` works when one change broke the lock of a month and of its year.
+- One plain sentence says why git refused a commit. An edit or an undo whose git is stopped at its timeout
+  leaves no `index.lock`. On Windows, a git hook that hangs no longer keeps bookbot waiting after that timeout.
+- After a failed refresh, a newer save of a file that no step may write is kept in `<state_dir>/kept/`, and an alert
+  names it. A failed refresh and an undo keep the modes of the files.
+- A `lock-household` that stops in the middle leaves no lock that `--unlock` cannot take away.
+- An entry with an odd character (U+2028, U+0085, a form feed) can be edited, split, undone and relocked.
+
+Checks, views and setup:
+
+- `bookbot doctor` also checks the git repo, the git name and email, signed commits, `fava-dashboards`, the household
+  lock and prices that no snapshot seals. Its fixes for uv, git and the PATH are right on Windows. It no longer
+  suggests `git checkout -- books`, which deletes work.
+- `check.all` names a ledger file that was saved as "UTF-8 with BOM", and says how to fix it. A BOM in a settings file
+  does no harm, and no longer hides a hook from the warning.
+- `bookbot view` stops at today. `export.summary` refuses `--since` and `--until` before 1900.
+- `books_list` and `snapshot_check` need no question in a locked folder.
+- `bookbot init --name` refuses the device names of Windows (`con`, `nul`, `com1`, ...).
+- An amount, a date or an account next to a payee such as `PASSWORD:` is no longer shown as `***`.
+- The Fava endpoint answers 400, not 500, when `input` is not a JSON object.
+
+Tests and CI:
+
+- The Windows job also runs `bookbot view`, `export`, `shortcut` and `lock-household`, the CSV, OFX and QIF imports,
+  the new tests of this version, and a household from `init --household` to a committed import. Native Windows stays
+  provisional until a person has used it on a real PC.
+- `BOOKBOT_REQUIRE_NODE=1` makes a test fail that would skip because Node, `npx` or esbuild is missing. The Linux and
+  macOS jobs set it.
+
 ## 0.6.0 (2026-12-14)
 
 Cross-platform support (macOS, Linux, and **provisional native Windows** — core suite and `connectors.peek` tested

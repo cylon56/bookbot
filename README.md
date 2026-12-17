@@ -174,7 +174,7 @@ Ctrl-C stops Fava.
 
 ```
 bookbot check.all        # "ok": false. The error names the entry and the relock command.
-git checkout -- books    # undo the edit
+git checkout -- books/personal/years/2024.beancount    # undo the edit of this one file
 bookbot check.all        # "ok": true again
 ```
 

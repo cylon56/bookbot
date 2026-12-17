@@ -5,6 +5,7 @@ import ast
 import os
 import re
 import subprocess
+from typing import NoReturn
 
 import pytest
 from beancount import loader
@@ -17,18 +18,25 @@ IMPORT_RE = re.compile(r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""
 NAMES = ["Overview", "Net worth", "Spending", "Income and expenses", "Cash and cards", "Review"]
 
 
+def _no_node(why: str = "npx or esbuild is not available here") -> NoReturn:
+    """Skip, or fail with BOOKBOT_REQUIRE_NODE=1 (the CI jobs that have Node): no such test is skipped unseen."""
+    if os.environ.get("BOOKBOT_REQUIRE_NODE") == "1":
+        pytest.fail(f"BOOKBOT_REQUIRE_NODE=1, but {why}")
+    pytest.skip(why)
+
+
 def _esbuild_or_skip():
     """Skip when no esbuild can run: no npx (and no local esbuild of BOOKBOT_ESBUILD), or BOOKBOT_NO_NODE is set."""
     if os.environ.get("BOOKBOT_NO_NODE"):
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     npx = build.find_npx()
     try:
         probe = subprocess.run([*build.esbuild_command(npx), "--version"], capture_output=True, text=True, timeout=60,
                                env=build.node_env(npx), check=False)
     except (OSError, FileNotFoundError):
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     if probe.returncode != 0:
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
 
 
 def test_the_bundle_is_one_file_for_fava_dashboards():

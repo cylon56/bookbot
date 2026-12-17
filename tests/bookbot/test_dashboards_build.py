@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -17,18 +18,25 @@ KIT = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo" / "kit"
 IMPORT_RE = re.compile(r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
 
 
+def _no_node(why: str = "npx or esbuild is not available here") -> NoReturn:
+    """Skip, or fail with BOOKBOT_REQUIRE_NODE=1 (the CI jobs that have Node): no such test is skipped unseen."""
+    if os.environ.get("BOOKBOT_REQUIRE_NODE") == "1":
+        pytest.fail(f"BOOKBOT_REQUIRE_NODE=1, but {why}")
+    pytest.skip(why)
+
+
 def _npx_or_skip():
     """Skip when no esbuild can run: no npx (and no local esbuild of BOOKBOT_ESBUILD), or BOOKBOT_NO_NODE is set."""
     if os.environ.get("BOOKBOT_NO_NODE"):
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     npx = build.find_npx()
     try:
         probe = subprocess.run([*build.esbuild_command(npx), "--version"], capture_output=True, text=True, timeout=60,
                                env=build.node_env(npx), check=False)
     except OSError:
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     if probe.returncode != 0:
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     return npx
 
 
@@ -164,7 +172,7 @@ def test_the_render_check_names_query_rows_that_are_arrays(tmp_path, rows, array
 
     node = shutil.which("node")
     if node is None or os.environ.get("BOOKBOT_NO_NODE"):
-        pytest.skip("node is not available here")
+        _no_node("node is not available here")
 
     class Fava(http.server.BaseHTTPRequestHandler):
         def do_GET(self):

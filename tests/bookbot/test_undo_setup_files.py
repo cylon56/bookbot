@@ -52,10 +52,12 @@ def repo(tmp_path):
     for name in SETUP:
         write(root / name, b"{}\n")
     git(root, "init", "-q")
+    empty_excludes = tmp_path / "empty-excludes"
+    empty_excludes.write_bytes(b"")
     git(root, "config", "user.name", "t")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "core.autocrlf", "false")
-    git(root, "config", "core.excludesfile", os.devnull)
+    git(root, "config", "core.excludesfile", str(empty_excludes))
     commit_all(root, "start")
     return root
 

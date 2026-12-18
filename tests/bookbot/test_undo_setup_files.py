@@ -55,6 +55,7 @@ def repo(tmp_path):
     git(root, "config", "user.name", "t")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "core.autocrlf", "false")
+    git(root, "config", "core.excludesfile", os.devnull)
     commit_all(root, "start")
     return root
 

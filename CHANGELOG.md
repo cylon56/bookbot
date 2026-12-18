@@ -3,14 +3,14 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
-## Unreleased
+## 0.6.1 (2026-12-17)
 
-For a household: an import, a rule, an undo and a relock do what they say or change nothing, the confirmation question
-is easier to read and harder to fake, and CI on Windows runs what a household uses. A demo household, plainer
-dashboards and `bookbot view`, a bank added without the lock taken away (`sources.add`), and warnings before a
-doubtful entry. No new dependency. The lock
-digests, the snapshot digests and the run log text did not change, and neither did the import-id of any line: a file
-that 0.6.0 imported adds no line.
+0.6.1 makes the household kit of 0.6.0 ready to show to a person who has never used a terminal. An import, a rule, an
+undo and a relock do what they say or change nothing; the confirmation question is easier to read and harder to fake;
+CI on Windows runs what a household uses. A demo household, plainer dashboards and `bookbot view`, a bank added
+without the lock taken away (`sources.add`), a way to find bank files and receipts, and measured advice on which
+Claude model to use. No new dependency. The lock digests, the month digests of the snapshot and the run log text did
+not change, and neither did the import-id of any line: a file that 0.6.0 imported adds no line.
 
 Changes that a repo must act on:
 
@@ -25,8 +25,10 @@ Changes that a repo must act on:
   one: `Bash(*bookbot.snapshot*)`, `Bash(*bookbot.connectors.run*)`, `PowerShell(*bookbot.snapshot*)` and
   `PowerShell(*bookbot.connectors.run*)`. Both modules write with no `--no-dry-run`.
 - **Run `bookbot mcp lock-household --no-dry-run` again in a folder that is locked.** The lock now also blocks
-  `Artifact`, `SendUserFile` and `RemoteTrigger`, which can carry the books off the computer. `bookbot doctor` says
-  when a lock lacks them.
+  `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and `PushNotification`, which can carry the books off
+  the computer or to another session, and it lets the new read tool `inbox_status` run with no question. It keeps the
+  record of the first lock, so `--unlock` still gives back the settings of before. `bookbot doctor` says when a lock
+  lacks a rule of this version.
 - **A refresh whose commit fails puts its files back,** and so does one whose `pre_commit` command fails. Before, the
   imported lines stayed in the work tree. The steps of that run are `failed` in the run log, so the next run reads the
   same lines. `pipeline.execute --commit` in a folder that is not a git repo runs nothing and says why.
@@ -39,8 +41,9 @@ Changes that a repo must act on:
 - **Refresh `dashboards.tsx` of a book made by an older bookbot**: a book keeps its own copy. docs/dashboards.md
   ("Refresh the pages after an update of bookbot") says how, without losing a custom page.
 - **`bookbot init` ends with a summary in plain words.** A script that reads its JSON must pass `--json`.
-- **A new confirm word, `SOURCE`, for the new write tool `sources_add`.** A host whose MCP server keeps a hand-written
-  `TOOL_KINDS` table adds `sources_add: confirm` (or merges `bookbot.mcp.tools.tool_kinds`).
+- **A new confirm word, `SOURCE`, for the new write tool `sources_add`, and a new read tool, `inbox_status`.** A host
+  whose MCP server keeps a hand-written `TOOL_KINDS` table adds `sources_add: confirm` and `inbox_status: read` (or
+  merges `bookbot.mcp.tools.tool_kinds`).
 - **`sources` and `inbox` are namespaces of bookbot now.** A plugin of either name does not load, and an operation of a
   repo in them gets a warning: rename it (`<your package>.<name>`).
 - **The question of `tx.add`, `tx.edit` and `review.decide` can end with `Note:` lines** (the warnings below). A test of
@@ -73,6 +76,16 @@ A household:
   nothing.
 - Dashboards: each row of a table has its own id, so both postings of a split receipt show; a new book with no
   transaction shows a calm sentence, not a red error.
+- `inbox.status` (MCP `inbox_status`, read only): for each bank file step, the last day that the books have, the
+  recent months with no line ("a quiet month, or a missing file"), and the files in `inbox/` that wait, that cannot
+  be read, or that no step reads. It shows no payee, amount or account number, and a file name only when its form is
+  plain (export words, a date, at most four digits); any other name shows as "(name hidden N)". The file list of the
+  `sources.add` preview does the same. `connectors.peek` shows names as they are: rename a file whose name holds an
+  account number.
+- The household skill `/books-find-records` and docs/finding-records.md: four ways to find statements and receipts
+  (Downloads, Google Drive, email, Claude in Chrome), who does what, the hard limits, and the risks in plain words.
+- The household skills: a yes approves only the preview that was shown, and a new bank goes through `sources_add`,
+  never through an edit of `sources.yaml`. A book keeps its old skills until `bookbot init` writes them again.
 - `bookbot view`: a card with a credit reads "In your favor"; names keep their form; dates do not wrap; money that is
   not sorted yet is shown apart; the largest expenses are grouped by payee; no "$0.00 of taxes"; on a phone only a
   table scrolls; in print each chart has its numbers. A `BALANCE DRIFT` from a missing starting balance asks for it.
@@ -116,11 +129,22 @@ Checks, views and setup:
 - An amount, a date or an account next to a payee such as `PASSWORD:` is no longer shown as `***`.
 - The Fava endpoint answers 400, not 500, when `input` is not a JSON object.
 
+Docs:
+
+- docs/demo-household.md: a one-page rehearsal of the household demo (the commands, what to say, what appears, what to
+  do when it does not), with a hands-on checklist for Windows.
+- docs/agents.md, "Which Claude model for a household": a measured comparison of Sonnet and Opus at several efforts
+  (120 runs, a small sample). Sonnet at its usual effort is the default; either works.
+- The install lines name `--python 3.13` on every system: with a newer Python, uv builds Beancount from source, which
+  fails on most computers.
+
 Tests and CI:
 
 - The Windows job also runs `bookbot view`, `export`, `shortcut` and `lock-household`, the CSV, OFX and QIF imports,
-  the new tests of this version, and a household from `init --household` to a committed import. Native Windows stays
-  provisional until a person has used it on a real PC.
+  `sources.add`, the new tests of this version, and a household from `init --household` to a committed import. Fava
+  itself, SimpleFIN and the Node build of the dashboards do not run there. Native Windows stays provisional until a
+  person has used it on a real PC.
+- `scripts/household_bench/`: the harness of the model comparison and of the cold start (not in the package).
 - `BOOKBOT_REQUIRE_NODE=1` makes a test fail that would skip because Node, `npx` or esbuild is missing. The Linux and
   macOS jobs set it.
 

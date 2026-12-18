@@ -111,10 +111,12 @@ token in a terminal (`bookbot simplefin.claim --step bank`, then with `--no-dry-
   (Claude)" and "My Books (Dashboards)" on the Desktop.
 - The last step of a household setup: the owner runs `bookbot mcp lock-household`, then with `--no-dry-run`, and
   restarts Claude Code. It denies `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`,
-  `EnterWorktree`, `Artifact`, `SendUserFile` and `RemoteTrigger` in this folder. It does not cover Claude Code's read
-  tools, other MCP servers or connectors, or the computer itself. To add a bank later: `bookbot mcp lock-household
-  --unlock --no-dry-run`, the setup, then lock again. If you cannot run a command now, the lock is on: say so, and
-  give the owner these steps.
+  `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and `PushNotification` in this folder.
+  It does not cover Claude Code's read tools, other MCP servers or connectors, or the computer itself. To add a bank
+  or card later, with the lock on: the MCP tool `sources_add` (`/books-import`) for a csv file that a preset reads,
+  or an ofx or qif file; the owner types SOURCE. A CSV that no preset reads, or a file with several accounts, stays a
+  setup task: `bookbot mcp lock-household --unlock --no-dry-run`, the setup, then lock again. If you cannot run a
+  command now, the lock is on: say so, and give the owner these steps.
 
 ## The MCP server does not connect
 

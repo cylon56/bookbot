@@ -60,7 +60,7 @@ You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `
 
 ## 2. Install
 
-You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.6.0, or WSL),
+You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.6.1, or WSL),
 [uv](https://docs.astral.sh/uv/) and git.
 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
@@ -70,11 +70,13 @@ The simple way: install bookbot as a tool. It puts `bookbot`, `bookbot-mcp`, `fa
 on your PATH:
 
 ```
-uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
+uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
 ```
 
-Then run each command of this guide with no `uv run` in front.
+`--python 3.13` makes uv use a Python with Beancount wheels, so it builds nothing. Without it, uv may pick a newer
+Python, and building Beancount then fails on most computers. Then run each command of this guide with no `uv run` in
+front.
 
 This guide uses the other way: the repo is a uv project. Then `uv.lock` pins the version of bookbot in the repo, and
 your own operations (books.yaml `operations`) can import bookbot:
@@ -83,7 +85,8 @@ your own operations (books.yaml `operations`) can import bookbot:
 mkdir ~/books && cd ~/books
 git init
 uv init --bare --name books --python 3.11.5
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
+uv python pin 3.13
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
 ```
 
 The extras: `fava` for the Bookbot page, `mcp` for the MCP server. In a uv project, run each command with `uv run`.

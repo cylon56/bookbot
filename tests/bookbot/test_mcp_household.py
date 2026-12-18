@@ -214,6 +214,19 @@ def test_the_note_of_the_lock_names_every_denied_tool():
     assert set(re.findall(r"`([A-Za-z]+)`", sent)) <= set(household.DENY)
 
 
+def test_the_setup_skill_names_every_denied_tool_and_adds_a_bank_with_sources_add():
+    """The skill that init writes: its lock sentence lists DENY exactly, and a new bank goes through sources_add (word
+    SOURCE) with the lock on; only a CSV that no preset reads needs --unlock."""
+    import re
+
+    skill = " ".join((DOCS / "bookbot/starter/files/books-setup-skill.md").read_text(encoding="utf-8").split())
+    listed = skill.split("restarts Claude Code. It denies ", 1)[1].split(" in this folder.", 1)[0]
+    assert re.findall(r"`([A-Za-z]+)`", listed) == list(household.DENY)
+    later = skill.split("To add a bank or card later, with the lock on: ", 1)[1].split("If you cannot run", 1)[0]
+    assert "`sources_add`" in later and "types SOURCE" in later
+    assert later.index("A CSV that no preset reads") < later.index("lock-household --unlock --no-dry-run")
+
+
 def test_the_warnings_on_browser_agents_stay_at_least_as_strong():
     setup_doc = " ".join((DOCS / "docs/setup-with-claude.md").read_text(encoding="utf-8").split())
     for words in ("**Never use a browser for the person's bank or SimpleFIN sign-in,** and never pair a browser agent",

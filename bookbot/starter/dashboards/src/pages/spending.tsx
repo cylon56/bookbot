@@ -1,10 +1,12 @@
 // Spending: by category and month, this year against last year, and the largest expenses of the month.
 // Spending is all of Expenses except NOT_SPENDING (taxes), see data.tsx.
 import {
-  MUTED, NEUTRAL, PALETTE, addMonths, card, cardRow, emptyChart, emptyTable, entryUrl, linkCell, money, monthChart,
+  MUTED, NEUTRAL, PALETTE, addMonths, card, cardRow, empty, emptyChart, emptyTable, entryCell, money, monthChart,
   monthName, monthShort, monthsFrom, signColor, table,
 } from "@kit";
-import { TOP_CATEGORIES, flowRows, largestExpenses, monthTotals, spendingByCategory, thisMonth } from "./data";
+import {
+  NOTHING_YET, TOP_CATEGORIES, flowRows, largestExpenses, monthTotals, newestEntry, spendingByCategory, thisMonth,
+} from "./data";
 
 const firstMonth = (rows, now) => (rows.length ? rows.map((r) => r.month).sort()[0] : now);
 
@@ -15,7 +17,8 @@ const cards = {
   width: "100%",
   spec: async ({ ledger }) => {
     const m = money(ledger.ccy);
-    const rows = await flowRows(ledger);
+    const [rows, newest] = await Promise.all([flowRows(ledger), newestEntry(ledger)]);
+    if (!newest) return empty(NOTHING_YET);
     const now = thisMonth(ledger);
     const first = firstMonth(rows, now);
     const before = monthsFrom(addMonths(now, -12), addMonths(now, -1)).filter((x) => x >= first);
@@ -83,7 +86,8 @@ const yearVsYear = {
       grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: MUTED } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
-      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
+      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis, hideOverlap: true },
+               splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
       yAxis: { type: "category", data: shown.map((c) => c.category), axisLabel: { color: MUTED } },
       series: [
         { name: `${year}${span}`, type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
@@ -104,7 +108,7 @@ const largest = {
     const rows = await largestExpenses(ledger, now, 12);
     if (!rows.length) return emptyTable(`No spending in ${monthName(now)}.`);
     return table([
-      { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
       { field: "account", headerName: "Category", flex: 1, minWidth: 140, valueFormatter: (v) => String(v).split(":").slice(1).join(":") },
       { field: "amount", headerName: "Amount", width: 110, align: "right", headerAlign: "right", valueFormatter: (v) => m.full(v) },

@@ -50,12 +50,14 @@ filter keeps.
   price on or before the end of each month (a `price` entry, either way round). A commodity with no such price is
   left out, and the Net worth page names it ("Not counted"). An income or expense line is converted at the price of
   its own date. A line in a commodity with no price is left out.
-- A new book with no transaction yet: the Dashboards page shows an error of fava-dashboards ("no transactions
-  found"), and the render check (`python -m bookbot.dashboards.render`) cannot run. That is expected: it goes away
-  with the first import. After that, a panel with no data shows "No entries yet" (or the like). The error comes from
-  fava-dashboards itself (2.1.0: its `v2_ledger` endpoint, `get_ledger_duration`, in Python), before
-  `dashboards.tsx` runs, so the starter pages cannot catch it. `bookbot fava` sees an empty book: it opens the main
-  page of Fava instead and says "No transactions yet — import your first statement to see your dashboards."
+- A new book with no transaction yet: each page says so in a calm sentence ("No transactions yet. Import your first
+  statement to see your numbers here."). fava-dashboards itself (2.1.0: its `v2_ledger` endpoint) answers such a book
+  with an error, "no transactions found". It loads `dashboards.tsx` before it asks, so the starter pages put a book
+  that begins and ends today in place of that one answer. Every other error still shows. `bookbot fava` sees an empty
+  book too: it opens the main page of Fava and says "No transactions yet — import your first statement to see your
+  dashboards."
+- A table has one row for each posting. A receipt that is split over two categories is two rows, each with its own
+  amount, and the date of both opens the same entry.
 
 ## Custom pages (no code)
 
@@ -172,6 +174,24 @@ panel that fails (an error, a rejected query, NaN, "undefined"):
 ```
 python -m bookbot.dashboards.render --book books/personal/main.beancount
 ```
+
+### Refresh the pages after an update of bookbot
+
+A new version of bookbot does not change the `dashboards.tsx` of a book that is there already: the book keeps its own
+copy. To get the newer pages:
+
+1. Commit the books folder, so that you can go back. If you edited `dashboards.tsx` by hand, keep a copy: step 2
+   replaces those edits, and you bring them back yourself.
+2. Copy the pages of the installed bookbot over the copy in the book. In the books folder, with the Python that has
+   bookbot:
+
+   ```
+   python -c "import shutil, bookbot.starter as s; shutil.copyfile(s.DASHBOARDS, 'books/personal/dashboards.tsx')"
+   ```
+
+3. If you have custom pages (`custom-dashboards.yaml`, next to it), save one of them again with `dashboards.save`. The
+   yaml holds all of them and did not change, and a save writes every page of it into the new file.
+4. Reload the page in the browser, and commit.
 
 To turn the dashboards off, remove the `fava-extension` line from the main file.
 

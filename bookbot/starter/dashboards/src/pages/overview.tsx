@@ -1,10 +1,13 @@
 // Overview: the state of the book on one page.
 import {
   ATTENTION, BAD, GOOD, INK, MUTED, NEUTRAL, PALETTE, addMonths, card, cardRow, dashboardUrl, dateName, daysSince,
-  emptyChart, emptyTable, entryUrl, esc, linkCell, money, monthChart, monthName, monthShort, monthsFrom, pct, plural,
+  empty, emptyChart, emptyTable, entryCell, esc, money, monthChart, monthName, monthShort, monthsFrom, pct, plural,
   signColor, table,
 } from "@kit";
-import { balanceMonths, flowRows, largestExpenses, monthTotals, newestEntry, spendingByCategory, thisMonth, waitingLines } from "./data";
+import {
+  NOTHING_YET, balanceMonths, flowRows, largestExpenses, monthTotals, newestEntry, spendingByCategory, thisMonth,
+  waitingLines,
+} from "./data";
 
 // The 12 months before this month (only those in the book).
 function lastYear(ledger, first) {
@@ -21,6 +24,7 @@ const cards = {
     const m = money(ledger.ccy);
     const now = thisMonth(ledger);
     const [nw, rows, waiting, newest] = await Promise.all([balanceMonths(ledger), flowRows(ledger), waitingLines(ledger), newestEntry(ledger)]);
+    if (!newest) return empty(NOTHING_YET);
     const first = rows.length ? rows.map((r) => r.month).sort()[0] : now;
     const before = lastYear(ledger, first);
     const window12 = [...before.slice(-11), now];
@@ -74,10 +78,11 @@ const cards = {
       note: waiting.length ? `${plural(waiting.length, "line")} wait for a category` : "Nothing waits",
     });
 
-    const age = newest ? daysSince(newest) : null;
+    const age = daysSince(newest);
     const newestCard = card({
-      label: "Newest entry", value: newest ? dateName(newest) : "–", color: INK,
-      note: age == null ? "No entries yet" : `<span style="color:${age > 14 ? ATTENTION : MUTED}">${age <= 0 ? "today" : `${plural(age, "day")} ago`}</span>`,
+      label: "Newest entry", value: dateName(newest), color: INK,
+      note: `<span style="color:${age > 14 ? ATTENTION : MUTED}">${age <= 0 ? "today" : `${plural(age, "day")} ago`}`
+        + "</span>",
     });
     return cardRow(netCard, spendCard, incomeCard, rateCard, waitCard, newestCard);
   },
@@ -152,7 +157,8 @@ const byCategory = {
       grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: MUTED } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
-      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
+      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis, hideOverlap: true },
+               splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
       yAxis: { type: "category", data: shown.map((c) => c.category), axisLabel: { color: MUTED } },
       series: [
         { name: monthName(now), type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] }, barGap: "10%" },
@@ -173,7 +179,7 @@ const largest = {
     const rows = await largestExpenses(ledger, now, 8);
     if (!rows.length) return emptyTable(`No spending in ${monthName(now)}.`);
     return table([
-      { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
       { field: "account", headerName: "Category", flex: 1, minWidth: 140, valueFormatter: (v) => String(v).split(":").slice(1).join(":") },
       { field: "amount", headerName: "Amount", width: 110, align: "right", headerAlign: "right", valueFormatter: (v) => m.full(v) },

@@ -9,8 +9,8 @@
 // newest transaction; a category is the next part of the account below the account of the panel. A posting with no
 // price in the operating currency is left out, and the panel says so (the same words as the dry run).
 import {
-  MUTED, NEUTRAL, PALETTE, addMonths, cachedQuery, card, cardRow, emptyChart, emptyTable, entryUrl, esc,
-  linkCell, money, monthChart, monthName, monthShort, monthsFrom, once, plural, str, table,
+  MUTED, NEUTRAL, PALETTE, addMonths, cachedQuery, card, cardRow, emptyChart, emptyTable, entryCell, esc,
+  money, monthChart, monthName, monthShort, monthsFrom, once, plural, str, table,
 } from "@kit";
 import { newestEntry } from "./data";
 
@@ -85,7 +85,7 @@ const rootRows = once(async (ledger, root) => {
     WHERE account ~ '^${root}:'`);
   const sign = CREDIT_ROOTS.includes(root) ? -1 : 1;
   return rows.filter((r) => typeof r.n === "number" && isFinite(r.n)).map((r) => ({
-    id: r.id, date: String(r.date), month: String(r.date).slice(0, 7), payee: r.payee || "",
+    entry: r.id, date: String(r.date), month: String(r.date).slice(0, 7), payee: r.payee || "",
     narration: r.narration || "",
     tags: Array.isArray(r.tags) ? r.tags.map(String) : r.tags && typeof r.tags === "object" ? Object.keys(r.tags) : [],
     account: String(r.account), priced: r.c === ccy, currency: String(r.c), value: r.c === ccy ? sign * r.n : 0,
@@ -289,9 +289,10 @@ function topExpenses(panel) {
         return emptyTable(`No entries in ${windowLabel(panel.window, now)}.` + (note ? ` ${note}.` : ""));
       }
       // The note on unpriced postings is a last row with no date, no account and no amount.
-      const shown = note ? [...top, { id: "", date: "", payee: note, narration: "", account: "", value: null }] : top;
+      const last = { entry: "", date: "", payee: note, narration: "", account: "", value: null };
+      const shown = note ? [...top, last] : top;
       return table([
-        { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => (r.id ? entryUrl(r.id) : "")) },
+        { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
         { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
         { field: "account", headerName: "Account", flex: 1, minWidth: 140 },
         { field: "value", headerName: "Amount", width: 110, align: "right", headerAlign: "right",

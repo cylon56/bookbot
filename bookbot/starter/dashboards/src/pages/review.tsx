@@ -1,8 +1,8 @@
 // Review: the lines that wait for a decision of the owner (the flag "!", or an Uncategorized account), with a link to
 // each one in Fava's journal. A line leaves this list when its category is set and its flag is "*".
 import {
-  ATTENTION, GOOD, MUTED, accountUrl, card, cardRow, colorCell, dateName, emptyTable, entryUrl, esc, journalUrl,
-  linkCell, money, plural, table,
+  ATTENTION, GOOD, MUTED, accountUrl, card, cardRow, colorCell, dateName, emptyTable, entryCell, esc, journalUrl,
+  money, plural, table,
 } from "@kit";
 import { WAITING_FLAG, uncategorizedTotals, waitingLines } from "./data";
 
@@ -19,12 +19,14 @@ const cards = {
     const flagged = lines.filter((l) => l.flag === WAITING_FLAG).length;
     const oldest = lines.length ? lines[lines.length - 1].date : "";
     const totalCards = totals.filter((t) => Math.abs(t.value) >= 0.005).map((t) => card({
-      label: t.account, value: m.short(Math.abs(t.value)), color: ATTENTION, href: accountUrl(ledger, t.account),
+      label: t.value > 0 ? "Not sorted: money out" : "Not sorted: money in", value: m.short(Math.abs(t.value)),
+      color: ATTENTION, href: accountUrl(ledger, t.account),
       note: `${t.value > 0 ? "Spent" : "Received"}, not yet put in a category`,
     }));
     return cardRow(
       card({ label: "Lines to decide", value: String(lines.length), color: lines.length ? ATTENTION : GOOD,
-             note: lines.length ? `${plural(flagged, "line")} flagged ${esc(WAITING_FLAG)}` : "Nothing waits. All lines have a category.",
+             note: lines.length ? `${plural(flagged, "line")} marked ${esc(WAITING_FLAG)} (waiting)`
+               : "Nothing waits. All lines have a category.",
              href: lines.length ? journalUrl(ledger, `flag:"${WAITING_FLAG}"`) : "" }),
       card({ label: "Oldest waiting line", value: oldest ? dateName(oldest) : "–", color: oldest ? ATTENTION : MUTED,
              note: oldest ? "The line that has waited longest" : "None" }),
@@ -42,11 +44,11 @@ const list = {
     const m = money(ledger.ccy);
     const lines = await waitingLines(ledger);
     if (!lines.length) {
-      return emptyTable(`No line waits. A line waits when its transaction has the flag ${WAITING_FLAG} or it posts to an Uncategorized account.`);
+      return emptyTable("Nothing waits. A line shows up here when bookbot does not know its category.");
     }
     const color = colorCell((r, v) => (v < 0 ? "" : GOOD));
     return table([
-      { field: "date", headerName: "Date", width: 110, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 110, renderCell: entryCell() },
       { field: "flag", headerName: "Flag", width: 60 },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 140, valueGetter: (v, r) => r.payee || r.narration },
       { field: "narration", headerName: "Narration", flex: 1, minWidth: 140, valueGetter: (v, r) => (r.payee ? r.narration : "") },
@@ -64,9 +66,10 @@ const help = {
   height: "auto",
   width: "100%",
   spec: async () => `<div style="font-size:14px;line-height:1.6;color:${MUTED}">
-    Click the date of a line to open it in Fava's journal. Set its category (an Expenses or Income account) and
-    change its flag from <code>!</code> to <code>*</code>. A rule in <code>rules/categorize.yaml</code> can decide
-    the next lines of the same kind.
+    The easy way: ask Claude to go through the waiting lines with you. It asks before it changes anything.
+    By hand: click the date of a line to open it in Fava. Set its category, and change the mark <code>!</code>
+    (waiting) to <code>*</code> (decided). A rule in <code>rules/categorize.yaml</code> can decide the next lines of
+    the same kind.
   </div>`,
 };
 

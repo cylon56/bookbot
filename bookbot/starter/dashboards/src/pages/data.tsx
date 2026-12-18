@@ -39,6 +39,44 @@ export const category = (account) => String(account).split(":")[1] || String(acc
 // The month of the newest data (the last transaction or price that Fava's filter keeps): "this month" of the pages.
 export const thisMonth = (ledger) => monthOf(ledger.dateLast);
 
+// ---- A book with no transaction yet ----
+
+// fava-dashboards asks Fava for the dates of the book (v2_ledger) before it runs a panel. For a book with no
+// transaction the answer is an error, "no transactions found", and the whole page would be that one red line. It
+// runs this file first, so the answer can be a book that begins and ends today: each panel then says in its own
+// words that there is nothing yet. Every other request, and every other error, goes through as it is.
+export const NOTHING_YET = "No transactions yet. Import your first statement to see your numbers here.";
+const NO_TRANSACTIONS = "no transactions found";
+
+async function emptyLedger(send, url) {
+  const answer = await send(new URL("../../api/ledger_data", url));
+  const currencies = (await answer.json()).data.options.operating_currency;
+  const now = new Date();
+  const today = `${ym(now.getFullYear(), now.getMonth() + 1)}-${String(now.getDate()).padStart(2, "0")}`;
+  return { dateFirst: today, dateLast: today, filterFirst: null, filterLast: null, operatingCurrencies: currencies,
+           ccy: currencies[0], accounts: {}, commodities: {} };
+}
+
+function answerForAnEmptyBook() {
+  const send = globalThis.fetch;
+  if (typeof send !== "function" || send.answersForAnEmptyBook) return; // Once for each page of the browser.
+  const fetchOrEmpty = async (input, init) => {
+    const response = await send(input, init);
+    if (response.ok) return response;
+    try {
+      const url = new URL(typeof input === "string" ? input : input.url || input, window.location.href);
+      if (!url.pathname.endsWith("/extension/FavaDashboards/v2_ledger")) return response;
+      if ((await response.clone().json()).error !== NO_TRANSACTIONS) return response;
+      return Response.json({ success: true, data: { ledgerData: await emptyLedger(send, url) } });
+    } catch (e) {
+      return response; // The error of Fava, as it was.
+    }
+  };
+  fetchOrEmpty.answersForAnEmptyBook = true;
+  globalThis.fetch = fetchOrEmpty;
+}
+answerForAnEmptyBook();
+
 const BALANCE_ACCOUNTS = `account ~ '^(${ASSETS}|${LIABILITIES}):'`;
 
 // ---- Prices ----
@@ -202,8 +240,8 @@ export function spendingByCategory(rows, months) {
   return [...sums].map(([category, value]) => ({ category, value })).sort((a, b) => b.value - a.value);
 }
 
-// The single expense postings of one month, the largest first (spending only). [{ id, date, payee, narration,
-// account, amount }]
+// The single expense postings of one month, the largest first (spending only). [{ entry, date, payee, narration,
+// account, amount }]: entry is the transaction id. Two postings of one transaction are two rows.
 export const largestExpenses = once(async (ledger, month, limit) => {
   const ccy = ledger.ccy;
   const rows = await cachedQuery(ledger, `SELECT id, date, payee, narration, account,
@@ -212,12 +250,12 @@ export const largestExpenses = once(async (ledger, month, limit) => {
       AND currency(convert(position, ${str(ccy)}, date)) = ${str(ccy)}
       AND date >= ${month}-01 AND date <= ${monthEnd(month)}
     ORDER BY amount DESC LIMIT ${Number(limit)}`);
-  return rows.map((r) => ({ ...r, payee: r.payee || "", narration: r.narration || "" }));
+  return rows.map(({ id, ...r }) => ({ ...r, entry: id, payee: r.payee || "", narration: r.narration || "" }));
 });
 
 // ---- Lines that wait for a decision ----
 
-// One row for each transaction that waits: [{ id, date, flag, payee, narration, accounts, categories, amount }].
+// One row for each transaction that waits: [{ entry, date, flag, payee, narration, accounts, categories, amount }].
 // amount: the money in (+) or out (−) of the bank and card side, in the operating currency.
 export const waitingLines = once(async (ledger) => {
   const ccy = ledger.ccy;
@@ -227,7 +265,10 @@ export const waitingLines = once(async (ledger) => {
     ORDER BY date DESC`);
   const byId = new Map();
   for (const r of rows) {
-    if (!byId.has(r.id)) byId.set(r.id, { id: r.id, date: r.date, flag: r.flag, payee: r.payee || "", narration: r.narration || "", postings: [] });
+    if (!byId.has(r.id)) {
+      byId.set(r.id, { entry: r.id, date: r.date, flag: r.flag, payee: r.payee || "", narration: r.narration || "",
+                       postings: [] });
+    }
     byId.get(r.id).postings.push(r);
   }
   const isFlow = (a) => a.startsWith(`${INCOME}:`) || a.startsWith(`${EXPENSES}:`);
@@ -236,7 +277,7 @@ export const waitingLines = once(async (ledger) => {
     const sides = e.postings.filter((p) => !isFlow(p.account));
     const inCcy = (list) => list.filter((p) => p.c === ccy).reduce((s, p) => s + p.n, 0);
     return {
-      id: e.id, date: e.date, flag: e.flag, payee: e.payee, narration: e.narration,
+      entry: e.entry, date: e.date, flag: e.flag, payee: e.payee, narration: e.narration,
       accounts: [...new Set(sides.map((p) => p.account))].join(", "),
       categories: [...new Set(flows.map((p) => p.account))].join(", "),
       amount: flows.length ? -inCcy(flows) : inCcy(sides),

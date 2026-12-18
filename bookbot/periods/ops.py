@@ -17,6 +17,10 @@ waits for a decision (flag "!"), when the period is locked already (a relock nee
 relock would change nothing. It writes under the ledger lock, then loads the book again. When that load has an
 error, every file goes back to its old text. A relock keeps the old digest and the reason in a comment line.
 
+One approved change can break two locks: a month and its year are both locks of the same entries. Each is relocked by
+its own command, so a relock tolerates the broken lock of a period that overlaps its own (overlapping), and `next` names
+the command for the one that is still broken. Any other load error stops it, and a first lock tolerates nothing.
+
 After a lock, write the snapshot (bookbot snapshot.write --no-dry-run), then commit.
 """
 
@@ -93,10 +97,19 @@ def _holds_month(entries, lock, opts) -> tuple[bool, int]:
     return holds, len(prints)
 
 
+def file_lines(text: str) -> list[str]:
+    """The lines of a ledger text with their line ends, split at a line feed only: the lines that Beancount counts. Do
+    not use str.splitlines for this: it also splits at U+2028, U+0085, a form feed and others, which can be in a payee,
+    and then each line number below is wrong."""
+    lines = [line + "\n" for line in text.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]
+
+
 def _remove_block(text: str, lineno: int) -> tuple[str, int]:
     """The text without the entry that starts on line lineno (1-based) and its indented lines, and the index of the
     first removed line."""
-    lines = text.splitlines(keepends=True)
+    lines = file_lines(text)
     start = end = lineno - 1
     end += 1
     while end < len(lines) and lines[end].startswith((" ", "\t")) and lines[end].strip():
@@ -105,7 +118,7 @@ def _remove_block(text: str, lineno: int) -> tuple[str, int]:
 
 
 def _insert(text: str, at: int, block: str) -> str:
-    lines = text.splitlines(keepends=True)
+    lines = file_lines(text)
     return "".join(lines[:at]) + block + "".join(lines[at:])
 
 
@@ -125,6 +138,41 @@ def _same_file(a, b: Path) -> bool:
         return Path(a).resolve() == b.resolve()
     except (OSError, TypeError):
         return False
+
+
+# The locks that cover the same days
+
+
+def _year_cover(lock) -> tuple[dt.date, dt.date]:
+    """The days of a year lock: its year (version 2), or every day up to its date (version 1)."""
+    if lock.meta.get("version") == "2":
+        year = int(str(lock.values[0].value))
+        return dt.date(year, 1, 1), dt.date(year, 12, 31)
+    return dt.date.min, lock.date
+
+
+def overlapping(entries, kind: str, period: str, cover: tuple[dt.date, dt.date]) -> list[tuple[str, str, object]]:
+    """(kind, period, lock) of each other lock that covers a day of `cover`: the year of a month, the months of a year,
+    and a version-1 year lock, which covers every entry up to its date."""
+    out: list[tuple[str, str, object]] = []
+    for lock in _year_locks(entries):
+        other = str(lock.values[0].value)
+        if YEAR.match(other) and (kind, period) != ("year", other):
+            first, last = _year_cover(lock)
+            if first <= cover[1] and cover[0] <= last:
+                out.append(("year", other, lock))
+    for lock in month_lock.locks_of(entries):
+        other = str(lock.values[0].value)
+        if month_lock.MONTH.match(other) and (kind, period) != ("month", other):
+            last = month_lock.last_day(other)
+            if last.replace(day=1) <= cover[1] and cover[0] <= last:
+                out.append(("month", other, lock))
+    return out
+
+
+def _lock_error(kind: str, period: str) -> str:
+    """The start of the message of the plugins for a lock that does not hold."""
+    return f"{'Year' if kind == 'year' else 'Month'} {period} is locked, but its entries changed."
 
 
 # Lock and relock
@@ -206,9 +254,13 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
         raise OpError(f"{period} is not locked. Lock it without --relock")
     if len(old) > 1:
         raise OpError(f"{period} has {len(old)} lock entries. Keep one, by hand, then relock")
-    if inp.relock:  # The broken lock of this period is why the owner relocks: it is not a load error here.
-        errors = [e for e in errors if not str(e.message).startswith(
-            (f"Year {period} is locked", f"Month {period} is locked"))]
+    others: list[tuple[str, str, object]] = []
+    if inp.relock:  # The broken lock of this period is why the owner relocks: it is not a load error here. The same
+        # change breaks the locks that cover the same days (a month and its year): each has its own relock.
+        cover = _year_cover(old[0]) if kind == "year" else (first, last)
+        others = overlapping(entries, kind, period, (min(cover[0], first), max(cover[1], last)))
+        known = tuple(_lock_error(k, p) for k, p in [(kind, period), *((k, p) for k, p, _ in others)])
+        errors = [e for e in errors if not str(e.message).startswith(known)]
     if errors:
         raise OpError(f"the book {book.id} has {len(errors)} load errors. Fix them first. "
                       f"The first: {' '.join(str(errors[0].message).split())}")
@@ -240,6 +292,17 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
         if period not in month_close.closed_months(entries):
             text = f'{on.isoformat()} custom "{month_close.CLOSE_TYPE}" "{period}"\n' + text
         plugin = "bookbot.periods.month_lock"
+    broken = []  # The overlapping locks that the same change broke, and that this relock does not repair.
+    if others:
+        ys, yc = yl.parse_options(_plugin_config(options, "year_lock")[1])
+        mo = month_lock.parse_options(month_lock.book_options(entries, options))
+        broken = [p for k, p, lock in others if not (
+            _holds_year(entries, lock, ys, yc) if k == "year" else _holds_month(entries, lock, mo))[0]]
+    if broken:
+        one = len(broken) == 1
+        warnings.append(f"the lock{'' if one else 's'} of {', '.join(broken)} cover{'s' if one else ''} the same days "
+                        f"and {'is' if one else 'are'} still broken: bookbot check.all fails until "
+                        f"{'it is' if one else 'they are'} relocked too (see `next`)")
     if not loaded:
         warnings.append(f"{book.main} does not load the plugin {plugin}, so bean-check does not check this lock "
                         f"(bookbot check.all does). Add: plugin \"{plugin}\"")
@@ -257,17 +320,24 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     out = LockOut(ok=True, dry_run=inp.dry_run, written=False, book=book.id, kind=kind, period=period,
                   entries=len(prints), digest=digest, old_digest=str(old[0].values[1].value) if old else "",
                   text=text, locks_file=_rel(books, locks), prints_file=_rel(books, prints_path), warnings=warnings,
-                  next=NEXT if (books.root / books.names.snapshot_file).is_file() else NEXT_FIRST)
+                  next=" ".join([*(f"Relock {p} too: bookbot periods.lock --book {book.id} --period {p} --relock "
+                                   f"--reason '...' --no-dry-run" + "." for p in broken),
+                                 NEXT if (books.root / books.names.snapshot_file).is_file() else NEXT_FIRST]))
     if inp.dry_run:
         return out
 
-    current = locks.read_text(encoding="utf-8") if locks.exists() else HEADER
+    current = HEADER
+    if locks.exists():
+        with open(locks, encoding="utf-8", newline="") as f:  # Its line ends as they are.
+            current = f.read()
+    eol = "\r\n" if "\r\n" in current else "\n"
+    text = text.replace("\n", eol)
     if old:
-        note = f"; {on.isoformat()}: relocked {period}. Old digest {out.old_digest}. Reason: {reason}\n"
+        note = f"; {on.isoformat()}: relocked {period}. Old digest {out.old_digest}. Reason: {reason}{eol}"
         current, at = _remove_block(current, int(old[0].meta["lineno"]))
         new_text = _insert(current, at, note + text)
     else:
-        new_text = current.rstrip("\n") + "\n\n" + text
+        new_text = current.rstrip("\r\n") + eol + eol + text
     header = f"; Fingerprints of the locked entries of {period}. Written by `bookbot periods.lock`. Do not edit.\n"
 
     def write() -> None:
@@ -276,6 +346,9 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
 
     def check() -> str:
         after, errs, _ = loader.load_file(str(book.main_path))
+        # The locks in `broken` still wait for their own relock. This one must hold now (below).
+        waits = tuple(_lock_error("year" if YEAR.match(p) else "month", p) for p in broken)
+        errs = [e for e in errs if not str(e.message).startswith(waits)]
         if errs:
             return f"the book does not load after the lock: {' '.join(str(errs[0].message).split())}"
         if kind == "year":

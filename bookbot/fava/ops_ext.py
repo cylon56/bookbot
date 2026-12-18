@@ -107,7 +107,10 @@ class BookbotOps(FavaExtensionBase):
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify({"ok": False, "error": "the body must be one JSON object"}), 400
-        name, data = str(body.get("name", "")), dict(body.get("input") or {})
+        given = body.get("input")
+        if given is not None and not isinstance(given, dict):  # Missing or null: no input.
+            return jsonify({"ok": False, "error": "`input` must be one JSON object (or left out)"}), 400
+        name, data = str(body.get("name", "")), dict(given or {})
         reg = self._registry()
         spec = reg.get(name)
         if spec is not None and "root" in spec.input.model_fields:

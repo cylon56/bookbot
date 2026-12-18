@@ -6,7 +6,7 @@ few things that only the owner may do.
 
 Read the whole page before you start. Follow the steps in order. Stop at each checkpoint and wait for the person.
 
-Written for bookbot 0.6.0, with Claude Code, on macOS, Linux, or Windows (provisional). There are two setups:
+Written for bookbot 0.6.1, with Claude Code, on macOS, Linux, or Windows (provisional). There are two setups:
 
 - **Solo:** the person sets up their own books, and they are fine with a terminal window now and then.
 - **Helper and owner (household):** a helper sets up the books for an owner who will not use a terminal. The owner
@@ -40,14 +40,15 @@ gives the Windows form.
 
 Windows notes:
 
-- **Native Windows support is provisional in v0.6.0 (core suite tested in CI, awaiting real-world hand-testing on a
-  Windows PC).** Say so to the person. CI runs Python 3.13 on Windows: file locks, writes and rollback, edit tools,
-  Windows Credential Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom
-  dashboards, `init --demo` and `check.all`. Not yet run on Windows CI and awaiting real-world hand-testing:
-  `bookbot fava`, `bookbot view`, `bookbot export`, `bookbot shortcut`, `init --household`, `lock-household`, and
-  CSV/OFX/QIF/SimpleFIN imports. Beancount ships `win_amd64` wheels for Python 3.11 to 3.14 (bookbot needs 3.11.5+),
-  so a normal Intel or AMD PC works. On a Windows PC with an ARM processor (Snapdragon), use WSL instead:
-  [agents.md](agents.md#windows).
+- **Native Windows support is provisional in v0.6.1 (what a household uses is tested in CI, awaiting real-world
+  hand-testing on a Windows PC).** Say so to the person. CI runs Python 3.13 on Windows: file locks, writes and
+  rollback, edit tools, Windows Credential Manager, MCP token store and `bookbot mcp client-check`,
+  `connectors.peek`, mappings, custom dashboards, `init --demo`, `check.all`, the CSV, OFX and QIF imports,
+  `sources.add`, `bookbot view`, `bookbot export`, `bookbot shortcut`, `lock-household` (and `--unlock`), and a
+  household from `init --household` to a committed import. Not run on Windows CI: Fava itself (`bookbot fava` is
+  tested with a stand-in), SimpleFIN, and the build of a dashboard page with Node. Beancount ships `win_amd64` wheels
+  for Python 3.11 to 3.14 (bookbot needs 3.11.5+), so a normal Intel or AMD PC works. On a Windows PC with an ARM
+  processor (Snapdragon), use WSL instead: [agents.md](agents.md#windows).
 - **Keep the books in `%USERPROFILE%\books`, not in `Documents`.** Windows often moves `Documents` into OneDrive,
   and a synced folder breaks git and the locks ([two-devices.md](two-devices.md) says why). On Windows, bookbot also
   refuses a books folder outside the user's profile.
@@ -203,15 +204,16 @@ and `git config --global user.email` prints the email that the person chose.
 If step 1 found uv in another place, put that path in place of `~/.local/bin/uv` in the commands below.
 
 ```sh
-~/.local/bin/uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
+~/.local/bin/uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
 ~/.local/bin/uv tool dir --bin
 ~/.local/bin/bookbot --version
 ~/.local/bin/bookbot doctor
 ```
 
-On Windows, add `--python 3.13` after `uv tool install`, so that uv uses a Python with Beancount wheels and builds
-nothing.
+`--python 3.13` makes uv use a Python with Beancount wheels, on every system, so it builds nothing. Without it, uv
+may pick a newer Python, and building Beancount then fails on most computers (for example `flex: exec of m4
+failed`).
 
 - `uv tool dir --bin` prints the folder of `bookbot`, `fava` and `bean-query`: `~/.local/bin`, unless the person set
   another. If it is another folder, use it in place of `~/.local/bin` for these three from now on.
@@ -306,8 +308,9 @@ transfer account, Salary, Other income, Housing, Groceries, Dining, Transport, H
 Subscriptions, Personal, Travel, Gifts, Uncategorized in and out, Opening balances). It sets `require_token: false`
 in `books.yaml`: one person, one computer, and Claude starts the server on this computer, so Claude needs no token
 and there is no 90-day end date. And it adds the skills that the owner uses later: `/books-import`, `/books-review`,
-`/books-edit`, `/books-dashboard`, `/books-month` and `/books-undo` (with `books-household`, the plain-words rules
-behind them). A Solo person who wants the plain accounts and no token may choose `--household` too.
+`/books-edit`, `/books-dashboard`, `/books-month`, `/books-undo` and `/books-find-records` (with `books-household`,
+the plain-words rules behind them). A Solo person who wants the plain accounts and no token may choose
+`--household` too.
 
 Say: "This made the folder of your books. `AGENTS.md` in it has the rules that I follow. From now on I cannot change
 `books.yaml` or `sources.yaml` myself, and I cannot make a real change: you do those."
@@ -666,8 +669,9 @@ write checks the books after it and puts every file back when a check fails.
    `manifest.json`).
 5. **A mistake.** `history_list` shows the last changes in plain words and whether the last one can be undone. Then
    `changes_undo`; the person types UNDO. It undoes data changes only, never a lock or a setting.
-6. **The monthly routine**, to tell the person: download the new export, put it in `inbox/<source>/`, ask Claude to
-   import it (Household: `/books-import`), decide the waiting lines (`/books-review`), and look at the month
+6. **The monthly routine**, to tell the person: download the new export, put it in `inbox/<source>/` (where to find
+   it: `/books-find-records` and [finding-records.md](finding-records.md)), ask Claude to import it (Household:
+   `/books-import`), decide the waiting lines (`/books-review`), and look at the month
    (`/books-month`, or `bookbot view`). Fixes: `/books-edit`; a dashboard: `/books-dashboard`; a mistake:
    `/books-undo`.
 
@@ -703,24 +707,32 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    ! ~/.local/bin/bookbot mcp lock-household --no-dry-run
    ```
 
-   Then commit the settings, so the folder has no uncommitted change (`changes.undo` works only on a clean
-   folder; the lock's own record, `.claude/bookbot-household-lock.json`, is git-ignored):
+   Then commit the settings, so that the change is saved with the books (the lock's own record,
+   `.claude/bookbot-household-lock.json`, is git-ignored). `changes.undo` works before this commit too. It takes back
+   only the newest commit, and never this one: undo a wrong change of the books first.
 
    ```sh
    ! git add .claude/settings.json && git commit -m "lock-household"
    ```
 
    Then quit Claude Code and start it again. Explain it honestly:
-   - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`
-     and `EnterWorktree` in this folder: Claude can no longer run commands, change files, use the web, or make
-     worktrees. It pre-approves the bookbot tools that only read. Each bookbot write still shows its dry run and asks
-     for its word.
+   - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`,
+     `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and
+     `PushNotification` in this folder: Claude can no longer run commands, change files, use the web, make
+     worktrees, publish or send a file, start a remote run, or send a message or a notification. It
+     pre-approves the bookbot tools that only read. Each bookbot write still shows its dry run and asks for its word.
    - **It does not cover** Claude Code's read tools (Claude can still read the files of the folder), other MCP
      servers or connectors that the owner turned on, or the computer itself: it is not a wall between users of the
      system. A program, or a person at the keyboard, can still change the files.
-   - **To add a bank later,** the helper takes it away (`bookbot mcp lock-household --unlock --no-dry-run`), restarts
-     Claude Code, does the setup task (the skill `books-setup`), then locks again. `--unlock` removes only the rules
-     that the lock added. Commit `.claude/settings.json` after each unlock and lock, as above.
+   - **To add a bank later,** the owner asks Claude (`/books-import`): with a CSV that a preset reads, or an OFX or
+     QIF file, it adds the bank with `sources_add` (a preview, then the owner types `SOURCE`), with the lock on. Only
+     a CSV that no preset reads is a setup task: the helper takes the lock away (`bookbot mcp lock-household --unlock
+     --no-dry-run`), restarts Claude Code, does the setup task (the skill `books-setup`), then locks again.
+     `--unlock` removes only the rules that the lock added. Commit `.claude/settings.json` after each unlock and
+     lock, as above.
+5. **Which model.** If the person asks: Claude Code with Sonnet at its usual effort does the household's work as well
+   as Opus in our runs, at about a third of the cost (`docs/agents.md` of bookbot, "Which Claude model for a
+   household"). Either works.
 
 ## SimpleFIN
 
@@ -814,7 +826,8 @@ write with. Set it up like this:
   in its details. Reading it with Claude in Chrome is not tested yet; `bookbot fava --read-only` is the usual way.
 
 **Finding the export button of a bank:** ask Claude in the normal chat where a bank usually puts its CSV or OFX
-export. Never open a signed-in bank or SimpleFIN tab with a browser agent: Anthropic advises against using Claude in
+export ([finding-records.md](finding-records.md) has the four ways to find a statement, and who does what). Never
+open a signed-in bank or SimpleFIN tab with a browser agent: Anthropic advises against using Claude in
 Chrome on sensitive sites such as banks, and blocks sites of some categories, such as financial services, by
 default.
 
@@ -845,8 +858,8 @@ The guardrails, plainly:
 | The server has one tool, `setup_problem` | The server could not start. The tool says why. | Call it, and do the fix with the person. |
 | `no token` | Solo: the safe for secrets has no token yet, or the person minted it for another folder. | Step 8.1. |
 | `invalid token`, `token expired`, `token revoked` | Revoked, ended, or `config/mcp-tokens.yaml` was put back. | `~/.local/bin/bookbot mcp token renew --name claude-code --keychain` (the person runs it), then commit `config/mcp-tokens.yaml` by name. |
-| `File glob "imports/*.beancount" does not match any files` | The imports file is gone. | `git checkout -- books/personal/imports`. |
-| `Year 2024 is locked, but its entries changed` | A locked year changed. | `git checkout -- books`. Never relock to pass a check. |
+| `File glob "imports/*.beancount" does not match any files` | The imports file is gone. | Look at `git status` first. Then bring back only the missing file: `git checkout -- books/personal/imports/2026.beancount` (with the name that `git status` shows). |
+| `Year 2024 is locked, but its entries changed` | A locked year changed. | Look at `git diff -- books`. Then undo the edit of that one file: `git checkout -- books/personal/years/2024.beancount`. This throws away every change of that file that is not committed. Never relock to pass a check. |
 | `this client cannot ask` | The client has no confirm form. | The person runs the command line. |
 | `The person did not type REFRESH` (or another word) | A wrong word, a decline or a cancel. | Nothing changed. Ask what they want. |
 | A tool finds no entry for a `tx_id` | The file changed since the read: the id is stale. | Call `review_list` or `tx_find` again. |

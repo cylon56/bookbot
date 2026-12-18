@@ -13,6 +13,10 @@ but its own inline style (no request leaves the page), and each text of the book
 escaped. It is a snapshot: nothing on the page can change the books, and it does not update by itself (run
 `bookbot view` again).
 
+The numbers stop at today: an entry with a later date (a wrong year in a bank file, a payment planned ahead) does not
+make "Your month" a month that has not come, and a note counts such entries. A book with none of them gives the same
+page on any later day.
+
 Accessible: a skip link, landmarks (nav, main, sections), one h1 then h2 then h3, light and dark themes, a print
 style, text contrast of 4.5:1 or more, and each chart (inline SVG, role="img" with a label) has its numbers in a table
 under it. The numbers are the ones of bookbot.export and bookbot.dashboards.custom (the same pure Python).
@@ -30,6 +34,7 @@ import re
 import sys
 import webbrowser
 from collections.abc import Callable, Set
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -47,7 +52,7 @@ NOTE = ("Read-only snapshot — nothing on this page can change your books. For 
         "`bookbot fava --read-only`.")
 NOTE_HTML = ("Read-only snapshot — nothing on this page can change your books. For expert accounting reports, run "
              "<code>bookbot fava --read-only</code>.")
-TOP = 15  # The largest expenses in the table.
+TOP = 15  # The payees in the table of the largest expenses.
 WAITING_MAX = 100  # The waiting lines on the page (the count says how many there are).
 HISTORY = 10
 
@@ -59,47 +64,91 @@ def _sum(rows, test) -> Decimal:
     return sum((r.value for r in rows if test(r)), Decimal(0))
 
 
+def _unsorted(account: str) -> bool:
+    """Income:Uncategorized or Expenses:Uncategorized (and below): money that waits to be sorted, "Not sorted yet"."""
+    return bean.is_uncategorized(account) and export.root_of(account) in ("Income", "Expenses")
+
+
+def no_start(entries) -> list[str]:
+    """The Assets and Liabilities accounts with a transaction but no starting balance: no transaction of theirs
+    touches an Equity account (as Equity:Opening-Balances does) and no pad entry fills them. Net worth leaves out
+    what they held before their first line."""
+    seen: set[str] = set()
+    started: set[str] = set()
+    for e in entries:
+        if type(e).__name__ == "Pad":
+            started.add(e.account)
+        if type(e).__name__ != "Transaction":
+            continue
+        accounts = [p.account for p in e.postings]
+        equity = any(export.root_of(a) == "Equity" for a in accounts)
+        for a in accounts:
+            if export.root_of(a) in ("Assets", "Liabilities"):
+                seen.add(a)
+                if equity:
+                    started.add(a)
+    return sorted(seen - started)
+
+
 def _ratio(part: Decimal, whole: Decimal) -> str:
     """A percentage with one place ("23.5"), or "" when the whole is not positive."""
     return str((part / whole * 100).quantize(Decimal("0.1"))) if whole > 0 else ""
 
 
-def view_data(root: str | Path | None = None, book: str = "") -> dict:
-    """Everything the page shows, as plain data (exact amounts as strings). It reads only."""
+def up_to(facts: custom.Facts, day: dt.date, newest: dt.date | None) -> custom.Facts:
+    """The facts of the book with nothing dated after the day. newest: the newest entry up to the day (None: every
+    entry comes later, so the month is that of the day)."""
+    last = newest or day
+    return replace(facts, this_month=(last.year, last.month) if facts.this_month else None,
+                   rows=[r for r in facts.rows if r.date <= day], unpriced=[r for r in facts.unpriced if r.date <= day])
+
+
+def view_data(root: str | Path | None = None, book: str = "", today: dt.date | None = None) -> dict:
+    """Everything the page shows, as plain data (exact amounts as strings). It reads only. today: for a test (default:
+    the clock). It only bounds the page: see the module text."""
+    today = today or core.today()
     books = core.load_books(root)
     ledger = core.load_ledger(books, book)
     ccy = ledger.currency()
     if not ccy:
         raise OpError(custom.NO_CURRENCY)
-    txns = ledger.transactions()
-    facts = custom.facts_of(ledger.entries, ccy)
+    every = ledger.transactions()
+    txns = [e for e in every if e.date <= today]
+    facts = up_to(custom.facts_of(ledger.entries, ccy), today, max((e.date for e in txns), default=None))
     price_map = prices.build_price_map(ledger.entries)
     warnings = ([f"the book has {custom.plural(len(ledger.errors), 'load error', 'load errors')} (bookbot check.all)"]
                 if ledger.errors else [])
+    if len(every) > len(txns):
+        n = len(every) - len(txns)
+        warnings.append(f"{custom.plural(n, 'entry is', 'entries are')} dated after today ({today}): the numbers of "
+                        "this page leave them out until that day. Check their dates if you did not plan them")
     out: dict[str, Any] = {"ok": True, "book": ledger.book.id, "title": ledger.book.entity or ledger.book.id,
-                           "currency": ccy, "empty": not txns, "warnings": warnings}
-    waiting = sorted((e for e in txns if core.waiting(e)), key=lambda e: (e.date, e.meta.get("lineno", 0)))
+                           "currency": ccy, "empty": not every, "warnings": warnings}
+    waiting = sorted((e for e in every if core.waiting(e)), key=lambda e: (e.date, e.meta.get("lineno", 0)))
     from bookbot.edit.ops import _item  # The rows of review.list: the same fields, the same rules.
 
     out["waiting"] = {"count": len(waiting), "items": [_item(ledger, e).model_dump() for e in waiting[:WAITING_MAX]]}
     out["periods"] = _periods(ledger, txns)
-    out["draft"] = bool(waiting) or any(p["status"] == "open" for p in out["periods"])
+    out["draft"] = bool(waiting)  # Lines that wait can still change the numbers. An open year alone is normal.
+    out["review_skill"] = (books.root / ".claude/skills/books-review/SKILL.md").is_file()
     out["custom_pages"], custom_warning = _custom_pages(ledger, facts)
     if custom_warning:
         warnings.append(custom_warning)
     out["history"] = _history(books.root)
-    if not txns:
+    if not every:
         out["overview"] = {"waiting_count": len(waiting)}
         return out
     now = facts.this_month
     assert now is not None  # The book has transactions, so it has a newest month.
-    as_of = max(e.date for e in txns)
+    as_of = max((e.date for e in txns), default=today)  # No entry up to today: every one has a later date.
     first = min(r.month for r in [*facts.rows, *facts.unpriced]) if facts.rows or facts.unpriced else now
     out["first_month"] = custom.month_text(first)
     this = [r for r in facts.rows if r.month == now]
     money_in = _sum(this, lambda r: export.root_of(r.account) == "Income")
     money_out = _sum(this, lambda r: export.root_of(r.account) == "Expenses")
     taxes = _sum(this, lambda r: export.is_taxes(r.account))
+    unsorted_in = _sum(this, lambda r: export.root_of(r.account) == "Income" and _unsorted(r.account))
+    unsorted_out = _sum(this, lambda r: export.root_of(r.account) == "Expenses" and _unsorted(r.account))
     months = [m for m in (custom.add_months(now, -k) for k in range(11, -1, -1)) if m >= first] or [now]
     days = [min(export.month_end(m), as_of) if m == now else export.month_end(m) for m in months]
     series = export.balance_series(ledger.entries, ccy, [*days, as_of], price_map)  # One pass, not 13.
@@ -107,10 +156,14 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     out["overview"] = {"month": custom.month_text(now), "month_label": custom.month_name(now),
                        "money_in": amt(money_in), "money_out": amt(money_out), "spending": amt(money_out - taxes),
                        "taxes": amt(taxes), "left": amt(money_in - money_out),
+                       # The page shows money in and out apart from what is not sorted yet: the parts add up to the
+                       # totals above (money_in, money_out), which keep their meaning.
+                       "sorted_in": amt(money_in - unsorted_in), "sorted_out": amt(money_out - unsorted_out),
+                       "unsorted_in": amt(unsorted_in), "unsorted_out": amt(unsorted_out),
                        "savings_rate": _ratio(money_in - money_out, money_in), "net_worth": sheet["net_worth"],
                        "as_of": as_of.isoformat(), "waiting_count": len(waiting), "latest_entry": as_of.isoformat(),
                        # The newest month has entries up to a day before its end: its numbers are "so far" (from
-                       # the books only, never from the clock, so a run on another day gives the same page).
+                       # the books, so a run on a later day gives the same page: the clock only bounds the month).
                        "partial": as_of < export.month_end(now)}
     year = [r for r in facts.rows if months[0] <= r.month <= now]
     spend = [r for r in year if export.root_of(r.account) == "Expenses" and not export.is_taxes(r.account)]
@@ -118,6 +171,18 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
     for r in spend:
         cats[export.category(r.account)] = cats.get(export.category(r.account), Decimal(0)) + r.value
     top = sorted(spend, key=lambda r: (-r.value, -r.date.toordinal(), r.account, r.payee or r.narration))[:TOP]
+    groups: dict[str, dict[str, Any]] = {}
+    for r in spend:
+        if _unsorted(r.account):
+            continue
+        name = r.payee or r.narration or "(no name)"
+        g = groups.setdefault(name.casefold(), {"payee": name, "count": 0, "total": Decimal(0), "accounts": {},
+                                                "last": r.date})
+        g["count"] += 1
+        g["total"] += r.value
+        g["accounts"][r.account] = g["accounts"].get(r.account, Decimal(0)) + r.value
+        g["last"] = max(g["last"], r.date)
+    payees = sorted(groups.values(), key=lambda g: (-g["total"], g["payee"].casefold()))[:TOP]
     left_out = [r for r in facts.unpriced if months[0] <= r.month <= now
                 and export.root_of(r.account) in ("Income", "Expenses")]
     out["spending"] = {
@@ -127,11 +192,19 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
                                                   export.root_of(r.account) == "Income")) for m in months},
         "expenses": {custom.month_text(m): amt(_sum(year, lambda r, m=m: r.month == m and
                                                     export.root_of(r.account) == "Expenses")) for m in months},
+        "unsorted_in": {custom.month_text(m): amt(_sum(year, lambda r, m=m: r.month == m and _unsorted(r.account)
+                                                       and export.root_of(r.account) == "Income")) for m in months},
+        "unsorted_out": {custom.month_text(m): amt(_sum(year, lambda r, m=m: r.month == m and _unsorted(r.account)
+                                                        and export.root_of(r.account) == "Expenses")) for m in months},
         "categories": [{"category": k, "total": amt(v)} for k, v in sorted(cats.items(), key=lambda x: (-x[1], x[0]))],
         "spending_total": amt(sum(cats.values(), Decimal(0))),
         "taxes_total": amt(_sum(year, lambda r: export.is_taxes(r.account))),
         "top": [{"date": r.date.isoformat(), "payee": r.payee or r.narration, "account": r.account,
                  "value": amt(r.value)} for r in top],
+        # The largest expenses by payee: a payee that comes back (the rent) is one row, with its count and total.
+        "payees": [{"payee": g["payee"], "count": g["count"], "total": amt(g["total"]), "last": g["last"].isoformat(),
+                    "accounts": [a for a, _ in sorted(g["accounts"].items(), key=lambda x: (-x[1], x[0]))]}
+                   for g in payees],
         "unpriced_count": len(left_out), "unpriced_currencies": sorted({r.currency for r in left_out})}
     trend = []
     for m, day in zip(months, days, strict=True):
@@ -140,7 +213,8 @@ def view_data(root: str | Path | None = None, book: str = "") -> dict:
                       "unpriced": sorted({h["commodity"] for h in point["unpriced_holdings"]})})
     unpriced = [t for t in trend if t["unpriced"]]
     out["worth"] = {**sheet, "trend": trend, "unpriced_months": len(unpriced),
-                    "unpriced_trend_currencies": sorted({c for t in unpriced for c in t["unpriced"]})}
+                    "unpriced_trend_currencies": sorted({c for t in unpriced for c in t["unpriced"]}),
+                    "no_start": no_start([e for e in ledger.entries if e.date <= as_of])}
     return out
 
 
@@ -199,20 +273,31 @@ def _history(root: Path) -> list[dict] | None:
             for c in found.changes]
 
 
+# Words that an account name may join with no space ("CreditCard"): such a part reads as words ("Credit card"). Any
+# other part keeps its form ("PayPal", "Wells-Fargo" is "Wells Fargo"): it can be the name of a bank or a shop.
+PLAIN_WORDS = frozenset({"account", "accounts", "auto", "bank", "brokerage", "car", "card", "cards", "cash", "checking",
+                         "credit", "current", "debit", "emergency", "fund", "gift", "home", "joint", "loan", "loans",
+                         "mortgage", "other", "payments", "retirement", "savings", "store", "student", "transfers"})
+
+
+def plain_words(part: str) -> str:
+    """One part of an account name in plain words: "-" and "_" are spaces, the case stays ("Home-Supplies" is "Home
+    Supplies", "PayPal" stays). A part made of PLAIN_WORDS only ("CreditCard") reads "Credit card"."""
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", part)
+    if len(words) > 1 and "".join(words) == part and all(w.lower() in PLAIN_WORDS for w in words):
+        return " ".join([words[0].capitalize(), *(w.lower() for w in words[1:])])
+    return re.sub(r"[-_]+", " ", part)
+
+
 def plain_account(account: str, full: bool = False) -> str:
     """An account in plain words: its last part ("Assets:Bank:Checking" is "Checking", "Expenses:Home-Supplies" is
-    "Home supplies"), a card or loan says "(what you owe)", and an Uncategorized account is "Not sorted yet". full:
+    "Home Supplies"), a card or loan says "(what you owe)", and an Uncategorized account is "Not sorted yet". full:
     the last two parts, to tell apart two accounts with the same last part."""
     if bean.is_uncategorized(account):
         return "Not sorted yet"
     root, *rest = account.split(":")
     parts = rest[-2:] if full and len(rest) > 1 else rest[-1:] or [root]
-
-    def words(part: str) -> str:
-        text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", part).replace("-", " ").replace("_", " ")
-        return text[:1].upper() + text[1:].lower()
-
-    text = words(parts[0]) + "".join(f" {words(p).lower()}" for p in parts[1:])
+    text = " ".join(plain_words(p) for p in parts)
     return f"{text} (what you owe)" if root == "Liabilities" else text
 
 
@@ -247,24 +332,34 @@ def _f(x: float) -> str:
     return f"{x:.1f}"
 
 
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
 def data_table(caption: str, head: list[str], rows: list[list[str]], numeric: Set[int] = frozenset()) -> str:
-    """A table of numbers (each cell escaped here)."""
-    num = ' class="num"'
-    th = "".join(f'<th scope="col"{num if i in numeric else ""}>{esc(h)}</th>' for i, h in enumerate(head))
+    """A table of numbers (each cell escaped here), in a box of its own: on a narrow screen the box scrolls sideways,
+    never the page. A day ("2026-12-05") does not wrap."""
+    def attrs(i: int, cell: str) -> str:
+        cls = " ".join(c for c, on in (("num", i in numeric), ("date", bool(ISO_DAY.fullmatch(cell)))) if on)
+        return f' class="{cls}"' if cls else ""
+
+    th = "".join(f'<th scope="col"{attrs(i, "")}>{esc(h)}</th>' for i, h in enumerate(head))
     body = "".join("<tr>" + "".join(
-        (f'<th scope="row">{esc(c)}</th>' if i == 0 else f"<td{num if i in numeric else ''}>{esc(c)}</td>")
+        (f'<th scope="row"{attrs(i, c)}>{esc(c)}</th>' if i == 0 else f"<td{attrs(i, c)}>{esc(c)}</td>")
         for i, c in enumerate(r)) + "</tr>" for r in rows)
     if not rows:
         body = f'<tr><td colspan="{len(head)}">No entries yet.</td></tr>'
-    return f"<table><caption>{esc(caption)}</caption><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
+    return (f'<div class="table-box"><table><caption>{nowrap_days(esc(caption))}</caption><thead><tr>{th}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div>")
 
 
 def with_table(svg: str, caption: str, head: list[str], rows: list[list[str]], numeric: set[int]) -> str:
-    """A chart and its numbers in a table under it (open it with the keyboard: a <details>). No chart: the table."""
+    """A chart and its numbers in a table under it (open it with the keyboard: a <details>). No chart: the table. In
+    print a <details> stays shut, so the table comes once more in a part that only print shows."""
     if not svg:
         return data_table(caption, head, rows, numeric)
-    return (f'<figure>{svg}<details><summary>The numbers of this chart</summary>'
-            f"{data_table(caption, head, rows, numeric)}</details></figure>")
+    table = data_table(caption, head, rows, numeric)
+    return (f'<figure>{svg}<details><summary>The numbers of this chart</summary>{table}</details>'
+            f'<div class="print-only">{table}</div></figure>')
 
 
 def svg_open(label: str, width: int, height: int) -> str:
@@ -411,18 +506,27 @@ def section(sid: str, title: str, body: str) -> str:
     return f'<section id="{sid}" aria-labelledby="{sid}-h"><h2 id="{sid}-h">{esc(title)}</h2>{body}</section>'
 
 
+DAY_IN_WORDS = re.compile(r"\b(?:" + "|".join(custom.MONTH_NAMES) + r") \d{1,2}, \d{4}\b|\b\d{4}-\d{2}-\d{2}\b")
+
+
+def nowrap_days(html: str) -> str:
+    """Escaped text with each day ("Dec 17, 2026", "2026-12-17") in a span that does not wrap: a date never breaks
+    over two lines."""
+    return DAY_IN_WORDS.sub(lambda m: f'<span class="date">{m.group()}</span>', html)
+
+
 def card(term: str, value: str, note: str = "") -> str:
-    """A number card: the term, the value (escaped already), a note."""
-    return (f'<div class="card"><dt>{esc(term)}</dt><dd class="big">{value}</dd>'
-            + (f'<dd class="muted">{esc(note)}</dd>' if note else "") + "</div>")
+    """A number card: the term, the value (escaped already), a note. A day in the value or the note does not wrap."""
+    return (f'<div class="card"><dt>{esc(term)}</dt><dd class="big">{nowrap_days(value)}</dd>'
+            + (f'<dd class="muted">{nowrap_days(esc(note))}</dd>' if note else "") + "</div>")
 
 
 PERIOD_WORDS = {"locked": "locked", "closed": "closed", "open": "open"}
 
 
 def render_periods(d: dict) -> str:
-    """The strip of the years of the book (locked, closed, open), and a draft note when a year is open or a line
-    waits: those numbers can still change."""
+    """The strip of the years of the book (locked, closed, open), and a draft note when a line waits: those numbers
+    can still change. An open year alone is the normal state of the books: no note."""
     periods = d.get("periods") or []
     if not periods:
         return ""
@@ -434,8 +538,6 @@ def render_periods(d: dict) -> str:
         why = []
         if d["waiting"]["count"]:
             why.append(custom.plural(d["waiting"]["count"], "line is", "lines are") + " not sorted yet")
-        if any(p["status"] == "open" for p in periods):
-            why.append("a year is still open")
         draft = (f'<p class="draft"><strong>Draft:</strong> these numbers can still change '
                  f"({esc(', '.join(why))}).</p>")
     return f'<div class="periods"><h3>Periods</h3><ul class="strip">{badges}</ul>{draft}</div>'
@@ -453,21 +555,43 @@ def render_overview(d: dict) -> str:
     so_far = " so far" if o.get("partial") else ""
     waiting = o["waiting_count"]
     taxes = Decimal(o["taxes"])
-    out_note = (f"spending {custom.money(Decimal(o['spending']), ccy)}, taxes {custom.money(taxes, ccy)}" if taxes
-                else f"spending {custom.money(Decimal(o['spending']), ccy)}")
-    cards = [card("Money in", money(o["money_in"], ccy), o["month_label"] + so_far),
-             card("Money out", money(o["money_out"], ccy), out_note),
-             card("What's left", money(o["left"], ccy), f"savings rate {rate}{so_far}"),
-             card("Net worth", money(o["net_worth"], ccy), f"on {o['as_of']}"),
+    out_note = f"taxes {custom.money(taxes, ccy)} of it" if taxes else o["month_label"] + so_far
+    unsorted = unsorted_words(o["unsorted_in"], o["unsorted_out"], ccy)
+    cards = [card("Money in", money(o["sorted_in"], ccy), o["month_label"] + so_far),
+             card("Money out", money(o["sorted_out"], ccy), out_note),
+             *([card("Not sorted yet", esc(unsorted), "not in money in or out: see Needs you")] if unsorted else []),
+             card("What's left", money(o["left"], ccy), f"savings rate {rate}{so_far}"
+                  + (", with what is not sorted yet" if unsorted else "")),
+             card("Net worth", money(o["net_worth"], ccy), f"on {day_words(o['as_of'])}"),
              card("Waiting for a decision", f'<span class="badge{" calm" if not waiting else ""}">{waiting}</span>',
                   "see Needs you" if waiting else "nothing waits"),
-             card("Latest entry", esc(o["latest_entry"]))]
+             card("Latest entry", esc(day_words(o["latest_entry"])))]
     if taxes:
         cards.insert(2, card("Taxes", money(o["taxes"], ccy), o["month_label"] + so_far))
     return section("overview", "Your month",
                    f'<p class="muted">{esc(o["month_label"])}: the month of the newest entry'
                    f'{" (not over yet)" if so_far else ""}.</p>'
                    f'<dl class="cards">{"".join(cards)}</dl>' + render_periods(d))
+
+
+def day_words(iso: str) -> str:
+    """"2026-12-05" -> "Dec 5, 2026"."""
+    day = dt.date.fromisoformat(iso)
+    return f"{custom.MONTH_NAMES[day.month - 1]} {day.day}, {day.year}"
+
+
+def unsorted_words(money_in: str, money_out: str, ccy: str) -> str:
+    """What is not sorted yet, in words: "$46.18 out", "$120.00 in", both, or "" for none."""
+    parts = [f"{custom.money(Decimal(v), ccy)} {word}" for v, word in ((money_in, "in"), (money_out, "out"))
+             if Decimal(v)]
+    return ", ".join(parts)
+
+
+def sort_them(d: dict) -> str:
+    """How to sort the waiting lines: /books-review when that skill is in the books folder, else plain words."""
+    if d.get("review_skill"):
+        return "Open Claude and run <code>/books-review</code> to sort them safely: nothing changes until you say yes."
+    return "Ask Claude to help you sort them (nothing changes until you say yes), or open them in Fava."
 
 
 def waiting_amount(item: dict) -> str:
@@ -492,8 +616,8 @@ def render_waiting(d: dict) -> str:
     more = (f'<p class="muted">The first {len(w["items"])} of {w["count"]} are shown.</p>'
             if w["count"] > len(w["items"]) else "")
     return section("needs-you", "Needs you", (
-        f"<p>{esc(custom.plural(w['count'], 'line is', 'lines are'))} not sorted into a category yet. Open Claude "
-        "and run <code>/books-review</code> to sort them safely: nothing changes until you say yes.</p>"
+        f"<p>{esc(custom.plural(w['count'], 'line is', 'lines are'))} not sorted into a category yet. "
+        f"{sort_them(d)}</p>"
         + data_table("Lines to sort", ["Date", "Who", "Amount", "Paid with", "The bank's category"],
                      rows, {2}) + more))
 
@@ -503,32 +627,47 @@ def render_spending(d: dict) -> str:
         return section("spending", "Spending and income", '<p class="muted">No entries yet.</p>')
     s, ccy = d["spending"], d["currency"]
     months = s["months"]
-    inc = [Decimal(s["income"][m]) for m in months]
-    exp = [Decimal(s["expenses"][m]) for m in months]
+    def apart(key: str, m: str) -> Decimal:  # Money in or out of the month, less what is not sorted yet.
+        return Decimal(s["income" if key == "in" else "expenses"][m]) - Decimal(s[f"unsorted_{key}"][m])
+
+    unsorted = {m: unsorted_words(s["unsorted_in"][m], s["unsorted_out"][m], ccy) for m in months}
+    head, numeric = ["Month", "Income", "Expenses"], {1, 2}
+    if any(unsorted.values()):
+        head, numeric = [*head, "Not sorted yet"], {1, 2, 3}
     chart = with_table(
         bars(f"Bar chart: income and expenses by month, {s['window']}. The numbers are in the table below.",
-             [short_month(m) for m in months], [("Income", inc, "income"), ("Expenses", exp, "expense")]),
-        f"Income and expenses by month ({ccy})", ["Month", "Income", "Expenses"],
-        [[month_label(m), cash(s["income"][m], ccy), cash(s["expenses"][m], ccy)] for m in months], {1, 2})
-    cats = [(c["category"], Decimal(c["total"])) for c in s["categories"]]
+             [short_month(m) for m in months], [("Income", [apart("in", m) for m in months], "income"),
+                                                ("Expenses", [apart("out", m) for m in months], "expense")]),
+        f"Income and expenses by month ({ccy})", head,
+        [[month_label(m), cash(amt(apart("in", m)), ccy), cash(amt(apart("out", m)), ccy),
+          *([unsorted[m] or "—"] if len(head) > 3 else [])] for m in months], numeric)
+    shown = [c for c in s["categories"] if c["category"] != "Uncategorized"]
+    waiting = sum((Decimal(c["total"]) for c in s["categories"] if c["category"] == "Uncategorized"), Decimal(0))
+    cats = [(plain_words(c["category"]), Decimal(c["total"])) for c in shown]
     breakdown = with_table(
         hbars(f"Horizontal bar chart: spending by category, {s['window']}. The numbers are in the table below.",
               cats, ccy),
         f"Spending by category ({ccy})", ["Category", "Total"],
-        [[c["category"], cash(c["total"], ccy)] for c in s["categories"]]
-        + [["All spending", cash(s["spending_total"], ccy)]], {1})
-    labels = plain_accounts(sorted({r["account"] for r in s["top"]}))
-    top = data_table(f"The {TOP} largest expenses, {s['window']} (taxes apart)", ["Date", "Payee", "Category",
-                                                                                   "Amount"],
-                     [[r["date"], r["payee"], labels[r["account"]], cash(r["value"], ccy)] for r in s["top"]],
-                     {3})
+        [[name, cash(amt(v), ccy)] for name, v in cats]
+        + [["All sorted spending", cash(amt(Decimal(s["spending_total"]) - waiting), ccy)]], {1})
+    taxes = Decimal(s["taxes_total"])
+    words = "Spending is every expense except taxes" + (
+        f" ({money(s['taxes_total'], ccy)} of taxes in these months)" if taxes else "") + "."
+    if waiting:
+        words += f" Not sorted yet: {money(amt(waiting), ccy)}, not in these numbers until you sort it."
+    payees = s["payees"]
+    labels = plain_accounts(sorted({a for g in payees for a in g["accounts"]}))
+    top = data_table(f"Where the most money went, {s['window']} (taxes apart)",
+                     ["Payee", "Times", "Category", "Total"],
+                     [[g["payee"], f"{g['count']}×" if g["count"] > 1 else "once",
+                       ", ".join(labels[a] for a in g["accounts"][:2]) + (", ..." if len(g["accounts"]) > 2 else ""),
+                       cash(g["total"], ccy)] for g in payees], {1, 3})
     note = ""
     if s["unpriced_count"]:
         note = f'<p class="note">{esc(custom.unpriced_note(s["unpriced_count"], s["unpriced_currencies"], ccy))}.</p>'
     return section("spending", "Spending and income", (
         f'<h3>Income and expenses, {esc(s["window"])}</h3>{chart}'
-        f'<h3>Spending by category</h3><p class="muted">Spending is every expense except taxes '
-        f'({money(s["taxes_total"], ccy)} of taxes in these months).</p>{breakdown}'
+        f'<h3>Spending by category</h3><p class="muted">{words}</p>{breakdown}'
         f"<h3>Largest expenses</h3>{top}{note}"))
 
 
@@ -537,19 +676,25 @@ def render_worth(d: dict) -> str:
         return section("worth", "Cash, cards and net worth", '<p class="muted">No entries yet.</p>')
     w, ccy = d["worth"], d["currency"]
     labels = plain_accounts([a["account"] for a in [*w["assets"], *w["liabilities"]]
-                             if a["account"] != export.ROUNDING])
+                             if a["account"] != export.ROUNDING] + list(w.get("no_start", [])))
     labels[export.ROUNDING] = "Rounding (cents)"
 
     def shown(a: dict) -> str:
         return "no price" if a["balance"] == export.NOT_PRICED else cash(a["balance"], ccy)
 
-    rows = ([["You have", labels[a["account"]], shown(a)] for a in w["assets"]]
-            + [["You owe", labels[a["account"]], shown(a)] for a in w["liabilities"]])
-    table = data_table(f"Balances on {w['as_of']} (what you owe is positive)", ["Kind", "Account", "Balance"], rows,
-                       {2})
+    def owed(a: dict) -> list[str]:  # A card with a credit is money in your favor, as a positive amount.
+        if export.PLAIN_NUMBER.fullmatch(str(a["balance"])) and Decimal(a["balance"]) < 0:
+            return ["In your favor", labels[a["account"]].replace(" (what you owe)", ""),
+                    cash(amt(-Decimal(a["balance"])), ccy)]
+        return ["You owe", labels[a["account"]], shown(a)]
+
+    rows = [["You have", labels[a["account"]], shown(a)] for a in w["assets"]] + [owed(a) for a in w["liabilities"]]
+    table = data_table(f"Balances on {day_words(w['as_of'])}", ["Kind", "Account", "Balance"], rows, {2})
+    owe = Decimal(w["liabilities_total"])
     totals = (f'<dl class="cards">{card("Assets", money(w["assets_total"], ccy))}'
-              f'{card("Liabilities", money(w["liabilities_total"], ccy))}'
-              f'{card("Net worth", money(w["net_worth"], ccy), "assets less liabilities")}</dl>')
+              + (card("Liabilities", money(w["liabilities_total"], ccy), "what you owe") if owe >= 0 else
+                 card("In your favor", money(amt(-owe), ccy), "your cards and loans owe you this"))
+              + f'{card("Net worth", money(w["net_worth"], ccy), "assets less liabilities")}</dl>')
     trend = w["trend"]
     chart = with_table(
         line(f"Line chart: net worth at the end of each month, {trend[0]['month']} to {trend[-1]['month']}. The "
@@ -563,6 +708,11 @@ def render_worth(d: dict) -> str:
                   "left out of net worth in those months, so a rise or a dip there can be a missing price, not money "
                   "gained or lost. Add a price entry to count them.</p>")
     unpriced = ""
+    if w.get("no_start"):
+        names = ", ".join(labels.get(a, plain_account(a)) for a in w["no_start"])
+        unpriced += (f'<p class="note" role="note">No starting balance in the books for: {esc(names)}. Net worth '
+                     "counts them from their first line, so it leaves out what they held before. Ask Claude to add "
+                     "the starting balance (the balance on the day before the first line).</p>")
     at_cost = [labels[a["account"]] for a in [*w["assets"], *w["liabilities"]] if a.get("valuation") == export.AT_COST]
     if at_cost:
         unpriced += (f'<p class="note" role="note">Valued at cost (no market price): {esc(", ".join(at_cost))}. Add '
@@ -658,7 +808,7 @@ def render_history(d: dict) -> str:
         return ""
     if not h:
         return section("history", "Recent history", '<p class="muted">No change is saved yet.</p>')
-    items = "".join(f'<li><span class="muted">{esc(c["date"])}</span> {esc(plain_subject(c["subject"]))} '
+    items = "".join(f'<li><span class="muted date">{esc(c["date"])}</span> {esc(plain_subject(c["subject"]))} '
                     f'<span class="muted">({esc(custom.plural(c["files"], "file", "files"))} changed)</span></li>'
                     for c in h)
     return section("history", "Recent history", f"<ol class=\"history\">{items}</ol>")
@@ -678,6 +828,7 @@ a { color: var(--link); }
 .skip { position: absolute; left: -9999px; top: 0; background: var(--bg); padding: .5rem 1rem; z-index: 2; }
 .skip:focus { left: 1rem; outline: 3px solid var(--link); }
 header, main, footer, nav { max-width: 1040px; margin: 0 auto; padding: 0 1.25rem; }
+main, section, figure, .panel, .card { min-width: 0; } h1, h2, h3 { overflow-wrap: anywhere; }
 header { padding-top: 1.5rem; } h1 { font-size: 1.7rem; margin: 0 0 .25rem; }
 nav ul { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; padding: 0; margin: .75rem 0; }
 section { border-top: 1px solid var(--line); padding: .5rem 0 1.5rem; }
@@ -694,7 +845,8 @@ h2 { font-size: 1.35rem; } h3 { font-size: 1.1rem; margin-top: 1.5rem; } h4 { fo
 table { border-collapse: collapse; width: 100%; margin: .5rem 0; font-variant-numeric: tabular-nums; }
 caption { text-align: left; font-weight: 600; padding: .25rem 0; }
 th, td { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align: left; vertical-align: top; }
-.num { text-align: right; white-space: nowrap; }
+.num, .date { white-space: nowrap; } .num { text-align: right; }
+.table-box { overflow-x: auto; max-width: 100%; } .print-only { display: none; }
 figure { margin: .5rem 0 1rem; } details { margin-top: .25rem; } summary { cursor: pointer; color: var(--link); }
 .panels { display: grid; grid-template-columns: repeat(6, 1fr); gap: .75rem; }
 .panel { background: var(--panel); border-radius: 10px; padding: .75rem 1rem; grid-column: span 3; min-width: 0; }
@@ -721,8 +873,10 @@ footer { padding: 1rem 1.25rem 2rem; }
 @media print { :root { color-scheme: light; --fg: #111111; --bg: #ffffff; --panel: #ffffff; --muted: #444444;
   --line: #888888; --income: #1f6f43; --expense: #a8381c; --spend: #2a5d9f; --previous: #6e6e6e; --worth: #5b3a99;
   --note: #111111; --notebg: #ffffff; --ok: #1f6f43; --badge: #a8381c; --link: #111111; }
-  nav, .skip { display: none; } body { font-size: 11pt; color: var(--fg); background: var(--bg); }
-  section { break-inside: avoid-page; } .card, .panel, .note { border: 1px solid #888888; } }
+  nav, .skip, details { display: none; } .print-only { display: block; }
+  body { font-size: 11pt; color: var(--fg); background: var(--bg); }
+  .table-box { overflow: visible; } svg, tr, .card, .note, .draft { break-inside: avoid; }
+  h2, h3, caption { break-after: avoid; } .card, .panel, .note { border: 1px solid #888888; } }
 """
 
 SECTIONS = (("overview", "Your month"), ("needs-you", "Needs you"), ("spending", "Spending and income"),
@@ -740,7 +894,7 @@ def render_html(d: dict) -> str:
     patterns = PATTERNS if any("hatched-" in x for x in parts) else ""  # Only when a chart uses them.
     body = (patterns + '<a class="skip" href="#main">Skip to content</a>'
             f'<header><h1>{esc(d["title"])}</h1><p class="muted">Book {esc(d["book"])}, in {esc(d["currency"])}'
-            + (f", up to {esc(when)}" if when else "") + f". {NOTE_HTML}</p></header>"
+            + (f", up to {nowrap_days(esc(when))}" if when else "") + f". {NOTE_HTML}</p></header>"
             f'<nav aria-label="Sections"><ul>{nav}</ul></nav>'
             f'<main id="main" tabindex="-1">{warn}{"".join(parts)}</main>'
             '<footer class="muted"><p>Made by <code>bookbot view</code> from your plain-text books. This page does '
@@ -776,8 +930,9 @@ def default_out(books, book_id: str) -> Path:
 
 def main(argv: list[str] | None = None, *, opener: Callable[[str], object] = webbrowser.open) -> int:
     """`bookbot view`. opener: for a test."""
-    ap = argparse.ArgumentParser(prog="bookbot view", description="Write a read-only page of the books (one HTML "
-                                 "file, no server, no script) and open it in the browser.")
+    ap = argparse.ArgumentParser(prog="bookbot view", allow_abbrev=False,
+                                 description="Write a read-only page of the books (one HTML file, no server, no "
+                                             "script) and open it in the browser.")
     ap.add_argument("--book", default="", help=BOOK_HELP)
     ap.add_argument("--out", default=None, help="the HTML file to write (default: .ingest/bookbot-view-<book>.html "
                                                 "in the books folder, which git ignores)")
@@ -807,8 +962,9 @@ def main(argv: list[str] | None = None, *, opener: Callable[[str], object] = web
     lines.append("Opening it in your browser." if opened else "Open that file in your browser.")
     lines.append(NOTE)
     if d["waiting"]["count"]:
-        lines.append(f"{custom.plural(d['waiting']['count'], 'line waits', 'lines wait')} for a decision: run "
-                     "/books-review in Claude.")
+        lines.append(f"{custom.plural(d['waiting']['count'], 'line waits', 'lines wait')} for a decision: "
+                     + ("run /books-review in Claude." if d.get("review_skill") else "ask Claude to help you sort "
+                        "them."))
     message = "\n".join(lines)
     if args.json:
         print(json.dumps({"ok": True, "book": d["book"], "file": str(path), "opened": opened,

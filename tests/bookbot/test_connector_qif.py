@@ -107,6 +107,14 @@ E
 """
 
 
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def write_sources(root: Path, **options) -> None:
     base = {"files": ["data/inbox/qif/*.qif"], "out": "home/sync/qif/{year}.beancount",
             "rules": "home/rules/qif.yaml", "accounts": {"default": {"account": "Assets:Bank:Checking"}},
@@ -114,7 +122,7 @@ def write_sources(root: Path, **options) -> None:
                            "Utilities": "Expenses:Utilities", "[Savings]": "Assets:Bank:Savings"}}
     step = {"id": "qif", "name": "Quicken export", "connector": "qif", "feeds": ["qif-home"],
             "writes": ["home/sync/qif/*.beancount"], "options": {**base, **options}}
-    (root / "sources.yaml").write_text(yaml.safe_dump({
+    write(root / "sources.yaml", yaml.safe_dump({
         "pipeline": {"log": "log.beancount", "retry_wait": 0}, "steps": [step],
         "sources": [{"id": "qif-home", "name": "QIF", "book": "home", "files": ["home/sync/qif/*.beancount"]}]}))
 
@@ -124,12 +132,12 @@ def repo(tmp_path):
     load_operations(tmp_path)
     root = copy_repo(FIXTURES / "bookbot_repo", tmp_path / "repo")
     main = root / "home" / "main.beancount"
-    main.write_text(main.read_text() + 'include "ledger/qif-accounts.beancount"\ninclude "sync/qif/*.beancount"\n')
-    (root / "home" / "ledger" / "qif-accounts.beancount").write_text("".join(f"2026-01-01 open {a}\n" for a in OPENS))
+    write(main, read(main) + 'include "ledger/qif-accounts.beancount"\ninclude "sync/qif/*.beancount"\n')
+    write(root / "home" / "ledger" / "qif-accounts.beancount", "".join(f"2026-01-01 open {a}\n" for a in OPENS))
     (root / "home" / "rules").mkdir()
-    (root / "home" / "rules" / "qif.yaml").write_text('rules:\n  - {id: transit, payee: "transit", to: '
-                                                      'Expenses:Uncategorized}\n')
-    (root / ".gitignore").write_text(".ingest/\n*.picklecache\n")
+    write(root / "home" / "rules" / "qif.yaml", 'rules:\n  - {id: transit, payee: "transit", to: '
+                                              'Expenses:Uncategorized}\n')
+    write(root / ".gitignore", ".ingest/\n*.picklecache\n")
     write_sources(root)
     return root
 
@@ -295,7 +303,7 @@ def test_a_qif_step_posts_text_that_loads_and_checks_and_a_second_run_adds_nothi
     drop(repo, "bank.qif", BANK, encoding="cp1252")
     r = run(repo)
     assert r.report["new"] == 6, r.report
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert '2026-12-02 * "EXAMPLE PROPERTIES" "Rent"' in text and 'rule: "category:Housing:Rent"' in text
     assert posting("Assets:Bank:Checking", "-900.00") + "\n" + posting("Expenses:Rent", "900.00") in text
     assert posting("Assets:Bank:Savings", "250.00") in text and 'rule: "category:[Savings]"' in text
@@ -304,14 +312,19 @@ def test_a_qif_step_posts_text_that_loads_and_checks_and_a_second_run_adds_nothi
     assert not errors
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
     again = run(repo)
-    assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and (repo / OUT).read_text() == text
+    assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and read(repo / OUT) == text
 
 
 def test_a_file_in_another_case_and_an_empty_inbox(repo):
     r = run(repo, dry_run=True)
     assert r.report.get("new", 0) == 0 and r.snapshot == "" and not r.report["alerts"]
     drop(repo, "EXPORT.QIF", BANK)
-    (alert,) = [a for a in run(repo, dry_run=True).report["alerts"] if a.startswith("NOT READ")]
+    r = run(repo, dry_run=True)
+    alerts = [a for a in r.report["alerts"] if a.startswith("NOT READ")]
+    if sys.platform == "win32":  # There *.qif reads EXPORT.QIF.
+        assert r.report["new"] == 6 and alerts == []
+        return
+    (alert,) = alerts
     assert 'EXPORT.QIF (the case of its name differs from *.qif: add "data/inbox/qif/*.QIF" to files)' in alert
 
 

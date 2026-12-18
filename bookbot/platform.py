@@ -212,6 +212,25 @@ def taskkill_command(pid: int, environ=None) -> list[str]:
     return [str(Path(system_root) / "System32" / "taskkill.exe"), "/T", "/F", "/PID", str(int(pid))]
 
 
+def kill_windows_tree(proc, *, system: str | None = None, run: Callable[..., object] = subprocess.run) -> None:
+    """Windows: kill proc and its children at once. The git.exe of the PATH can be a small starter of the real git: a
+    kill of the starter alone leaves a git that still makes its commit. Elsewhere: nothing."""
+    if (system or sys.platform) == "win32":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            run(taskkill_command(proc.pid), capture_output=True, check=False, timeout=30)
+
+
+def drop_pipes(proc, system: str | None = None) -> None:
+    """Let the output pipes of a stopped process go, and never wait for a child of it that still holds them (a git
+    hook). On Windows communicate() reads each pipe in a thread, and close() would wait for that read, so until the
+    child ends: there the thread closes its pipe itself, at the end of the read."""
+    if (system or sys.platform) == "win32":
+        return
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+
+
 def stop_windows_tree(proc, wait: float, *, run: Callable[..., object] = subprocess.run,
                       environ=None) -> None:
     """Stop proc and its children on Windows: CTRL_BREAK_EVENT to its group (a process with a console of its own, a

@@ -240,7 +240,7 @@ def write_out(path: str, text: str) -> None:
 
 
 def _parser(spec: Op) -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog=f"bookbot {spec.name}", description=spec.help)
+    ap = argparse.ArgumentParser(prog=f"bookbot {spec.name}", allow_abbrev=False, description=spec.help)
     ap.add_argument("--json", dest="json_input", default=None, help="the whole input as one JSON object")
     ap.add_argument("--out", dest=OUT_DEST, default=None, metavar="FILE",
                     help="also write the JSON result to this file (the file changes in one step)")
@@ -257,7 +257,8 @@ def _parser(spec: Op) -> argparse.ArgumentParser:
 
 # The commands that are not operations (bookbot.__main__ runs them): `bookbot help` lists them first.
 COMMANDS = (
-    ("init", "Make a new books repo: bookbot init DIR [--demo | --household]. It needs no books.yaml."),
+    ("init", "Make a new books repo: bookbot init DIR [--household] [--demo] [--title TEXT]. It needs no "
+             "books.yaml."),
     ("doctor", "Check the setup of this machine and of the books, and say what to fix."),
     ("mcp", "The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token mint|list|revoke, "
             "bookbot mcp setup, bookbot mcp lock-household."),

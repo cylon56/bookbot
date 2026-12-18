@@ -1,5 +1,5 @@
 """The question shows a dry run in plain words: first what happens if the person types the word, then the counts,
-then the new entries one line each, then the tool and its arguments, and the word last."""
+then the new entries one line each, then the word, and last the details for checking (the tool and its arguments)."""
 
 from bookbot.mcp.tools import NEW_ENTRIES, PREVIEW, Preview, dry_run_headline, first_sentence, preview_text, question
 
@@ -41,11 +41,12 @@ def test_the_form_says_first_what_the_word_does_then_the_counts_the_entries_and_
                     "2026-12-04 ! Dr. Lee: 80.00 USD, Liabilities:Card:Example to Expenses:Uncategorized")
     # No import ids, no rule lines, no JSON of the result: the digest covers them.
     assert "import-id" not in text and "sha256" not in text and "yyyy" not in text and '"ok"' not in text
-    after = text.split(">>>\n")[1]
-    assert after.startswith('Tool: pipeline.execute. Arguments: {"commit": true, "only": ["card"]}\n')
-    assert "Digest of the arguments and the dry run: 0000000000000000. Request 1a2b3c4d." in after
-    assert text.endswith("\n\nType REFRESH to confirm. If you did not ask for this, decline.\n"
-                         "Press Escape or Cancel to change nothing — nothing changes unless you type REFRESH.")
+    assert text.split(">>>\n")[1] == (
+        "\nType REFRESH to confirm. If you did not ask for this, decline.\n"
+        "Press Escape or Cancel to change nothing — nothing changes unless you type REFRESH.\n\n"
+        "Details, for checking:\n"
+        'Tool: pipeline.execute. Arguments: {"commit": true, "only": ["card"]}\n'
+        "Digest of the arguments and the dry run: 0000000000000000. Request 1a2b3c4d.")
     assert text == form(result())  # The same result, the same text.
 
 

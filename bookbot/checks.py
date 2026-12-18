@@ -75,7 +75,8 @@ def agent_settings_warnings(root) -> list[str]:
         if not path.is_file():
             continue
         try:
-            hooks = (json.loads(path.read_text(encoding="utf-8")) or {}).get("hooks") or {}
+            text = path.read_text(encoding="utf-8-sig")  # A Windows editor may write a BOM: it must not hide a hook.
+            hooks = (json.loads(text) or {}).get("hooks") or {}
         except (OSError, ValueError, AttributeError) as e:
             out.append(f"{rel}: cannot read it ({type(e).__name__}). Check that it has no Elicitation hook.")
             continue
@@ -167,6 +168,34 @@ def load_uncached(path: str):
         return loader.load_file(path)
 
 
+BOM = b"\xef\xbb\xbf"
+
+
+def files_with_bom(book: Book, options) -> list[str]:
+    """The files of a loaded book (the main file and each included one) that start with a UTF-8 byte order mark, as
+    paths from the repo root. Beancount reads the mark as a bad token and loses the first entry of the file."""
+    out = []
+    for name in sorted({str(book.main_path), *(options.get("include") or [])}):
+        try:
+            with open(name, "rb") as f:
+                if f.read(len(BOM)) != BOM:
+                    continue
+        except OSError:
+            continue
+        path, root = Path(name).resolve(), Path(book.root).resolve()
+        out.append(path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path))
+    return out
+
+
+def _bom_text(book: Book, options) -> str:
+    """The cause and the fix of a load error that a byte order mark makes, or "" when no file has one."""
+    files = files_with_bom(book, options)
+    if not files:
+        return ""
+    return (f"{', '.join(files)} {'starts' if len(files) == 1 else 'start'} with an invisible mark (a BOM), so the "
+            'first entry is lost. Open the file in your editor and save it as "UTF-8", not "UTF-8 with BOM". ')
+
+
 def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[CheckResult]:
     """The built-in checks of one book. load: the function that loads the main file. The load row has `data`
     {"balance_failed": [{"account", "date"}, ...]} when a balance entry fails."""
@@ -175,8 +204,10 @@ def check_book(book: Book, snapshot_file: Path, load=loader.load_file) -> list[C
     failed = balance_failures(errors)
     results = [CheckResult(
         book=book.id, check="load", ok=not errors, seconds=_seconds(start),
-        detail="0 errors" if not errors else _short(f"{len(errors)} error{'s' if len(errors) != 1 else ''}. " + " | ".join(
-            str(e.message) for e in errors[:3]), LOAD_DETAIL), data={"balance_failed": failed} if failed else None)]
+        detail="0 errors" if not errors else _short(
+            _bom_text(book, options) + f"{len(errors)} error{'s' if len(errors) != 1 else ''}. "
+            + " | ".join(str(e.message) for e in errors[:3]), LOAD_DETAIL),
+        data={"balance_failed": failed} if failed else None)]
 
     start = time.perf_counter()
     states = lock_results(entries, options)

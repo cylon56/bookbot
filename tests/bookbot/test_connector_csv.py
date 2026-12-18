@@ -39,6 +39,14 @@ CARD = """Date,Description,Amount,Balance
 """
 
 
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def write_sources(root: Path, **options) -> None:
     base = {"files": ["data/inbox/card/*.csv"], "out": "home/sync/csv/{year}.beancount",
             "rules": "home/rules/csv.yaml", "accounts": {"default": {"account": "Liabilities:Card:Example"}}}
@@ -47,7 +55,7 @@ def write_sources(root: Path, **options) -> None:
                  "columns": {"date": "Date", "amount": "Amount", "description": "Description", "balance": "Balance"}}
     step = {"id": "card", "name": "Card CSV", "connector": "csv", "feeds": ["card-home"],
             "writes": ["home/sync/csv/*.beancount"], "options": {**base, **options}}
-    (root / "sources.yaml").write_text(yaml.safe_dump({
+    write(root / "sources.yaml", yaml.safe_dump({
         "pipeline": {"log": "log.beancount", "retry_wait": 0}, "steps": [step],
         "sources": [{"id": "card-home", "name": "Card", "book": "home", "files": ["home/sync/csv/*.beancount"]}]}))
 
@@ -57,11 +65,11 @@ def repo(tmp_path):
     load_operations(tmp_path)
     root = copy_repo(FIXTURES / "bookbot_repo", tmp_path / "repo")
     main = root / "home" / "main.beancount"
-    main.write_text(main.read_text() + 'include "ledger/csv-accounts.beancount"\ninclude "sync/csv/*.beancount"\n')
-    (root / "home" / "ledger" / "csv-accounts.beancount").write_text("".join(f"2026-01-01 open {a}\n" for a in OPENS))
+    write(main, read(main) + 'include "ledger/csv-accounts.beancount"\ninclude "sync/csv/*.beancount"\n')
+    write(root / "home" / "ledger" / "csv-accounts.beancount", "".join(f"2026-01-01 open {a}\n" for a in OPENS))
     (root / "home" / "rules").mkdir()
-    (root / "home" / "rules" / "csv.yaml").write_text(RULES)
-    (root / ".gitignore").write_text(".ingest/\n*.picklecache\n")
+    write(root / "home" / "rules" / "csv.yaml", RULES)
+    write(root / ".gitignore", ".ingest/\n*.picklecache\n")
     write_sources(root)
     return root
 
@@ -69,7 +77,7 @@ def repo(tmp_path):
 def drop(root: Path, name: str, text: str, folder: str = "data/inbox/card") -> Path:
     path = root / folder / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    write(path, text)
     return path
 
 
@@ -130,7 +138,7 @@ def ids_of(text: str) -> list[str]:
 def test_a_bank_csv_gives_exactly_this_text(repo):
     drop(repo, "card-2026-12.csv", CARD)
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     ids = [i.split("sha256:")[1][:16] for i in ids_of(text) if "sha256:" in i]
     assert text == EXPECTED.format(c1=ids[0], c2=ids[1], c3=ids[2], c4=ids[5])
     assert r.report["new"] == 6 and r.report["unmatched"] == 4 and r.report["balances_ok"] == 1
@@ -140,9 +148,9 @@ def test_a_bank_csv_gives_exactly_this_text(repo):
 def test_the_same_file_twice_and_an_overlapping_export_give_no_duplicate(repo):
     drop(repo, "card-a.csv", CARD)
     run(repo)
-    before = (repo / OUT).read_text()
+    before = read(repo / OUT)
     again = run(repo)
-    assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and (repo / OUT).read_text() == before
+    assert again.report.get("new", 0) == 0 and again.report["dupes"] == 6 and read(repo / OUT) == before
     # A second export repeats two days (the three equal fares too) and adds one line. The amount is formatted another
     # way.
     drop(repo, "card-b.csv", "Date,Description,Amount,Balance\n"
@@ -150,7 +158,7 @@ def test_the_same_file_twice_and_an_overlapping_export_give_no_duplicate(repo):
          "12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n12/03/2026,TRANSIT FARE,-2.75,\n")
     r = run(repo)
     assert r.report["new"] == 1 and r.report.get("suspect", 0) == 0
-    assert (repo / OUT).read_text().count('"TRANSIT FARE"') == 3
+    assert read(repo / OUT).count('"TRANSIT FARE"') == 3
 
 
 def test_two_overlapping_exports_in_one_run_give_each_line_once(repo):
@@ -158,7 +166,7 @@ def test_two_overlapping_exports_in_one_run_give_each_line_once(repo):
     drop(repo, "nov-dec.csv", "Date,Description,Amount\n12/01/2026,CORNER MARKET,-42.10\n12/02/2026,BEAN CART,-5.00\n")
     drop(repo, "dec.csv", "Date,Description,Amount\n12/02/2026,BEAN CART,-5.00\n12/03/2026,TRANSIT,-2.75\n")
     r = run(repo)
-    ids = ids_of((repo / OUT).read_text())
+    ids = ids_of(read(repo / OUT))
     assert r.report["new"] == 3 and len(ids) == len(set(ids)) == 3
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
@@ -168,7 +176,7 @@ def test_two_exports_with_the_same_two_equal_charges_give_two_lines_not_four(rep
     drop(repo, "a.csv", two)
     drop(repo, "b.csv", two + "12/04/2026,SNACK BAR,-3.00\n")
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert r.report["new"] == 3 and text.count('"TRANSIT FARE"') == 2
     assert sorted(i.rsplit("-", 1)[-1] for i in ids_of(text) if "-" in i.rsplit("/", 1)[1]) == ["2"]
 
@@ -185,14 +193,14 @@ def test_a_batch_with_one_id_twice_posts_it_once(repo, monkeypatch):
     drop(repo, "card.csv", CARD)
     r = run(repo)
     assert r.report["new"] == 6 and r.report["dupes"] == 6
-    assert len(set(ids_of((repo / OUT).read_text()))) == len(ids_of((repo / OUT).read_text()))
+    assert len(set(ids_of(read(repo / OUT)))) == len(ids_of(read(repo / OUT)))
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
 def opens(repo: Path, **dates: str) -> None:
     """The accounts of the test, each opened on 2026-01-01 unless `dates` gives another line for it."""
     lines = [dates.get(a.split()[0].replace(":", "_"), f"2026-01-01 open {a}") for a in OPENS]
-    (repo / "home/ledger/csv-accounts.beancount").write_text("\n".join(lines) + "\n")
+    write(repo / "home/ledger/csv-accounts.beancount", "\n".join(lines) + "\n")
 
 
 def test_a_line_dated_before_the_open_of_its_account_waits_and_the_rest_is_posted(repo):
@@ -206,7 +214,7 @@ def test_a_line_dated_before_the_open_of_its_account_waits_and_the_rest_is_poste
     alerts = [a for a in r.report["alerts"] if a.startswith("NOT OPEN")]
     assert len(alerts) == 1 and "Liabilities:Card:Example opens on 2026-12-02" in alerts[0] and "2026-12-01" in alerts[0]
     assert r.report["new"] == 2 and r.report["not_open"] == 1
-    assert "OLD LINE" not in (repo / OUT).read_text()
+    assert "OLD LINE" not in read(repo / OUT)
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
     # It waits: the next run says it again, and posts it once the open date is earlier.
     assert run(repo).report["not_open"] == 1
@@ -217,7 +225,7 @@ def test_a_line_dated_before_the_open_of_its_account_waits_and_the_rest_is_poste
 def test_a_line_whose_other_account_opens_later_or_is_closed_waits(repo):
     opens(repo, Expenses_Coffee="2026-12-05 open Expenses:Coffee USD",
           Liabilities_Card_Other="2026-01-01 open Liabilities:Card:Other USD\n2026-12-02 close Liabilities:Card:Other")
-    (repo / "home/rules/csv.yaml").write_text(RULES + '  - {id: other, payee: "to other", to: Liabilities:Card:Other}\n')
+    write(repo / "home/rules/csv.yaml", RULES + '  - {id: other, payee: "to other", to: Liabilities:Card:Other}\n')
     drop(repo, "card.csv", "Date,Description,Amount\n12/02/2026,BEAN CART,-5.00\n12/02/2026,TO OTHER,-1.00\n"
                            "12/03/2026,TO OTHER,-2.00\n12/06/2026,BEAN CART,-6.00\n")
     r = run(repo)
@@ -231,7 +239,7 @@ def test_a_line_whose_other_account_opens_later_or_is_closed_waits(repo):
 def test_a_balance_that_does_not_hold_is_an_observation(repo):
     drop(repo, "card.csv", CARD.replace("944.65", "900.00"))
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert "balance Liabilities:Card:Example" not in text
     assert 'custom "observed-balance" Liabilities:Card:Example -100.00 USD' in text
     assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
@@ -249,34 +257,34 @@ def checking(repo: Path, children: bool) -> Decimal:
 def test_a_balance_counts_the_sub_accounts_as_beancount_does(repo):
     """Review 0.5, M2: the step summed the account alone, wrote a balance entry that Beancount does not hold (it counts
     the sub-accounts), and the run was undone."""
-    with (repo / "home/ledger/csv-accounts.beancount").open("a") as f:
+    with (repo / "home/ledger/csv-accounts.beancount").open("a", encoding="utf-8", newline="\n") as f:
         f.write("2026-01-01 open Assets:Bank:Checking:Sub USD\n2026-01-01 open Equity:Opening USD\n"
                 '2026-11-01 * "to sub"\n  Assets:Bank:Checking:Sub  100.00 USD\n  Equity:Opening  -100.00 USD\n')
     write_sources(repo, accounts={"default": {"account": "Assets:Bank:Checking"}})
     alone = checking(repo, children=False) - Decimal("5.00")  # The bank counts the account alone.
     drop(repo, "chk.csv", f"Date,Description,Amount,Balance\n12/02/2026,FEE,-5.00,{alone}\n12/03/2026,X,0,{alone}\n")
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert "balance Assets:Bank:Checking" not in text and 'custom "observed-balance" Assets:Bank:Checking' in text
     assert any(a.startswith("BALANCE DRIFT") for a in r.report["alerts"])
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
 def test_a_balance_with_its_sub_accounts_is_written_and_holds(repo):
-    with (repo / "home/ledger/csv-accounts.beancount").open("a") as f:
+    with (repo / "home/ledger/csv-accounts.beancount").open("a", encoding="utf-8", newline="\n") as f:
         f.write("2026-01-01 open Assets:Bank:Checking:Sub USD\n2026-01-01 open Equity:Opening USD\n"
                 '2026-11-01 * "to sub"\n  Assets:Bank:Checking:Sub  100.00 USD\n  Equity:Opening  -100.00 USD\n')
     write_sources(repo, accounts={"default": {"account": "Assets:Bank:Checking"}})
     whole = checking(repo, children=True) - Decimal("5.00")
     drop(repo, "chk.csv", f"Date,Description,Amount,Balance\n12/02/2026,FEE,-5.00,{whole}\n12/03/2026,X,0,{whole}\n")
     r = run(repo)
-    assert r.report["balances_ok"] == 1 and "balance Assets:Bank:Checking" in (repo / OUT).read_text()
+    assert r.report["balances_ok"] == 1 and "balance Assets:Bank:Checking" in read(repo / OUT)
     assert ops.run("check.all", {"root": str(repo), "books": ["home"]})["ok"]
 
 
 def test_the_other_leg_of_a_new_line_counts_in_the_balance_of_that_account(repo):
     """Review 0.5, M2: a checking line that a rule books to the card was left out of the card's sum."""
-    (repo / "home/rules/csv.yaml").write_text(RULES + '  - {id: pay, payee: "card payment", to: Liabilities:Card:Example}\n')
+    write(repo / "home/rules/csv.yaml", RULES + '  - {id: pay, payee: "card payment", to: Liabilities:Card:Example}\n')
     write_sources(repo, accounts={"chk": {"account": "Assets:Bank:Checking"},
                                   "card": {"account": "Liabilities:Card:Example"}},
                   columns={"date": "Date", "amount": "Amount", "description": "Description", "balance": "Balance",
@@ -285,7 +293,7 @@ def test_the_other_leg_of_a_new_line_counts_in_the_balance_of_that_account(repo)
     drop(repo, "all.csv", "Date,Acct,Description,Amount,Balance\n12/01/2026,card,SHOP,-40.00,-40.00\n"
                           "12/03/2026,card,NOTHING,0,-40.00\n12/02/2026,chk,CARD PAYMENT,-40.00,\n")
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     assert "balance Liabilities:Card:Example" not in text
     assert 'custom "observed-balance" Liabilities:Card:Example -40.00 USD' in text
     assert any(a.startswith("BALANCE DRIFT: Liabilities:Card:Example") for a in r.report["alerts"])
@@ -351,7 +359,7 @@ def test_a_category_that_the_map_does_not_have_stays_on_the_line_that_waits(repo
               "Medical,,,\n")
     drop(repo, "export.csv", export, folder="data/inbox/rm")
     r = run(repo)
-    text = (repo / OUT).read_text()
+    text = read(repo / OUT)
     waits = text[text.index('2026-12-03 ! "Dr. Lee"'):]
     assert waits.splitlines()[2] == '  category: "Medical"' and "Expenses:Uncategorized" in waits
     assert text.count("category:") == 2 and 'rule: "category:Coffee Shops"' in text  # Only the line that waits.
@@ -359,7 +367,7 @@ def test_a_category_that_the_map_does_not_have_stays_on_the_line_that_waits(repo
     assert len(ids_of(text)) == 2 and all("sha256:" in i for i in ids_of(text))
     # The same export again: the import ids find both lines, and nothing new comes.
     again = run(repo)
-    assert again.report.get("new", 0) == 0 and (repo / OUT).read_text() == text
+    assert again.report.get("new", 0) == 0 and read(repo / OUT) == text
     loaded, errors, _ = loader.load_file(str(repo / "home" / "main.beancount"))
     assert not errors and any(getattr(e, "meta", {}).get("category") == "Medical" for e in loaded)
 
@@ -434,8 +442,9 @@ def test_the_snapshot_holds_the_file_and_a_replay_needs_no_file(repo):
     path = drop(repo, "card.csv", CARD)
     first = run(repo, dry_run=True)
     snap = repo / first.snapshot
-    assert stat.S_IMODE(snap.stat().st_mode) == 0o600
-    assert json.loads(snap.read_text())["responses"][0]["params"]["name"] == "data/inbox/card/card.csv"
+    if sys.platform != "win32":  # Windows has no POSIX mode bits.
+        assert stat.S_IMODE(snap.stat().st_mode) == 0o600
+    assert json.loads(read(snap))["responses"][0]["params"]["name"] == "data/inbox/card/card.csv"
     path.unlink()
     again = run(repo, raw=snap, dry_run=True)
     assert again.added == first.added
@@ -477,7 +486,8 @@ def test_the_file_connectors_are_plugins_of_bookbot_and_run_as_a_command_with_no
     assert {"csv", "ofx", "simplefin"} <= set(names(repo)) and "evm" not in names(repo)  # evm: off until listed.
     drop(repo, "card.csv", CARD)
     out = subprocess.run([sys.executable, "-m", "bookbot.connectors.run", "--root", str(repo), "--step", "card",
-                          "--dry-run"], capture_output=True, text=True, check=False)
+                          "--dry-run"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         check=False)
     assert out.returncode == 0, out.stdout + out.stderr
     report = json.loads(out.stdout.strip().splitlines()[-1])
     assert report["new"] == 6 and "Would write home/sync/csv/2026.beancount." in out.stdout
@@ -488,6 +498,9 @@ def test_a_file_in_another_case_is_named_not_silent(repo):
     drop(repo, "notes.txt", "my notes")
     drop(repo, ".DS_Store", "x")
     out = run(repo, dry_run=True)
+    if sys.platform == "win32":  # There *.csv reads Statement.CSV: an alert that it was not read would be false.
+        assert out.report["new"] == 6 and not [a for a in out.report["alerts"] if a.startswith("NOT READ")]
+        return
     assert out.report.get("new", 0) == 0 and out.snapshot == ""
     (alert,) = [a for a in out.report["alerts"] if a.startswith("NOT READ")]
     assert "data/inbox/card/ has 2 file(s) that `files` does not match (data/inbox/card/*.csv)" in alert
@@ -504,6 +517,9 @@ def test_a_found_file_and_a_file_in_another_case(repo):
     drop(repo, "B.CSV", CARD.replace("CORNER", "OTHER"))
     drop(repo, "notes.txt", "my notes")
     alerts = [a for a in run(repo, dry_run=True).report["alerts"] if a.startswith("NOT READ")]
+    if sys.platform == "win32":
+        assert alerts == []  # Both files are read.
+        return
     assert len(alerts) == 1 and "B.CSV" in alerts[0] and "notes.txt" not in alerts[0]
 
 
@@ -534,7 +550,7 @@ def test_a_dry_run_that_would_fail_is_not_ok(repo):
     copy with the new lines: the dry run says so and is not ok. (A line dated before the open of its account is
     held with an alert, so it does not make a dry run fail.)"""
     accounts = repo / "home" / "ledger" / "csv-accounts.beancount"
-    accounts.write_text(accounts.read_text() + "2026-12-02 balance Liabilities:Card:Example  0.00 USD\n")
+    write(accounts, read(accounts) + "2026-12-02 balance Liabilities:Card:Example  0.00 USD\n")
     drop(repo, "card.csv", CARD)
     out = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"]})
     (p,) = out["previews"]
@@ -543,10 +559,10 @@ def test_a_dry_run_that_would_fail_is_not_ok(repo):
 
 
 def test_a_dry_run_of_a_step_that_fetches_does_not_run_it(repo):
-    text = yaml.safe_load((repo / "sources.yaml").read_text())
+    text = yaml.safe_load(read(repo / "sources.yaml"))
     text["steps"].append({"id": "cmd", "run": [sys.executable, "-c", "open('RAN', 'w')"], "schedule": "manual",
                           "writes": ["RAN"]})
-    (repo / "sources.yaml").write_text(yaml.safe_dump(text))
+    write(repo / "sources.yaml", yaml.safe_dump(text))
     out = ops.run("pipeline.execute", {"root": str(repo), "only": ["cmd"]})
     assert out["previews"] == [] and "cmd: not previewed (a command, not run in a dry run)." in out["summary"]
     assert not (repo / "RAN").exists()

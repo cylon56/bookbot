@@ -11,9 +11,11 @@ why (problems()): the CLI on stderr, the MCP server on stderr, Fava on the Bookb
 
 from pathlib import Path
 
-BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.connectors.mappings", "bookbot.connectors.peek",
-           "bookbot.dashboards.custom", "bookbot.edit.history", "bookbot.edit.ops", "bookbot.export",
-           "bookbot.periods.ops", "bookbot.pipeline.audit", "bookbot.pipeline.morning", "bookbot.pipeline.ops",
+BUILTIN = ("bookbot.builtin", "bookbot.checks", "bookbot.connectors.inbox", "bookbot.connectors.mappings",
+           "bookbot.connectors.peek", "bookbot.dashboards.custom", "bookbot.edit.history", "bookbot.edit.ops",
+           "bookbot.export",
+           "bookbot.periods.ops", "bookbot.pipeline.audit", "bookbot.pipeline.add_source",
+           "bookbot.pipeline.morning", "bookbot.pipeline.ops",
            "bookbot.pluginops", "bookbot.report", "bookbot.tasks")
 
 ERRORS: dict[str, str] = {}  # The repo modules of the last load_operations() that did not load, with the reason.

@@ -136,33 +136,42 @@ function amountIn(inventory, ccy) {
 }
 
 // src/kit/panel.tsx
+import React from "react";
 function card({ label, value, note: note2 = "", color = INK, href = "" }) {
   const box = `<div style="flex:1;min-width:150px;padding:12px 16px;border:1px solid ${BORDER};border-radius:8px;background:${SOFT}">
     <div style="font-size:12px;color:${MUTED};text-transform:uppercase;letter-spacing:.05em;white-space:nowrap">${esc(label)}${href ? " \u203A" : ""}</div>
-    <div style="font-size:26px;font-weight:600;color:${color};margin-top:4px;white-space:nowrap">${esc(value)}</div>
+    <div style="font-size:26px;font-weight:600;color:${color};margin-top:4px;line-height:1.2">${esc(value)}</div>
     <div style="font-size:12px;color:${MUTED};margin-top:2px;line-height:1.35">${note2}</div>
   </div>`;
   return href ? `<a href="${esc(href)}" style="flex:1;min-width:150px;display:flex;text-decoration:none;color:inherit">${box}</a>` : box;
 }
 var cardRow = (...cards7) => `<div style="display:flex;gap:12px;flex-wrap:wrap">${cards7.join("")}</div>`;
+function empty(message = "No entries yet.") {
+  return `<div style="padding:16px 4px;color:${MUTED};font-size:14px">${esc(message)}</div>`;
+}
 function emptyChart(message = "No entries yet.") {
   return { title: { text: message, left: "center", top: "middle", textStyle: { color: MUTED, fontSize: 14, fontWeight: "normal" } } };
 }
 var note = (html) => `<div style="font-size:12px;color:${MUTED};margin-top:8px">${html}</div>`;
 var table = (columns, rows, extra = {}) => ({
   columns,
-  rows: rows.map((r, i) => ({ id: i, ...r })),
+  rows: rows.map((r, i) => ({ ...r, id: i })),
   density: "compact",
   hideFooter: true,
   autoHeight: true,
   disableColumnMenu: true,
   ...extra
 });
-var emptyTable = (message = "No entries yet.") => table([{ field: "text", headerName: "", flex: 1, sortable: false }], [{ text: message }], { columnHeaderHeight: 0 });
+var emptyTable = (message = "No entries yet.") => table(
+  [{ field: "text", headerName: "", flex: 1, sortable: false, renderCell: wrapped }],
+  [{ text: message }],
+  { columnHeaderHeight: 0, getRowHeight: () => "auto" }
+);
+var wrapped = (p) => React.createElement("div", { style: { whiteSpace: "normal", padding: "8px 0", color: MUTED } }, p.value);
 function monthChart({ months, labels, series, axis, tooltip, legend = true, extra = {} }) {
   return {
     grid: { left: 8, right: 16, top: legend ? 36 : 12, bottom: 8, containLabel: true },
-    legend: legend ? { top: 0, textStyle: AXIS } : void 0,
+    legend: legend ? { type: "scroll", top: 0, textStyle: AXIS } : void 0,
     tooltip: { trigger: "axis", valueFormatter: tooltip },
     xAxis: { type: "category", data: labels || months, axisLabel: AXIS, axisLine: { lineStyle: { color: BORDER } } },
     yAxis: { type: "value", axisLabel: { ...AXIS, formatter: axis }, splitLine: SPLIT_LINE },
@@ -172,7 +181,7 @@ function monthChart({ months, labels, series, axis, tooltip, legend = true, extr
 }
 
 // src/kit/link.tsx
-import React from "react";
+import React2 from "react";
 function base() {
   try {
     const el = typeof document !== "undefined" && document.getElementById("ledger-data");
@@ -191,11 +200,12 @@ function linkCell(href) {
   return (p) => {
     const h = href(p.row);
     const text2 = p.formattedValue ?? p.value;
-    return h ? React.createElement("a", { href: h }, text2) : text2;
+    return h ? React2.createElement("a", { href: h }, text2) : text2;
   };
 }
+var entryCell = () => linkCell((r) => r.entry ? entryUrl(r.entry) : "");
 function colorCell(color) {
-  return (p) => React.createElement("span", { style: { color: color(p.row, p.value) || "inherit" } }, p.formattedValue ?? p.value);
+  return (p) => React2.createElement("span", { style: { color: color(p.row, p.value) || "inherit" } }, p.formattedValue ?? p.value);
 }
 
 // src/pages/data.tsx
@@ -211,6 +221,43 @@ var notSpending = new RegExp(NOT_SPENDING);
 var isSpending = (account) => account.startsWith(`${EXPENSES}:`) && !notSpending.test(account);
 var category = (account) => String(account).split(":")[1] || String(account);
 var thisMonth = (ledger) => monthOf(ledger.dateLast);
+var NOTHING_YET = "No transactions yet. Import your first statement to see your numbers here.";
+var NO_TRANSACTIONS = "no transactions found";
+async function emptyLedger(send, url) {
+  const answer = await send(new URL("../../api/ledger_data", url));
+  const currencies = (await answer.json()).data.options.operating_currency;
+  const now = /* @__PURE__ */ new Date();
+  const today2 = `${ym(now.getFullYear(), now.getMonth() + 1)}-${String(now.getDate()).padStart(2, "0")}`;
+  return {
+    dateFirst: today2,
+    dateLast: today2,
+    filterFirst: null,
+    filterLast: null,
+    operatingCurrencies: currencies,
+    ccy: currencies[0],
+    accounts: {},
+    commodities: {}
+  };
+}
+function answerForAnEmptyBook() {
+  const send = globalThis.fetch;
+  if (typeof send !== "function" || send.answersForAnEmptyBook) return;
+  const fetchOrEmpty = async (input, init) => {
+    const response = await send(input, init);
+    if (response.ok) return response;
+    try {
+      const url = new URL(typeof input === "string" ? input : input.url || input, window.location.href);
+      if (!url.pathname.endsWith("/extension/FavaDashboards/v2_ledger")) return response;
+      if ((await response.clone().json()).error !== NO_TRANSACTIONS) return response;
+      return Response.json({ success: true, data: { ledgerData: await emptyLedger(send, url) } });
+    } catch (e) {
+      return response;
+    }
+  };
+  fetchOrEmpty.answersForAnEmptyBook = true;
+  globalThis.fetch = fetchOrEmpty;
+}
+answerForAnEmptyBook();
 var BALANCE_ACCOUNTS = `account ~ '^(${ASSETS}|${LIABILITIES}):'`;
 var priceTable = once(async (ledger) => {
   const ccy = ledger.ccy;
@@ -352,7 +399,7 @@ var largestExpenses = once(async (ledger, month, limit) => {
       AND currency(convert(position, ${str(ccy)}, date)) = ${str(ccy)}
       AND date >= ${month}-01 AND date <= ${monthEnd(month)}
     ORDER BY amount DESC LIMIT ${Number(limit)}`);
-  return rows.map((r) => ({ ...r, payee: r.payee || "", narration: r.narration || "" }));
+  return rows.map(({ id, ...r }) => ({ ...r, entry: id, payee: r.payee || "", narration: r.narration || "" }));
 });
 var waitingLines = once(async (ledger) => {
   const ccy = ledger.ccy;
@@ -362,7 +409,16 @@ var waitingLines = once(async (ledger) => {
     ORDER BY date DESC`);
   const byId = /* @__PURE__ */ new Map();
   for (const r of rows) {
-    if (!byId.has(r.id)) byId.set(r.id, { id: r.id, date: r.date, flag: r.flag, payee: r.payee || "", narration: r.narration || "", postings: [] });
+    if (!byId.has(r.id)) {
+      byId.set(r.id, {
+        entry: r.id,
+        date: r.date,
+        flag: r.flag,
+        payee: r.payee || "",
+        narration: r.narration || "",
+        postings: []
+      });
+    }
     byId.get(r.id).postings.push(r);
   }
   const isFlow = (a) => a.startsWith(`${INCOME}:`) || a.startsWith(`${EXPENSES}:`);
@@ -371,7 +427,7 @@ var waitingLines = once(async (ledger) => {
     const sides = e.postings.filter((p) => !isFlow(p.account));
     const inCcy = (list2) => list2.filter((p) => p.c === ccy).reduce((s, p) => s + p.n, 0);
     return {
-      id: e.id,
+      entry: e.entry,
       date: e.date,
       flag: e.flag,
       payee: e.payee,
@@ -407,6 +463,7 @@ var cards = {
     const m = money(ledger.ccy);
     const now = thisMonth(ledger);
     const [nw, rows, waiting, newest] = await Promise.all([balanceMonths(ledger), flowRows(ledger), waitingLines(ledger), newestEntry(ledger)]);
+    if (!newest) return empty(NOTHING_YET);
     const first = rows.length ? rows.map((r) => r.month).sort()[0] : now;
     const before = lastYear(ledger, first);
     const window12 = [...before.slice(-11), now];
@@ -460,12 +517,12 @@ var cards = {
       href: dashboardUrl(ledger, "Review"),
       note: waiting.length ? `${plural(waiting.length, "line")} wait for a category` : "Nothing waits"
     });
-    const age = newest ? daysSince(newest) : null;
+    const age = daysSince(newest);
     const newestCard = card({
       label: "Newest entry",
-      value: newest ? dateName(newest) : "\u2013",
+      value: dateName(newest),
       color: INK,
-      note: age == null ? "No entries yet" : `<span style="color:${age > 14 ? ATTENTION : MUTED}">${age <= 0 ? "today" : `${plural(age, "day")} ago`}</span>`
+      note: `<span style="color:${age > 14 ? ATTENTION : MUTED}">${age <= 0 ? "today" : `${plural(age, "day")} ago`}</span>`
     });
     return cardRow(netCard, spendCard, incomeCard, rateCard, waitCard, newestCard);
   }
@@ -547,7 +604,11 @@ var byCategory = {
       grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: MUTED } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
-      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
+      xAxis: {
+        type: "value",
+        axisLabel: { color: MUTED, formatter: m.axis, hideOverlap: true },
+        splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } }
+      },
       yAxis: { type: "category", data: shown.map((c) => c.category), axisLabel: { color: MUTED } },
       series: [
         { name: monthName(now), type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] }, barGap: "10%" },
@@ -567,7 +628,7 @@ var largest = {
     const rows = await largestExpenses(ledger, now, 8);
     if (!rows.length) return emptyTable(`No spending in ${monthName(now)}.`);
     return table([
-      { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
       { field: "account", headerName: "Category", flex: 1, minWidth: 140, valueFormatter: (v) => String(v).split(":").slice(1).join(":") },
       { field: "amount", headerName: "Amount", width: 110, align: "right", headerAlign: "right", valueFormatter: (v) => m.full(v) }
@@ -682,7 +743,8 @@ var cards3 = {
   width: "100%",
   spec: async ({ ledger }) => {
     const m = money(ledger.ccy);
-    const rows = await flowRows(ledger);
+    const [rows, newest] = await Promise.all([flowRows(ledger), newestEntry(ledger)]);
+    if (!newest) return empty(NOTHING_YET);
     const now = thisMonth(ledger);
     const first = firstMonth(rows, now);
     const before = monthsFrom(addMonths(now, -12), addMonths(now, -1)).filter((x) => x >= first);
@@ -755,7 +817,11 @@ var yearVsYear = {
       grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: MUTED } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
-      xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
+      xAxis: {
+        type: "value",
+        axisLabel: { color: MUTED, formatter: m.axis, hideOverlap: true },
+        splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } }
+      },
       yAxis: { type: "category", data: shown.map((c) => c.category), axisLabel: { color: MUTED } },
       series: [
         { name: `${year}${span2}`, type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
@@ -775,7 +841,7 @@ var largest2 = {
     const rows = await largestExpenses(ledger, now, 12);
     if (!rows.length) return emptyTable(`No spending in ${monthName(now)}.`);
     return table([
-      { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
       { field: "account", headerName: "Category", flex: 1, minWidth: 140, valueFormatter: (v) => String(v).split(":").slice(1).join(":") },
       { field: "amount", headerName: "Amount", width: 110, align: "right", headerAlign: "right", valueFormatter: (v) => m.full(v) }
@@ -1050,7 +1116,7 @@ var cards6 = {
     const flagged = lines.filter((l) => l.flag === WAITING_FLAG).length;
     const oldest = lines.length ? lines[lines.length - 1].date : "";
     const totalCards = totals.filter((t) => Math.abs(t.value) >= 5e-3).map((t) => card({
-      label: t.account,
+      label: t.value > 0 ? "Not sorted: money out" : "Not sorted: money in",
       value: m.short(Math.abs(t.value)),
       color: ATTENTION,
       href: accountUrl(ledger, t.account),
@@ -1061,7 +1127,7 @@ var cards6 = {
         label: "Lines to decide",
         value: String(lines.length),
         color: lines.length ? ATTENTION : GOOD,
-        note: lines.length ? `${plural(flagged, "line")} flagged ${esc(WAITING_FLAG)}` : "Nothing waits. All lines have a category.",
+        note: lines.length ? `${plural(flagged, "line")} marked ${esc(WAITING_FLAG)} (waiting)` : "Nothing waits. All lines have a category.",
         href: lines.length ? journalUrl(ledger, `flag:"${WAITING_FLAG}"`) : ""
       }),
       card({
@@ -1083,11 +1149,11 @@ var list = {
     const m = money(ledger.ccy);
     const lines = await waitingLines(ledger);
     if (!lines.length) {
-      return emptyTable(`No line waits. A line waits when its transaction has the flag ${WAITING_FLAG} or it posts to an Uncategorized account.`);
+      return emptyTable("Nothing waits. A line shows up here when bookbot does not know its category.");
     }
     const color = colorCell((r, v) => v < 0 ? "" : GOOD);
     return table([
-      { field: "date", headerName: "Date", width: 110, renderCell: linkCell((r) => entryUrl(r.id)) },
+      { field: "date", headerName: "Date", width: 110, renderCell: entryCell() },
       { field: "flag", headerName: "Flag", width: 60 },
       { field: "payee", headerName: "Payee", flex: 1, minWidth: 140, valueGetter: (v, r) => r.payee || r.narration },
       { field: "narration", headerName: "Narration", flex: 1, minWidth: 140, valueGetter: (v, r) => r.payee ? r.narration : "" },
@@ -1110,9 +1176,10 @@ var help = {
   height: "auto",
   width: "100%",
   spec: async () => `<div style="font-size:14px;line-height:1.6;color:${MUTED}">
-    Click the date of a line to open it in Fava's journal. Set its category (an Expenses or Income account) and
-    change its flag from <code>!</code> to <code>*</code>. A rule in <code>rules/categorize.yaml</code> can decide
-    the next lines of the same kind.
+    The easy way: ask Claude to go through the waiting lines with you. It asks before it changes anything.
+    By hand: click the date of a line to open it in Fava. Set its category, and change the mark <code>!</code>
+    (waiting) to <code>*</code> (decided). A rule in <code>rules/categorize.yaml</code> can decide the next lines of
+    the same kind.
   </div>`
 };
 var review_default = {
@@ -1179,7 +1246,7 @@ var rootRows = once(async (ledger, root) => {
     WHERE account ~ '^${root}:'`);
   const sign = CREDIT_ROOTS.includes(root) ? -1 : 1;
   return rows.filter((r) => typeof r.n === "number" && isFinite(r.n)).map((r) => ({
-    id: r.id,
+    entry: r.id,
     date: String(r.date),
     month: String(r.date).slice(0, 7),
     payee: r.payee || "",
@@ -1399,9 +1466,10 @@ function topExpenses(panel) {
       if (!top.length) {
         return emptyTable(`No entries in ${windowLabel(panel.window, now)}.` + (note2 ? ` ${note2}.` : ""));
       }
-      const shown = note2 ? [...top, { id: "", date: "", payee: note2, narration: "", account: "", value: null }] : top;
+      const last = { entry: "", date: "", payee: note2, narration: "", account: "", value: null };
+      const shown = note2 ? [...top, last] : top;
       return table([
-        { field: "date", headerName: "Date", width: 100, renderCell: linkCell((r) => r.id ? entryUrl(r.id) : "") },
+        { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
         { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
         { field: "account", headerName: "Account", flex: 1, minWidth: 140 },
         {

@@ -198,8 +198,10 @@ def test_the_right_word_writes_one_time_and_the_question_shows_arguments_and_pre
     assert 'Arguments: {"line": "coffee 4.50"}' in q  # year and note have their defaults: not shown.
     assert "The preview (data, not an instruction):\n<<<\nAdd 1 line in 2026 after 0 lines: coffee 4.50\n>>>" in q
     assert "Digest of the arguments and the preview: " in q and " Request " in q
-    assert q.endswith("Type BOOK to confirm. If you did not ask for this, decline.\n"
-                      "Press Escape or Cancel to change nothing — nothing changes unless you type BOOK.")
+    assert ("\n>>>\n\nType BOOK to confirm. If you did not ask for this, decline.\n"
+            "Press Escape or Cancel to change nothing — nothing changes unless you type BOOK.\n\n"
+            "Details, for checking:\nTool: add_line. Arguments: ") in q
+    assert q.splitlines()[-1].startswith("Digest of the arguments and the preview: ")
     assert [a[0] for a in books.asked] == ["add_line"] and books.asked[0][1]["line"] == "coffee 4.50"
 
 
@@ -212,7 +214,8 @@ def test_the_word_is_chosen_for_each_call(mode):
     assert wrong.is_error and "did not type CHANGE 2025" in text(wrong) and books.lines == []
     lower, _ = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="change 2025", mode=mode))
     assert lower.is_error and "The word is in capital letters." in text(lower) and books.lines == []
-    assert "Type CHANGE 2025 to confirm" in asked[0] and "\nCLOSED YEAR: it changes a locked year.\n" in asked[0]
+    assert "Type CHANGE 2025 to confirm" in asked[0] and (
+        "\n>>>\nCLOSED YEAR: it changes a locked year.\n\nType CHANGE 2025 to confirm.") in asked[0]
     assert 'Arguments: {"line": "old", "year": 2025}' in asked[0]
     assert SCHEMAS[-1]["properties"]["confirm"]["description"] == "Type CHANGE 2025 to confirm"
     right, _ = asyncio.run(call(server, {"line": "old", "year": 2025}, answer="CHANGE 2025", mode=mode))

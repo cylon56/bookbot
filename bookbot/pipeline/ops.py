@@ -255,7 +255,7 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
         failing = any(p.would_fail for p in previews)
         return ExecuteOut(ok=not failing, status="dry run: nothing ran", would_commit=inp.commit, plan=planned,
                           previews=previews, summary=_summary(found, inp.commit),
-                          alerts=[a for p in previews for a in p.alerts][:20])
+                          alerts=list(dict.fromkeys(a for p in previews for a in p.alerts))[:20])
     if pipeline.pipeline.engine != "bookbot":
         raise OpError("this repo runs its pipeline with its own command (sources.yaml, pipeline.command). "
                       "Use pipeline.run to start it.")
@@ -269,6 +269,13 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
 
 def run_summary(r) -> str:
     """A real run in plain words: the steps, the new lines, the lines that wait, the checks and the commit. Pure."""
+    not_saved = getattr(r, "not_saved", "")
+    if not_saved:
+        left = list(getattr(r, "not_back", []))
+        names = ", ".join(left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+        back = (f"Not every file is as it was before: look at {names}. The other files are back" if left else
+                "Every file is back as it was")
+        return f"Nothing was saved: {not_saved.rstrip('.')}. {back}, and the next run reads the same lines again."
     if not r.steps:
         return f"No step was due, so none ran ({r.status})."
     new = sum(int(s.get("counts", {}).get("new", 0) or 0) for s in r.steps)

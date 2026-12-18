@@ -20,8 +20,8 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING) |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `inbox_status`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -58,14 +58,34 @@ file where an agent chooses, and no tool opens a browser.
 A bank export file before a step reads it (`docs/connectors.md`): `connectors_peek` gives the kind of a file in the
 repo (or of each file of a folder), its header names, the number of its lines, their first and last day, the csv
 presets that read it, the account keys of an OFX file (`checking-9876`) and the list types of a QIF file (`Bank`,
-`CCard`). It never gives a payee, an amount or an account number, and it reads bank export files of the repo only
-(no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too.
+`CCard`). It never gives a line of a file (no payee, amount or account number of a line), and it reads bank export
+files of the repo only (no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too. It
+shows file names as they are on the disk, so a file name that holds an account number comes out whole: rename such a
+file before it goes into `inbox/`, or use `inbox_status`, which hides it. A name is data, and a question shows it
+only as data (between the marks, or in the arguments).
+
+What waits in `inbox/` (`docs/finding-records.md`): `inbox_status` takes no path. For each step that reads bank files it
+gives the last day of a transaction on the accounts that the step feeds, the months of the last 12 that ended with no
+transaction ("a quiet month, or a missing file": never "missing"), the files of its folder that have newer lines or
+cannot be read, and the files of `inbox/` that no step reads. It uses the folder scan of `connectors_peek` (the same
+path, link and size limits), and shows no payee, amount, balance, account number, account name or header name. A file or
+folder name shows only when its form allows it: ASCII, at most 60 characters, each word an export word (`statement`,
+`activity`, `card`, a month, a file kind, ...) or a single letter (two at most), and at most four digits in all besides
+one date and one copy number. Else it is "(name hidden N)": a bank's name too. A folder that a step names in
+`sources.yaml` shows as it is. The `Found:` lines of the `sources_add` preview use the same rule. `today` may be any
+day: the months stay 12 at most.
 
 Data mappings (`docs/connectors.md`): `mapping_list` gives the bank accounts, categories and skipped accounts of each
 connector step; `mapping_set` changes them in the data-only mappings file of a step (`<ledger_dir>/rules/`), never in
 `sources.yaml`. Every target must be an open account of the book. The first line of their question is written by
 bookbot ("update data mappings in <file>", "save 1 custom dashboard page in <file>"): a label, a title or a page
 name is in the preview only.
+
+A new bank (`docs/connectors.md`, "Add a bank with sources.add"): `sources_add` adds one import step and its source to
+`sources.yaml` from a fixed template, for a csv, ofx or qif file in one folder of `inbox/` and one open bank or card
+account, then runs `check.all` and commits `sources.yaml` only (word SOURCE). Its preview says which bank goes to which
+account, what `connectors_peek` found in the folder, and how many lines a first import adds, with the money out and the
+money in. It never writes a command, a secret or a connector of code, and never changes or removes a step.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
@@ -92,17 +112,22 @@ A tool of kind confirm writes only with `dry_run: false`. Then the server:
    operation with no such summary, the tool and the first sentence of its doc). Then the dry run between `<<<` and
    `>>>` (after `redact`): the counts of each step, and the new entries one line each (date, payee, amount, from
    which account to which; the first 15, then "… N more"). An operation with no summary shows its result as JSON, up
-   to 700 characters. Then the tool and the arguments of the call (each one that is not its default, after
-   `redact`, never cut), a digest of the arguments and the whole dry run, a request id, and the word last. The
-   server refuses to ask when the arguments are longer than 2000 characters.
+   to 700 characters. Then the word to type, and how to change nothing. Last, under "Details, for checking": the tool
+   and the arguments of the call (each one that is not its default, after `redact`, never cut), a digest of the
+   arguments and the whole dry run, and a request id. The server refuses to ask when the arguments are longer than
+   2000 characters.
+   Text between the marks cannot end them: `>>>` in a payee shows as `> > >`. A character that a person cannot see, or
+   that turns the text around (a zero-width or a bidirectional one), shows as an escape such as `\u202e`. `redact` never
+   masks the date, the amount, the currency or an account of a line, whatever the payee is.
 3. Runs the dry run again. If the result is not the one in the question, nothing is written.
 4. Runs the operation only if the person typed the word exactly. Upper and lower case count. Spaces around the word
    do not.
 
 The agent cannot type the word. The server asks the person through MCP form elicitation, and the client shows the
 question to the person. If the client cannot ask, the server refuses the write, and nothing is written: the refusal
-gives the command line that makes the same write, for the person to run. A decline,
-a cancel or a wrong word writes nothing.
+gives the command line that makes the same write, for the person to run. On Windows it gives the operation and
+`--no-dry-run`, and names the inputs to pass, with no values: the quotes of that command line are not safe there for
+text of a bank. A decline, a cancel or a wrong word writes nothing.
 
 With `--read-only` the tools of kind confirm are not there.
 
@@ -111,8 +136,9 @@ With `--read-only` the tools of kind confirm are not there.
 Claude Desktop (and other MCP clients) read no `AGENTS.md` or `CLAUDE.md`. So the server says the rules itself (the
 `instructions` of `initialize`): speak plain personal-finance English and never paste raw JSON; use the bounded tools
 (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`, `accounts_add`, `rules_add`, `history_list`,
-`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`) and never edit the files or run
-commands to do their job; never ask for a password, a bank login, a token or the confirmation word in the chat.
+`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`, `sources_add`) and never edit
+the files or run commands to do their job; never ask for a password, a bank login, a token or the confirmation word in
+the chat.
 
 It also gives seven prompts (in Claude Desktop the "+" menu; in Claude Code `/mcp__books__<name>`) and one resource.
 They are fixed text of bookbot: they read no data of the books, call no tool and change nothing.
@@ -130,8 +156,8 @@ They are fixed text of bookbot: they read no data of the books, call no tool and
 The resource `bookbot://glossary` (Markdown) gives plain words for dry run, confirmation box, locked month, waiting
 transactions, rules, dashboards and more.
 
-Each question ends with a calm way out: `Press Escape or Cancel to change nothing — nothing changes unless you type
-<WORD>.` The first line of the question is still written by the server only, never from bank text.
+Each question has a calm way out under the word: `Press Escape or Cancel to change nothing — nothing changes unless
+you type <WORD>.` The first line of the question is still written by the server only, never from bank text.
 
 The agent cannot choose the repo. `--root` is fixed when the server starts. No tool takes `root` or `trigger`
 from its caller. If a caller sends them, the server ignores them.
@@ -226,7 +252,9 @@ Ask the agent to call it. The reason is also the first line on stderr: `bookbot 
 `bookbot mcp serve --no-fallback` exits at once with code 1 instead.
 
 `bookbot doctor` in the books folder checks the rest: the token and its end date, the client configs, the Python,
-git and uv. Each problem has its fix.
+git and uv. It also says when the folder is not the top of a git repo (no undo), when git has no name or email, when
+the signing of commits can ask for a passphrase where nobody sees it, when `fava-dashboards` is missing, if
+`lock-household` is on, and when no snapshot seals the prices of a closed period. Each problem has its fix.
 
 ### With no token
 
@@ -261,10 +289,14 @@ bookbot mcp lock-household --unlock --no-dry-run   # take it away again, for a s
 
 In Claude Code an `allow` rule only skips a question: it is not a boundary. A `deny` rule is: the tool is blocked in
 every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`,
-`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked). The
-deny rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
+`WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and
+`PushNotification`. So payee text cannot leave in a URL, no worktree appears unasked, and the tools that can carry
+the books off the computer (a page, a file, a remote run, a message to another session, a notification) are
+closed. The deny
+rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
 `tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
-`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`), for both server names
+`setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`, `books_list`,
+`snapshot_check`, `inbox_status`), for both server names
 (`mcp__books__...` of `.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry
 run and asks the owner to type its word.
 
@@ -275,7 +307,15 @@ not blocked. Turn those off yourself if you want them off.
 The lock writes what it added to `.claude/bookbot-household-lock.json` (so `.claude/settings.json` keeps only keys
 that Claude Code knows). `--unlock` takes away only those rules: a rule that was there before the lock always stays.
 With no such record, `--unlock` changes nothing and says so. A settings file that the lock made is removed again (a
-copy is kept), never left as an empty `{}`.
+copy is kept), never left as an empty `{}`. The record is written before the settings change, and taken away after
+them, so a run that stops in the middle never leaves a lock that `--unlock` cannot take away. A run that fails puts
+both files back.
+
+A folder that an older bookbot locked: run the lock again. It adds the rules that are new, and `--unlock` still gives
+back the settings of before the first lock. `bookbot doctor` says when rules are missing.
+
+The command warns when the settings have an `Elicitation` or `ElicitationResult` hook: it can answer the question of
+the server in your place (`SECURITY.md`). It does not take the hook away.
 
 It is a command for the owner, in a terminal: never an MCP tool, and the deny rule `Bash(*--no-dry-run*)` of
 `bookbot init` keeps Claude Code from running it for real. It locks the Claude Code sessions of the folder; it is not

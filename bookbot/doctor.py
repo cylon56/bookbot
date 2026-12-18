@@ -13,7 +13,10 @@ built-in checks of check.all), the MCP part (the SDK, owner: and mcp:, the token
 expiry), the config of a client (Claude Code, Claude Desktop), Fava, port 5000 (and what listens on it: a Fava of
 these books is fine; without lsof a socket probe), the books folder (not in a cloud-synced folder such as
 OneDrive, Dropbox, Google Drive or iCloud Drive; in WSL not on a Windows drive under /mnt/c), secret-tool on
-Linux when the books use keychain: secrets, and the plugins.
+Linux when the books use keychain: secrets, and the plugins. For git: the books folder is the top of a git repo, the
+name and the email of git are set (it says whether, never what they are), and commits that are signed (the signing can
+ask for a passphrase where nobody sees it). Also fava-dashboards next to Fava, the state of `bookbot mcp
+lock-household`, and prices of a closed period that no snapshot seals.
 A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
 client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
@@ -22,6 +25,7 @@ It works outside a books folder too: then it checks the machine only. Exit 0, or
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -39,6 +43,7 @@ from bookbot.config import BookSet
 REPO_URL = "https://github.com/cylon56/bookbot"
 MIN_PYTHON = (3, 11, 5)
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
+WINGET_GIT = "winget install --id Git.Git -e --source winget"
 INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
            '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
 
@@ -76,11 +81,13 @@ def python_row(version=sys.version_info) -> Row:
     return Row("python", "ok", text)
 
 
-def uv_row(which: Callable[[str], str | None] = shutil.which) -> Row:
-    found = which("uv") or (str(Path.home() / ".local/bin/uv") if (Path.home() / ".local/bin/uv").exists() else None)
+def uv_row(which: Callable[[str], str | None] = shutil.which, platform: str = sys.platform) -> Row:
+    local = Path.home() / ".local" / "bin" / ("uv.exe" if platform == "win32" else "uv")
+    found = which("uv") or (str(local) if local.exists() else None)
     if not found:
         return Row("uv", "warn", "uv is not installed (it installs and updates bookbot)",
-                   "Install it: curl -LsSf https://astral.sh/uv/install.sh | sh")
+                   "Install it, in PowerShell: winget install --id astral-sh.uv -e. Then open a new PowerShell window."
+                   if platform == "win32" else "Install it: curl -LsSf https://astral.sh/uv/install.sh | sh")
     code, out = _run([found, "--version"])
     return Row("uv", "ok" if code == 0 else "warn", out if code == 0 else f"{found} does not run: {out}")
 
@@ -89,29 +96,84 @@ def git_row(which: Callable[[str], str | None] = shutil.which, platform: str = s
     found = which("git")
     if not found:
         return Row("git", "fail", "git is not installed. bookbot keeps each version of the books with git.",
+                   f"In PowerShell: {WINGET_GIT}. Then open a new PowerShell window." if platform == "win32" else
                    "On a Mac: xcode-select --install (Apple's developer tools). On Linux: the git package.")
     code, out = _run([found, "--version"])
     if code != 0:
         fix = ("Apple's developer tools are missing: run xcode-select --install, click Install, and wait."
-               if platform == "darwin" else "Reinstall git.")
+               if platform == "darwin" else f"Install git again, in PowerShell: {WINGET_GIT}" if platform == "win32"
+               else "Reinstall git.")
         return Row("git", "fail", f"git does not run: {out[:200]}", fix)
     return Row("git", "ok", out)
 
 
-def path_row(environ=os.environ) -> Row:
+def _git(root: Path | None, *args: str) -> tuple[int, str]:
+    """(exit code, output) of a git command that only reads, in the folder root (None: the current one)."""
+    return _run(["git", *(["-C", str(root)] if root is not None else []), *args])
+
+
+def repo_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
+    """Is the books folder the top of a git repo? Without one the books have no history, and nothing can be undone."""
+    code, out = git(root, "rev-parse", "--show-toplevel")
+    if code == 0 and out and Path(out).resolve() == Path(root).resolve():
+        return Row("git repo", "ok", "the books folder is a git repo: it keeps each version of the books")
+    if code != 0 and "dubious ownership" in out:
+        return Row("git repo", "warn", "git does not read the books folder, because it belongs to another user of this "
+                   "computer: no history and no undo",
+                   "Use the user account that made the folder, or move the books to a folder of your own.")
+    inside = code == 0 and bool(out)
+    return Row("git repo", "warn", ("the books folder is inside another git repo, and not its top folder" if inside else
+                                    "the books folder is not a git repo") + ": no history and no undo",
+               ("Move the books to a folder of their own. There, in" if inside else "In") + " a terminal in the books "
+               'folder: git init, then git add . and then git commit -m "The first version of my books"')
+
+
+def identity_row(root: Path | None, git: Callable[..., tuple[int, str]] = _git) -> Row:
+    """Are the name and the email of git set? It says whether, never what they are."""
+    found = {key: git(root, "config", "--get", key) for key in ("user.name", "user.email")}
+    missing = [key for key, (code, value) in found.items() if code != 0 or not value.strip()]
+    if not missing:
+        return Row("git identity", "ok", "git has a name and an email for your commits")
+    example = {"user.name": '"Your Name"', "user.email": '"you@example.com"'}
+    return Row("git identity", "warn", f"git does not know who you are ({' and '.join(missing)} not set), so it cannot "
+               "save a version of the books", "In a terminal: " + " and then ".join(
+                   f"git config --global {key} {example[key]}" for key in missing))
+
+
+def signing_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
+    """Does git sign the commits of the books? Then the signing can ask for a passphrase, and a server that a client
+    started has no window to show the question in."""
+    code, out = git(root, "config", "--type=bool", "--get", "commit.gpgsign")
+    if code != 0 or out.strip() != "true":
+        return Row("signing", "ok", "commits are not signed, so no passphrase is needed to save")
+    return Row("signing", "warn", "commits are signed, and the signing can ask for a passphrase where nobody sees it: "
+               "a save from Claude then waits and fails",
+               "After each start of the computer, make the first commit in a terminal: the question shows there, and "
+               "the passphrase is remembered for a while. Or turn the signing off for this folder only: "
+               "git config commit.gpgsign false")
+
+
+def path_row(environ=os.environ, platform: str = sys.platform) -> Row:
     here = Path(sys.argv[0]).expanduser()
-    folders = [Path(p).expanduser() for p in environ.get("PATH", "").split(os.pathsep) if p]
+    windows = platform == "win32"
+
+    def same(folder: Path) -> str:  # Windows takes C:\Users and c:/users/ for one folder.
+        return str(folder).replace("\\", "/").rstrip("/").casefold() if windows else str(folder)
+
+    folders = [same(Path(p).expanduser()) for p in environ.get("PATH", "").split(";" if windows else ":") if p]
     local = Path.home() / ".local" / "bin"
-    if (local / "bookbot").exists() and local not in folders:
-        # The uv installer (uv in ~/.local/bin) adds the folder for new windows. uv from Homebrew or another place
-        # does not: then `uv tool update-shell` does.
-        fix = ("Open a new Terminal window (the uv installer added it for new windows). If bookbot is still not "
+    command = local / ("bookbot.exe" if windows else "bookbot")
+    if command.exists() and same(local) not in folders:
+        # The uv installer (uv in ~/.local/bin) adds the folder for new windows. uv from Homebrew, winget or another
+        # place does not: then `uv tool update-shell` does.
+        window = "PowerShell" if windows else "Terminal"
+        fix = (f"Open a new {window} window (the uv installer added it for new windows). If bookbot is still not "
                "found there, run `uv tool update-shell` once, then open a new window."
-               if (local / "uv").exists() else
-               "Run `uv tool update-shell` once (it adds the folder to the PATH of new Terminal windows), then open a "
-               "new Terminal window.")
+               if (local / ("uv.exe" if windows else "uv")).exists() else
+               f"Run `uv tool update-shell` once (it adds the folder to the PATH of new {window} windows), then open a "
+               f"new {window} window.")
         return Row("path", "warn", f"{local} is not on the PATH of this shell, so `bookbot` is not found by name",
-                   f"{fix} Or use the full path {local}/bookbot.")
+                   f"{fix} Or use the full path {command}.")
     return Row("path", "ok", f"bookbot runs from {here.parent if here.parent != Path('.') else 'the PATH'}")
 
 
@@ -297,6 +359,17 @@ def fava_row() -> Row:
     return Row("fava", "ok", "Fava is installed")
 
 
+def dashboards_row(has: Callable[[str], object] = importlib.util.find_spec) -> list[Row]:
+    """Fava with no fava-dashboards: the books open, and their Dashboards page does not. No Fava: no row (fava_row)."""
+    if not has("fava"):
+        return []
+    if has("fava_dashboards"):
+        return [Row("dashboards", "ok", "fava-dashboards is installed (the Dashboards page of Fava)")]
+    return [Row("dashboards", "warn", "Fava is installed and fava-dashboards is not, so the Dashboards page of the "
+                "books does not open",
+                "Reinstall with the [fava] extra: it has both (the install line of the README).")]
+
+
 # The books
 
 
@@ -325,7 +398,9 @@ def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     bad = [f"{r.book} {r.check}: {r.detail}" for r in result.results if not r.ok and r.check != "plugins"]
     rows.append(Row("books", "fail" if bad else "ok", "; ".join(bad)[:400] if bad else
                     f"the books load and the locks hold ({len(result.results)} checks)",
-                    "Run `bookbot check.all` for the detail. A changed locked year: `git checkout -- books`."
+                    "Run `bookbot check.all` for the detail. When a locked period changed, look first at what changed: "
+                    "`git diff -- books`. Then copy the books folder to another place, so that no work is lost, before "
+                    "you put anything back."
                     if bad else ""))
     plugin_bad = [r.detail for r in result.results if r.check == "plugins" and not r.ok]
     rows.append(Row("plugins", "warn" if plugin_bad else "ok", "; ".join(plugin_bad)[:300] if plugin_bad else
@@ -333,7 +408,80 @@ def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     for w in result.warnings:
         rows.append(Row("warning", "warn", w[:400]))
     rows += month_lock_rows(books)
+    rows += unsealed_rows(books)
     return rows, books
+
+
+def unsealed_rows(books) -> list[Row]:
+    """A warning for each book with prices in a closed period that the snapshot does not seal: a change of such a price
+    changes a closed report, and no check sees it. The snapshot has no file, is older than the lock, or is of bookbot
+    0.5.0 (no price seal)."""
+    from beancount import loader
+
+    from bookbot import snapshot
+    from bookbot.periods import month_close
+
+    rows = []
+    try:
+        path = Path(books.root) / books.names.snapshot_file
+        sealed = snapshot.books_of(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
+    except (OSError, ValueError, AttributeError):
+        return []  # A snapshot that cannot be read fails check.all: it has its row above.
+    for book in books:
+        try:
+            entries, _, _ = loader.load_file(str(book.main_path))
+        except Exception:  # noqa: BLE001  (a book that does not load has its row above)
+            continue
+        was = sealed.get(book.id) or {}
+        closed = snapshot.closed_upto(entries)
+        until = int(was.get("closed_upto", 0) or 0) if was.get("prices") is not None else 0
+        months = snapshot.price_month_digests(entries, month_close.closed_months(entries))
+        have = set(was.get("price_months") or {}) if was.get("prices") is not None else set()
+        open_to_change = [y for y in snapshot.price_digests(entries, closed) if int(y) > until]
+        open_to_change += [m for m, found in months.items()
+                           if found and int(m[:4]) > max(closed, until) and m not in have]
+        if open_to_change:
+            shown = ", ".join(open_to_change[:5]) + (", ..." if len(open_to_change) > 5 else "")
+            rows.append(Row("unsealed prices", "warn", f"the book {book.id} has prices in a closed period that no "
+                            f"snapshot seals ({shown}): a change of them would not be seen",
+                            "Check that these prices are right. Then in a terminal: bookbot snapshot.write "
+                            "--seal-prices (a dry run), then bookbot snapshot.write --seal-prices --no-dry-run. "
+                            "Without --seal-prices, bookbot snapshot.write --no-dry-run leaves the snapshot of an "
+                            "older bookbot as it is until an entry changes."))
+    return rows
+
+
+def household_row(root: Path | None) -> list[Row]:
+    """Is `bookbot mcp lock-household` on in the books folder? Information only: on, off, or on with rules missing (a
+    lock of an older bookbot, or a rule that somebody took away)."""
+    if root is None:
+        return []
+    from bookbot.mcp import household
+
+    try:
+        doc = json.loads((Path(root) / household.SETTINGS).read_text(encoding="utf-8-sig"))
+        perms = doc.get("permissions") or {}
+        deny, allow = perms.get("deny") or [], perms.get("allow") or []
+        denied = [rule for rule in household.DENY if rule not in deny]
+        unasked = [rule for rule in household.allow_rules() if rule not in allow]
+    except FileNotFoundError:
+        denied, unasked = list(household.DENY), []
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        return [Row("household lock", "info", f"cannot read {household.SETTINGS} ({type(e).__name__}), so doctor "
+                    "cannot say if the lock is on", "Open the file and correct it: it must be one JSON object.")]
+    recorded = (Path(root) / household.RECORD).is_file()
+    again = "In a terminal: bookbot mcp lock-household (a dry run), then with --no-dry-run."
+    # A clone has the rules and not the record (git ignores it): the rules say what Claude Code can do.
+    can_act = {"Bash", "PowerShell", "Write", "Edit"} & set(denied)
+    if len(denied) == len(household.DENY) or (can_act and not recorded):
+        return [Row("household lock", "info", "off: Claude Code in this folder can run commands and change files (it "
+                    "asks first)", f"When the setup is done, turn it on. {again}")]
+    if denied or (recorded and unasked):
+        what = [f"{len(denied)} blocked tool(s) ({', '.join(denied)})"] if denied else []
+        what += [f"{len(unasked)} read tool(s) that need no question"] if unasked else []
+        return [Row("household lock", "info", f"on, with rules of this version missing: {' and '.join(what)}",
+                    f"Lock again to add them. {again}")]
+    return [Row("household lock", "info", "on: Claude Code in this folder cannot run commands or change files")]
 
 
 def month_lock_rows(books) -> list[Row]:
@@ -468,7 +616,7 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
 
     def load(path: Path) -> dict:
         try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
+            doc = json.loads(path.read_text(encoding="utf-8-sig"))  # A Windows editor may write a BOM.
             return doc if isinstance(doc, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -531,15 +679,23 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
 
 def run(root: Path | str | None = None, online: bool = False) -> dict:
     root = Path(root).expanduser() if root else None
-    rows = [python_row(), uv_row(), git_row(), path_row(), version_row(online)]
+    git = git_row()
+    rows = [python_row(), uv_row(), git, path_row(), version_row(online)]
     book_rows, books = books_rows(root)
+    folder = Path(books.root) if books is not None else None
+    if git.status == "ok":
+        rows.append(identity_row(folder))
+        if folder is not None:
+            repo = repo_row(folder)
+            rows += [repo, *([signing_row(folder)] if repo.status == "ok" else [])]
     rows += book_rows
     rows += mcp_rows(books)
     own = books is not None and books.mcp is not None and books.mcp.server == "own"
-    rows += client_rows(books.root if books is not None else None, own=own)
-    rows += folder_row(books.root if books is not None else None)
+    rows += client_rows(folder, own=own)
+    rows += household_row(folder)
+    rows += folder_row(folder)
     rows += keychain_row(books)
-    rows += [fava_row(), port_row(root=books.root if books is not None else None)]
+    rows += [fava_row(), *dashboards_row(), port_row(root=folder)]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}
 
@@ -561,7 +717,7 @@ def text(out: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="bookbot doctor", description=__doc__.splitlines()[0],
+    ap = argparse.ArgumentParser(prog="bookbot doctor", allow_abbrev=False, description=__doc__.splitlines()[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     ap.add_argument("--online", action="store_true", help="also look for a newer release of bookbot (network)")

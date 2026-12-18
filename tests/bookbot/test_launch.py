@@ -3,6 +3,7 @@ launchers that never skip the questions of Claude Code."""
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -132,7 +133,7 @@ def test_launchers_never_skip_the_questions_of_claude_code(root, tmp_path, platf
     for f in plan["files"]:
         assert not any(flag in f["text"] for flag in ("--dangerously-skip-permissions", "--permission-mode",
                                                       "bypassPermissions", "--yes"))
-    claude, dash, summary = (f["text"] for f in plan["files"])
+    claude, dash, summary = (re.sub(r"\\+", "/", f["text"]) for f in plan["files"])  # Windows: C:\\opt\\tools\\claude.
     assert "/opt/tools/claude" in claude and "fava --root" in dash
     assert "view --root" in summary and "fava" not in summary and "/opt/tools/claude" not in summary
 
@@ -353,3 +354,64 @@ def test_fava_is_stopped_when_bookbot_fava_fails_or_gets_sigterm(root, monkeypat
                             opener=lambda url: None, listening=lambda p: True, fava="/bin/fava")
     assert code == 0 and process.terminated and "Fava stopped" in capsys.readouterr().out
     assert signal.getsignal(signal.SIGTERM) == before  # The old handler is back.
+
+
+# bookbot shortcut --replace
+
+
+def _write_all(root, dest, *extra):
+    return launch.shortcut_main(["--root", str(root), "--dest", str(dest), "--platform", "linux", *extra, "--json"],
+                                which=which)
+
+
+def test_replace_overwrites_only_launchers_that_bookbot_wrote(root, tmp_path, capsys):
+    dest = tmp_path / "Desktop"
+    assert _write_all(root, dest, "--no-dry-run") == 0
+    capsys.readouterr()
+    names = sorted(os.listdir(dest))
+    first = {n: (dest / n).read_bytes() for n in names}
+    for n in names:  # An old launcher of bookbot: another text, the marker kept.
+        (dest / n).write_bytes(first[n].replace(b"Terminal=true", b"Terminal=false"))
+    assert _write_all(root, dest, "--replace") == 0  # A dry run: nothing changes.
+    assert json.loads(capsys.readouterr().out)["written"] == []
+    assert all(b"Terminal=false" in (dest / n).read_bytes() for n in names)
+    assert _write_all(root, dest, "--no-dry-run") == 2  # No --replace: never over a file.
+    assert "--replace" in json.loads(capsys.readouterr().out)["error"]
+    assert _write_all(root, dest, "--replace", "--no-dry-run") == 0
+    assert sorted(json.loads(capsys.readouterr().out)["written"]) == sorted(str(dest / n) for n in names)
+    assert {n: (dest / n).read_bytes() for n in names} == first
+    assert all(os.access(dest / n, os.X_OK) for n in names) or sys.platform == "win32"
+
+
+@pytest.mark.parametrize("kind", ["no marker", "marker without backticks", "folder", "link"])
+def test_replace_writes_nothing_when_one_file_is_not_a_launcher_of_bookbot(root, tmp_path, capsys, kind):
+    dest = tmp_path / "Desktop"
+    assert _write_all(root, dest, "--no-dry-run") == 0
+    capsys.readouterr()
+    names = sorted(os.listdir(dest))
+    for n in names:
+        (dest / n).write_bytes((dest / n).read_bytes() + b"# old\n")
+    target = dest / names[1]
+    if kind == "no marker":
+        target.write_text("my own launcher\n", encoding="utf-8")
+    elif kind == "marker without backticks":
+        target.write_text("Written by bookbot shortcut\n", encoding="utf-8")
+    elif kind == "folder":
+        target.unlink()
+        target.mkdir()
+    else:
+        other = tmp_path / "elsewhere.desktop"
+        other.write_bytes((dest / names[0]).read_bytes())  # A launcher of bookbot, but reached through a link.
+        target.unlink()
+        try:
+            target.symlink_to(other)
+        except OSError:
+            pytest.skip("this system does not let the test make a link")
+    before = {n: ((dest / n).read_bytes() if (dest / n).is_file() else None) for n in names}
+    linked = (tmp_path / "elsewhere.desktop").read_bytes() if kind == "link" else b""
+    for extra in ([], ["--no-dry-run"]):
+        assert _write_all(root, dest, "--replace", *extra) == 2
+        assert "not a launcher that bookbot wrote" in json.loads(capsys.readouterr().out)["error"]
+        assert {n: ((dest / n).read_bytes() if (dest / n).is_file() else None) for n in names} == before
+    if kind == "link":
+        assert target.is_symlink() and (tmp_path / "elsewhere.desktop").read_bytes() == linked

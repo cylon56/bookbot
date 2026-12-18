@@ -23,7 +23,7 @@ steps: []
 #      files: ["inbox/rocket-money/*.csv", "inbox/rocket-money/*.CSV"]
 #      out: "books/{{name}}/imports/{year}.beancount"
 #      rules: "books/{{name}}/rules/categorize.yaml"
-#      since: {{year}}-01-01          # the day the accounts open: older lines stay out
+#      since: {{since}}-01-01          # the day the accounts open: older lines stay out
 #      categories: {Groceries: Expenses:Groceries}   # app category -> an open account of accounts.beancount
 #      accounts: {"Example Bank - Checking": {account: Assets:Bank:Checking}}
 #      mappings: "books/{{name}}/rules/mappings.yaml"   # more accounts and categories: `bookbot mapping.set` edits it

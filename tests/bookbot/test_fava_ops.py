@@ -198,3 +198,15 @@ def test_a_repo_module_that_does_not_load_leaves_the_other_operations(tmp_path):
     assert r.status_code == 200 and "no_such_module_xyz" in r.get_json()["problems"][0]
     r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
     assert r.status_code == 200 and r.get_json()["ok"] is True
+
+
+@pytest.mark.parametrize("given", ["abc", "", 5, 0, True, False, [], [1], ["ab"], [["commands", False]]])
+def test_an_input_that_is_not_an_object_is_a_json_error_400(client, given):
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": "books.list", "input": given})
+    assert r.status_code == 400 and r.get_json()["ok"] is False and "JSON object" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("body", [{}, {"input": None}, {"input": {}}])
+def test_a_missing_or_null_input_is_an_empty_one(client, body):
+    r = client.post(f"{client.base}/run", headers=POST, json={"name": "books.list", **body})
+    assert r.status_code == 200 and "error" not in r.get_json()

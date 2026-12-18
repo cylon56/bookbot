@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -71,13 +72,20 @@ const out = nodes["bookbot-result"];
 """
 
 
+def _no_node(why: str) -> NoReturn:
+    """Skip, or fail with BOOKBOT_REQUIRE_NODE=1 (the CI jobs that have Node): no such test is skipped unseen."""
+    if os.environ.get("BOOKBOT_REQUIRE_NODE") == "1":
+        pytest.fail(f"BOOKBOT_REQUIRE_NODE=1, but {why}")
+    pytest.skip(why)
+
+
 def node_or_skip() -> str:
     if os.environ.get("BOOKBOT_NO_NODE") == "1":
-        pytest.skip("BOOKBOT_NO_NODE is set")
+        _no_node("BOOKBOT_NO_NODE is set")
     npx = build.find_npx()
     node = shutil.which("node") or (str(Path(npx).with_name("node")) if npx else None)
     if not node or not Path(node).exists():
-        pytest.skip("node is not available here")
+        _no_node("node is not available here")
     return node
 
 

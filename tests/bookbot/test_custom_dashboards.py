@@ -9,6 +9,7 @@ import re
 import subprocess
 from decimal import Decimal
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from pydantic import ValidationError
@@ -538,17 +539,24 @@ def test_the_starter_page_code_is_data_only():
 # The browser computes the same numbers (Node and a live Fava)
 
 
+def _no_node(why: str = "npx or esbuild is not available here") -> NoReturn:
+    """Skip, or fail with BOOKBOT_REQUIRE_NODE=1 (the CI jobs that have Node): no such test is skipped unseen."""
+    if os.environ.get("BOOKBOT_REQUIRE_NODE") == "1":
+        pytest.fail(f"BOOKBOT_REQUIRE_NODE=1, but {why}")
+    pytest.skip(why)
+
+
 def _esbuild_or_skip():
     if os.environ.get("BOOKBOT_NO_NODE"):
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     npx = build.find_npx()
     try:
         probe = subprocess.run([*build.esbuild_command(npx), "--version"], capture_output=True, text=True,
                                timeout=60, env=build.node_env(npx), check=False, encoding="utf-8", errors="replace")
     except (OSError, FileNotFoundError):
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
     if probe.returncode != 0:
-        pytest.skip("npx or esbuild is not available here")
+        _no_node()
 
 
 NUMBERS = r"""

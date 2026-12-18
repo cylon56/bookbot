@@ -165,3 +165,32 @@ def test_the_load_row_names_each_balance_entry_that_fails(repo):
     load = next(r for r in out["results"] if r["check"] == "load")
     assert not load["ok"] and load["data"] == {"balance_failed": [{"account": "Assets:Bank:Checking", "date": "2026-01-02"}]}
     assert next(r for r in check(repo, books=["biz"])["results"] if r["check"] == "load")["data"] is None
+
+
+# A file that an editor saved as "UTF-8 with BOM"
+
+
+@pytest.mark.parametrize("name", ["biz/main.beancount", "biz/ledger/accounts.beancount"])
+def test_the_load_row_names_a_file_with_a_bom_and_its_fix(repo, name):
+    path = repo / name
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    out = check(repo, books=["biz"])
+    row = next(r for r in out["results"] if r["check"] == "load")
+    assert not row["ok"] and row["detail"].startswith(f"{name} starts with an invisible mark (a BOM)")
+    assert 'save it as "UTF-8", not "UTF-8 with BOM"' in row["detail"] and "Invalid token" in row["detail"]
+
+
+def test_a_load_error_with_no_bom_reads_as_before(repo):
+    path = repo / "biz/ledger/accounts.beancount"
+    path.write_text(path.read_text(encoding="utf-8") + "\nnot beancount\n", encoding="utf-8", newline="\n")
+    row = next(r for r in check(repo, books=["biz"])["results"] if r["check"] == "load")
+    assert not row["ok"] and "BOM" not in row["detail"] and row["detail"][0].isdigit()
+
+
+def test_a_bom_does_not_hide_an_elicitation_hook(tmp_path):
+    from bookbot.checks import agent_settings_warnings
+
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude/settings.json").write_bytes(b'\xef\xbb\xbf{"hooks": {"Elicitation": []}}')
+    (warning,) = agent_settings_warnings(tmp_path)
+    assert "has a hook Elicitation" in warning and "cannot read" not in warning

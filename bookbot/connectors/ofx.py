@@ -43,6 +43,7 @@ from bookbot.connectors import (
     clean_text,
 )
 from bookbot.connectors.csvfile import read_files
+from bookbot.connectors.identity import for_account, identity_text, is_ignored
 
 TAG = re.compile(r"<(/?)([A-Za-z0-9._]+)>([^<]*)")
 # The leaf elements that this connector reads, and others of a statement. A leaf with no value (`<MEMO>` and then the
@@ -132,6 +133,17 @@ def ofx_amount(text: str) -> Decimal:
     return amount_of(s)
 
 
+def account_kind(card: bool, acct_type: str) -> str:
+    """The first part of an account key (`checking-1234`), also for connectors.peek. Identity: it is in each id."""
+    return "card" if card else (identity_text(acct_type, 20).lower() or "bank")
+
+
+def currency_of(curdef: str) -> str:
+    """The currency of a statement, also for connectors.peek. A statement is read or not read by it, so it stays as it
+    was in 0.6.0, like an id."""
+    return identity_text(curdef, 10).upper() or "USD"
+
+
 # The connector.
 
 
@@ -187,9 +199,9 @@ class Ofx:
                     taken.add(t.import_id)
                     batch.seen.add(t.import_id)
                     first_day = min(first_day or t.date, t.date)
-                    if st.ref in opts.ignore_accounts:
+                    if is_ignored(opts.ignore_accounts, st.ref):
                         continue
-                    m = opts.accounts.get(st.ref)
+                    m = for_account(opts.accounts, st.ref)
                     if m is None:
                         unmapped.add(st.ref)
                         continue
@@ -198,8 +210,8 @@ class Ofx:
                         import_id=t.import_id, account_ref=st.ref, date=t.date, amount=t.amount * sign,
                         currency=m.currency or st.currency, narration=t.narration, transacted=t.transacted,
                         extra=t.extra))
-                m = opts.accounts.get(st.ref)
-                if st.balance and m is not None and st.ref not in opts.ignore_accounts:
+                m = for_account(opts.accounts, st.ref)
+                if st.balance and m is not None and not is_ignored(opts.ignore_accounts, st.ref):
                     day, amount = st.balance
                     sign = Decimal(-1) if m.invert else Decimal(1)
                     lines = sum((t.amount for t in st.txns if t.date == day), Decimal(0))
@@ -207,8 +219,8 @@ class Ofx:
                         balances[st.ref] = (day, number, (amount - lines) * sign, m.currency or st.currency)
         for ref in sorted(unmapped):
             batch.counts["unmapped"] = batch.counts.get("unmapped", 0) + 1
-            batch.alerts.append(f"NOT MAPPED: OFX account {ref}. Map it in the step options (accounts), or list it "
-                                "in ignore_accounts.")
+            batch.alerts.append(f"NOT MAPPED: OFX account {clean_text(ref)}. Map it in the step options (accounts), "
+                                "or list it in ignore_accounts.")
         for ref, (day, _, amount, cur) in sorted(balances.items()):
             batch.balances.append(BalanceObs(account_ref=ref, on=day, amount=amount, currency=cur))
         batch.window_start = first_day
@@ -223,14 +235,14 @@ class Ofx:
             if not number or acct is None:  # No ACCTFROM gives no number: the second test only narrows acct.
                 batch.alerts.append(f"OFX: {name}: a statement has no account number. It was not read.")
                 continue
-            kind = "card" if card else (clean_text(acct.text("ACCTTYPE"), 20).lower() or "bank")
+            kind = account_kind(card, acct.text("ACCTTYPE"))
             ref = f"{kind}-{number[-opts.account_digits:] if opts.account_digits else number}"
-            currency = clean_text(st.text("CURDEF"), 10).upper() or "USD"
+            currency = currency_of(st.text("CURDEF"))
             if not CURRENCY.match(currency):
                 batch.alerts.append(f"OFX: {name}: the currency {currency!r} is not valid. It was not read.")
                 continue
             txns: list[ImportedTxn] = []
-            seen: dict[str, ImportedTxn] = {}
+            seen: dict[str, tuple[dt.date, Decimal, str]] = {}
             counts: dict[str, int] = {}
             bad = 0
             for t in st.all("STMTTRN"):
@@ -242,16 +254,17 @@ class Ofx:
                     continue
                 payee = t.text("NAME") or t.text("PAYEE", "NAME")
                 memo = t.text("MEMO")
-                words = (payee, memo if memo != payee else "")
-                text = clean_text(" ".join(x for x in words if x)) or "(no description)"
+                words = " ".join(x for x in (payee, memo if memo != payee else "") if x)
+                text = clean_text(words) or "(no description)"
+                same = identity_text(words) or "(no description)"  # The text for the hash and for an equal line.
                 user = t.text("DTUSER")
                 try:
                     transacted = ofx_date(user) if user else None
                 except ValueError:
                     transacted = None
-                fitid = clean_text(t.text("FITID"), 80)
+                fitid = identity_text(t.text("FITID"), 80)
                 if opts.id == "hash" or not fitid:
-                    key = "sha256:" + hashlib.sha256(f"{day}|{amount.normalize():f}|{' '.join(text.casefold().split())}"
+                    key = "sha256:" + hashlib.sha256(f"{day}|{amount.normalize():f}|{' '.join(same.casefold().split())}"
                                                      .encode()).hexdigest()[:16]
                 else:
                     key = fitid
@@ -261,13 +274,13 @@ class Ofx:
                                   narration=text, transacted=transacted, extra=extra)
                 old = seen.get(key)
                 by_fitid = opts.id == "fitid" and bool(fitid)
-                if by_fitid and old is not None and (old.date, old.amount, old.narration) == (day, amount, text):
+                if by_fitid and old == (day, amount, same):
                     continue  # The same line twice in one statement. With `id: hash`, equal lines stay apart.
                 counts[key] = counts.get(key, 0) + 1
                 if counts[key] > 1 and by_fitid:
-                    batch.alerts.append(f"OFX: {name}: the FITID {fitid} is on two different lines. The second one "
-                                        "gets the id ...-2. Check it.")
-                seen[key] = txn
+                    batch.alerts.append(f"OFX: {name}: the FITID {clean_text(fitid, 80)} is on two different lines. "
+                                        "The second one gets the id ...-2. Check it.")
+                seen[key] = (day, amount, same)
                 iid = f"{self.source}:{ref}/{key}" + (f"-{counts[key]}" if counts[key] > 1 else "")
                 txns.append(replace(txn, import_id=iid))
             if bad:

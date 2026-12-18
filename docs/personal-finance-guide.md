@@ -60,7 +60,7 @@ You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `
 
 ## 2. Install
 
-You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.6.0, or WSL),
+You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.6.1, or WSL),
 [uv](https://docs.astral.sh/uv/) and git.
 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
@@ -70,11 +70,13 @@ The simple way: install bookbot as a tool. It puts `bookbot`, `bookbot-mcp`, `fa
 on your PATH:
 
 ```
-uv tool install --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
+uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
 ```
 
-Then run each command of this guide with no `uv run` in front.
+`--python 3.13` makes uv use a Python with Beancount wheels, so it builds nothing. Without it, uv may pick a newer
+Python, and building Beancount then fails on most computers. Then run each command of this guide with no `uv run` in
+front.
 
 This guide uses the other way: the repo is a uv project. Then `uv.lock` pins the version of bookbot in the repo, and
 your own operations (books.yaml `operations`) can import bookbot:
@@ -83,7 +85,8 @@ your own operations (books.yaml `operations`) can import bookbot:
 mkdir ~/books && cd ~/books
 git init
 uv init --bare --name books --python 3.11.5
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
+uv python pin 3.13
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
 ```
 
 The extras: `fava` for the Bookbot page, `mcp` for the MCP server. In a uv project, run each command with `uv run`.
@@ -877,7 +880,7 @@ Read `SECURITY.md`. The short form:
 | `{"ok": false, "error": ".../books.yaml: books.personal.mian: Extra inputs are not permitted"}` | A key of `books.yaml` is wrong. The error names it. |
 | `{"ok": false, "error": ".../sources.yaml: steps.0.bogus: Extra inputs are not permitted"}` | A key of `sources.yaml` is wrong. The error names it. |
 | `no books.yaml in ... or above it` | Run the command in the repo, or give `--root`. |
-| `Year 2025 is locked, but its entries changed` | Undo the change (`git checkout -- FILE`). If you approve the change, relock (section 12). |
+| `Year 2025 is locked, but its entries changed` | Look at the change (`git diff -- FILE`), then undo it in that one file (`git checkout -- FILE` throws away every change of it that is not committed). If you approve the change, relock (section 12). |
 | `Balance failed for 'Assets:...': expected X != accumulated Y` | A line is missing, double, or has the wrong sign. Query the account (section 10). |
 | `REFRESH RESULT: FAILED. checks failed: ... Not committed.` | The run put its files back. Run `uv run bookbot check.all` to see the cause. |
 | `... lines of 2026-10 wait for a decision (flag "!"). Decide them first` | Decide the waiting lines (section 9), then lock. |

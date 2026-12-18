@@ -39,6 +39,7 @@ The client reads its config when it starts: quit it and start it again.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import difflib
 import json
@@ -141,7 +142,7 @@ def _read(path: Path) -> dict | None:
     if not path.exists():
         return None
     try:
-        doc = json.loads(path.read_text(encoding="utf-8") or "{}")
+        doc = json.loads(path.read_text(encoding="utf-8-sig") or "{}")  # A Windows editor may write a BOM.
     except (OSError, ValueError) as e:
         raise SetupError(f"cannot read {path}: {e}. Fix it or move it away. Nothing was written.") from None
     if not isinstance(doc, dict):
@@ -233,25 +234,32 @@ def plan(root: Path, client: str, scope: str = "project", *, home: Path | None =
 
 
 def _write(change: Change, stamp: str) -> str:
-    """Write one change: a backup of the old file first (0600), then an atomic replace that keeps its mode."""
+    """Write one change: a backup of the old file first (0600), then an atomic replace that keeps its mode. A write
+    that fails leaves the old file, and no backup and no temp file."""
     path = change.path
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = ""
     mode = 0o600
-    if path.exists():
-        mode = path.stat().st_mode & 0o777
-        backup = f"{path}.bookbot-backup-{stamp}"
-        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(path.read_bytes())
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    made: list[str] = []  # The files of this call, to take away when it fails.
     try:
+        if path.exists():
+            mode = path.stat().st_mode & 0o777
+            old = path.read_bytes()
+            backup = f"{path}.bookbot-backup-{stamp}"
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            made.append(backup)
+            with os.fdopen(fd, "wb") as f:
+                f.write(old)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        made.append(tmp)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(change.after, indent=2) + "\n")
         os.chmod(tmp, mode)
         _platform.replace(tmp, path)  # On Windows: tried again while Claude Desktop has the file open.
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        for name in made:
+            with contextlib.suppress(OSError):
+                os.unlink(name)
         raise
     return backup
 

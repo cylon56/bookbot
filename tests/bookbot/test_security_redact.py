@@ -99,3 +99,60 @@ def test_the_run_log_and_the_commit_message_get_the_filter(tmp_path):
     assert report.commit == "abc1234" and "key ***" in message
     for text in (log, message, json.dumps(report.alerts)):
         assert GHP not in text and SK not in text
+
+
+# The date, the amount, the currency and the accounts of a ledger line are never masked
+
+WORDS = ["PASSWORD:", "1PASSWORD: ", "My Password :", "TOKEN TRANSIT", "TOKEN", "SECRET", "Bearer", "pwd=",
+         "x-api-key:", "Authorization: Token", "Authorization: Basic"]
+LINES = [  # Each form of a line that bookbot shows or writes, with a whole amount and a long one.
+    ("2026-10-12  {}  ", "{n} JPY  -> Expenses:Hobbies"),
+    ("2026-10-12 {} ", "refund {n} JPY -> Expenses:Hobbies"),
+    ("2026-10-12 ! {}: ", "{n} JPY, Assets:Bank:Checking to Expenses:Hobbies"),
+    ("Before: 2026-10-12  {}  ", "[Expenses:Hobbies {n} JPY; Assets:Bank:Checking -{n} JPY]"),
+    ("2026-10-12  {}  ", "Expenses:Hobbies {n} JPY; Assets:Bank:Checking -{n} JPY"),
+    ("Other category: 2026-10-12  {}  ", "{n} JPY  -> Expenses:Hobbies, Income:Other"),
+    ("2026-10-12 {}: ", "38.99 USD and more"),
+]
+
+
+@pytest.mark.parametrize("word", WORDS)
+@pytest.mark.parametrize("line", LINES)
+@pytest.mark.parametrize("number", ["38", "1234567890123", "1,234,567,890.12"])
+def test_a_payee_never_masks_the_amount_the_date_or_the_account_of_its_line(word, line, number):
+    head, tail = line[0].format(word), line[1].replace("{n}", number)
+    out = redact(head + tail)
+    assert out.endswith(tail), out
+    assert "2026-10-12" in out
+    assert redact(json.dumps([head + tail])).endswith(tail + '"]')
+    assert redact(out) == out or redact(out).endswith(tail)
+
+
+def test_an_account_or_a_currency_with_a_secret_word_in_its_name_stays():
+    for text in ("Expenses:Token 1234567890123 JPY", "Expenses:Password:Manager 3.00 USD", "Assets:Crypto:Secret",
+                 "2026-01-01 price TOKEN 1234567890.12 USD", "2026-01-01 balance Assets:Token  1234567890.12 USD",
+                 '2026-01-01 * "PASSWORD:" "x"\n  Expenses:Token   1234567890.12 USD\n  Assets:Cash  -1.00 USD'):
+        assert redact(text) == text and redact(json.dumps(text)) == json.dumps(text)
+
+
+def test_the_date_of_the_next_line_stays():
+    assert redact("note: the password:\n2026-10-12 SHOP") == "note: the password:\n2026-10-12 SHOP"
+
+
+@pytest.mark.parametrize("secret", [GHP, PAT, SK, "password: hunter2", "pwd=1234", "token abcdefghijkl1234",
+                                    "x-api-key: 12345", "https://me:hunter2@example.org/x", "api_key=12345"])
+@pytest.mark.parametrize("line", LINES)
+def test_a_secret_in_a_payee_is_still_masked_next_to_an_amount(secret, line):
+    tail = line[1].replace("{n}", "1234567890123")
+    out = redact(line[0].format(secret) + tail)
+    assert out.endswith(tail) and "***" in out
+    for part in (GHP, PAT, SK, "hunter2", "1234 ", "abcdefghijkl1234", " 12345", "=12345"):
+        assert part not in out.removesuffix(tail)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("password: 1234", "password: ***"), ("password: 1234 next", "password: *** next"),
+    ("password:12.00", "password:***"), ("password:Assets:Secret", "password:***"),
+])
+def test_a_number_out_of_a_ledger_line_is_still_a_secret(text, expected):
+    assert redact(text) == expected

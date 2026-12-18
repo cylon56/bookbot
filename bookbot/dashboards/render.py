@@ -224,7 +224,8 @@ def parse_book(text):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m bookbot.dashboards.render", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m bookbot.dashboards.render", allow_abbrev=False,
+                                     description=__doc__.split("\n")[0])
     parser.add_argument("--book", action="append", required=True, metavar="MAIN[=DASHBOARDS]",
                         help="a ledger main file and its dashboards file (default: dashboards.tsx next to it); repeat for more books")
     parser.add_argument("--oldest", action="store_true", help="add a pass with the last (oldest) option of each variable")

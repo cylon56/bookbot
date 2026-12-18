@@ -42,6 +42,10 @@ export function linkCell(href) {
   };
 }
 
+// A table cell that opens the entry of its row in Fava's journal: row.entry is the transaction id. A row with none
+// (a note) is plain text.
+export const entryCell = () => linkCell((r) => (r.entry ? entryUrl(r.entry) : ""));
+
 // A table cell in a color: color(row, value) gives the CSS color.
 export function colorCell(color) {
   return (p) => React.createElement("span", { style: { color: color(p.row, p.value) || "inherit" } }, p.formattedValue ?? p.value);

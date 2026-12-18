@@ -1,6 +1,7 @@
 """`bookbot doctor`: plain checks of the machine and the books. It reads only."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -96,7 +97,7 @@ def test_each_row_says_what_to_do():
     assert doctor.python_row((3, 16, 0)).status == "warn"
     assert doctor.python_row((3, 13, 2)).status == "ok"
     assert doctor.git_row(which=lambda name: None).status == "fail"
-    assert "xcode-select --install" in doctor.git_row(which=lambda name: None).fix
+    assert "xcode-select --install" in doctor.git_row(which=lambda name: None, platform="darwin").fix
     newer = doctor.version_row(True, latest=lambda: "99.0.0")
     assert newer.status == "warn" and "@v99.0.0" in newer.fix
     # The upgrade line keeps fava, bean-check and bean-query: `uv tool install --force` drops what it does not name.
@@ -356,3 +357,234 @@ def test_the_port_probe_sees_a_listener_without_lsof():
         port = server.getsockname()[1]
         assert doctor.port_taken(port)
     assert not doctor.port_taken(port)
+
+
+# git: the repo, the name and the email, the signing
+
+
+def git_answers(**answers):
+    """A git that gives these answers (the last word of the command -> (code, output)), and the commands it got."""
+    asked = []
+
+    def git(root, *args):
+        asked.append(args)
+        return answers.get(args[-1].replace("-", "_").strip("_").replace(".", "_"), (1, ""))
+
+    return git, asked
+
+
+def test_a_folder_that_is_not_the_top_of_a_git_repo_has_no_undo(tmp_path):
+    root = tmp_path / "home" / "books"
+    root.mkdir(parents=True)
+    git, _ = git_answers(show_toplevel=(0, root.as_posix()))
+    assert doctor.repo_row(root, git).status == "ok"
+    git, _ = git_answers(show_toplevel=(128, "fatal: not a git repository"))
+    row = doctor.repo_row(root, git)
+    assert row.status == "warn" and "no history and no undo" in row.detail and "git init" in row.fix
+    git, _ = git_answers(show_toplevel=(0, root.parent.as_posix()))
+    row = doctor.repo_row(root, git)
+    assert row.status == "warn" and "inside another git repo" in row.detail and "folder of their own" in row.fix
+    git, _ = git_answers(show_toplevel=(128, "fatal: detected dubious ownership in repository"))
+    row = doctor.repo_row(root, git)
+    assert row.status == "warn" and "belongs to another user" in row.detail
+
+
+def test_the_identity_row_says_whether_never_what():
+    git, _ = git_answers(user_name=(0, "Ann Example"), user_email=(0, "ann@example.org"))
+    row = doctor.identity_row(None, git)
+    assert row.status == "ok" and "Ann" not in str(row) and "example.org" not in str(row)
+    git, _ = git_answers(user_name=(0, "Ann Example"))
+    row = doctor.identity_row(None, git)
+    assert row.status == "warn" and "user.email not set" in row.detail and "Ann" not in str(row)
+    assert "git config --global user.email" in row.fix and "user.name" not in row.fix
+    git, _ = git_answers(user_name=(0, "  "), user_email=(1, ""))
+    row = doctor.identity_row(None, git)
+    assert "user.name and user.email not set" in row.detail and "user.name" in row.fix and "user.email" in row.fix
+
+
+@pytest.mark.parametrize("answer, status", [((0, "true"), "warn"), ((0, "false"), "ok"), ((1, ""), "ok")])
+def test_signed_commits_are_a_warning(tmp_path, answer, status):
+    git, asked = git_answers(commit_gpgsign=answer)
+    row = doctor.signing_row(tmp_path, git)
+    assert row.status == status and len(asked) == 1  # It asks for no key.
+    if status == "warn":
+        assert "passphrase where nobody sees it" in row.detail and "in a terminal" in row.fix
+
+
+def test_the_git_rows_of_a_real_repo_are_in_the_report(books, monkeypatch):
+    root, home = books
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+    for key in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):  # Only the config of the folder counts.
+        monkeypatch.setenv(key, str(home / "none"))
+    rows = by_check(doctor.run(root))
+    assert rows["git repo"]["status"] == "warn" and "signing" not in rows
+    assert rows["git identity"]["status"] == "warn"
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.name", "Ann Example")
+    git("config", "user.email", "ann@example.org")
+    git("config", "commit.gpgsign", "yes")
+    before = files(root)
+    out = doctor.run(root)
+    rows = by_check(out)
+    assert files(root) == before  # It reads only.
+    assert rows["git repo"]["status"] == "ok" and rows["git identity"]["status"] == "ok"
+    assert rows["signing"]["status"] == "warn" and "ann@example.org" not in json.dumps(out)
+
+
+def test_with_no_git_there_are_no_git_rows_but_the_first(books, monkeypatch):
+    monkeypatch.setattr(doctor, "git_row", lambda: doctor.Row("git", "fail", "git is not installed"))
+    assert not {"git repo", "git identity", "signing"} & set(by_check(doctor.run(books[0])))
+
+
+# Fava with no dashboards
+
+
+def test_fava_with_no_fava_dashboards_is_a_warning():
+    (row,) = doctor.dashboards_row(lambda name: name == "fava")
+    assert row.status == "warn" and "fava-dashboards is not" in row.detail and "[fava]" in row.fix
+    assert doctor.dashboards_row(lambda name: True)[0].status == "ok"
+    assert doctor.dashboards_row(lambda name: False) == []  # The fava row says it.
+
+
+# The household lock
+
+
+def test_the_household_row_says_off_on_and_on_with_rules_missing(books, monkeypatch):
+    from bookbot.mcp import household
+
+    root, _ = books
+
+    def row():
+        (found,) = doctor.household_row(root)
+        assert found.status == "info" and found.check == "household lock"
+        return found
+
+    assert row().detail.startswith("off:") and "lock-household" in row().fix
+    with pytest.MonkeyPatch.context() as m:  # The lock of an older bookbot.
+        m.setattr(household, "DENY", household.DENY[:8])
+        m.setattr(household, "READ_TOOLS", household.READ_TOOLS[:-2])
+        household.run(root, dry_run=False)
+    old = row()
+    assert old.detail.startswith("on, with rules of this version missing: 5 blocked tool(s) (Artifact, SendUserFile, "
+                                 "RemoteTrigger, SendMessage, PushNotification)")
+    assert "4 read tool(s)" in old.detail and "Lock again" in old.fix
+    household.run(root, dry_run=False)
+    assert row().detail.startswith("on: ") and row().fix == ""
+    path = root / household.SETTINGS
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    assert row().detail.startswith("on: ")  # A BOM of a Windows editor.
+    household.run(root, unlock=True, dry_run=False)
+    assert row().detail.startswith("off:")
+    path.write_text("{", encoding="utf-8")
+    assert "cannot read" in row().detail
+    path.unlink()
+    assert row().detail.startswith("off:") and doctor.household_row(None) == []
+
+
+def test_a_clone_of_a_folder_that_an_older_bookbot_locked_is_not_off(books):
+    """The record of the lock is not in git. So a clone has the deny rules of the lock and no record: Claude Code in it
+    cannot run commands, and the row must not say that it can."""
+    root, _ = books
+    path = root / ".claude/settings.json"
+    v060 = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "EnterWorktree"]
+
+    def row(deny):
+        path.write_text(json.dumps({"permissions": {"deny": deny}}), encoding="utf-8")
+        assert not (root / ".claude/bookbot-household-lock.json").exists()
+        (found,) = doctor.household_row(root)
+        return found.detail
+
+    assert row(v060).startswith("on, with rules of this version missing: 5 blocked tool(s) (Artifact, SendUserFile, "
+                                "RemoteTrigger, SendMessage, PushNotification)")
+    assert row(v060[:4]).startswith("on, with rules of this version missing: 9 blocked tool(s)")
+    for rule in v060[:4]:  # One way to run a command or to change a file is open.
+        assert row([r for r in v060 if r != rule]).startswith("off:"), rule
+
+
+# Prices of a closed period
+
+
+def test_prices_of_a_closed_period_that_no_snapshot_seals_are_a_warning(tmp_path, monkeypatch):
+    from bookbot import snapshot
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / "demo"
+    assert init(root, demo=True)["ok"]  # 2024 is locked, with prices, and the snapshot seals them.
+
+    def rows():
+        config._load.cache_clear()
+        return doctor.unsealed_rows(config.load_books(root))
+
+    assert rows() == []
+    path = root / "books/snapshot.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    old = {k: {a: b for a, b in v.items() if a not in snapshot.PRICE_KEYS} if isinstance(v, dict) else v
+           for k, v in doc.items()}  # As bookbot 0.5.0 wrote it.
+    path.write_text(json.dumps(old, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    (row,) = rows()
+    assert row.status == "warn" and "(2024)" in row.detail and "snapshot.write --no-dry-run" in row.fix
+    assert by_check(doctor.run(root))["unsealed prices"]["status"] == "warn"
+    # The fix is true: no change leaves the old file, and after a new entry the snapshot seals the prices.
+    books = config.load_books(root)
+    assert not snapshot.write(books, path)["changed"] and len(rows()) == 1
+    year = root / "books/personal/years/2025.beancount"
+    year.write_text(year.read_text(encoding="utf-8") + "\n2025-12-31 open Expenses:New\n", encoding="utf-8")
+    assert snapshot.write(books, path)["changed"] and rows() == []
+    path.unlink()
+    assert len(rows()) == 1  # No snapshot at all.
+
+
+def test_a_book_with_no_closed_period_has_no_price_row(books):
+    root, _ = books
+    prices = root / "books/personal/prices.beancount"
+    prices.write_text(prices.read_text(encoding="utf-8") + "\n2026-01-02 price EUR 1.08 USD\n", encoding="utf-8")
+    assert doctor.unsealed_rows(config.load_books(root)) == []
+
+
+# The fixes on Windows
+
+
+def test_the_fixes_for_uv_and_git_on_windows_are_for_powershell(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    uv = doctor.uv_row(which=lambda name: None, platform="win32")
+    assert "winget install --id astral-sh.uv" in uv.fix and "curl" not in uv.fix and "PowerShell" in uv.fix
+    git = doctor.git_row(which=lambda name: None, platform="win32")
+    assert "winget install --id Git.Git" in git.fix and "xcode" not in git.fix and "Linux" not in git.fix
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=10: (1, "broken"))
+    assert "winget" in doctor.git_row(which=lambda name: "git.exe", platform="win32").fix
+    assert "curl" in doctor.uv_row(which=lambda name: None, platform="linux").fix
+    (tmp_path / ".local/bin").mkdir(parents=True)
+    (tmp_path / ".local/bin/uv.exe").write_text("")
+    assert "does not run" in doctor.uv_row(which=lambda name: None, platform="win32").detail  # It found uv.exe.
+
+
+@pytest.mark.parametrize("uv_here", [True, False])
+def test_the_path_row_on_windows_names_bookbot_exe_and_powershell(tmp_path, monkeypatch, uv_here):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    local = tmp_path / ".local" / "bin"
+    local.mkdir(parents=True)
+    (local / "bookbot.exe").write_text("")
+    if uv_here:
+        (local / "uv.exe").write_text("")
+    row = doctor.path_row({"PATH": "C:\\Windows;C:\\Windows\\System32"}, platform="win32")
+    assert row.status == "warn" and "uv tool update-shell" in row.fix and "PowerShell window" in row.fix
+    assert "Terminal" not in row.fix and str(local / "bookbot.exe") in row.fix
+    there = str(local).replace("/", "\\").upper() + "\\"  # Windows does not tell case or slashes apart.
+    assert doctor.path_row({"PATH": f"C:\\Windows;{there}"}, platform="win32").status == "ok"
+
+
+def test_doctor_never_suggests_a_command_that_deletes_work(books):
+    root, _ = books
+    year = root / "books/personal/years/2026.beancount"
+    year.write_text(year.read_text() + "\n2026-01-01 open Assets:X USD\n2026-01-01 open Assets:X USD\n")
+    fix = by_check(doctor.run(root))["books"]["fix"]
+    assert "git checkout" not in fix and fix.index("git diff -- books") < fix.index("copy the books folder")
+    source = Path(doctor.__file__).read_text(encoding="utf-8")
+    assert "git checkout" not in source and "git reset" not in source and "git restore" not in source

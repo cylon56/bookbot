@@ -43,8 +43,10 @@ folder, and two exports can overlap.
 Keep the exports out of git: they hold account numbers and every line. `bookbot init` puts `inbox/` (and `data/`,
 `exports/`, `downloads/`, `*.ofx`, `*.qfx`) in `.gitignore`. Check `git status` before a commit.
 
-A glob is exact about case: `*.csv` does not read `Statement.CSV`. A file in the folder of a glob that no glob reads
-gets a `NOT READ` alert that names it, so a step never says "0 new" in silence.
+A glob is exact about case on macOS and Linux: `*.csv` does not read `Statement.CSV`. On Windows it does. Give both
+cases, as above, and the step works on each system. A file in the folder of a glob that no glob reads
+gets a `NOT READ` alert that names it, so a step never says "0 new" in silence. A PDF or an Excel file in the folder is
+always named, also when the step found a CSV: bookbot does not read them, so download the same days as a CSV.
 
 ## Columns
 
@@ -147,6 +149,9 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
 
 - The import-id is `csv:<account>/<id>`.
 - `<id>` is the `id` column, or `sha256:` and 16 hex digits of the date, the amount cells and the description.
+- An id of the `id` column is never shortened. A control character or a line separator in it becomes a space, and the
+  id then ends with `~` and 8 hex digits, so that it cannot be equal to another id. A line that bookbot 0.6.0 booked
+  with such an id is still known.
 - The payee is not in the hash, so a payee that you rename in the app does not change the id. The sign options are
   not in it either.
 - The n-th equal line in one file gets `-n`. Three equal charges on one day stay three, and the same three in a later
@@ -167,14 +172,106 @@ wins over the category. A line with no rule and no mapped category goes to `Expe
 - With a `pending` column, a line whose value is in `pending_values` (default `pending`) is not posted. It becomes a
   note when the step has `pending: file` and `pending_out`.
 
+## Quote marks
+
+In a CSV file, a text that holds a comma, a quote mark or a line end stands in quote marks, and a quote mark in it is
+doubled: `"Bob ""Big"", Inc"`. One wrong mark can move the rest of a row, or of the file, into another cell. So bookbot
+refuses the whole file (`CSV QUOTE`) when a wrong amount or a lost row is possible:
+
+1. **A mark out of place.** A mark may open a cell at its start, be doubled in a quoted cell, or close that cell right
+   before a comma or the end of the row. Any other mark is out of place, and so is a cell that is open at the end of
+   the file. Four kinds do not refuse the file, because no comma can have moved:
+   - a mark in the middle of a cell that does not start with one (`SIZE 5" PIPE`, but not `PIPE 5"`);
+   - a text after a quoted part that has no comma in it (`"Joe" Smith`);
+   - a text with no comma in one pair of marks after a space (`12/01/2026, "SHOP", 5.00`);
+   - the same pair after an equals sign, as some banks write a text for Excel (`="0012"`).
+
+   Such a cell keeps its marks and its equals sign: a text or an id is booked with them. They matter in a word that
+   bookbot looks up:
+   - **The name of a column.** When a name in the header is a column of the step only without its marks
+     (`Descr"iption`, `="Description"`), the file is refused, because the cells of that column would be missing. This is
+     so for each column and filter of the step, also an optional one.
+   - **The cell of `direction` or `pending`.** A row with a mark there is in `BAD ROWS` and is not imported
+     (`deb"it`, `="debit"`, also `"debit"` after a space).
+   - **The cell of a filter** (`skip_when`, `only_when`). When the filter gives another answer without the marks
+     (`Pend"ing`, `="Completed"`), the row is in `BAD ROWS` and is not imported.
+   - **A date, an amount, a balance or a currency.** It is not valid with a mark, so the row is in `BAD ROWS`. With a
+     mark in the cell of the account, the account is another one: map it, or see the `NOT MAPPED` alert.
+2. **A row inside a text.** A line that starts inside a quoted cell has as many cells as the header or more, and a
+   date in the right place that is in that quoted text. A header that goes over several lines, with a date in a later
+   line, is the same. A memo of several lines is fine.
+3. **Two amounts.** A row has fewer cells than the header, and it would be a full row with another date or amount if its
+   quote marks were not there: `12/01/2026,"SHOP,1.00",99.00` in a file with a balance. A number such as `"1,418.77"` is
+   clear, and so is `12/01/2026,-12.50,"Joe's Garage, Inc"`.
+4. **More cells than the other rows.** A row has more cells than the file is wide, filled or empty. A comma may then
+   stand in a text or in an amount with no quote marks: `12/02/2026,HOTEL,1,418.77` in a file with three columns.
+
+How wide a file is, and what happens to each row:
+
+| The row has | What bookbot does |
+|---|---|
+| more cells than the file is wide | It refuses the file (rule 4). |
+| as many cells as the header, up to the width of the file | It imports the row. |
+| fewer cells than the header | It imports the row with the last cells empty, but not when rule 3 applies. |
+
+The width is the number of cells that more than half of the rows have, when that is as many as the header has or more.
+Else it is the number of cells of the header line. Empty cells count, blank lines do not, and empty names at the end of
+the header are no columns. So a file in which each row ends with a comma, or has a cell with no column, is imported.
+
+Compare the line that the alert names with the bank, and do what the alert says. Do not only take a quote mark out:
+that can turn a refused amount into a wrong one.
+
+One wrong mark, added or lost, never moves a cell in silence: bookbot refuses the file, names the row in `BAD ROWS`, or
+reads each cell in its right place. But the mark itself can stay in a cell:
+
+- **In a text or an id.** `SH"OP` is booked with that text. The id of the line is not the one that it has in the right
+  file, so when you import the right file later, it books that line again. Look for two lines with the same day and
+  amount whose texts or ids differ only by a quote mark. Take the file with the mark out of the folder, and delete the
+  line with the mark.
+- **In a category.** `Fo"od` is another category than `Food`, so the line waits for your decision.
+
+Three more things cannot be seen in the file, and bookbot imports what the file says:
+
+- **Marks in place by chance.** When a mark moved to the other side of a comma, or two or more marks are wrong, each
+  mark can be in place by chance. Then the file is a right CSV file that says something else. The bank wrote
+  `"1,418.77"` in this file. The second mark moved, so it books 1.00 for the hotel:
+
+  ```text
+  Date,Description,Amount,Memo
+  12/01/2026,SHOP,5.00,
+  12/02/2026,HOTEL,"1",418.77
+  ```
+
+- **Most rows are too wide.** When more than half of the rows have the same cell too many, that is the width of the
+  file. The only row of a file always sets its width, so `12/02/2026,HOTEL,1,418.77` alone under three columns books
+  1.00.
+- **A comma with no quote marks in a row that leaves out its last cells.** The row is then no wider than the others.
+  This file books 1.00 for the hotel, not 1,418.77:
+
+  ```text
+  Date,Description,Amount,Memo
+  12/01/2026,SHOP,5.00
+  12/02/2026,HOTEL,1,418.77
+  ```
+
+So compare the new balance with the bank after an import.
+
 ## Alerts
 
 - `CSV COLUMNS`: a file has no column of `columns`, or no header line that starts with `header_starts_with`.
   Check the header, `skip_lines` and the preset.
-- `BAD ROWS`: rows with no valid date or amount, with their line numbers. The other rows are imported.
+- `CSV QUOTE`: the quote marks (`"`) of the file are wrong, or its rows can be read in two ways. See "Quote marks". The
+  alert names the file and the line. No line of that file is imported; the other files are.
+- `BAD ROWS`: rows with no valid date or amount, or with cells missing or moved, with their line numbers. The other rows
+  are imported. A row with a quote mark in its `direction` or `pending` cell is one too, and so is a row for which
+  `skip_when` or `only_when` gives another answer without the quote marks. A row that a filter leaves out is named here
+  too when it has fewer cells than the header.
+- `FUTURE DATE`: lines dated more than 60 days after today. Check `date_format`.
 - `NOT MAPPED`: an account key that is not in `accounts` or `ignore_accounts`.
 - `FILE TOO BIG`: a file over `max_file_mb`.
 - `NOT READ`: a file in the folder of a glob that no glob reads. A name in another case (`Statement.CSV` for `*.csv`)
-  is always named, with the glob to add. Any other file is named only when the step read no file.
+  is always named, with the glob to add (not on Windows, where the glob reads it). A PDF,
+  an Excel file and a bank file directly in `inbox/` are always named too.
+  Any other file is named only when the step read no file.
 
 The text of each file is saved in the snapshot (`.ingest/raw/<step>/`, mode 0600, not in git). A replay needs no file.

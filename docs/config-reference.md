@@ -194,7 +194,7 @@ source, and the steps do not need each other in a circle.
 | `engine` | `bookbot` or `external` | `bookbot` | `bookbot`: `pipeline.execute` runs the steps. `external`: `command` is the repo's own runner, and `pipeline.execute` refuses a real run. |
 | `preflight` | list of [command](#command) | `[]` | Code tests before the steps. A failure stops the run. |
 | `checks` | list of [command](#command) | `[]` | Data checks after `check.all`. A failure undoes the run. |
-| `pre_commit` | `list[str]` | `[]` | A command on the staged files before the commit (a secret scan, for example `gitleaks protect --staged`). Not 0: no commit. |
+| `pre_commit` | `list[str]` | `[]` | A command on the staged files before the commit (a secret scan, for example `gitleaks protect --staged`). Not 0: no commit, and every file of the run goes back, as after a failed commit. |
 | `push` | `bool` | `false` | Push after the commit. |
 | `keep_runs` | `int` | `60` | Runs that stay in the run log. |
 | `retry_wait` | `int` (seconds) | `15` | The wait before the one retry of a failed step. No retry after a timeout. |
@@ -281,6 +281,19 @@ The runner reads the last output line of a step, if it is a JSON object:
 - `would_fail` (a dry run of a connector step, 0.5): `true` when the checks fail on a temporary copy with the new text.
 - An exit code that is not 0: the step failed. It runs one more time after `retry_wait`.
 
+**A commit that fails.** When the `pre_commit` command or `git commit` fails (the signing was cancelled, git has no name
+and email, a hook refused, another git program is busy), the run unstages its files and puts every file back, with the
+bytes that it had before, also a file with your own changes. Only the run log stays: the run is `failed`, each step in
+it is `failed` with the message `not saved: ...`, and no commit is in it. So the steps are due again, and the next run
+reads the same lines. The summary starts with `Nothing was saved:` and the reason in one sentence. A commit that
+git made just before its time was over (10 minutes) counts as made.
+
+A file that no step may write and that you (or another program) saved while a failed run worked goes back too, but its
+newer version is not lost: it is in `<state_dir>/kept/<run>/`, outside git, and an alert names it. Delete that copy when
+you do not need it. A save made during the run in a file that the run may write is not kept after a failure: that file
+goes back to what it was before the run. When a check or a hook changed or staged another file, the summary names that
+file and does not say that everything is back.
+
 ---
 
 ## Environment variables
@@ -295,6 +308,7 @@ The runner reads the last output line of a step, if it is a JSON object:
 | `BOOKBOT_LEDGER_LOCK_HELD=1` | Set by a parent that holds the ledger lock, for its children. Do not set it by hand: a process that has it writes without the lock. |
 | `BOOKBOT_ESBUILD=<path>` | A local esbuild for the dashboard build, in place of `npx`. |
 | `BOOKBOT_NO_NODE=1` | Tests of bookbot: skip the tests that need Node. |
+| `BOOKBOT_REQUIRE_NODE=1` | Tests of bookbot: a test that would skip because Node, `npx` or esbuild is missing fails. CI sets it on Linux and macOS. |
 | `BOOKBOT_PRIVATE_WORDS=<file>` | The maintainer's pre-push hook (`scripts/hooks/pre-push`): the list of private words. Default: `~/.config/bookbot/private-words.txt`. |
 | `BEANCOUNT_DISABLE_LOAD_CACHE=1` | Beancount's own variable: no load cache. Use it for the first check after an upgrade (see the README). |
 

@@ -40,6 +40,7 @@ Two markers:
 
 - `node`: a test that starts Node or `npx`. It can need a download. It skips when `npx` or esbuild is not available.
   Set `BOOKBOT_NO_NODE=1` to skip it always, or run `uv run pytest -q -m "not node"`.
+  Set `BOOKBOT_REQUIRE_NODE=1` to make such a skip a failure, as CI does on Linux and macOS.
 - `live`: a test that reads live books, not a copy. This repo has no such test. A repo that holds bookbot uses the
   marker for its own tests against its real books. Do not add a live test here.
 

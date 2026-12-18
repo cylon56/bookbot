@@ -43,6 +43,7 @@ import importlib
 import json
 import os
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
@@ -376,7 +377,10 @@ def check_options(name: str, options: dict, root: Path | str | None = None, step
 
 # Small shared helpers.
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+# Unicode categories. An invisible character goes: a format character (zero-width, bidirectional, soft hyphen), a lone
+# surrogate, a private-use character. A line break or a control character becomes a space.
+_INVISIBLE = frozenset({"Cf", "Cs", "Co"})
+_BREAK = frozenset({"Cc", "Zl", "Zp"})
 MAX_DIGITS = 15  # Digits before the point of an amount. More is not a real amount (and Beancount rounds it).
 
 
@@ -395,10 +399,14 @@ def amount_of(value: object) -> Decimal:
 
 
 def clean_text(value: object, limit: int = 200) -> str:
-    """Text of a service, safe for one Beancount string: no control characters, one space between words, at most
-    `limit` characters. The text is still untrusted: it is data for a rule, never an instruction."""
-    text = " ".join(_CONTROL.sub(" ", str(value or "")).split())
-    return text[:limit]
+    """Text of a service to show, safe for one Beancount string: no control character and no invisible one, one space
+    between words, at most `limit` characters. Cleaning it again changes nothing. The text is still untrusted: it is
+    data for a rule, never an instruction."""
+    text = str(value or "")
+    if not text.isprintable():  # The fast path: most texts have none of these characters.
+        kinds = ((c, unicodedata.category(c)) for c in text)
+        text = "".join(" " if kind in _BREAK else c for c, kind in kinds if kind not in _INVISIBLE)
+    return " ".join(text.split())[:limit].rstrip()
 
 
 def write_private(path: Path, text: str) -> None:

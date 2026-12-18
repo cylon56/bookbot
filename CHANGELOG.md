@@ -3,6 +3,151 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.6.1 (2026-12-17)
+
+0.6.1 makes the household kit of 0.6.0 ready to show to a person who has never used a terminal. An import, a rule, an
+undo and a relock do what they say or change nothing; the confirmation question is easier to read and harder to fake;
+CI on Windows runs what a household uses. A demo household, plainer dashboards and `bookbot view`, a bank added
+without the lock taken away (`sources.add`), a way to find bank files and receipts, and measured advice on which
+Claude model to use. No new dependency. The lock digests, the month digests of the snapshot and the run log text did
+not change, and neither did the import-id of any line: a file that 0.6.0 imported adds no line.
+
+Changes that a repo must act on:
+
+- **No command takes a shortened flag.** `--no-dry` was read as `--no-dry-run`, and so got past the deny rules of
+  Claude Code. Each command, and each module that runs with `python -m`, now stops with exit 2 at a short form. Write
+  the whole flag in your scripts (`--year`, not `--yea`).
+- **The confirmation question has a new order.** The word to type comes right after the dry run. The tool, the
+  arguments and the digest follow under "Details, for checking". Update a test of your repo that matches the text.
+- **`payee_exact` also matches the description of a line that has no payee** (many banks give none). Before, such a
+  rule never matched. Look at your `payee_exact` rules: one that did nothing can now book lines.
+- **New deny rules for `.claude/settings.json`.** `bookbot init` writes them in a new repo. Add them to an existing
+  one: `Bash(*bookbot.snapshot*)`, `Bash(*bookbot.connectors.run*)`, `PowerShell(*bookbot.snapshot*)` and
+  `PowerShell(*bookbot.connectors.run*)`. Both modules write with no `--no-dry-run`.
+- **Run `bookbot mcp lock-household --no-dry-run` again in a folder that is locked.** The lock now also blocks
+  `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and `PushNotification`, which can carry the books off
+  the computer or to another session, and it lets the new read tool `inbox_status` run with no question. It keeps the
+  record of the first lock, so `--unlock` still gives back the settings of before. `bookbot doctor` says when a lock
+  lacks a rule of this version.
+- **A refresh whose commit fails puts its files back,** and so does one whose `pre_commit` command fails. Before, the
+  imported lines stayed in the work tree. The steps of that run are `failed` in the run log, so the next run reads the
+  same lines. `pipeline.execute --commit` in a folder that is not a git repo runs nothing and says why.
+- **A CSV file that can be read in two ways is refused as a whole** (`CSV QUOTE`): a quote mark out of place, a quote
+  mark in the name of a column that the step uses, or a row with more cells than the file is wide. Before, rows could
+  be lost, or an amount cut at its comma, with no alert. The alert names the line and says what to do. Some files that
+  0.6.0 took are refused now. Harmless marks, such as `="0012"`, import as before. docs/connectors/csv.md has the
+  rules, and the cases that nobody can see in the file: compare the balance with the bank after an import.
+- **Lines and balances dated more than 60 days after today are not imported** (`FUTURE DATE`). Check `date_format`.
+- **Refresh `dashboards.tsx` of a book made by an older bookbot**: a book keeps its own copy. docs/dashboards.md
+  ("Refresh the pages after an update of bookbot") says how, without losing a custom page.
+- **`bookbot init` ends with a summary in plain words.** A script that reads its JSON must pass `--json`.
+- **A new confirm word, `SOURCE`, for the new write tool `sources_add`, and a new read tool, `inbox_status`.** A host
+  whose MCP server keeps a hand-written `TOOL_KINDS` table adds `sources_add: confirm` and `inbox_status: read` (or
+  merges `bookbot.mcp.tools.tool_kinds`).
+- **`sources` and `inbox` are namespaces of bookbot now.** A plugin of either name does not load, and an operation of a
+  repo in them gets a warning: rename it (`<your package>.<name>`).
+- **The question of `tx.add`, `tx.edit` and `review.decide` can end with `Note:` lines** (the warnings below). A test of
+  your repo that matches that text exactly may need the new lines.
+
+Security:
+
+- Text of a bank cannot end its quotation in the confirmation question, and a hidden character in it shows as an
+  escape such as `\u202e`. A long line in it keeps its date, its account and its amount.
+- `lock-household` warns of an `Elicitation` hook, which can answer the question in place of the person.
+- On Windows, a client that cannot ask gets a command with the names of the inputs, not their values.
+
+A household:
+
+- `bookbot init DIR --household --demo [--demo-end YYYY-MM-DD]`: about six months of an invented household, from a
+  fixed table of bookbot, with an import step and a sample file in `inbox/`. The same day gives the same files.
+  `init --title "..."` sets the title of the book. Household accounts open on 1 January of the year before, so a
+  statement of last December imports.
+- `sources.add` (MCP `sources_add`, word SOURCE) adds a bank or card to a locked household: one import step and its
+  source, written by bookbot from a template, for a csv, ofx or qif file in one folder of `inbox/`; it commits
+  `sources.yaml` only, and refuses anything else (docs/connectors.md, SECURITY.md). `/books-import` uses it.
+- `tx.add`, `tx.edit` and `review.decide` warn, and do not refuse, for a cash entry like one in the books, a date more
+  than a year back or more than 60 days ahead, and money in on an expense account (not a refund) or money out on an
+  income account. `review.list` also gives the open transfer and cash accounts (`open_transfers`). `/books-review`
+  lists the lines again after each batch: an edit changes the `tx_id` of the lines below it.
+- `bookbot snapshot.write --seal-prices` seals the prices of the closed periods in a snapshot of bookbot 0.5.0, with
+  no change of a digest; a plain `snapshot.write` still leaves such a file as it is. The result gains `unsealed`, and
+  the status `Locked (prices not sealed ...)` and the `doctor` row name `--seal-prices`.
+- `bookbot shortcut --replace` overwrites only a launcher that bookbot wrote; with any other file there, it writes
+  nothing.
+- Dashboards: each row of a table has its own id, so both postings of a split receipt show; a new book with no
+  transaction shows a calm sentence, not a red error.
+- `inbox.status` (MCP `inbox_status`, read only): for each bank file step, the last day that the books have, the
+  recent months with no line ("a quiet month, or a missing file"), and the files in `inbox/` that wait, that cannot
+  be read, or that no step reads. It shows no payee, amount or account number, and a file name only when its form is
+  plain (export words, a date, at most four digits); any other name shows as "(name hidden N)". The file list of the
+  `sources.add` preview does the same. `connectors.peek` shows names as they are: rename a file whose name holds an
+  account number.
+- The household skill `/books-find-records` and docs/finding-records.md: four ways to find statements and receipts
+  (Downloads, Google Drive, email, Claude in Chrome), who does what, the hard limits, and the risks in plain words.
+- The household skills: a yes approves only the preview that was shown, and a new bank goes through `sources_add`,
+  never through an edit of `sources.yaml`. A book keeps its old skills until `bookbot init` writes them again.
+- `bookbot view`: a card with a credit reads "In your favor"; names keep their form; dates do not wrap; money that is
+  not sorted yet is shown apart; the largest expenses are grouped by payee; no "$0.00 of taxes"; on a phone only a
+  table scrolls; in print each chart has its numbers. A `BALANCE DRIFT` from a missing starting balance asks for it.
+
+Imports and rules:
+
+- Imported text loses its invisible, bidirectional and private-use characters. The import-ids do not depend on that.
+- A CSV row is named in `BAD ROWS`, and not imported, when a quote mark is in the cell that decides its sign or its
+  pending state, or changes the answer of `skip_when` or `only_when`. A damaged row that a filter leaves out is named
+  too.
+- A PDF, an Excel file, and a bank file directly in `inbox/` are always named (`NOT READ`). A long id of a CSV is
+  never shortened, so two lines cannot get one id.
+- On Windows, `*.csv` also reads `Statement.CSV`, and bookbot no longer says that such a file was not read.
+- `rules.add` takes an open `Assets:Transfers:...` account, and refuses the texts that stand for "no description".
+- `connectors.peek` names Excel files, notes `CSV QUOTE` and `FUTURE DATE`, and hides a header name that does not look
+  like one.
+
+Undo, locks and commits:
+
+- `changes.undo` works while `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json` or `opencode.json`
+  has a change that is not committed, for example right after `lock-household`, and leaves that file as it is. It no
+  longer runs `git reset --hard`. Its preview names the entries in words ("undo: Coffee, $4.00, Dec 12").
+- `periods.lock --relock` works when one change broke the lock of a month and of its year.
+- One plain sentence says why git refused a commit. An edit or an undo whose git is stopped at its timeout
+  leaves no `index.lock`. On Windows, a git hook that hangs no longer keeps bookbot waiting after that timeout.
+- After a failed refresh, a newer save of a file that no step may write is kept in `<state_dir>/kept/`, and an alert
+  names it. A failed refresh and an undo keep the modes of the files.
+- A `lock-household` that stops in the middle leaves no lock that `--unlock` cannot take away.
+- An entry with an odd character (U+2028, U+0085, a form feed) can be edited, split, undone and relocked.
+
+Checks, views and setup:
+
+- `bookbot doctor` also checks the git repo, the git name and email, signed commits, `fava-dashboards`, the household
+  lock and prices that no snapshot seals. Its fixes for uv, git and the PATH are right on Windows. It no longer
+  suggests `git checkout -- books`, which deletes work.
+- `check.all` names a ledger file that was saved as "UTF-8 with BOM", and says how to fix it. A BOM in a settings file
+  does no harm, and no longer hides a hook from the warning.
+- `bookbot view` stops at today. `export.summary` refuses `--since` and `--until` before 1900.
+- `books_list` and `snapshot_check` need no question in a locked folder.
+- `bookbot init --name` refuses the device names of Windows (`con`, `nul`, `com1`, ...).
+- An amount, a date or an account next to a payee such as `PASSWORD:` is no longer shown as `***`.
+- The Fava endpoint answers 400, not 500, when `input` is not a JSON object.
+
+Docs:
+
+- docs/demo-household.md: a one-page rehearsal of the household demo (the commands, what to say, what appears, what to
+  do when it does not), with a hands-on checklist for Windows.
+- docs/agents.md, "Which Claude model for a household": a measured comparison of Sonnet and Opus at several efforts
+  (120 runs, a small sample). Sonnet at its usual effort is the default; either works.
+- The install lines name `--python 3.13` on every system: with a newer Python, uv builds Beancount from source, which
+  fails on most computers.
+
+Tests and CI:
+
+- The Windows job also runs `bookbot view`, `export`, `shortcut` and `lock-household`, the CSV, OFX and QIF imports,
+  `sources.add`, the new tests of this version, and a household from `init --household` to a committed import. Fava
+  itself, SimpleFIN and the Node build of the dashboards do not run there. Native Windows stays provisional until a
+  person has used it on a real PC.
+- `scripts/household_bench/`: the harness of the model comparison and of the cold start (not in the package).
+- `BOOKBOT_REQUIRE_NODE=1` makes a test fail that would skip because Node, `npx` or esbuild is missing. The Linux and
+  macOS jobs set it.
+
 ## 0.6.0 (2026-12-14)
 
 Cross-platform support (macOS, Linux, and **provisional native Windows** — core suite and `connectors.peek` tested

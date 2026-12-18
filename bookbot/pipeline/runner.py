@@ -8,10 +8,16 @@
      If one fails, every file that the run made is put back, and only the log stays. When a balance entry fails and
      a step posted a late line before it (`late_lines` in its report), a LIKELY CAUSE alert of that step names it.
   5. Log the run (ingest-run and ingest-step entries).
-  6. With commit: stage only the files on the allowlist, run the pre-commit command, commit, and push if set.
+  6. With commit: stage only the files on the allowlist, run the pre-commit command, commit, and push if set. When
+     the pre-commit command or the commit fails, the run unstages its files and puts every file back, as after a
+     failed check: only the log stays, it says that no commit was made, and the next run imports the same lines.
+A file that had changes before the run has the same bytes after a failed run: copies are kept (gitfiles.Saved). When a
+file that no step may write was saved again during the run, its newer bytes go into the state folder first (KEPT), and
+an alert names the copy: a restore never throws away the work of a person.
   7. Return a report, and one fixed result line for a scheduler or a routine to copy.
 """
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -25,7 +31,7 @@ from pathlib import Path
 from bookbot import ops
 from bookbot.bean import quote
 from bookbot.config import names_of
-from bookbot.generated import write_generated
+from bookbot.generated import ignored_folder, replace_bytes, write_generated
 from bookbot.pipeline import gitfiles, proc, status
 from bookbot.pipeline.due import plan
 from bookbot.pipeline.sources import Pipeline, Step
@@ -34,6 +40,8 @@ from bookbot.write.lock import LedgerBusy, held_names, ledger_lock
 
 RUN_START = re.compile(r'^\d{4}-\d{2}-\d{2} custom "ingest-run" ', re.M)
 LOG_HEADER = "; Ingestion runs (bookbot.pipeline.runner). Generated: do not edit.\n"
+KEPT = "kept"  # The folder in the state folder for the newer bytes of a file that a restore wrote over.
+COMMIT_TIMEOUT = 600  # Seconds for git commit (its hooks and the signing run in it), as in bookbot.edit.core.
 Sh = Callable[..., tuple[int, str]]
 
 
@@ -59,6 +67,8 @@ class Report:
     needs_decision: list[dict] = field(default_factory=list)
     commit: str = ""
     result_line: str = ""
+    not_saved: str = ""  # In plain words: why the commit that was asked for was not made (the files went back).
+    not_back: list[str] = field(default_factory=list)  # The files that are not as before that, with the index.
 
 
 def last_json(out: str) -> dict:
@@ -179,6 +189,15 @@ def write_log(path: Path, run: dict, steps: list[dict], keep: int) -> None:
     write_generated(path, trim_log(text.rstrip("\n") + "\n" + log_entries(run, steps), keep))
 
 
+def _new_folder(parent: Path, name: str) -> Path:
+    """A folder name in parent that is not there yet. The folder is not made."""
+    path, n = parent / name, 1
+    while path.exists():
+        n += 1
+        path = parent / f"{name}-{n}"
+    return path
+
+
 class _State:
     """The live status file, for a button or pipeline.status."""
 
@@ -212,6 +231,11 @@ def run(root: Path, pipeline: Pipeline, options: Options | None = None, *, sh: S
 
 
 def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Report:
+    with contextlib.ExitStack() as stack:  # Removes the copies of the files at the end, also after an error.
+        return _run_steps(root, p, o, sh, say, sleep, stack)
+
+
+def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: contextlib.ExitStack) -> Report:
     cfg = p.pipeline
     started = o.now or dt.datetime.now().astimezone()
     today = o.today or started.date()
@@ -240,6 +264,38 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
         say(report.result_line)
         return report
 
+    def put_back(report: Report, index_before: dict | None = None) -> None:
+        """Undo the files of the run (not its log), and give each file with older changes its bytes back. Then say what
+        is not as before, with one alert for a file. index_before: the index before the run staged anything."""
+        touched, failed = gitfiles.changed(root) - before, []
+        for path in sorted(gitfiles.tracked(touched, root)):
+            if not p.allowed(path) and not keep(path):  # No step may write it: git checkout would lose newer bytes.
+                try:
+                    saved.keep_newer(path)
+                except OSError:  # No copy, so the file stays as it is.
+                    failed.append(path)
+        left = gitfiles.undo(root, touched - set(failed), p.allowed, keep, modes_before)
+        failed += saved.restore()
+        others: set[str] = set()
+        if index_before is not None:
+            index = gitfiles.index_entries(root)
+            staged_now = {path for path in {*index, *index_before} if index.get(path) != index_before.get(path)}
+            others = {path for path in (gitfiles.changed(root) - before) | staged_now if not keep(path)}
+        report.not_back = sorted(others | set(left) | set(failed))
+
+        def newer(path: str) -> str:
+            copy = saved.newer_copies.get(path)
+            if copy is None:
+                return ""
+            shown = copy.relative_to(root).as_posix() if copy.is_relative_to(root) else copy
+            return f". Its newer version is kept in {shown}"
+        for path in report.not_back:
+            what = ("not removed" if path in left else "not put back" if path in failed else
+                    "not as it was before the run (a check of this folder may have changed or staged it)")
+            report.alerts.append(f"{what}: {path}{newer(path)}")
+        report.alerts += [f"{path} changed during the run and was put back{newer(path)}"
+                          for path in sorted(set(saved.newer_copies) - set(report.not_back))]
+
     def record(report: Report, commit_note: str = "") -> dict:
         failed = [s["id"] for s in report.steps if s["status"] == "failed"]
         skipped = [s["id"] for s in report.steps if s["status"] == "skipped"]
@@ -251,18 +307,34 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
                "seconds": round((dt.datetime.now().astimezone() - started).total_seconds()), "summary": summary,
                "commit": commit_note}
         if log:
-            write_log(log, rec, report.steps, cfg.keep_runs)
+            # Lines that went back are not imported: no step of such a run is a good run (status.last_good_runs), so
+            # the next run finds it due and asks for the same days.
+            lost = {"status": "failed", "message": f"not saved: {report.not_saved}"} if report.not_saved else {}
+            write_log(log, rec, [{**s, **lost} if s["status"] == "ok" else s for s in report.steps], cfg.keep_runs)
         return rec
 
-    def not_committed() -> None:
-        """The log is written before the commit, with "this commit". If nothing is committed, say so in the log."""
-        if log and log.exists():
-            text, mark = log.read_text(encoding="utf-8"), f"committed: {_q('this commit')}"
-            i = text.rfind(mark)
-            if i >= 0:
-                write_generated(log, text[:i] + f"committed: {_q('')}" + text[i + len(mark):])
+    def not_saved(report: Report, problem: str, why: str) -> Report:
+        """The commit was not made: write the log again, with no commit in it, unstage, and put the files back. The log
+        comes first: it was written before the commit, with "this commit" in it, and whatever fails after this point, it
+        must not say that a commit was made (else the next run does not ask for the same lines). git checkout restores
+        from the index, so the files are unstaged before they are put back."""
+        report.ok, report.status, report.not_saved = False, "failed", why
+        if log and log_before is None:
+            log.unlink(missing_ok=True)
+        elif log and log_before is not None:
+            replace_bytes(log, log_before)
+        if not gitfiles.restore_index(root, staged_before):
+            report.alerts.append("some files are still marked for the next commit: another git program is busy")
+        put_back(report, index_before)
+        report.alerts.append(f"{problem}: {why}")
+        say(f"        {problem}: nothing was saved. {why}")
+        return finish(report, record(report), problem)
 
     report = Report(ok=True, run=rid, status="ok")
+    if o.commit and not gitfiles.is_repo(root):  # Nothing could be committed, and nothing could be put back.
+        report.ok, report.status = False, "not run: not a git repo"
+        report.not_saved = "the books folder is not a git repo, so there is no place to save a change. Nothing ran"
+        return finish(report, {}, report.status)
     # 2. Preflight.
     for check in cfg.preflight if o.checks else []:
         code, out = sh(check.run, root, check.timeout, group=True)
@@ -273,8 +345,11 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
             report.ok, report.status = False, f"not run: preflight {check.id} failed"
             rec = record(report)
             return finish(report, rec, report.status)
-    # 3. The steps.
+    # 3. The steps. before: the files with changes that are not of this run. Git has no copy of them, so keep one.
     before = gitfiles.changed(root)
+    modes_before = gitfiles.modes(root)
+    saved = stack.enter_context(gitfiles.Saved(root, before - {cfg.log}, p.allowed, _new_folder(
+        ignored_folder(status.state_dir(p, root)) / KEPT, rid)))
     for i, (step, due) in enumerate(todo):
         state.data["steps"][i]["status"] = "running"
         state.write(phase=f"step {step.id}")
@@ -320,8 +395,7 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
                 break
         state.write(checks=report.checks)
     if problem:
-        left = gitfiles.undo(root, sorted(gitfiles.changed(root) - before), p.allowed, keep)
-        report.alerts += [f"not removed: {path}" for path in left]
+        put_back(report)
         report.ok, report.status = False, "checks failed"
         rec = record(report)
         return finish(report, rec, problem)
@@ -334,29 +408,32 @@ def _run_locked(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep) -> Repo
     now = gitfiles.changed(root)
     refused = sorted(path for path in now - before if not p.allowed(path) and not keep(path))
     report.alerts += [f"not committed: {path}" for path in refused]
+    log_before = log.read_bytes() if log and log.exists() else None
     rec = record(report, "this commit")
     files = sorted({path for path in gitfiles.changed(root) if p.allowed(path) or keep(path)})
     staged = gitfiles.stageable(files, root)
     if not staged:
         return finish(report, rec)
-    sh(["git", "add", "--", *staged], root)
+    staged_before, index_before = gitfiles.index_entries(root, staged), gitfiles.index_entries(root)
+    head = gitfiles.head(root)
+    with gitfiles.english():
+        code, out = sh(["git", "add", "--", *gitfiles.literal(staged)], root)
+    if code != 0:
+        return not_saved(report, "git commit failed", gitfiles.commit_problem(out))
     if cfg.pre_commit:
         code, out = sh(cfg.pre_commit, root, 600)
         if code != 0:
-            sh(["git", "reset", "-q", "--", *staged], root)
-            report.ok, report.status = False, "failed"
-            not_committed()
-            report.alerts.append("pre-commit check failed: not committed")
-            return finish(report, rec, "pre-commit check failed")
+            last = summary_line(out)
+            return not_saved(report, "pre-commit check failed", "the check before the save did not pass"
+                             + (f": {last}" if last else ""))
     subject = f"Add the imports of the refresh {rid}" + (f" (failed: {', '.join(failed)})" if failed else "")
     # The summary has text of the step output (the names of the counts), so it goes through the same filter as the log.
-    code, out = sh(["git", "commit", "-q", "-m", redact(f"{subject}\n\nTrigger: {o.trigger}. {rec['summary'][:500]}\n")], root)
-    if code != 0:
-        report.ok = False
-        not_committed()
-        report.alerts.append("git commit failed")
-        say("        git commit failed: not committed. " + summary_line(out))
-        return finish(report, rec, "git commit failed")
+    message = redact(f"{subject}\n\nTrigger: {o.trigger}. {rec['summary'][:500]}\n")
+    with gitfiles.english():
+        code, out = sh(["git", "commit", "-q", "-m", message], root, COMMIT_TIMEOUT)
+    if code != 0 and gitfiles.head(root) == head:  # Else git was stopped at the timeout after it made the commit.
+        return not_saved(report, "git commit failed", "git did not end in time (a check of this folder, or the signing "
+                         "waited for an answer)" if code == proc.TIMED_OUT else gitfiles.commit_problem(out))
     _, report.commit = sh(["git", "rev-parse", "--short", "HEAD"], root)
     if cfg.push:
         code, _ = sh(["git", "push", "-q"], root, 120)

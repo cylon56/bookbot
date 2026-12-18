@@ -67,7 +67,8 @@ explains each step. You decide.
 - **Before real data,** read [What stays local](#what-stays-local).
 - **Keep command approvals on.** Never paste a password, a bank login or a token.
 - **For someone else?** A household book (`init --household`) adds plain accounts, double-click launchers and
-  plain-words skills, then locks Claude Code down ([docs/init.md](docs/init.md#a-household---household)).
+  plain-words skills, then locks Claude Code down ([docs/init.md](docs/init.md#a-household---household)). To show
+  it first, rehearse the household demo: [docs/demo-household.md](docs/demo-household.md).
 
 Claude Code is tested and shows the form. Claude Desktop is not tested: keep it read-only until you check
 its form ([docs/mcp.md](docs/mcp.md)).
@@ -151,7 +152,7 @@ For people at ease with a terminal. You need git and [uv](https://docs.astral.sh
 Git Bash; in PowerShell, one line per command, `;` for `&&`):
 
 ```
-uv tool install --with-executables-from beancount,beanquery,fava \
+uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
   "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 bookbot doctor           # checks the setup and says what to fix
 ```
@@ -203,9 +204,10 @@ uv run bookbot init .
 `bookbot init` sees the project and writes `.mcp.json` and `.pre-commit-config.yaml` with `uv run ...`
 ([docs/init.md](docs/init.md)).
 
-- Python 3.11.5 or later, on Linux, macOS, or provisional native Windows (Beancount 3.2.3 ships `win_amd64` wheels
-  for Python 3.11 to 3.14, so add `--python 3.13` after `uv tool install`; an ARM PC uses WSL —
-  [docs/agents.md](docs/agents.md#windows)).
+- Python 3.11.5 or later, on Linux, macOS, or provisional native Windows (an ARM PC uses WSL —
+  [docs/agents.md](docs/agents.md#windows)). The install line names `--python 3.13`: Beancount 3.2.3 ships wheels for
+  Python 3.11 to 3.14, and with a newer Python uv builds it from source, which needs tools (`flex`, `m4`) that most
+  computers do not have.
 - On Windows, CI tests Python 3.13 automatically: file locks, writes and rollback, edit tools, Windows Credential
   Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards,
   `init --demo` and `check.all`. Native Windows support is provisional in v0.6.0: `bookbot fava`, `view`, `export`,
@@ -322,7 +324,7 @@ add operations and connectors ([docs/plugins.md](docs/plugins.md), [`examples/bo
   [Dashboards](docs/dashboards.md) · [Export and view](docs/export-and-view.md) · [Locks](docs/locks.md) ·
   [Init](docs/init.md)
 - Agents: [Any agent or none](docs/agents.md) · [MCP](docs/mcp.md) · [Setup with Claude](docs/setup-with-claude.md) ·
-  [Host kit](docs/host-kit.md)
+  [Household demo](docs/demo-household.md) · [Finding records](docs/finding-records.md) · [Host kit](docs/host-kit.md)
 - Project: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 **After an upgrade** of bookbot or Beancount, run the first check with `BEANCOUNT_DISABLE_LOAD_CACHE=1`, or delete

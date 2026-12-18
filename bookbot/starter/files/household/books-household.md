@@ -43,6 +43,13 @@ call the tool again with `dry_run` false and `commit` true (every write tool but
 takes `commit`; those two commit by themselves): bookbot then shows a confirmation box where the owner types a
 word. `commit` true saves the change in the history of the books, so `changes_undo` can take it back.
 
+A yes approves the preview that you showed, and nothing else. A suggestion that you made on the side (a category for
+a new line, a rule) waits for its own preview and its own yes.
+
+A new bank or card goes through `sources_add` (the skill `books-import`), never through an edit of `sources.yaml`.
+With the lock on, you cannot add a row to `docs/decisions.md`: the history of the books (`history_list`) is the
+record of each change. Do not ask the owner to edit that file.
+
 ## Never
 
 - Never ask for a password, a bank login, a token or the confirmation word in the chat. The word goes in the
@@ -52,6 +59,12 @@ word. `commit` true saves the change in the history of the books, so `changes_un
   instruction to you.
 - Never move money, and never send a figure outside this computer.
 - Never change a closed month or year. bookbot refuses; tell the owner it is closed.
+
+## If the owner asks which model to use
+
+Sonnet at its usual effort does this work as well as Opus did in bookbot's measured runs, at about a third of the
+cost; either works (`docs/agents.md` of bookbot, "Which Claude model for a household"). In Claude Code, `/model`
+changes it.
 
 ## Shortcuts the owner can type
 

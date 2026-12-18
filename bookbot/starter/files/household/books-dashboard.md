@@ -5,7 +5,8 @@ description: Build the owner's own dashboard page for the household books - ask 
 
 # Build a dashboard page
 
-Follow the skill `books-household`: plain words, bookbot tools only, no commands, no file edits.
+Follow the skill `books-household`: plain words, bookbot tools only, no commands, no file edits. Building a page was
+not among bookbot's measured household tasks.
 
 1. `dashboards_list`: the pages the owner has. The starter pages stay; a custom page comes after them.
 2. Ask in plain words what the owner wants to see. Suggest two to five panels, each one of:

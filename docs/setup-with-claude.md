@@ -203,15 +203,16 @@ and `git config --global user.email` prints the email that the person chose.
 If step 1 found uv in another place, put that path in place of `~/.local/bin/uv` in the commands below.
 
 ```sh
-~/.local/bin/uv tool install --with-executables-from beancount,beanquery,fava \
+~/.local/bin/uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
   "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.0"
 ~/.local/bin/uv tool dir --bin
 ~/.local/bin/bookbot --version
 ~/.local/bin/bookbot doctor
 ```
 
-On Windows, add `--python 3.13` after `uv tool install`, so that uv uses a Python with Beancount wheels and builds
-nothing.
+`--python 3.13` makes uv use a Python with Beancount wheels, on every system, so it builds nothing. Without it, uv
+may pick a newer Python, and building Beancount then fails on most computers (for example `flex: exec of m4
+failed`).
 
 - `uv tool dir --bin` prints the folder of `bookbot`, `fava` and `bean-query`: `~/.local/bin`, unless the person set
   another. If it is another folder, use it in place of `~/.local/bin` for these three from now on.
@@ -722,9 +723,15 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    - **It does not cover** Claude Code's read tools (Claude can still read the files of the folder), other MCP
      servers or connectors that the owner turned on, or the computer itself: it is not a wall between users of the
      system. A program, or a person at the keyboard, can still change the files.
-   - **To add a bank later,** the helper takes it away (`bookbot mcp lock-household --unlock --no-dry-run`), restarts
-     Claude Code, does the setup task (the skill `books-setup`), then locks again. `--unlock` removes only the rules
-     that the lock added. Commit `.claude/settings.json` after each unlock and lock, as above.
+   - **To add a bank later,** the owner asks Claude (`/books-import`): with a CSV that a preset reads, or an OFX or
+     QIF file, it adds the bank with `sources_add` (a preview, then the owner types `SOURCE`), with the lock on. Only
+     a CSV that no preset reads is a setup task: the helper takes the lock away (`bookbot mcp lock-household --unlock
+     --no-dry-run`), restarts Claude Code, does the setup task (the skill `books-setup`), then locks again.
+     `--unlock` removes only the rules that the lock added. Commit `.claude/settings.json` after each unlock and
+     lock, as above.
+5. **Which model.** If the person asks: Claude Code with Sonnet at its usual effort does the household's work as well
+   as Opus in our runs, at about a third of the cost (`docs/agents.md` of bookbot, "Which Claude model for a
+   household"). Either works.
 
 ## SimpleFIN
 

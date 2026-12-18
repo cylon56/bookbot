@@ -527,3 +527,39 @@ def test_lock_household_ends_with_a_short_summary_and_json_stays_as_it_was(home,
     tail = capsys.readouterr().out.rstrip().splitlines()[-4:]
     assert tail[1].startswith("  Unlocked: ") and tail[2].startswith("  Checks: they do not all pass: personal load")
     assert tail[3] == "  Next: do the setup task, then lock again: bookbot mcp lock-household --no-dry-run."
+
+
+def test_the_dashboard_skill_claims_no_model_advice_that_was_not_measured():
+    # No task of scripts/household_bench builds a dashboard page, so the skill says only that, and no household skill
+    # pins a model in its frontmatter (a held decision of the maintainer).
+    skills = DOCS / "bookbot/starter/files/household"
+    text = " ".join((skills / "books-dashboard.md").read_text(encoding="utf-8").split())
+    assert "Building a page was not among bookbot's measured household tasks." in text
+    assert "any current Claude model" not in text and "can do it" not in text
+    for path in skills.glob("books-*.md"):
+        head = path.read_text(encoding="utf-8").split("---")[1]
+        assert not any(line.startswith("model:") for line in head.splitlines()), path.name
+
+
+def test_the_windows_checklist_has_one_box_for_each_confirmed_step():
+    page = (DOCS / "docs/demo-household.md").read_text(encoding="utf-8")
+    boxes = [line for line in page.split("## Windows checklist", 1)[1].splitlines() if line.startswith("- [ ]")]
+    for word in ("REFRESH", "DECIDE", "RULE", "UNDO"):
+        assert len([b for b in boxes if f"`{word}`" in b]) == 1, word
+    for box in boxes:
+        assert sum(f"`{word}`" in box for word in ("REFRESH", "DECIDE", "RULE", "UNDO")) <= 1, box
+
+
+def test_each_install_line_of_the_readmes_and_the_harness_names_python_3_13():
+    # With no --python, uv may pick a Python that has no Beancount wheel and build it from source, which fails on most
+    # computers (flex and m4). The cold start of the household demo hit it.
+    files = ["README.md", "docs/setup-with-claude.md", "scripts/household_bench/README.md",
+             *(f"scripts/household_bench/{p.name}" for p in (DOCS / "scripts/household_bench").glob("*.py"))]
+    found = 0
+    for name in files:
+        for line in (DOCS / name).read_text(encoding="utf-8").splitlines():
+            installs = "uv tool install --" in line or "uv venv" in line
+            if installs or ("uv run --no-project" in line and "--with" in line):
+                found += 1
+                assert "--python 3.13" in line, f"{name}: {line.strip()}"
+    assert found >= 7

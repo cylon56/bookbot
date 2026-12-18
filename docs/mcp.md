@@ -21,7 +21,7 @@ does not start if a tool has no kind.
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
 | read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING) |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -66,6 +66,12 @@ connector step; `mapping_set` changes them in the data-only mappings file of a s
 `sources.yaml`. Every target must be an open account of the book. The first line of their question is written by
 bookbot ("update data mappings in <file>", "save 1 custom dashboard page in <file>"): a label, a title or a page
 name is in the preview only.
+
+A new bank (`docs/connectors.md`, "Add a bank with sources.add"): `sources_add` adds one import step and its source to
+`sources.yaml` from a fixed template, for a csv, ofx or qif file in one folder of `inbox/` and one open bank or card
+account, then runs `check.all` and commits `sources.yaml` only (word SOURCE). Its preview says which bank goes to which
+account, what `connectors_peek` found in the folder, and how many lines a first import adds, with the money out and the
+money in. It never writes a command, a secret or a connector of code, and never changes or removes a step.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
@@ -116,8 +122,9 @@ With `--read-only` the tools of kind confirm are not there.
 Claude Desktop (and other MCP clients) read no `AGENTS.md` or `CLAUDE.md`. So the server says the rules itself (the
 `instructions` of `initialize`): speak plain personal-finance English and never paste raw JSON; use the bounded tools
 (`review_list`, `review_decide`, `tx_find`, `tx_edit`, `tx_add`, `accounts_add`, `rules_add`, `history_list`,
-`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`) and never edit the files or run
-commands to do their job; never ask for a password, a bank login, a token or the confirmation word in the chat.
+`changes_undo`, `dashboards_list`, `dashboards_save`, `mapping_list`, `mapping_set`, `sources_add`) and never edit
+the files or run commands to do their job; never ask for a password, a bank login, a token or the confirmation word in
+the chat.
 
 It also gives seven prompts (in Claude Desktop the "+" menu; in Claude Code `/mcp__books__<name>`) and one resource.
 They are fixed text of bookbot: they read no data of the books, call no tool and change nothing.

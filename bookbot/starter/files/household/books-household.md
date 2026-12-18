@@ -35,11 +35,12 @@ The tools of the `books` server do every job. Use them; do not run commands and 
 | check that everything adds up | `check_all` |
 | see or build a dashboard page | `dashboards_list`, `dashboards_save` (a preview first) |
 | say which bank account or category goes where | `mapping_list`, `mapping_set` (a preview first) |
+| add a new bank or card | `connectors_peek`, then `sources_add` (a preview first) |
 
 Each change runs as a preview first (`dry_run` true). Show the preview in plain words. Only when the owner says yes,
-call the tool again with `dry_run` false and `commit` true (every write tool but `changes_undo` takes `commit`; it
-commits by itself): bookbot then shows a confirmation box where the owner types a word. `commit` true saves the
-change in the history of the books, so `changes_undo` can take it back.
+call the tool again with `dry_run` false and `commit` true (every write tool but `changes_undo` and `sources_add`
+takes `commit`; those two commit by themselves): bookbot then shows a confirmation box where the owner types a
+word. `commit` true saves the change in the history of the books, so `changes_undo` can take it back.
 
 ## Never
 

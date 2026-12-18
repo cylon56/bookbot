@@ -102,6 +102,43 @@ open `Assets:Transfers:...` account for a card payment.
 When a run ends with a failed check or a failed commit, every file that it changed goes back and the next run reads the
 same lines. A file that had changes of yours before the run has the same bytes after it.
 
+## Add a bank with sources.add
+
+`sources.add` adds a bank or card without a hand edit of `sources.yaml`, also in a locked household
+(`bookbot mcp lock-household`). The owner puts a file of the bank in a folder of `inbox/`, and the agent proposes:
+
+```
+bookbot sources.add --json '{"step": "chase-card", "name": "Chase card", "connector": "csv", "preset": "chase-card",
+                             "folder": "chase card", "account": "Liabilities:CreditCard"}'           # a dry run
+```
+
+Inputs, and nothing else: `book`, `step` (2 to 40 lowercase letters, digits and single dashes), `name` (letters,
+digits, spaces and `& ' . , ( ) + - /`), `connector` (`csv`, `ofx` or `qif`), `preset` (csv only, a name of the
+presets), `folder` (one folder directly in `inbox/`: ASCII letters, digits, single spaces, `_` or `-`), `account` (an
+open Assets or Liabilities account, not a transfer or cash account), `since` (csv and qif: the first day; default: the
+day the account opens, after the locked periods) and `account_key` (ofx only: a key that `connectors.peek` shows for a
+file in the folder). No step id, folder or name may hold 5 digits in a row: never an account number.
+
+bookbot writes the rest: the files of the folder (`*.csv` and `*.CSV`; `*.qif`; or the OFX, QFX and QBO endings),
+`out` and `writes` in `<ledger_dir>/imports/<step>-{year}.beancount`, the rules and the mappings file of the book,
+`account_ref` (the step id, so that the import-ids of two banks never meet), the currency of the account, and the
+matching source with `schedule: manual`. A preset of an app export that names its own accounts (`rocket-money`,
+`mint`, `monarch`, `ynab`, `copilot`) needs a file in the folder that names exactly one account: that name is the key
+of the account map. Several accounts in one export are a setup task.
+
+The dry run says which bank goes to which account, what `connectors.peek` found in the folder, and how many lines a
+first import adds, with the money out and the money in, so a preset that reads the sign the wrong way shows. It
+refuses an id that exists (case does not count), a folder that another step reads (also by a wider glob such as
+`inbox/**`, or a command that names the folder), a second step of the same connector and preset for the same account,
+an account key that another step uses, and a `sources.yaml` with changes that are not committed or in a form that it
+cannot edit safely (anchors, tags, flow lists with items, keys twice, more than one document, mixed line ends). It
+warns when another kind of step feeds the same account: two sources of the same days give each line twice.
+
+A real run (`--no-dry-run`; over MCP the owner types SOURCE) takes the ledger lock, makes the folder when it is
+missing, writes `sources.yaml`, runs `check.all` and commits `sources.yaml` only. A failure puts the file back and
+takes away the folder that it made. Then import as usual: `pipeline.execute --only <step>`. Changing or removing a
+step, `changes.undo` of the commit, and a CSV that no preset reads stay setup tasks.
+
 ## Data mappings: a file the owner can change
 
 The `accounts`, `categories` (csv and qif) and `ignore_accounts` of a step can also come from a data-only mappings file, so

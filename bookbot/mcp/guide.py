@@ -24,7 +24,8 @@ How to talk
 How to work
 - Use the bookbot tools for every job: review_list and review_decide (sort waiting transactions), tx_find, tx_edit
   and tx_add (find, fix, split or add one), accounts_add, rules_add, history_list and changes_undo, dashboards_list
-  and dashboards_save (dashboard pages), mapping_list and mapping_set (which bank account or category goes where).
+  and dashboards_save (dashboard pages), mapping_list and mapping_set (which bank account or category goes where),
+  connectors_peek and sources_add (add a new bank or card).
   Do not edit the files of the books, and do not run commands, to do what a tool does.
 - Tools of kind read change nothing. A tool of kind confirm writes only with dry_run false.
 - Run a dry run first and say its result in plain words. A real write asks the person to type a word in a box of
@@ -59,8 +60,10 @@ def import_statement(source: str = "") -> str:
     return ("Help me import a new bank or card statement into my books." + which + "\n"
             "1. Ask which bank or card it is (never an account number). The file goes in the folder inbox/<source>/ "
             "of the books; do not read the file itself.\n"
-            "2. Call pipeline_plan to find the step for that bank. If there is none, tell me that the bank is not set "
-            "up yet.\n"
+            "2. Call pipeline_plan to find the step for that bank. If there is none, add it: connectors_peek on "
+            "inbox/<folder>, propose a step id, the folder, the account and the preset, then sources_add with dry_run "
+            "true. Tell me the preview in words, with the money out and the money in. When I say yes, the same call "
+            "with dry_run false: I type SOURCE in the confirmation box.\n"
             "3. Call pipeline_execute with only: [<step>] and dry_run true. Tell me in plain words how many new "
             "transactions it would add, how many would wait to be sorted, and any warning.\n"
             "4. When I say yes, call it again with dry_run false and commit true. I type the word in the confirmation "
@@ -77,8 +80,11 @@ def review_waiting() -> str:
             "3. Show one table: date, who, amount, your suggestion, why. Write \"not sure\" when the evidence is thin. "
             "Then wait for me.\n"
             "4. Save only what I approve, in one batch: review_decide with dry_run true, tell me the preview in plain "
-            "words, then dry_run false with commit true. I type the word in the confirmation box.\n"
-            "5. If I sorted the same shop the same way before, offer a rule (rules_add), with a preview first.")
+            "words, with each line that starts with Note: (a warning), then dry_run false with commit true. I type the "
+            "word in the confirmation box.\n"
+            "5. After each batch, call review_list again before the next batch: a change gives the lines below it a "
+            "new tx_id.\n"
+            "6. If I sorted the same shop the same way before, offer a rule (rules_add), with a preview first.")
 
 
 def edit_transaction(query: str = "") -> str:

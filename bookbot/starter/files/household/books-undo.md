@@ -14,6 +14,9 @@ Follow the skill `books-household`: plain words, bookbot tools only, no commands
    `bring back: ...` and `change back: ...` of the preview.
 4. When the owner says yes, the same call with `dry_run: false`. The owner types the word in the confirmation box.
 5. A change in a closed month cannot be undone: say so plainly.
-6. A dashboard page is not undone here: when the last change was a page, use `dashboards_remove` with that page.
-7. Settings that Claude or the owner changed (`.mcp.json`, `.claude/settings.json`) do not stop an undo, and the undo
+6. A new bank (`sources_add`) is not undone here: `changes_undo` refuses that change, because it is a change of the
+   setup (`sources.yaml`). A bank step with no file in its folder does nothing, so it does no harm; removing it is a
+   setup task for the skill `books-setup`.
+7. A dashboard page is not undone here: when the last change was a page, use `dashboards_remove` with that page.
+8. Settings that Claude or the owner changed (`.mcp.json`, `.claude/settings.json`) do not stop an undo, and the undo
    does not touch them. Another file with a change that is not saved does: say which one, and change nothing.

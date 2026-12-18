@@ -166,3 +166,16 @@ def test_a_repo_file_does_not_replace_a_module_of_the_standard_library(tmp_path)
     loaded, wave_file, csv_file = done.stdout.splitlines()[-3:]
     assert loaded == f"['{m}'] {{}}"
     assert str(repo) not in wave_file and str(repo) not in csv_file
+
+
+def test_sources_and_inbox_are_namespaces_of_bookbot(tmp_path):
+    """sources.add is an operation of bookbot, and Iteration 5 adds inbox: a repo operation there gets the warning that
+    a later bookbot may take its name, and a plugin of that name does not load."""
+    from bookbot import catalog, plugins
+
+    assert {"sources", "inbox"} <= plugins.RESERVED and "bookbot.pipeline.add_source" in catalog.BUILTIN
+    name = _name()
+    repo = make_repo(tmp_path, [name], {f"{name}.py": GOOD.format(ns="sources")})
+    state = plugins.current(repo, reload=True).states["repo"]
+    assert any("namespace 'sources'" in w for w in state.warnings), state.warnings
+    assert "sources.fine" not in ops._REGISTRY  # Only the catalog of that repo has it.

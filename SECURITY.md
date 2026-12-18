@@ -24,6 +24,18 @@ bookbot is a tool for one person and one machine.
 - **A `books.yaml` is code.** It names commands (`checks`, `tasks`) and modules (`operations`) that bookbot runs
   and imports. A `sources.yaml` names the commands of the pipeline. Treat a change of these files as a change of
   code. Use only the files of a repo that you trust.
+- **`sources.add` writes code by a template, and only that.** It is the one operation that changes `sources.yaml`,
+  and the person types SOURCE before a real run. It adds one step and one source, both written by bookbot: the
+  connector `csv`, `ofx` or `qif`, `schedule: manual`, the files of one folder directly in `inbox/`, an `out` and
+  `writes` in `<ledger_dir>/imports/` of the book, the rules and mappings files of the book, and one account map to
+  an open bank or card account. The caller gives only an id, a name, the connector, a preset, the folder, the
+  account, a first day and (ofx) an account key, each checked against a fixed pattern. It can never write `run`,
+  `secret`, `triggers`, `pre_commit`, `checks`, `command`, a `package.module:Class` connector, or a path outside the
+  books, and it never changes or removes a step. It refuses an id that exists, a folder that another step reads, a
+  form of `sources.yaml` that it cannot edit safely, and a file with changes that are not committed. The new text
+  must read back as the old data with one step and one source more. It commits `sources.yaml` only, and
+  `changes.undo` does not take that commit back. The deny rule `Edit(sources.yaml)` of `bookbot init` stays: Claude
+  still cannot edit the file itself.
 - **An agent is not the owner.** An agent that calls the MCP tools can ask for a write. The server asks the person
   to type a word before each real write. The agent cannot type it. This needs an MCP client that sends the question
   to the person (form elicitation), not to the agent.

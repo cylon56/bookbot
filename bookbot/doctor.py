@@ -444,9 +444,10 @@ def unsealed_rows(books) -> list[Row]:
             shown = ", ".join(open_to_change[:5]) + (", ..." if len(open_to_change) > 5 else "")
             rows.append(Row("unsealed prices", "warn", f"the book {book.id} has prices in a closed period that no "
                             f"snapshot seals ({shown}): a change of them would not be seen",
-                            "In a terminal: bookbot snapshot.write (a dry run), then bookbot snapshot.write "
-                            "--no-dry-run. If it says that nothing changes, the snapshot is of an older bookbot: run "
-                            "it again after the next new entry or lock."))
+                            "Check that these prices are right. Then in a terminal: bookbot snapshot.write "
+                            "--seal-prices (a dry run), then bookbot snapshot.write --seal-prices --no-dry-run. "
+                            "Without --seal-prices, bookbot snapshot.write --no-dry-run leaves the snapshot of an "
+                            "older bookbot as it is until an entry changes."))
     return rows
 
 

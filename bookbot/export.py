@@ -84,7 +84,7 @@ PARTLY = "Partly locked (draft — some months are open)"
 CLOSED = "Closed (not fingerprinted — run bookbot periods.lock to seal)"
 PARTLY_VERIFIED = "Partly verified (some months are only period-close markers)"
 FAILED = "Lock check failed (not verified — run bookbot check.all)"
-PRICES_UNSEALED = "Locked (prices not sealed — run bookbot snapshot.write)"
+PRICES_UNSEALED = "Locked (prices not sealed — run bookbot snapshot.write --seal-prices)"
 BASIS = ("Balances are market value at the last price on or before {as_of} (an unrealized gain shows in net worth, "
          "not in net income). Income and expenses in another currency are converted at the price of their own date.")
 
@@ -737,7 +737,8 @@ def summary_of(ledger: Ledger, inp: SummaryIn) -> dict:
     if used_prices and locked and not sealed:  # Locked, but a price that converted a number is sealed by nothing.
         locked, status = False, PRICES_UNSEALED
         warnings.append(f"the period is locked, but its amounts were converted to {ccy} with price entries that no "
-                        "snapshot seals yet: write the snapshot (bookbot snapshot.write --no-dry-run) to seal them")
+                        "snapshot seals yet: seal them in a terminal (bookbot snapshot.write --seal-prices "
+                        "--no-dry-run)")
     elif used_prices and not sealed and not price_changes:
         warnings.append(f"some amounts were converted to {ccy} with price entries that no snapshot seals: a later "
                         "change of a price would change these numbers and not be caught (lock the period, then "

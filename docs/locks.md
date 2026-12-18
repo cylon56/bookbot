@@ -77,6 +77,23 @@ With no snapshot file, there is nothing to compare with. So when the books have 
 file is missing, `snapshot.write` refuses. If the file was deleted, restore it from git. If this is the first
 snapshot of books that are locked already, give `--first`.
 
+## Seal the prices of an older snapshot
+
+A lock does not cover `price` entries: the snapshot seals them. A snapshot that bookbot 0.5.0 wrote has no price
+seal, and `bookbot snapshot.write --no-dry-run` leaves it as it is until an entry changes, so an upgrade alone changes
+no file. To seal the prices of the closed periods now:
+
+```
+bookbot snapshot.write --seal-prices                 # a dry run
+bookbot snapshot.write --seal-prices --no-dry-run
+```
+
+Check the prices of the closed periods first: the seal takes them as they are today. It adds the seals and the versions
+of bookbot and Beancount to the file. When no entry changed, each digest in the file stays the same. It refuses a
+changed closed period as before, and a second run changes nothing. `unsealed` in the result lists the books that have
+closed periods and no price seal in the file. `bookbot doctor` warns about prices in a closed period that no snapshot
+seals.
+
 ### A month and its year
 
 One approved change can break two locks: a change in March 2025 breaks the lock of 2025-03 and the lock of 2025. Relock

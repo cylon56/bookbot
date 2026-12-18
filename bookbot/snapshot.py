@@ -23,7 +23,7 @@ A written snapshot also seals the prices, which KINDS and the digests above leav
 closed year that has price entries; {} with none) and, for a book that closes by month, "price_months" (a digest for
 each closed month, "" with no price). The default check compares the closed years and the closed months only, so a
 price added today in an open month is no change. A file of bookbot 0.5.0 has neither key: it seals no price, and it
-stays as it is until a digest changes.
+stays as it is until a digest changes, or until the owner asks for the seal: `bookbot snapshot.write --seal-prices`.
 
 The file also records the versions that wrote it, at the top level: "bookbot_version" and "beancount_version"
 (META_KEYS). They are no book: books_of() leaves them out, and compare() looks at the books only. A write that changes
@@ -301,17 +301,30 @@ def _without_seal(new: dict, old: dict) -> dict:
             for b, s in new.items()}
 
 
+def unsealed(now: dict, snap: dict) -> list[str]:
+    """The ids of the books that have a closed year or month in `now` (the books as they are) and no price seal in
+    `snap` (the snapshot file), sorted."""
+    have = books_of(snap)
+    return sorted(b for b, s in books_of(now).items()
+                  if (s["closed_upto"] or s.get("months")) and "prices" not in have.get(b, {}))
+
+
 def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_run: bool = False,
-          first: bool = False) -> dict:
+          first: bool = False, seal_prices: bool = False) -> dict:
     """Take the snapshot of the books and write it to path (`--write`, and the operation snapshot.write).
 
     It refuses when a closed year or a closed month of the old snapshot changed, unless allow_closed_change (only
     after the owner approved that change). It also refuses when there is no old snapshot and the books have closed
     periods, unless first (the first snapshot of books that are locked already) or allow_closed_change: else a
-    deleted file would let any change of a closed period through. With dry_run it writes nothing. The result:
+    deleted file would let any change of a closed period through. With dry_run it writes nothing.
+
+    seal_prices: write the price seals also when no digest changed (a file of bookbot 0.5.0 has none). The digests that
+    the file has stay the same then. It refuses what a plain write refuses. The result:
       refused      the closed changes that stop the write (empty: no refusal)
       changed      the file is new or its text changes
       differences  each difference from the old snapshot, open years and metadata too
+      unsealed     the books with closed periods and no price seal, in the file as this write leaves it (a dry run: as
+                   a real one would)
     The file gets the versions of bookbot and Beancount (versions()) when its digests change; else it stays as it is."""
     new = take(books, seal_all=True)
     raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
@@ -324,11 +337,13 @@ def write(books: BookSet, path: Path, *, allow_closed_change: bool = False, dry_
                    "of these books, give first (--first). If the file was deleted, restore it from git"]
     differences = compare(old, new, everything=True) if old is not None else []
     # No digest changed: keep the file. A file of bookbot 0.5.0 (no price seal) stays as it is too, until a digest
-    # changes; then the new file seals the prices.
-    kept = raw if raw is not None and old in (new, _without_seal(new, old or {})) else {**new, **versions()}
+    # changes or seal_prices asks for it; then the new file seals the prices.
+    same = old is not None and (old == new or (not seal_prices and old == _without_seal(new, old)))
+    kept = raw if raw is not None and same else {**new, **versions()}
     text = json.dumps(kept, indent=1, sort_keys=True) + "\n"
     changed = write_generated(path, text, dry_run=dry_run or bool(refused))
-    return {"refused": refused, "changed": changed, "differences": differences}
+    return {"refused": refused, "changed": changed, "differences": differences,
+            "unsealed": unsealed(new, (raw or {}) if refused else kept)}
 
 
 def main(argv=None) -> int:

@@ -75,6 +75,8 @@ class SnapshotWriteIn(BaseModel):
     allow_closed_change: bool = Field(False, description="write also when a closed year or month changed (only after "
                                                          "the owner approved that change)")
     first: bool = Field(False, description="the first snapshot of books that have closed periods: there is no file yet")
+    seal_prices: bool = Field(False, description="add the price seals of the closed periods to a snapshot that has "
+                                                 "none (one of bookbot 0.5.0); its digests stay the same")
     file: str | None = Field(None, description="the snapshot file (default: names.snapshot_file of books.yaml)")
     dry_run: bool = Field(True, description="show what would change and write nothing")
     root: str | None = Field(None, description=ROOT_HELP)
@@ -88,21 +90,24 @@ class SnapshotWriteOut(BaseModel):
     changed: bool  # True: the snapshot is new or differs from the file.
     refused: list[str]  # The closed years and months that changed. Not empty: nothing is written.
     differences: list[str]  # Each difference from the file, open years and metadata too.
+    unsealed: list[str]  # The books with closed periods and no price seal in the file (a dry run: after a real one).
 
 
 @op("snapshot.write", SnapshotWriteIn, SnapshotWriteOut, writes=True, confirm="SNAPSHOT", cli_only=True)
 def snapshot_write(inp: SnapshotWriteIn) -> SnapshotWriteOut:
     """Write the snapshot of the closed years and months (after a lock). It refuses a change of a closed period.
 
-    With no snapshot file and closed periods in the books, it refuses unless `first` (the first snapshot)."""
+    With no snapshot file and closed periods in the books, it refuses unless `first` (the first snapshot).
+    A snapshot of bookbot 0.5.0 seals no price, and it stays as it is until a digest changes: `seal_prices` adds the
+    seals now."""
     books = load_books(inp.root)
     path = (books.root / (inp.file or books.names.snapshot_file)).resolve()
     if not path.is_relative_to(books.root.resolve()):
         raise OpError("the snapshot file must be inside the repo")
     with nullcontext() if inp.dry_run else ledger_lock(books.root, purpose="snapshot.write"):
         result = snapshot.write(books, path, allow_closed_change=inp.allow_closed_change, dry_run=inp.dry_run,
-                                first=inp.first)
+                                first=inp.first, seal_prices=inp.seal_prices)
     refused = result["refused"]
     return SnapshotWriteOut(ok=not refused, dry_run=inp.dry_run, file=str(path.relative_to(books.root.resolve())),
                             written=result["changed"] and not inp.dry_run and not refused, changed=result["changed"],
-                            refused=refused, differences=result["differences"])
+                            refused=refused, differences=result["differences"], unsealed=result["unsealed"])

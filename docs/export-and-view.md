@@ -39,8 +39,9 @@ What it gives, for the book and the period:
 - `rollforward`: opening net worth (the day before the period) + net income + Equity postings (exact: opening
   balances, contributions, draws) + the computed revaluation, FX and unpriced residual = closing net worth. A locked
   period whose amounts a price converted, with no snapshot that seals those prices, is
-  `Locked (prices not sealed — run bookbot snapshot.write)`, not verified. `tag_totals`: the converted total of each tag. `generated_at`, `git_head`, `lock_digests` and
-  `prices_digest` say what the numbers come from; `prices_sealed` is true when a snapshot seals the prices.
+  `Locked (prices not sealed — run bookbot snapshot.write --seal-prices)`, not verified. `tag_totals`: the converted
+  total of each tag. `generated_at`, `git_head`, `lock_digests` and `prices_digest` say what the numbers come
+  from; `prices_sealed` is true when a snapshot seals the prices.
 - `income_statement`: each Income and Expenses account, with the totals and `net_income` (income less expenses).
 - `monthly_spending`: spending by category (the second part of the account: `Expenses:Food:Groceries` is "Food")
   and month, the month totals and `grand_total`. Taxes (`Expenses:Taxes` and below) are not spending: they are a row of

@@ -254,6 +254,46 @@ def test_snapshot_write_refuses_a_closed_change(repo):
     assert out["ok"] and out["written"] and snap.read_text() != before
 
 
+def test_seal_prices_refuses_a_closed_change_and_writes_only_with_no_dry_run(repo):
+    snap = repo / "tests/snapshots/books.json"
+    doc = json.loads(snap.read_text(encoding="utf-8"))
+    old = {b: {k: v for k, v in s.items() if k not in ("prices", "price_months")} for b, s in doc.items()
+           if isinstance(s, dict)}
+    snap.write_text(json.dumps(old, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    before = snap.read_bytes()
+    closed = sorted(b for b, s in old.items() if s["closed_upto"] or s.get("months"))
+    assert closed
+    year = repo / "home/ledger/2024.beancount"
+    text = year.read_text(encoding="utf-8")
+    year.write_text(text.replace("Sample Landlord", "Other Landlord", 1), encoding="utf-8", newline="\n")
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "seal_prices": True})
+    assert not out["ok"] and not out["written"] and out["refused"] == ["home 2024: changed (core)"]
+    assert out["unsealed"] == closed and snap.read_bytes() == before
+    year.write_text(text, encoding="utf-8", newline="\n")
+    plain = ops.run("snapshot.write", {"root": str(repo), "dry_run": False})
+    assert plain["ok"] and not plain["written"] and plain["unsealed"] == closed and snap.read_bytes() == before
+    dry = ops.run("snapshot.write", {"root": str(repo), "seal_prices": True})
+    assert dry["ok"] and dry["changed"] and not dry["written"] and snap.read_bytes() == before
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "seal_prices": True})
+    assert out["ok"] and out["written"] and out["unsealed"] == []
+    new = json.loads(snap.read_text(encoding="utf-8"))
+    for book, digests in old.items():
+        assert {k: v for k, v in new[book].items() if k not in ("prices", "price_months")} == digests
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "seal_prices": True})
+    assert out["ok"] and not out["changed"] and not out["written"]
+
+
+def test_seal_prices_does_not_replace_the_first_snapshot(repo):
+    """With no file it refuses, as a plain write does: a deleted file must not let a closed change through."""
+    ops.run("periods.lock", {"root": str(repo), "book": "home", "period": "2025", "on": "2026-02-01",
+                             "dry_run": False})
+    snap = repo / "tests/snapshots/books.json"
+    snap.unlink()
+    out = ops.run("snapshot.write", {"root": str(repo), "dry_run": False, "seal_prices": True})
+    assert not out["ok"] and "no snapshot file" in out["refused"][0] and "home" in out["unsealed"]
+    assert not snap.exists()
+
+
 def test_snapshot_write_stays_in_the_repo(repo):
     with pytest.raises(OpError, match="inside the repo"):
         ops.run("snapshot.write", {"root": str(repo), "file": "../x.json"})

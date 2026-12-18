@@ -423,6 +423,35 @@ def test_a_locked_period_with_unsealed_prices_is_not_verified(books):
     assert run("export.summary", books, year=2025)["period_status"] == export.LOCKED
 
 
+def test_seal_prices_verifies_a_period_whose_snapshot_is_of_0_5_0(monthly):
+    path = monthly / load_books(monthly).names.snapshot_file
+    sealed = json.loads(path.read_text(encoding="utf-8"))["personal"]
+    old = {k: v for k, v in sealed.items() if k not in snapshot.PRICE_KEYS}
+    path.write_text(json.dumps({"personal": old}, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    s = run("export.summary", monthly, year=2025)
+    assert s["period_status"] == "Locked (prices not sealed — run bookbot snapshot.write --seal-prices)"
+    assert any("bookbot snapshot.write --seal-prices --no-dry-run" in w for w in s["warnings"])
+    assert run("snapshot.write", monthly, dry_run=False)["unsealed"] == ["personal"]
+    assert run("export.summary", monthly, year=2025)["period_status"] == export.PRICES_UNSEALED
+    assert run("snapshot.write", monthly, dry_run=False, seal_prices=True)["unsealed"] == []
+    assert json.loads(path.read_text(encoding="utf-8"))["personal"] == sealed  # Closed years and closed months.
+    s = run("export.summary", monthly, year=2025)
+    assert (s["period_status"], s["prices_sealed"]) == (export.LOCKED, True)
+
+
+def test_doctor_names_seal_prices_for_prices_that_no_snapshot_seals(monthly):
+    from bookbot.doctor import unsealed_rows
+
+    path = monthly / load_books(monthly).names.snapshot_file
+    sealed = json.loads(path.read_text(encoding="utf-8"))["personal"]
+    old = {k: v for k, v in sealed.items() if k not in snapshot.PRICE_KEYS}
+    path.write_text(json.dumps({"personal": old}, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    (row,) = unsealed_rows(load_books(monthly))
+    assert "bookbot snapshot.write --seal-prices --no-dry-run" in row.fix
+    assert run("snapshot.write", monthly, dry_run=False, seal_prices=True)["ok"]
+    assert unsealed_rows(load_books(monthly)) == []
+
+
 def test_the_rollforward_shows_equity_apart_from_the_computed_residual(monthly):
     rf = run("export.summary", monthly, year=2024)["rollforward"]
     assert rf["opening_net_worth"] == "0.00" and rf["equity"] == "5000.00" and rf["net_income"] == "0.00"

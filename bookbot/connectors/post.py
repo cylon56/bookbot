@@ -18,7 +18,8 @@ again. So a run on another machine or a run on an old copy gives no duplicate. T
        A step with `profile: staged` posts every line with flag "!".
   3. Balances: a `balance` entry only when it holds on the book plus the new lines. Else an `observed-balance`
      custom entry and a BALANCE DRIFT alert. A wrong balance entry would fail check.all and undo the whole run. The
-     sum is Beancount's: the account and its sub-accounts, and both legs of each new line.
+     sum is Beancount's: the account and its sub-accounts, and both legs of each new line. When the account has no
+     starting balance in the book (has_start), the alert says so in plain words and asks for it.
   4. Pending lines (`pending: file`): notes in one file that each run writes again. A note changes no balance.
   5. Late lines: a new line dated before a `balance` entry of the book on one of its accounts (or a parent account)
      changes that balance. A LATE LINE alert names the line and the balance date, and the step report lists it in
@@ -235,6 +236,28 @@ def book_loads(book: Book, path: Path, idx: Index) -> bool:
 
 def _under(account: str, parent: str) -> bool:
     return account == parent or account.startswith(parent + ":")
+
+
+def has_start(entries, account: str) -> bool:
+    """True when the book gives the account (or one below it) a starting balance: a transaction that touches it and an
+    Equity account (as Equity:Opening-Balances does), or a pad entry. A drift of an account without one is most
+    likely its starting balance."""
+    for e in entries:
+        if isinstance(e, data.Pad) and _under(e.account, account):
+            return True
+        if isinstance(e, data.Transaction) and any(_under(p.account, account) for p in e.postings) and any(
+                p.account.split(":")[0] == "Equity" for p in e.postings):
+            return True
+    return False
+
+
+def drift_words(account: str, bank: Decimal, book: Decimal, currency: str) -> str:
+    """The plain words after a BALANCE DRIFT of an account with no starting balance (has_start). The amounts in it
+    are those that alert_key turns into a mark, so the key stays the same while they move."""
+    return (f". The book has no starting balance for {account}, so it counts from zero: the difference, "
+            f"{_amount(bank - book)} {currency}, is most likely what was in it before its first line. Please give the "
+            "balance on the day before the first line (ask Claude to add the starting balance), and this alert goes "
+            "away")
 
 
 def ledger_balance(entries, account: str, currency: str, on: dt.date, extra: list[tuple[dt.date, Decimal]]) -> Decimal:
@@ -620,7 +643,9 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if not holds:  # Each run says it. An entry is written at most once in balance_every_days.
             counts["balances_drift"] += 1
             res.alerts.append(f"BALANCE DRIFT: {m.account}: {source} {_amount(b.amount)} {b.currency}, "
-                              f"book {_amount(book_amount)} {b.currency} at the start of {b.on}")
+                              f"book {_amount(book_amount)} {b.currency} at the start of {b.on}"
+                              + ("" if has_start(idx.entries, m.account) else
+                                 drift_words(m.account, b.amount, book_amount, b.currency)))
         last = idx.last_balance.get(m.account)
         if last and (b.on - last).days < opts.balance_every_days:
             continue

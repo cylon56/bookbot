@@ -182,7 +182,7 @@ def test_the_header_has_code_not_backticks_and_a_periods_strip(repo):
 
 def test_plain_words_for_accounts_waiting_lines_and_history(repo):
     html = page(repo)
-    assert "Credit card (what you owe)" in html and "Checking" in html and "Home supplies" in html
+    assert "Credit card (what you owe)" in html and "Checking" in html and "Home Supplies" in html
     assert "$9.99 spent" in html and "Uncategorized" not in html.split('id="needs-you"')[1].split("</section>")[0]
     history = html.split('id="history"')[1]
     assert not re.search(r"\b[0-9a-f]{7}\b", history.split("</section>")[0])
@@ -220,7 +220,9 @@ def test_an_empty_book_asks_for_an_import_with_the_right_command(tmp_path):
 
 @pytest.mark.parametrize("account, words", [("Assets:Bank:Checking", "Checking"),
                                             ("Liabilities:CreditCard", "Credit card (what you owe)"),
-                                            ("Expenses:Home-Supplies", "Home supplies"),
+                                            ("Expenses:Home-Supplies", "Home Supplies"),
+                                            ("Liabilities:PayPal", "PayPal (what you owe)"),
+                                            ("Assets:Wells-Fargo:Checking", "Checking"),
                                             ("Expenses:Food:Uncategorized", "Not sorted yet"),
                                             ("Assets:US:401k", "401k")])
 def test_plain_account_words(account, words):
@@ -229,7 +231,7 @@ def test_plain_account_words(account, words):
 
 def test_two_accounts_with_the_same_last_part_are_told_apart():
     assert view.plain_accounts(["Assets:Chase:Checking", "Assets:Ally:Checking", "Assets:Cash"]) == {
-        "Assets:Chase:Checking": "Chase checking", "Assets:Ally:Checking": "Ally checking", "Assets:Cash": "Cash"}
+        "Assets:Chase:Checking": "Chase Checking", "Assets:Ally:Checking": "Ally Checking", "Assets:Cash": "Cash"}
 
 
 def test_the_view_still_reads_its_own_module():
@@ -248,3 +250,64 @@ def test_public_and_internal_type_hints_resolve_at_runtime():
     assert "confirm" in inspect.signature(ops.attach, eval_str=True).parameters
     assert "return" in typing.get_type_hints(doctor.books_rows)
     assert inspect.signature(doctor.books_rows, eval_str=True).return_annotation is not inspect.Signature.empty
+
+
+# BALANCE DRIFT of an account with no starting balance (4E)
+
+
+def _drift(tmp_path, start: str, balance: str = "1012.50") -> list[str]:
+    """The BALANCE DRIFT alerts of one CSV import into a household book. start: ledger text added first."""
+    from bookbot.starter import init
+
+    root = tmp_path / "books"
+    assert init(root, year=2026, household=True)["ok"]
+    with open(root / "books/personal/years/2026.beancount", "a", encoding="utf-8", newline="\n") as f:
+        f.write(start)
+    (root / "inbox/bank").mkdir(parents=True)
+    (root / "inbox/bank/dec.csv").write_text(f"Date,Description,Amount,Balance\n2026-12-02,FEE,-12.50,{balance}\n"
+                                             f"2026-12-03,NOTHING,0,{balance}\n", encoding="utf-8", newline="\n")
+    (root / "sources.yaml").write_text("""steps:
+  - id: bank
+    connector: csv
+    schedule: manual
+    feeds: [history]
+    writes: ["books/personal/imports/*.beancount"]
+    options:
+      files: ["inbox/bank/*.csv"]
+      out: "books/personal/imports/{year}.beancount"
+      columns: {date: Date, amount: Amount, description: Description, balance: Balance}
+      accounts: {default: {account: Assets:Bank:Checking}}
+sources:
+  - {id: history, book: personal}
+""", encoding="utf-8", newline="\n")
+    from bookbot.catalog import load_operations
+
+    load_operations(root)
+    out = ops.run("pipeline.execute", {"root": str(root), "only": ["bank"]})
+    return [a for a in out["alerts"] if a.startswith("BALANCE DRIFT")]
+
+
+def test_a_drift_from_a_missing_starting_balance_says_so_and_asks_for_it(tmp_path):
+    [alert] = _drift(tmp_path / "a", "")
+    assert alert == (
+        "BALANCE DRIFT: Assets:Bank:Checking: csv 1012.50 USD, book -12.50 USD at the start of 2026-12-03. The book "
+        "has no starting balance for Assets:Bank:Checking, so it counts from zero: the difference, 1025.00 USD, is "
+        "most likely what was in it before its first line. Please give the balance on the day before the first line "
+        "(ask Claude to add the starting balance), and this alert goes away")
+    [other] = _drift(tmp_path / "b", "", balance="2000.00")  # Other amounts: the same alert key.
+    from bookbot.pipeline.alerts import alert_key
+
+    assert alert_key(other) == alert_key(alert) and other != alert
+
+
+def test_a_drift_with_a_starting_balance_keeps_its_old_words(tmp_path):
+    start = ('2026-11-30 * "Starting balance"\n  Assets:Bank:Checking  900.00 USD\n'
+             '  Equity:Opening-Balances  -900.00 USD\n')
+    [alert] = _drift(tmp_path, start)
+    assert alert == "BALANCE DRIFT: Assets:Bank:Checking: csv 1012.50 USD, book 887.50 USD at the start of 2026-12-03"
+    padded = "2026-11-29 pad Assets:Bank:Checking Equity:Opening-Balances\n"
+    from bookbot.connectors.post import has_start
+
+    entries, _, _ = __import__("beancount.loader", fromlist=["x"]).load_string(
+        "2026-01-01 open Assets:Bank:Checking USD\n2026-01-01 open Equity:Opening-Balances USD\n" + padded)
+    assert has_start(entries, "Assets:Bank:Checking") and not has_start(entries, "Assets:Bank:Savings")

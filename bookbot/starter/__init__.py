@@ -1,13 +1,19 @@
-"""`bookbot init DIR [--demo] [--name NAME]`: a new repo of books that `bookbot check.all` passes at once.
+"""`bookbot init DIR [--demo] [--household] [--name NAME] [--title TEXT]`: a new repo of books that `bookbot check.all`
+passes at once.
 
   bookbot init mybooks                 an empty book "personal": books.yaml, the ledger files, the agent rules
   bookbot init mybooks --demo          the same, with two years of invented data, 2024 locked, and a snapshot
   bookbot init mybooks --name home     the book id is "home"
   bookbot init mybooks --household     a household starter kit: ~20 plain everyday accounts opened on 1 January of
-                                       this year, the MCP server with no token (books.yaml mcp.require_token false:
-                                       one person, one computer, stdio), and plain-words Claude Code skills
+                                       the year before this year (so that a statement from last December imports),
+                                       the MCP server with no token (books.yaml mcp.require_token false: one person,
+                                       one computer, stdio), and plain-words Claude Code skills
                                        (.claude/skills/books-household, books-import, books-review, books-edit,
-                                       books-month, books-undo, books-dashboard). Not with --demo
+                                       books-month, books-undo, books-dashboard)
+  bookbot init mybooks --household --demo [--demo-end YYYY-MM-DD]
+                                       the household kit with about six months of an invented household up to that
+                                       day (default: today): household_demo.py. The same day gives the same files
+  bookbot init mybooks --title "Our money"   the title of the book (default: "The <name> book")
   bookbot init mybooks --uv            .mcp.json and the pre-commit hook run `uv run ...` (a uv project). The default
                                        is --uv when the folder has a uv.lock or a pyproject.toml; --no-uv turns it off
 
@@ -39,6 +45,9 @@ accounts.beancount, prices to prices.beancount, the rest to the file of its year
 
 Without --demo, the year file is that of the current year (or --year), so that the include glob matches a file.
 
+It ends with a short summary in plain words: what it made, whether the checks pass, and one next step. --json prints
+one JSON line instead (the data of init()).
+
 The templates are in files/. AGENTS.md and CLAUDE.md end in .tmpl there, so that an agent that works on bookbot
 does not read them as its own rules.
 """
@@ -49,8 +58,11 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
+
+from bookbot.starter import household_demo
 
 FILES = Path(__file__).resolve().parent / "files"
 DASHBOARDS = Path(__file__).resolve().parent / "dashboards" / "dashboards.tsx"  # Built from dashboards/src (build_dashboards).
@@ -71,10 +83,23 @@ class InitError(Exception):
 
 
 def _template(file: str, **values: str) -> str:
+    """The text of a template with each {{key}} replaced, in one pass: a value that holds "{{" stays as it is."""
     text = (FILES / file).read_text(encoding="utf-8")
-    for key, value in values.items():
-        text = text.replace("{{" + key + "}}", value)
-    return text
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+TITLE_MAX = 80
+
+
+def quoted_title(title: str) -> str:
+    """A title for the two places that hold it in double quotes (`option "title"` of the main file and `entity` of
+    books.yaml): a backslash and a quote are escaped, the same way in both. InitError for an empty or long title, and
+    for a line break, a control or an invisible character: a file must not break, and a title is one plain line."""
+    if not title.strip() or len(title) > TITLE_MAX:
+        raise InitError(f"the title is 1 to {TITLE_MAX} characters, not {len(title)}")
+    if any(unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp") for c in title):
+        raise InitError("the title is one line of plain text: no line break, tab, control or invisible character")
+    return title.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def uv_project(target: Path) -> bool:
@@ -115,11 +140,14 @@ def _household(files: dict[str, str], name: str, v: dict[str, str]) -> dict[str,
 
 def plan(name: str, *, year: int, title: str, uv: bool = False, household: bool = False) -> dict[str, str]:
     """The files of a new repo with an empty book: path (from the repo root) -> text. uv: a uv project (_uv_files).
-    household: the household starter kit (_household)."""
+    household: the household starter kit (_household), whose accounts open on 1 January of the year before. title:
+    plain text (quoted_title escapes it)."""
     book = f"books/{name}"
     from bookbot import __version__
 
-    v = {"name": name, "title": title, "year": str(year), "version": __version__}
+    opens = str(year - 1 if household else year)
+    v = {"name": name, "title": quoted_title(title), "year": str(year), "version": __version__, "opens": opens,
+         "since": opens}
     from bookbot.periods.ops import HEADER  # The header that periods.lock writes in a new locks file.
 
     files = {
@@ -189,12 +217,12 @@ def split_example(text: str) -> tuple[str, str, dict[int, str]]:
     return text_of(accounts, "\n\n"), text_of(prices, "\n"), {y: text_of(b, "\n\n") for y, b in sorted(years.items())}
 
 
-def demo_files(name: str, uv: bool = False) -> dict[str, str]:
+def demo_files(name: str, uv: bool = False, title: str = DEMO_TITLE) -> dict[str, str]:
     """The files of the demo book: those of plan(), with the data of bean-example."""
     accounts, prices, years = split_example(generate_example())
     note = (f"; Demo data: invented by Beancount's generator (bean-example, seed {DEMO['seed']}, "
             f"{DEMO['begin']} to {DEMO['end']}).\n")
-    files = plan(name, year=min(years), title=DEMO_TITLE, uv=uv)
+    files = plan(name, year=min(years), title=title, uv=uv)
     book = f"books/{name}"
     waiting = (f"; The accounts of the lines that wait for a decision of the owner: a connector posts a line that no rule\n"
                f"; decides to one of them, with the flag !.\n"
@@ -208,14 +236,36 @@ def demo_files(name: str, uv: bool = False) -> dict[str, str]:
     return files
 
 
+def household_demo_files(name: str, end: dt.date, title: str, uv: bool = False) -> dict[str, str]:
+    """The files of `--household --demo`: those of the household kit, with the data of household_demo up to end."""
+    start = household_demo.first_day(end)
+    files = plan(name, year=start.year, title=title, uv=uv, household=True)
+    book = f"books/{name}"
+    note = (f"; Demo data: an invented household (bookbot.starter.household_demo), {start.isoformat()} to "
+            f"{end.isoformat()}. No name or number in it is of a real person or account.\n")
+    for year, text in household_demo.year_texts(end).items():
+        head = _template("year.beancount", name=name, year=str(year))
+        files[f"{book}/years/{year}.beancount"] = head + note + "\n" + text
+    files[f"{book}/rules/categorize.yaml"] = household_demo.rules_text(files[f"{book}/rules/categorize.yaml"])
+    files["sources.yaml"] = household_demo.sources_text(files["sources.yaml"], name, f"{start.year - 1}-01-01")
+    files[household_demo.INBOX] = household_demo.statement(end)
+    return files
+
+
 def init(target: Path | str, *, name: str = "personal", demo: bool = False, year: int | None = None,
-         dry_run: bool = False, uv: bool | None = None, household: bool = False) -> dict:
+         dry_run: bool = False, uv: bool | None = None, household: bool = False, title: str | None = None,
+         demo_end: dt.date | None = None) -> dict:
     """Write a new repo in target (a new or an existing folder). Return the result as data. Raise InitError when the
     name is bad or a file exists (then nothing is written). uv: run bookbot with `uv run` in .mcp.json and the
-    pre-commit hook; None: when target is a uv project (uv_project). household: the household starter kit (not with
-    demo: the demo has its own accounts)."""
-    if demo and household:
-        raise InitError("--household and --demo do not go together: the demo has its own invented accounts. Use one")
+    pre-commit hook; None: when target is a uv project (uv_project). household: the household starter kit; with demo,
+    the invented household of household_demo up to demo_end (default: today). Without household, demo is the data of
+    bean-example. title: the title of the book (quoted_title)."""
+    if demo_end is not None and not (demo and household):
+        raise InitError("--demo-end is for the household demo: bookbot init DIR --household --demo --demo-end DAY")
+    if demo and household and year is not None:
+        raise InitError("--year is not for the household demo: its days come from --demo-end")
+    if demo_end is not None and not 1971 <= demo_end.year <= 9998:
+        raise InitError(f"--demo-end is a day from 1971 to 9998, not {demo_end.isoformat()}")
     if not NAME.match(name):
         raise InitError(f"the book name is lower case letters, digits, '-' and '_', and starts with a letter: "
                         f"not {name!r}")
@@ -225,10 +275,17 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
     target = Path(target)
     if target.exists() and not target.is_dir():
         raise InitError(f"{target} exists and is not a folder")
-    title = DEMO_TITLE if demo else f"The {name} book"
+    home_demo = demo and household
+    title = title if title is not None else household_demo.TITLE if home_demo else DEMO_TITLE if demo \
+        else f"The {name} book"
     uv = uv_project(target) if uv is None else uv
-    files = demo_files(name, uv) if demo else plan(name, year=year or dt.date.today().year, title=title, uv=uv,
-                                                   household=household)
+    end = demo_end or dt.date.today()
+    if home_demo:
+        files = household_demo_files(name, end, title, uv)
+    elif demo:
+        files = demo_files(name, uv, title)
+    else:
+        files = plan(name, year=year or dt.date.today().year, title=title, uv=uv, household=household)
     snapshot_rel = "books/snapshot.json"
     there = sorted(p for p in [*files, snapshot_rel] if (target / p).exists() or (target / p).is_symlink())
     if there:
@@ -238,6 +295,8 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
     out: dict[str, Any] = {"ok": True, "root": str(target), "book": name, "demo": demo, "household": household,
                            "dry_run": dry_run,
            "uv": uv, "files": sorted([*files, snapshot_rel]), "locked": [], "checks": None}
+    if home_demo:
+        out["demo_days"] = [household_demo.first_day(end).isoformat(), end.isoformat()]
     if dry_run:
         return out
     for rel, text in files.items():
@@ -246,7 +305,7 @@ def init(target: Path | str, *, name: str = "personal", demo: bool = False, year
         with open(path, "x", encoding="utf-8", newline="\n") as f:  # "x": never over a file that came between the check and the write.
             f.write(text)
     (target / "inbox").mkdir(exist_ok=True)  # Where the exports of banks and apps go. Not in git (.gitignore).
-    done = {**out, **_finish(target.resolve(), name, demo, out["files"])}
+    done = {**out, **_finish(target.resolve(), name, demo and not household, out["files"])}
     return {**done, "next": [*done["next"], *HOUSEHOLD_NEXT]} if household and "next" in done else done
 
 
@@ -283,27 +342,84 @@ def _finish(root: Path, name: str, demo: bool, files: list[str]) -> dict:
             "checks": [f"{r.book} {r.check}: {r.detail}" for r in result.results]}
 
 
+def _word(text: str) -> str:
+    """A word of a command to show: as it is when it is plain, else in double quotes."""
+    return text if re.fullmatch(r"[A-Za-z0-9_./:@%+=,~-]+", text) else '"' + text.replace('"', '\\"') + '"'
+
+
+def _day_name(iso: str) -> str:
+    day = dt.date.fromisoformat(iso)
+    return f"{day.day} {household_demo.MONTH_NAMES[day.month - 1]} {day.year}"
+
+
+def summary(out: dict) -> str:
+    """The result of init for a person: what was made, whether the checks pass, and one next step."""
+    if "error" in out:  # The files are written, but a step after them failed: the text says which.
+        return f"bookbot init: {out['error']}.\nNext: bookbot check.all --root {_word(out['root'])} says what to fix."
+    where = out["root"]
+    if out.get("demo_days"):
+        kind = (f"a household book with invented sample data, {_day_name(out['demo_days'][0])} to "
+                f"{_day_name(out['demo_days'][1])}")
+    elif out["demo"]:
+        kind = "a demo book with two years of invented data (2024 is locked)"
+    elif out["household"]:
+        kind = "an empty household book, with plain everyday accounts"
+    else:
+        kind = "an empty book"
+    if out["dry_run"]:
+        return "\n".join([f"A dry run: nothing was written. It would make {len(out['files'])} files in {where}: "
+                          f"{kind}.", "Next: run it again without --dry-run."])
+    lines = [f"Made {kind}: {len(out['files'])} files in {where}."]
+    if out["ok"]:
+        lines.append(f"Checks: all {len(out.get('checks') or [])} pass.")
+    else:
+        lines += ["Checks: they do not all pass.", *(f"  {c}" for c in out.get("checks") or [])]
+    root = _word(where)
+    if not out["ok"]:
+        nxt = f"bookbot check.all --root {root} says what to fix."
+    elif out["demo"]:
+        nxt = f"see it in your browser: bookbot view --root {root}"
+    else:
+        nxt = f"bookbot doctor --root {root} checks the setup and says what to do first."
+    return "\n".join([*lines, f"Next: {nxt}"])
+
+
+def _day(text: str) -> dt.date:
+    """A day of the command line: YYYY-MM-DD only (fromisoformat alone takes 20261217 too)."""
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            return dt.date.fromisoformat(text)
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"a day as YYYY-MM-DD, not {text!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bookbot init", allow_abbrev=False, description=__doc__.splitlines()[0],
-                                 epilog="It prints one JSON line. Exit 0, 1 (a check failed) or 2 (nothing written).")
+                                 epilog="It ends with a short summary (--json: one JSON line). Exit 0, 1 (a check "
+                                        "failed) or 2 (nothing written).")
     ap.add_argument("dir", help="the folder of the new repo (new, or one without these files)")
-    kind = ap.add_mutually_exclusive_group()
-    kind.add_argument("--demo", action="store_true", help="fill the book with invented data, lock 2024, write a "
-                      "snapshot")
-    kind.add_argument("--household", action="store_true", help="a household starter kit: plain everyday accounts, "
-                      "the MCP server with no token (one person, one computer), and plain-words Claude Code skills")
+    ap.add_argument("--demo", action="store_true", help="fill the book with invented data. Alone: two years of "
+                    "bean-example, 2024 locked, a snapshot. With --household: about six months of an invented "
+                    "household")
+    ap.add_argument("--household", action="store_true", help="a household starter kit: plain everyday accounts, "
+                    "the MCP server with no token (one person, one computer), and plain-words Claude Code skills")
+    ap.add_argument("--demo-end", type=_day, default=None, metavar="YYYY-MM-DD",
+                    help="the last day of the household demo (default: today)")
     ap.add_argument("--name", default="personal", help="the book id (default: personal)")
+    ap.add_argument("--title", default=None, help='the title of the book (default: "The <name> book")')
     ap.add_argument("--year", type=int, default=None, help="the first year file (default: this year; not with --demo)")
     ap.add_argument("--dry-run", action="store_true", help="list the files and write nothing")
     ap.add_argument("--uv", action=argparse.BooleanOptionalAction, default=None,
                     help=".mcp.json and the pre-commit hook run `uv run ...` (default: when DIR has a uv.lock or a "
                          "pyproject.toml)")
+    ap.add_argument("--json", action="store_true", help="print one JSON line, not the summary")
     args = ap.parse_args(argv)
     try:
         out = init(args.dir, name=args.name, demo=args.demo, year=args.year, dry_run=args.dry_run, uv=args.uv,
-                   household=args.household)
+                   household=args.household, title=args.title, demo_end=args.demo_end)
     except InitError as e:
-        print(json.dumps({"ok": False, "error": str(e)}))
+        print(json.dumps({"ok": False, "error": str(e)}) if args.json else f"bookbot init: {e}. Nothing was written.")
         return 2
-    print(json.dumps(out, sort_keys=True))
+    print(json.dumps(out, sort_keys=True) if args.json else summary(out))
     return 0 if out["ok"] else 1

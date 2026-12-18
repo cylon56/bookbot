@@ -257,7 +257,8 @@ def _parser(spec: Op) -> argparse.ArgumentParser:
 
 # The commands that are not operations (bookbot.__main__ runs them): `bookbot help` lists them first.
 COMMANDS = (
-    ("init", "Make a new books repo: bookbot init DIR [--demo | --household]. It needs no books.yaml."),
+    ("init", "Make a new books repo: bookbot init DIR [--household] [--demo] [--title TEXT]. It needs no "
+             "books.yaml."),
     ("doctor", "Check the setup of this machine and of the books, and say what to fix."),
     ("mcp", "The MCP server, its tokens and its clients: bookbot mcp serve, bookbot mcp token mint|list|revoke, "
             "bookbot mcp setup, bookbot mcp lock-household."),

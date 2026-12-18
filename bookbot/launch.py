@@ -7,12 +7,15 @@ writes three double-click launchers.
       with it. A book with no transaction yet opens the main page of Fava: fava-dashboards (2.x) refuses a book with
       no transaction ("no transactions found"), before the dashboards run. --read-only starts Fava with --read-only:
       no change through Fava at all (its editor, and the Bookbot page, which then runs nothing).
-  bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--no-dry-run] [--root DIR] [--json]
+  bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--replace] [--no-dry-run]
+                   [--root DIR] [--json]
       Three launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
       `bookbot fava` (with --book ID when given; books.yaml with more than one book needs it), and "My Books
       (Summary)" runs `bookbot view`: a read-only page that works after `lock-household` too. A dry run by default:
       it shows each file and writes nothing. macOS: .command files; Linux: .desktop files; Windows: .cmd files. The
-      default folder is the Desktop.
+      default folder is the Desktop. A launcher that is there already is never overwritten, unless --replace: then
+      only a file that bookbot wrote (it holds MARKER), and only when each of them is: a file with no marker, a link
+      or a folder at one of the paths, and nothing is written at all.
 
 The launchers start Claude Code as a person would in a terminal: they never pass a flag that skips its questions
 (no --dangerously-skip-permissions, no --permission-mode). A path with a control character (a new line, a tab) is
@@ -45,6 +48,7 @@ PORTS_TRIED = 20  # The port and the next ones, until one is free.
 WAIT = 20.0  # Seconds to wait for Fava to listen before the browser opens anyway.
 EMPTY = "No transactions yet — import your first statement to see your dashboards."
 PLATFORMS = ("darwin", "linux", "win32")
+MARKER = "Written by `bookbot shortcut`"  # In each launcher: --replace overwrites only a file that holds it.
 FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--permission-mode", "--allow-dangerously-skip-permissions")
 PORTS = (1024, 65535)  # --port: no port below 1024 (they need root).
 TITLE = re.compile(r'^option\s+"title"\s+"((?:[^"\\]|\\.)*)"', re.M)
@@ -311,7 +315,7 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
     claude_name, dash_name, view_name = NAMES[platform]
     from bookbot import __version__
 
-    by = f"Written by `bookbot shortcut` (bookbot {__version__})."
+    by = f"{MARKER} (bookbot {__version__})."
     if platform == "darwin":
         def command(title: str, run: str, what: str) -> str:
             return (f"#!/bin/sh\n# {title}: {what} {by}\n"
@@ -365,23 +369,61 @@ def shortcut_plan(root: Path | str, dest: Path | str, platform: str, *, book: st
     files = launchers(root, platform, claude=_command_of("claude", which), bookbot=bookbot_command(which),
                       book=chosen.id if book else "")
     return {"ok": True, "platform": platform, "root": str(root), "dest": str(dest), "book": chosen.id,
-            "files": [{"path": str(dest / name), "text": text, "exists": (dest / name).exists()}
+            "files": [{"path": str(dest / name), "text": text, "exists": os.path.lexists(dest / name)}
                       for name, text in files.items()]}
 
 
-def write_launchers(plan: dict) -> list[str]:
-    """Write the launchers of a plan (mode 0755). Refuse when one is there already: nothing is written then."""
-    there = [f["path"] for f in plan["files"] if Path(f["path"]).exists()]
-    if there:
-        raise LaunchError(f"{', '.join(there)} is there already. bookbot does not overwrite it: move it away first")
+def ours(path: Path | str) -> bool:
+    """True when path is a plain file (not a link) that holds the MARKER of bookbot shortcut."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with open(path, "rb") as f:
+            return MARKER.encode() in f.read(64 * 1024)
+    except OSError:
+        return False
+
+
+def replace_problems(plan: dict) -> list[str]:
+    """The launchers of a plan that --replace may not overwrite: a link, a folder, or a file with no MARKER."""
+    return [f["path"] for f in plan["files"] if os.path.lexists(f["path"]) and not ours(f["path"])]
+
+
+def write_launchers(plan: dict, replace: bool = False) -> list[str]:
+    """Write the launchers of a plan (mode 0755). Without replace, refuse when one is there already; with replace,
+    refuse when one there is not a launcher of bookbot (replace_problems). A refusal writes nothing. A launcher that
+    is replaced is written whole in one step, and a failure puts the ones before it back."""
+    there = [f["path"] for f in plan["files"] if os.path.lexists(f["path"])]
+    if there and not replace:
+        raise LaunchError(f"{', '.join(there)} is there already. bookbot does not overwrite it: move it away first, or "
+                          "give --replace (it overwrites only a launcher that bookbot wrote)")
+    problems = replace_problems(plan) if replace else []
+    if problems:
+        raise LaunchError(f"{', '.join(problems)} is not a launcher that bookbot wrote (or is a link or a folder). "
+                          "Nothing was written: move it away first")
     Path(plan["dest"]).mkdir(parents=True, exist_ok=True)
-    written = []
-    for f in plan["files"]:
-        windows = plan["platform"] == "win32"  # A .cmd file keeps its CRLF line ends (the text has them).
-        with open(f["path"], "x", encoding="utf-8", newline="" if windows else "\n") as out:
-            out.write(f["text"])
-        os.chmod(f["path"], 0o755)
-        written.append(f["path"])
+    from bookbot.generated import replace_bytes
+
+    written: list[str] = []
+    old: dict[str, bytes] = {f["path"]: Path(f["path"]).read_bytes() for f in plan["files"] if f["path"] in there}
+    try:
+        for f in plan["files"]:
+            data = f["text"].encode("utf-8")  # As bytes: a .cmd file keeps the CRLF line ends that its text has.
+            if f["path"] in old:
+                replace_bytes(f["path"], data)
+            else:
+                with open(f["path"], "xb") as out:
+                    out.write(data)
+            os.chmod(f["path"], 0o755)
+            written.append(f["path"])
+    except BaseException:
+        for path in written:
+            if path in old:
+                replace_bytes(path, old[path])
+            else:
+                Path(path).unlink(missing_ok=True)
+        raise
     return written
 
 
@@ -405,6 +447,8 @@ def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str |
     ap.add_argument("--dest", default=None, help="the folder of the launchers (default: the Desktop)")
     ap.add_argument("--platform", default="auto", choices=["auto", *PLATFORMS])
     ap.add_argument("--no-dry-run", action="store_true", help="write the launchers. Default: show them only")
+    ap.add_argument("--replace", action="store_true", help="overwrite a launcher that bookbot wrote (and only such a "
+                    "file)")
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     ap.add_argument("--json", action="store_true", help="one JSON line")
     args = ap.parse_args(argv)
@@ -414,7 +458,10 @@ def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str |
         root = Path(args.root).expanduser() if args.root else find_root()
         plan = shortcut_plan(root, args.dest or default_dest(), platform_of(args.platform), book=args.book,
                              which=which)
-        written = write_launchers(plan) if args.no_dry_run else []
+        if args.replace and replace_problems(plan):
+            raise LaunchError(f"{', '.join(replace_problems(plan))} is not a launcher that bookbot wrote (or is a link "
+                              "or a folder): --replace leaves it alone, and writes nothing. Move it away first")
+        written = write_launchers(plan, replace=args.replace) if args.no_dry_run else []
     except (LaunchError, ConfigError, FileNotFoundError, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}) if args.json else f"bookbot shortcut: {e}")
         return 2
@@ -425,12 +472,14 @@ def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str |
     lines = [f"bookbot shortcut: {'a dry run, nothing written' if out['dry_run'] else 'written'} "
              f"({plan['platform']})", ""]
     for f in plan["files"]:
-        lines += [f"{f['path']}{' (there already: it will not be overwritten)' if f['exists'] else ''}", "",
+        there = (" (there already: --replace overwrites it)" if args.replace else
+                 " (there already: it will not be overwritten; --replace overwrites a launcher of bookbot)")
+        lines += [f"{f['path']}{there if f['exists'] else ''}", "",
                   f["text"].replace("\r\n", "\n").rstrip("\n"), ""]
     again = ["bookbot", "shortcut", *(["--dest", str(plan["dest"])] if args.dest else []),
              *(["--root", str(plan["root"])] if args.root else []), *(["--book", args.book] if args.book else []),
              *(["--platform", args.platform] if args.platform != "auto" else []),
-             "--no-dry-run"]
+             *(["--replace"] if args.replace else []), "--no-dry-run"]
     lines.append(f"To write them, run: {' '.join(_shell_word(a) for a in again)}" if out["dry_run"] else
                  "Double-click a launcher to open your books. They ask before each change, as Claude Code always does.")
     print("\n".join(lines))

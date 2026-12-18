@@ -7,13 +7,20 @@ bookbot init mybooks                 # an empty book with the id "personal"
 bookbot init mybooks --name home     # the book id is "home"
 bookbot init mybooks --demo          # a book with two years of invented data
 bookbot init mybooks --household     # a household starter kit (see below)
+bookbot init mybooks --household --demo   # the kit with six months of an invented household
+bookbot init mybooks --title "Our money"  # the title of the book
 bookbot init mybooks --dry-run       # list the files, write nothing
 bookbot init mybooks --uv            # .mcp.json and the pre-commit hook run `uv run ...`
 ```
 
 In a uv project (the folder has a `uv.lock` or a `pyproject.toml`), `--uv` is the default. `--no-uv` turns it off.
 
-It prints one JSON line: the files, the checks and the next steps. It needs no network.
+It ends with a short summary in plain words: what it made, whether the checks pass, and one next step. `--json`
+prints one JSON line instead: the files, the checks and the next steps (a script reads that). It needs no network.
+
+The title (`--title`, default "The <name> book") is one line of plain text, up to 80 characters. A quote or a
+backslash in it is fine: it is escaped in the main file and in `books.yaml`. A line break, a tab, a control or an
+invisible character is refused, and nothing is written.
 
 The book id is lower case letters, digits, `-` and `_`, and starts with a letter. A name that Windows keeps for a device
 (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) is refused on every system, because a books folder can
@@ -79,12 +86,33 @@ writes the snapshot.
 Try the lock: change an entry in `years/2024.beancount` and run `bookbot check.all`. The check fails and names the
 entry. Undo the change, and the check passes again.
 
+## The household demo: `--household --demo`
+
+`bookbot init mybooks --household --demo` makes the household kit (below) with about six months of an invented
+household, up to today, or up to the day of `--demo-end YYYY-MM-DD`. The same day gives the same files on every
+system. It comes from bookbot's own fixed table (`bookbot/starter/household_demo.py`), not from `bean-example`: every
+person, shop, employer and bank in it is invented, and it holds no account number.
+
+What is in it, so that each screen has something to show:
+
+- the starting balances of the bank, the savings, the cash and the card on the first day;
+- pay twice a month, the rent and the bills (each month a little different, as real ones are), groceries, meals,
+  fuel and the like on the card, and the card paid in full each month;
+- one receipt split over three categories;
+- five transactions that wait for you to say what they are, in the last two weeks;
+- one import step that is ready (`everyday-card`, a plain CSV), with three rules, and a sample statement in
+  `inbox/everyday-card/` that adds five new lines: three that the rules sort, and two that wait.
+
+Try the weekly loop on it: ask Claude to import the statement, sort what waits, add a rule, and undo the last change.
+Nothing is locked in it. `--demo` alone still makes the bean-example demo above, with its lock.
+
 ## A household: `--household`
 
 `bookbot init mybooks --household` is for one person or one family who keeps their own money. It writes what a plain
 `init` writes, and:
 
-- `accounts.beancount` with a plain starter set, opened on 1 January of the year: Checking, Savings, a credit card,
+- `accounts.beancount` with a plain starter set, opened on 1 January of the year before the year of the book (so a
+  statement from last December imports too): Checking, Savings, a credit card,
   a card-payments transfer account, Salary, Other income, Housing (rent or mortgage and utilities), Groceries,
   Dining, Transport, Health, Home supplies, Subscriptions, Personal, Travel, Gifts, an Uncategorized account for
   money in and one for money out (the waiting transactions), and Opening balances.
@@ -102,7 +130,8 @@ entry. Undo the change, and the check passes again.
 done, the owner can lock Claude Code down in the folder: `bookbot mcp lock-household` (a dry run), then
 `--no-dry-run` (`docs/mcp.md`). It blocks commands, file edits, web fetches and searches, tools that publish or
 send a file, and new worktrees; Claude Code's
-read tools, and any other MCP server or connector that you turned on, are not covered. Not with `--demo`.
+read tools, and any other MCP server or connector that you turned on, are not covered. It ends with a short summary:
+what changed, whether the checks of the books pass, and one next step (`--json`: the data, as before).
 
 Three launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
 `bookbot shortcut --no-dry-run` writes "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)" to the
@@ -113,6 +142,11 @@ Ctrl+C in its window stops it. The third runs `bookbot view`: a static, read-onl
 books.yaml has more than one book, `bookbot shortcut --book ID` says which book the Dashboards and Summary launchers
 open (without it, the command refuses). On Windows a books folder with `"`, `%` or `^` in its path is refused, and
 the `.cmd` files turn delayed expansion off.
+
+`bookbot shortcut` never overwrites a file. To write the launchers again (after an update of bookbot, or a move of the
+books folder), give `--replace`: it overwrites only a file that holds the line ``Written by `bookbot shortcut` ``,
+which bookbot writes in each launcher. If one file at the three paths lacks that line, or is a link or a folder,
+nothing is written at all. Like the rest, it is a dry run without `--no-dry-run`.
 
 ## Next steps
 

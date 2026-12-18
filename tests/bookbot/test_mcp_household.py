@@ -384,3 +384,22 @@ def test_a_failed_keychain_store_whose_restore_fails_too_says_so(home, monkeypat
     assert mcp_cli(["token", "renew", "--name", "laptop", "--keychain", "keychain:bookbot-mcp", "--root", str(home)]) == 2
     error = json.loads(capsys.readouterr().out)["error"]
     assert "could not get its old token back" in error
+
+
+def test_lock_household_ends_with_a_short_summary_and_json_stays_as_it_was(home, capsys):
+    assert mcp_cli(["lock-household", "--root", str(home)]) == 0
+    assert capsys.readouterr().out.rstrip().splitlines()[-4:] == [
+        "Summary:", "  Nothing changed yet (a dry run).", "  Checks: all 3 pass.",
+        "  Next: bookbot mcp lock-household --no-dry-run, in a terminal."]
+    assert mcp_cli(["lock-household", "--root", str(home), "--no-dry-run"]) == 0
+    assert capsys.readouterr().out.rstrip().splitlines()[-4:] == [
+        "Summary:", "  Locked: Claude Code in this folder can no longer run commands, change files or use the web.",
+        "  Checks: all 3 pass.", "  Next: quit Claude Code (/exit) and start it again in the books folder."]
+    assert mcp_cli(["lock-household", "--root", str(home), "--no-dry-run", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "Summary" not in json.dumps(out) and "checks" not in out and out["changed"] is False
+    (home / "books/personal/years/2026.beancount").write_text("2026-02-30 * broken\n", encoding="utf-8")
+    assert mcp_cli(["lock-household", "--unlock", "--root", str(home), "--no-dry-run"]) == 0
+    tail = capsys.readouterr().out.rstrip().splitlines()[-4:]
+    assert tail[1].startswith("  Unlocked: ") and tail[2].startswith("  Checks: they do not all pass: personal load")
+    assert tail[3] == "  Next: do the setup task, then lock again: bookbot mcp lock-household --no-dry-run."

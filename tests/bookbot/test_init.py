@@ -83,15 +83,15 @@ def test_init_refuses_to_overwrite_a_file(tmp_path):
 
 
 def test_init_on_the_command_line(tmp_path):
-    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026", "--dry-run")
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026", "--dry-run", "--json")
     assert code == 0 and out["dry_run"] and "books/home/main.beancount" in out["files"]
     assert not (tmp_path / "repo").exists()
-    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026")
+    code, out = bookbot(tmp_path, "init", "repo", "--name", "home", "--year", "2026", "--json")
     assert code == 0 and out["ok"] and out["book"] == "home"
     (tmp_path / "repo" / ".git").mkdir()
     code, out = bookbot(tmp_path / "repo", "check.all")
     assert code == 0 and out["ok"]
-    code, out = bookbot(tmp_path, "init", "repo")
+    code, out = bookbot(tmp_path, "init", "repo", "--json")
     assert code == 2 and "does not overwrite" in out["error"]
 
 
@@ -194,7 +194,7 @@ def test_init_no_uv_wins_over_the_detection(tmp_path):
     root = tmp_path / "books"
     root.mkdir()
     (root / "uv.lock").write_text("")
-    code, out = bookbot(tmp_path, "init", str(root), "--no-uv", "--year", "2026")
+    code, out = bookbot(tmp_path, "init", str(root), "--no-uv", "--year", "2026", "--json")
     assert code == 0 and out["uv"] is False
     assert json.loads((root / ".mcp.json").read_text())["mcpServers"]["books"]["command"] == "bookbot-mcp"
 
@@ -277,7 +277,7 @@ def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path)
     load_operations(root)
     assert check_all(root)["ok"]
     opens = [line.split()[2] for line in (root / "books/personal/accounts.beancount").read_text().splitlines()
-             if line.startswith("2026-01-01 open ")]
+             if line.startswith("2025-01-01 open ")]  # 1 January of the year before the book's year.
     assert 15 <= len(opens) <= 20 and len(set(opens)) == len(opens)
     for account in ("Assets:Bank:Checking", "Assets:Bank:Savings", "Assets:Cash", "Liabilities:CreditCard",
                     "Assets:Transfers:Card-Payments", "Income:Salary", "Income:Other", "Expenses:Housing",
@@ -306,17 +306,38 @@ def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path)
     assert (root / ".claude/settings.json").read_text() == (plain / ".claude/settings.json").read_text()
 
 
-def test_household_and_demo_do_not_go_together(tmp_path):
-    with pytest.raises(InitError, match="do not go together"):
-        init(tmp_path / "x", demo=True, household=True)
-    assert not (tmp_path / "x").exists()
-    done = subprocess.run([sys.executable, "-m", "bookbot", "init", str(tmp_path / "y"), "--demo", "--household"],
-                          capture_output=True, text=True, timeout=60, check=False)
-    assert done.returncode == 2 and "not allowed with argument" in done.stderr and not (tmp_path / "y").exists()
+def test_household_and_demo_go_together(tmp_path, capsys):
+    """--household --demo makes the household demo (test_household_demo.py has the data). It took the place of a
+    refusal: the two flags did not go together before."""
+    from bookbot.starter import main
+
+    assert main([str(tmp_path / "y"), "--demo", "--household", "--demo-end", "2026-12-17"]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("Made a household book with invented sample data, 1 June 2026 to 17 December 2026: ")
+    assert "Checks: all 3 pass." in text and text.rstrip().endswith(f"bookbot view --root {tmp_path / 'y'}")
+    assert (tmp_path / "y/inbox/everyday-card/sample-statement.csv").is_file()
+    assert not (tmp_path / "y/books/personal/locks/2024.txt").exists()  # The lock of the bean-example demo: not here.
+
+
+def test_demo_alone_gives_the_same_files_as_before(tmp_path):
+    """init --demo alone: the bean-example book, its title, its lock; the household demo's flags are refused."""
+    out = init(tmp_path / "d", demo=True, dry_run=True)
+    assert out["files"] == init(tmp_path / "e", demo=True, household=False, dry_run=True)["files"]
+    from bookbot.starter import DEMO_TITLE, demo_files
+
+    files = demo_files("personal")
+    assert f'option "title" "{DEMO_TITLE}"' in files["books/personal/main.beancount"]
+    assert "since: 2024-01-01 " in files["sources.yaml"]  # The commented example step: the year of the book.
+    assert not any(path.startswith("inbox/") for path in files)
+    with pytest.raises(InitError, match="--demo-end is for the household demo"):
+        init(tmp_path / "f", demo=True, demo_end=__import__("datetime").date(2026, 1, 1))
+    with pytest.raises(InitError, match="--year is not for the household demo"):
+        init(tmp_path / "g", demo=True, household=True, year=2026)
+    assert not (tmp_path / "f").exists() and not (tmp_path / "g").exists()
 
 
 def test_household_init_on_the_command_line(tmp_path):
-    code, out = bookbot(tmp_path, "init", str(tmp_path / "home"), "--household", "--year", "2026")
+    code, out = bookbot(tmp_path, "init", str(tmp_path / "home"), "--household", "--year", "2026", "--json")
     assert code == 0 and out["household"] is True and ".claude/skills/books-review/SKILL.md" in out["files"]
 
 
@@ -325,7 +346,7 @@ def test_household_init_on_the_command_line(tmp_path):
 def test_a_book_name_that_windows_keeps_for_a_device_is_refused_on_every_system(tmp_path, name, capsys):
     from bookbot.starter import main
 
-    assert main([str(tmp_path / "books"), "--name", name]) == 2
+    assert main([str(tmp_path / "books"), "--name", name, "--json"]) == 2
     assert "device in Windows" in json.loads(capsys.readouterr().out)["error"] and not (tmp_path / "books").exists()
 
 

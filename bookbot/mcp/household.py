@@ -32,6 +32,9 @@ The order of the writes keeps that true when a run stops in the middle (a crash,
 lock writes the record first and the settings last; --unlock writes the settings first and takes the record away last.
 So a lock that is on always has its record. A step that fails puts both files back as they were.
 
+The text for a person ends with a short summary: what changed, whether the checks of the books pass (bookbot check.all
+with no command checks), and one next step. --json prints the result as data (with no checks), as before.
+
 It warns when the settings have a hook that can answer the question of the MCP server (bookbot.checks
 agent_settings_warnings). It does not take the hook away: the hook is yours.
 """
@@ -274,8 +277,39 @@ def run(root: Path | str, *, unlock: bool = False, dry_run: bool = True) -> dict
             "next": next_step}
 
 
-def text(out: dict) -> str:
-    """The result for a person."""
+def checks_line(root: Path | str) -> str:
+    """Whether the built-in checks of the books pass, in a few words (no command check runs)."""
+    from bookbot.checks import CheckIn, check_all
+
+    try:
+        result = check_all(CheckIn(root=str(root), commands=False))
+    except Exception as e:  # noqa: BLE001 - the lock is written; a check that cannot run is told, not raised.
+        return f"Checks: they could not run ({e}). Run bookbot check.all to see why."
+    bad = [f"{r.book} {r.check}: {r.detail}" for r in result.results if not r.ok]
+    return (f"Checks: all {len(result.results)} pass." if result.ok else
+            "Checks: they do not all pass: " + "; ".join(bad) + ". Run bookbot check.all to see what to fix.")
+
+
+def summary(out: dict, checks: str) -> list[str]:
+    """The last lines of the text: what changed, the checks, and one next step."""
+    if out["dry_run"] and out["changed"]:
+        done = "Nothing changed yet (a dry run)."
+        step = f"bookbot mcp lock-household {'--unlock ' if out['unlock'] else ''}--no-dry-run, in a terminal."
+    elif not out["changed"]:
+        done = ("Nothing to change: there is no lock to take away." if out["unlock"] else
+                "Nothing to change: the lock is on already.")
+        step = "nothing." if out["unlock"] else "open Claude in the books folder, as before."
+    elif out["unlock"]:
+        done = "Unlocked: Claude Code in this folder may again run commands and change files (it asks first)."
+        step = "do the setup task, then lock again: bookbot mcp lock-household --no-dry-run."
+    else:
+        done = "Locked: Claude Code in this folder can no longer run commands, change files or use the web."
+        step = "quit Claude Code (/exit) and start it again in the books folder."
+    return ["Summary:", f"  {done}", f"  {checks}", f"  Next: {step}"]
+
+
+def text(out: dict, checks: str = "") -> str:
+    """The result for a person. checks: the line of checks_line() for the summary at the end (none: no summary)."""
     head = "bookbot mcp lock-household" + (" --unlock" if out["unlock"] else "")
     lines = [f"{head}{': a dry run, nothing changed' if out['dry_run'] and out['changed'] else ''}", "",
              f"{out['file']} ({'no change' if not out['changed'] else 'a new file' if out['new_file'] else 'changes'})"
@@ -287,6 +321,8 @@ def text(out: dict) -> str:
     if out.get("warning"):
         lines += ["Warning: " + out["warning"], ""]
     lines += ["Note: " + out["note"], "", out["next"]]
+    if checks:
+        lines += ["", *summary(out, checks)]
     return "\n".join(lines)
 
 
@@ -300,5 +336,5 @@ def main(args) -> int:
     except (setup.SetupError, ConfigError, FileNotFoundError, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}) if args.json else f"bookbot mcp lock-household: {e}")
         return 2
-    print(json.dumps(out, sort_keys=True) if args.json else text(out))
+    print(json.dumps(out, sort_keys=True) if args.json else text(out, checks_line(root)))
     return 0

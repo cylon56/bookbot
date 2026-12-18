@@ -23,7 +23,7 @@ from bookbot.starter import init
 from bookbot.testing import copy_repo
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo"
-TODAY = dt.date.today().isoformat()
+TODAY = "2025-12-17"  # The clock of the `repo` fixture: its lines are of 2025 (a date a year back gets a note).
 LEDGER = "biz/ledger"
 OPENS = """2025-01-01 open Expenses:Uncategorized USD
 2025-01-01 open Expenses:Hobbies USD
@@ -66,6 +66,7 @@ def repo(tmp_path, monkeypatch):
     git(root, "config", "commit.gpgsign", "false")
     commit_all(root, "init")
     monkeypatch.chdir(root)
+    monkeypatch.setattr(core, "today", lambda: dt.date.fromisoformat(TODAY))
     catalog.load_operations(root)
     return root
 

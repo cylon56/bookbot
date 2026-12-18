@@ -6,7 +6,9 @@ a commit that changes bookbot, and add a part here in the same commit.
 ## Unreleased
 
 For a household: an import, a rule, an undo and a relock do what they say or change nothing, the confirmation question
-is easier to read and harder to fake, and CI on Windows runs what a household uses. No new dependency. The lock
+is easier to read and harder to fake, and CI on Windows runs what a household uses. A demo household, plainer
+dashboards and `bookbot view`, a bank added without the lock taken away (`sources.add`), and warnings before a
+doubtful entry. No new dependency. The lock
 digests, the snapshot digests and the run log text did not change, and neither did the import-id of any line: a file
 that 0.6.0 imported adds no line.
 
@@ -34,6 +36,15 @@ Changes that a repo must act on:
   0.6.0 took are refused now. Harmless marks, such as `="0012"`, import as before. docs/connectors/csv.md has the
   rules, and the cases that nobody can see in the file: compare the balance with the bank after an import.
 - **Lines and balances dated more than 60 days after today are not imported** (`FUTURE DATE`). Check `date_format`.
+- **Refresh `dashboards.tsx` of a book made by an older bookbot**: a book keeps its own copy. docs/dashboards.md
+  ("Refresh the pages after an update of bookbot") says how, without losing a custom page.
+- **`bookbot init` ends with a summary in plain words.** A script that reads its JSON must pass `--json`.
+- **A new confirm word, `SOURCE`, for the new write tool `sources_add`.** A host whose MCP server keeps a hand-written
+  `TOOL_KINDS` table adds `sources_add: confirm` (or merges `bookbot.mcp.tools.tool_kinds`).
+- **`sources` and `inbox` are namespaces of bookbot now.** A plugin of either name does not load, and an operation of a
+  repo in them gets a warning: rename it (`<your package>.<name>`).
+- **The question of `tx.add`, `tx.edit` and `review.decide` can end with `Note:` lines** (the warnings below). A test of
+  your repo that matches that text exactly may need the new lines.
 
 Security:
 
@@ -41,6 +52,30 @@ Security:
   escape such as `\u202e`. A long line in it keeps its date, its account and its amount.
 - `lock-household` warns of an `Elicitation` hook, which can answer the question in place of the person.
 - On Windows, a client that cannot ask gets a command with the names of the inputs, not their values.
+
+A household:
+
+- `bookbot init DIR --household --demo [--demo-end YYYY-MM-DD]`: about six months of an invented household, from a
+  fixed table of bookbot, with an import step and a sample file in `inbox/`. The same day gives the same files.
+  `init --title "..."` sets the title of the book. Household accounts open on 1 January of the year before, so a
+  statement of last December imports.
+- `sources.add` (MCP `sources_add`, word SOURCE) adds a bank or card to a locked household: one import step and its
+  source, written by bookbot from a template, for a csv, ofx or qif file in one folder of `inbox/`; it commits
+  `sources.yaml` only, and refuses anything else (docs/connectors.md, SECURITY.md). `/books-import` uses it.
+- `tx.add`, `tx.edit` and `review.decide` warn, and do not refuse, for a cash entry like one in the books, a date more
+  than a year back or more than 60 days ahead, and money in on an expense account (not a refund) or money out on an
+  income account. `review.list` also gives the open transfer and cash accounts (`open_transfers`). `/books-review`
+  lists the lines again after each batch: an edit changes the `tx_id` of the lines below it.
+- `bookbot snapshot.write --seal-prices` seals the prices of the closed periods in a snapshot of bookbot 0.5.0, with
+  no change of a digest; a plain `snapshot.write` still leaves such a file as it is. The result gains `unsealed`, and
+  the status `Locked (prices not sealed ...)` and the `doctor` row name `--seal-prices`.
+- `bookbot shortcut --replace` overwrites only a launcher that bookbot wrote; with any other file there, it writes
+  nothing.
+- Dashboards: each row of a table has its own id, so both postings of a split receipt show; a new book with no
+  transaction shows a calm sentence, not a red error.
+- `bookbot view`: a card with a credit reads "In your favor"; names keep their form; dates do not wrap; money that is
+  not sorted yet is shown apart; the largest expenses are grouped by payee; no "$0.00 of taxes"; on a phone only a
+  table scrolls; in print each chart has its numbers. A `BALANCE DRIFT` from a missing starting balance asks for it.
 
 Imports and rules:
 

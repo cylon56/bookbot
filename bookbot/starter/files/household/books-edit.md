@@ -12,6 +12,8 @@ Follow the skill `books-household`: plain words, bookbot tools only, no commands
 2. Fix or split it: `tx_edit` with `dry_run: true`. For a split, the parts must add up to the total: say the parts
    and the total in words before the preview.
 3. A cash purchase that is not in any statement: `tx_add` with `dry_run: true`.
-4. Say the preview in words. When the owner says yes, the same call with `dry_run: false` and `commit: true`. The
-   owner types the word that the confirmation box asks for.
+4. Say the preview in words. A line `Note: ...` in it is a warning (for example an entry of the same amount that the
+   books have already, or a date more than a year back): say it, and ask if the change is still right.
+   When the owner says yes, the same call with `dry_run: false` and `commit: true`. The owner types the word that the
+   confirmation box asks for.
 5. A transaction in a closed month cannot change: say so plainly.

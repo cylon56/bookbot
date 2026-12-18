@@ -18,7 +18,7 @@ from bookbot.ops import OpError
 from bookbot.testing import copy_repo
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo"
-TODAY = dt.date.today().isoformat()
+TODAY = "2025-12-17"  # The clock of the `repo` fixture: its lines are of 2025 (a date a year back gets a note).
 
 OPENS = """2025-01-01 open Expenses:Uncategorized USD
 2025-01-01 open Income:Uncategorized USD
@@ -96,6 +96,7 @@ def repo(tmp_path, monkeypatch):
     git(root, "config", "commit.gpgsign", "false")
     commit_all(root, "init")
     monkeypatch.chdir(root)
+    monkeypatch.setattr(core, "today", lambda: dt.date.fromisoformat(TODAY))
     catalog.load_operations(root)
     return root
 
@@ -1055,3 +1056,152 @@ def test_a_flagged_transfer_points_to_tx_edit(repo):
     tid = waiting_id(repo, "Transfer")
     with pytest.raises(OpError, match='tx.edit with flag "\\*"'):
         run("review.decide", repo, book="biz", decisions=[{"tx_id": tid, "account": "Expenses:Hobbies"}])
+
+
+# Sorting without surprises: the warnings before the word. They never refuse, and the question shows them.
+
+
+def entry(root: Path, text: str) -> None:
+    append(root / "biz/ledger/2025.beancount", "\n" + text + "\n")
+
+
+def add(root: Path, day: str, payee: str, *legs: tuple[str, str], **more) -> dict:
+    return run("tx.add", root, book="biz", date=day, payee=payee,
+               postings=[{"account": a, "amount": n} for a, n in legs], **more)
+
+
+def alike(day: str, who: str, amount: str) -> str:
+    return (f"this looks like an entry that the books have already: {day} {who}, {amount} USD (the same amount, at "
+            "most 3 days apart)")
+
+
+def test_review_list_gives_the_open_transfer_and_cash_accounts(repo):
+    append(repo / "biz/ledger/accounts.beancount", "2025-01-01 open Assets:Transfers:Card-Payments USD\n"
+           "2025-01-01 open Assets:Transfers:Old USD\n2025-06-30 close Assets:Transfers:Old\n"
+           "2025-01-01 open Assets:Cashback USD\n2099-01-01 open Assets:Cash:Later USD\n")
+    out = run("review.list", repo, book="biz")
+    assert out["open_transfers"] == ["Assets:Cash", "Assets:Cash:EUR", "Assets:Transfers:Card-Payments"]
+    assert not any(a.startswith("Assets:") for a in out["open_categories"])
+    for account in out["open_transfers"][::2]:  # Each one is a target that a decision takes.
+        assert run("review.decide", repo, book="biz", decisions=[
+            {"tx_id": waiting_id(repo, "NEW HOBBY SHOP"), "account": account}])["ok"]
+
+
+CASH_BUY = '2025-11-10 * "Farmers market" ""\n  Expenses:Groceries  12.50 USD\n  Assets:Cash  -12.50 USD'
+CARD_BUY = '2025-11-10 ! "FARMERS MKT 0042" ""\n  Expenses:Uncategorized  12.50 USD\n  Assets:Bank:Checking  -12.50 USD'
+
+
+@pytest.mark.parametrize("have, who", [(CASH_BUY, "Farmers market"), (CARD_BUY, "FARMERS MKT 0042")])
+@pytest.mark.parametrize("day, amount, warns", [
+    ("2025-11-07", "12.50", True), ("2025-11-10", "12.50", True), ("2025-11-13", "12.50", True),
+    ("2025-11-06", "12.50", False), ("2025-11-14", "12.50", False),  # Four days.
+    ("2025-11-10", "12.51", False), ("2025-11-10", "125.00", False)])
+def test_a_cash_entry_like_one_that_exists_gets_a_warning(repo, have, who, day, amount, warns):
+    entry(repo, have)
+    out = add(repo, day, "Market", ("Expenses:Groceries", amount), ("Assets:Cash", ""))
+    assert out["ok"] and out["warnings"] == ([alike("2025-11-10", who, "12.50")] if warns else [])
+
+
+def test_only_a_cash_entry_is_compared_and_the_way_of_the_money_counts(repo):
+    entry(repo, CASH_BUY)
+    entry(repo, '2025-11-20 * "ATM" ""\n  Assets:Cash  40.00 USD\n  Assets:Bank:Checking  -40.00 USD')
+    out = add(repo, "2025-11-10", "Market", ("Expenses:Groceries", "12.50"), ("Assets:Bank:Checking", ""))
+    assert out["warnings"] == []  # No cash in the new entry.
+    spend = add(repo, "2025-11-20", "Dinner", ("Expenses:Groceries", "40"), ("Assets:Cash", ""))
+    assert spend["warnings"] == []  # The cash of the ATM, spent on the same day.
+    again = add(repo, "2025-11-21", "Cash machine", ("Assets:Cash", "40"), ("Assets:Bank:Checking", ""))
+    assert again["warnings"] == [alike("2025-11-20", "ATM", "40.00")]
+
+
+def test_a_decision_to_cash_is_compared_but_two_lines_of_a_bank_are_two_lines(repo):
+    for n, meta in ((1, '  import-id: "ofx:a/1"\n'), (2, '  import-id: "ofx:a/2"\n')):
+        entry(repo, f'2025-11-20 ! "ATM {n}" ""\n{meta}  Expenses:Uncategorized  40.00 USD\n'
+                    "  Assets:Bank:Checking  -40.00 USD")
+    decision = {"tx_id": waiting_id(repo, "ATM 1"), "account": "Assets:Cash"}
+    assert run("review.decide", repo, book="biz", decisions=[decision])["warnings"] == []
+    entry(repo, '2025-11-21 * "By hand" ""\n  Assets:Cash  40.00 USD\n  Assets:Bank:Checking  -40.00 USD')
+    out = run("review.decide", repo, book="biz", decisions=[decision])
+    assert out["ok"] and out["previews"] == ["2025-11-20  ATM 1  40.00 USD  -> Assets:Cash",
+                                             f"Note: {alike('2025-11-21', 'By hand', '40.00')}."]
+
+
+@pytest.mark.parametrize("now, day, what", [
+    ("2025-12-17", "2024-12-17", ""), ("2025-12-17", "2024-12-16", "more than a year back"),
+    ("2028-02-29", "2027-02-28", ""), ("2028-02-29", "2027-02-27", "more than a year back"),
+    ("2025-12-17", "2026-02-15", ""), ("2025-12-17", "2026-02-16", "more than 60 days ahead")])
+def test_a_date_far_from_today_gets_a_warning(now, day, what):
+    from bookbot.edit.ops import _far
+
+    assert _far([dt.date.fromisoformat(day)], dt.date.fromisoformat(now)) == (
+        [f"the date {day} is {what}"] if what else [])
+
+
+def test_old_lines_get_one_note_for_the_batch_and_the_write_goes_through(repo, monkeypatch):
+    monkeypatch.setattr(core, "today", lambda: dt.date(2026, 10, 13))
+    ids = [waiting_id(repo, p) for p in ("NEW HOBBY SHOP", "Corner Market")]
+    decisions = [{"tx_id": t, "account": "Expenses:Groceries"} for t in ids]
+    out = run("review.decide", repo, book="biz", decisions=decisions)
+    assert out["warnings"] == ["1 line is dated more than a year back (the oldest: 2025-10-12)"]
+    assert out["previews"][-1] == "Note: 1 line is dated more than a year back (the oldest: 2025-10-12)."
+    assert run("tx.edit", repo, book="biz", tx_id=ids[0], narration="x")["warnings"] == [
+        "the date 2025-10-12 is more than a year back"]
+    out = run("review.decide", repo, book="biz", decisions=decisions, dry_run=False, commit=True)
+    assert out["written"] and "Note" not in git(repo, "log", "-1", "--format=%B")
+
+
+IN, OUT = "Income:Uncategorized", "Expenses:Uncategorized"
+
+
+@pytest.mark.parametrize("payee, side, amount, to, warning", [
+    ("ACME PAYROLL", IN, "-900.00", "Expenses:Groceries",
+     "900.00 USD came in, and it goes to the expense account Expenses:Groceries (right for a refund only)"),
+    ("ACME PAYROLL", IN, "-900.00", "Income:Fees", ""),
+    ("CITY POWER", OUT, "80.00", "Income:Fees", "80.00 USD went out, and it goes to the income account Income:Fees"),
+    ("CITY POWER", OUT, "80.00", "Expenses:Household", ""),
+    ("SHOE SHOP REFUND", IN, "-30.00", "Expenses:Household", ""),  # Its text says so.
+    ("TARGET 0042", IN, "-30.00", "Expenses:Household", ""),  # Bought there before, for 100.00.
+    ("TARGET 0042", IN, "-100.01", "Expenses:Household",
+     "100.01 USD came in, and it goes to the expense account Expenses:Household (right for a refund only)"),
+])
+def test_money_the_wrong_way_gets_a_warning_and_a_refund_does_not(repo, payee, side, amount, to, warning):
+    append(repo / "biz/ledger/accounts.beancount", "2025-01-01 open Income:Fees USD\n")
+    entry(repo, f'2025-11-20 ! "{payee}" ""\n  {side}  {amount} USD\n  Assets:Bank:Checking')
+    tid = waiting_id(repo, payee)
+    decided = run("review.decide", repo, book="biz", decisions=[{"tx_id": tid, "account": to}])
+    assert decided["ok"] and [w.split(": ", 1)[1] for w in decided["warnings"]] == ([warning] if warning else [])
+    edited = run("tx.edit", repo, book="biz", tx_id=tid, account=to)
+    added = add(repo, "2025-11-20", payee, (to, amount), ("Assets:Bank:Checking", ""))
+    for out in (edited, added):
+        assert out["ok"] and out["warnings"] == ([warning] if warning else [])
+        assert [p for p in out["previews"] if p.startswith("Note:")] == ([f"Note: {warning}."] if warning else [])
+
+
+def test_the_taxes_of_a_paycheck_and_the_coupon_of_a_receipt_are_no_mistake(repo):
+    append(repo / "biz/ledger/accounts.beancount", "2025-01-01 open Income:Fees USD\n")
+    pay = add(repo, "2025-11-20", "ACME", ("Income:Fees", "-900"), ("Expenses:Household", "200"),
+              ("Assets:Bank:Checking", ""))
+    coupon = run("tx.edit", repo, book="biz", tx_id=find_id(repo, "Target"), splits=[
+        {"account": "Expenses:Groceries", "amount": "105"}, {"account": "Expenses:Household", "amount": "-5"}])
+    assert pay["ok"] and coupon["ok"] and pay["warnings"] == coupon["warnings"] == []
+
+
+def test_the_person_reads_the_warning_in_the_question(repo):
+    entry(repo, CASH_BUY)
+    entry(repo, '2025-11-20 ! "ACME PAYROLL" ""\n  Income:Uncategorized  -900.00 USD\n  Assets:Bank:Checking')
+    root = {"root": str(repo), "book": "biz"}
+    text = _question("tx.add", {**root, "date": "2025-11-11", "payee": "Market", "postings": [
+        {"account": "Expenses:Groceries", "amount": "12.50"}, {"account": "Assets:Cash"}]})
+    assert f"Note: {alike('2025-11-10', 'Farmers market', '12.50')}." in text.split("<<<\n")[1].split("\n>>>")[0]
+    for name, data in (("review.decide", {"decisions": [{"tx_id": waiting_id(repo, "ACME PAYROLL"),
+                                                         "account": "Expenses:Hobbies"}]}),
+                       ("tx.edit", {"tx_id": waiting_id(repo, "ACME PAYROLL"), "account": "Expenses:Hobbies"})):
+        body = _question(name, {**root, **data}).split("<<<\n")[1].split("\n>>>")[0]
+        assert "Note: 900.00 USD came in, and it goes to the expense account Expenses:Hobbies" in body, name
+
+
+def test_the_skill_and_the_prompt_list_again_after_each_batch():
+    from bookbot.mcp import guide
+
+    skill = Path(catalog.__file__).parent / "starter/files/household/books-review.md"
+    assert "call `review_list` again before the next batch" in " ".join(skill.read_text(encoding="utf-8").split())
+    assert "call review_list again before the next batch" in " ".join(guide.review_waiting().split())

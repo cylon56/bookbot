@@ -162,6 +162,107 @@ def _join(blocks: dict[Path, list]) -> dict[Path, str]:
     return out
 
 
+# What a person should look at before the word (tx.add, tx.edit, review.decide). A warning never refuses: the person
+# decides. Each one is in `warnings` and, as a line "Note: ...", in the previews: the question shows the previews.
+
+LIKE_DAYS = 3  # A cash entry of the same amount within this many days may be the same one.
+AHEAD_DAYS = 60  # A date further ahead than this is probably a typing mistake.
+Leg = tuple[str, Decimal, str]  # (account, amount, currency) of one posting.
+REFUND = re.compile(r"\b(?:refund(?:ed|s)?|returns?|returned|reversal|reversed|chargeback|rebate|reimburse\w*)\b", re.I)
+WORD = re.compile(r"[^\W\d_]{3,}")
+
+
+def _legs(postings) -> list[Leg]:
+    """The postings of a booked entry that have an amount."""
+    return [(p.account, p.units.number, str(p.units.currency)) for p in postings
+            if p.units is not None and isinstance(p.units.number, Decimal)]
+
+
+def _spent(legs: list[Leg]) -> dict[str, Decimal]:
+    """Currency -> the sum on the category accounts: positive for money spent, negative for money that came in."""
+    out: dict[str, Decimal] = defaultdict(Decimal)
+    for account, amount, currency in legs:
+        if account.startswith(CATEGORY):
+            out[currency] += amount
+    return {c: n for c, n in out.items() if n}
+
+
+def _alike(ledger: Ledger, day: dt.date, legs: list[Leg], own=None) -> list[str]:
+    """A warning when a cash entry looks like one that the book has: the same amount on the same side (spent on
+    categories, or on one bank, card or cash account), at most LIKE_DAYS apart. own: the entry itself, when it is in the
+    book. Two lines that a bank gave (each has an import-id) are two lines."""
+    if not any(a == CASH or a.startswith(CASH + ":") for a, _, _ in legs):
+        return []
+    spent = set(_spent(legs).items())
+    sides = {leg for leg in legs if leg[0].startswith(FUNDING) and leg[1]}
+    for e in ledger.transactions():
+        if e is own or abs((e.date - day).days) > LIKE_DAYS:
+            continue
+        if own is not None and "import-id" in (own.meta or {}) and "import-id" in (e.meta or {}):
+            continue
+        theirs = _legs(e.postings)
+        if spent & set(_spent(theirs).items()) or sides & set(theirs):
+            amount, currency = next(((n, c) for _, n, c in legs if n), (Decimal(0), ""))
+            return [f"this looks like an entry that the books have already: {e.date} "
+                    f"{e.payee or e.narration or '(no payee)'}, {core.amount_text(abs(amount))} {currency} (the same "
+                    f"amount, at most {LIKE_DAYS} days apart)"]
+    return []
+
+
+def _far(days: list[dt.date], today: dt.date) -> list[str]:
+    """A warning for days more than a year before today, and one for days more than AHEAD_DAYS after it."""
+    last = today.year - 1
+    year_ago = dt.date(last, 2, 28) if (today.month, today.day) == (2, 29) else today.replace(year=last)
+    out = []
+    for far, what, edge in (([d for d in days if d < year_ago], "more than a year back", min),
+                            ([d for d in days if (d - today).days > AHEAD_DAYS], f"more than {AHEAD_DAYS} days ahead",
+                             max)):
+        if far:
+            out.append(f"the date {far[0]} is {what}" if len(days) == 1 else
+                       f"{_plural(len(far), 'line')} {'is' if len(far) == 1 else 'are'} dated {what} "
+                       f"({'the oldest' if edge is min else 'the latest'}: {edge(far)})")
+    return out
+
+
+def _shop(text: str) -> str:
+    """The first word of a payee: "TARGET 0123 AUSTIN" and "Target" are one shop."""
+    found = WORD.search(text)
+    return found.group().casefold() if found else ""
+
+
+def _refund(ledger: Ledger, day: dt.date, who: str, text: str, amount: Decimal, currency: str,
+            own=None) -> bool:
+    """Money that came in is a refund: its text says so, or the book has purchases at the same shop, on or before that
+    day, of at least this amount in all."""
+    if REFUND.search(text):
+        return True
+    shop = _shop(who)
+    paid = sum((_spent(_legs(e.postings)).get(currency, Decimal(0)) for e in ledger.transactions()
+                if shop and e is not own and e.date <= day and _shop(e.payee or e.narration or "") == shop), Decimal(0))
+    return paid >= amount
+
+
+def _wrong_way(ledger: Ledger, day: dt.date, payee: str, narration: str, legs: list[Leg], own=None) -> list[str]:
+    """A warning for money that came in on an expense account (not for a refund), and for money that went out on an
+    income account. The whole entry says which way the money went: the taxes of a paycheck and the coupon of a receipt
+    are no mistake."""
+    out = []
+    for currency, total in _spent(legs).items():
+        root, way, kind = (("Expenses:", "came in", "expense") if total < 0 else ("Income:", "went out", "income"))
+        wrong = sorted({a for a, n, c in legs if c == currency and a.startswith(root) and n and (n < 0) == (total < 0)})
+        if not wrong:
+            continue
+        if total < 0 and _refund(ledger, day, payee or narration, f"{payee} {narration}", -total, currency, own):
+            continue
+        out.append(f"{core.amount_text(abs(total))} {currency} {way}, and it goes to the {kind} account "
+                   f"{', '.join(wrong)}" + (" (right for a refund only)" if total < 0 else ""))
+    return out
+
+
+def _notes(warnings: list[str]) -> list[str]:
+    return [f"Note: {w}." for w in warnings]
+
+
 # review.list
 
 
@@ -194,6 +295,8 @@ class ReviewListOut(BaseModel):
     count: int  # All lines that wait (the list may stop at limit).
     items: list[ReviewItem]
     open_categories: list[str]  # The Expenses and Income accounts open today: the targets of a decision.
+    # The transfer and cash accounts open today (a card payment, an ATM withdrawal): targets of a decision too.
+    open_transfers: list[str]
     summary: str
     warnings: list[str] = Field(default_factory=list)
 
@@ -215,7 +318,7 @@ def _item(ledger: Ledger, e) -> ReviewItem:
 @op("review.list", ReviewListIn, ReviewListOut, ui="Review waiting", surfaces=("cli", "mcp", "api", "ui"))
 def review_list(inp: ReviewListIn) -> ReviewListOut:
     """List the lines that wait for a decision (flag ! or an Uncategorized account), each with its tx_id, and the open
-    categories that a decision can choose."""
+    categories, transfer accounts and cash accounts that a decision can choose."""
     books = core.load_books(inp.root)
     ledger = core.load_ledger(books, inp.book)
     lines = sorted((e for e in ledger.transactions() if core.waiting(e)),
@@ -227,11 +330,15 @@ def review_list(inp: ReviewListIn) -> ReviewListOut:
                "for a decision"
                + (f" ({locked} of them in a locked period, which no decision can change)" if locked else "")
                + (f"; the first {len(items)} are listed" if len(items) < len(lines) else "")
-               + ". Decide them with review.decide: a tx_id and an open category each.")
+               + ". Decide them with review.decide: a tx_id and an open category (or "
+               "transfer or cash account) each.")
     warnings = [f"the book has {len(ledger.errors)} load errors: a write is refused until they are fixed"] \
         if ledger.errors else []
     return ReviewListOut(ok=True, book=ledger.book.id, count=len(lines), items=items,
-                         open_categories=ledger.open_categories(), summary=summary, warnings=warnings)
+                         open_categories=ledger.open_categories(),
+                         open_transfers=sorted(a for a in ledger.opens if core.is_transfer_target(a)
+                                               and not ledger.inactive(a, core.today())),
+                         summary=summary, warnings=warnings)
 
 
 # review.decide
@@ -311,7 +418,10 @@ def _decide_one(ledger: Ledger, d: ReviewDecision, today: dt.date):
     preview = f"{e.date}  {who}  {shown}  -> {target}"
     if narration is not KEEP:
         preview += f'  (narration "{narration}")'
-    return block, new_body, preview
+    legs = _legs(p._replace(account=target) if i == c else p for i, p in enumerate(e.postings))
+    notes = [*_alike(ledger, e.date, legs, e),
+             *_wrong_way(ledger, e.date, e.payee or "", new.narration or "", legs, e)]
+    return block, new_body, preview, notes, e.date
 
 
 @op("review.decide", DecideIn, DecideOut, writes=True, confirm="DECIDE", surfaces=("cli", "mcp", "api"))
@@ -329,16 +439,22 @@ def review_decide(inp: DecideIn) -> dict:
         _loads(ledger)
         today = core.today()
         blocks: dict[Path, list] = defaultdict(list)
-        previews = []
+        previews, shown, days = [], [], []
+        warnings: list[str] = []
         for d in inp.decisions:
-            block, new_body, preview = _decide_one(ledger, d, today)
+            block, new_body, preview, notes, day = _decide_one(ledger, d, today)
             blocks[block.path].append((block, new_body))
             previews.append(preview)
+            shown += [preview, *_notes(notes)]  # The note is right below its line.
+            warnings += [f"{preview}: {w}" for w in notes]
+            days.append(day)
+        far = _far(days, today)
         changes = _join(blocks)
         files = _file_list([core.rel_path(ledger.root, p) for p in changes])
         n = _plural(len(previews), "waiting line")
         return Plan(changes=changes, head=f"decide {n} in {files}", done=f"decided {n} in {files}",
-                    previews=previews, message=f"bookbot review.decide: {n} decided\n\n" + "\n".join(previews),
+                    previews=[*shown, *_notes(far)], warnings=[*warnings, *far],
+                    message=f"bookbot review.decide: {n} decided\n\n" + "\n".join(previews),
                     extra={"decided": len(previews)})
 
     return core.run_plan(inp, "review.decide", make)
@@ -510,11 +626,26 @@ def _edit_plan(ledger: Ledger, inp: EditIn) -> Plan:
     sheet = sorted({a.strip() for a in targets if a.strip().startswith(BALANCE_SHEET)})
     warnings = [f"{a} is a balance-sheet account: this edit changes its balance (it is no longer an expense or an "
                 "income)" for a in sheet]
-    previews += [f"Note: {w}." for w in warnings]
+    previews += _notes(warnings)
+    message = f"bookbot tx.edit: the entry of {e.date} changed\n\n" + "\n".join(previews)
+    look = _far([e.date], core.today())
+    if targets:  # The other side changed: look at it as at a new entry.
+        legs = _edited_legs(inp, e, old)
+        look = [*_alike(ledger, e.date, legs, e),
+                *_wrong_way(ledger, e.date, new.payee or "", new.narration or "", legs, e), *look]
     return Plan(changes=_join({block.path: [(block, new_body)]}), head=f"change the entry of {e.date} in {rel}",
-                done=f"changed the entry of {e.date} in {rel}", previews=previews, warnings=warnings,
-                message=f"bookbot tx.edit: the entry of {e.date} changed\n\n" + "\n".join(previews),
-                extra={"tx_id": inp.tx_id})
+                done=f"changed the entry of {e.date} in {rel}", previews=[*previews, *_notes(look)],
+                warnings=[*warnings, *look], message=message, extra={"tx_id": inp.tx_id})
+
+
+def _edited_legs(inp: EditIn, e, old) -> list[Leg]:
+    """The legs of the entry after an edit that gives an account or splits: the bank or card side, then the new side."""
+    main = e.postings[_primary(old, e)]
+    if inp.account is not None:
+        return _legs(p if p is main else p._replace(account=inp.account.strip()) for p in e.postings)
+    currency = str(main.units.currency)
+    return [*_legs([main]), *((leg.account.strip(), core.number_of(leg.amount, "amount"), currency)
+                              for leg in inp.splits or [])]
 
 
 def _settles(e, old, want: list[tuple], inp: EditIn) -> bool:
@@ -710,10 +841,13 @@ def _add_plan(ledger: Ledger, inp: AddIn) -> Plan:
     rel = core.rel_path(ledger.root, path)
     preview = f"{day}  {payee}" + (f" / {narration}" if narration else "") + "  " + "; ".join(
         f"{a} {core.amount_text(n)} {c}" for a, n, c in legs)
+    look = [*_alike(ledger, day, legs), *_wrong_way(ledger, day, payee, narration, legs), *_far([day], core.today())]
     return Plan(changes={path: new_text}, head=f"add 1 entry of {day} to {rel}",
                 done=f"added 1 entry of {day} to {rel}",
-                previews=[preview], message=f"bookbot tx.add: an entry of {day}\n\n{preview}", extra={"file": rel},
-                warnings=[] if path.exists() else [f"{rel} is a new file (an include of {ledger.book.main} loads it)"])
+                previews=[preview, *_notes(look)], message=f"bookbot tx.add: an entry of {day}\n\n{preview}",
+                extra={"file": rel},
+                warnings=[*([] if path.exists() else [f"{rel} is a new file (an include of {ledger.book.main} loads "
+                                                      "it)"]), *look])
 
 
 @op("tx.add", AddIn, AddOut, writes=True, confirm="ADD", surfaces=("cli", "mcp", "api"))

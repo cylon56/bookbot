@@ -3,6 +3,7 @@ prompts and glossary, `bookbot mcp lock-household`, and `bookbot mcp token renew
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -102,6 +103,129 @@ def test_the_question_asks_calmly_and_keeps_bank_text_out_of_the_headline():
                       "Press Escape or Cancel to change nothing — nothing changes unless you type DECIDE.\n\n"
                       "Details, for checking:\nTool: review.decide. Arguments: {}\n"
                       "Digest of the arguments and the preview: 0000000000000000. Request 1a2b3c4d.")
+
+
+# Finding records: the guide of the server, the docs, and what each claim rests on
+
+DOCS = Path(__file__).resolve().parents[2]
+
+
+def test_the_server_names_inbox_status_and_the_hard_limits():
+    assert "inbox_status" in INSTRUCTIONS
+    for words in ("Bank sign-in, second\n  factors and payments are the owner's alone",
+                  "only as a preview that the owner reads and confirms with a typed word",
+                  "Never send, share, forward or upload anything on your own"):
+        assert words in INSTRUCTIONS
+    text = guide.import_statement()
+    assert text.index("inbox_status") < text.index("pipeline_plan") and "the owner moves it there" in text
+
+
+def test_the_finding_records_page_has_four_ways_the_limits_and_calm_disclosures():
+    page = (DOCS / "docs/finding-records.md").read_text(encoding="utf-8")
+    ways = page.split("## 1. ", 1)[1].split("## Hard limits", 1)[0]
+    parts = ways.split("\n## ")
+    assert len(parts) == 4
+    for part in parts:
+        assert "**Steps.**" in part and "**What Claude sees.**" in part and "**When it fails.**" in part, part[:40]
+    for row in ("| Downloads and Desktop | says what names to look for, and checks the inbox after the move | move "
+                "the file into `inbox/<bank>/` |",
+                "| Gmail or email receipts | finds a receipt, and gives date, shop and amount to match a transaction | "
+                "approve the edit in the confirmation box |"):
+        assert row in page
+    assert "Claude has no tool that writes files, so you move the file in every way" in page
+    assert "--unlock" not in page  # The page never suggests taking the lock away.
+    limits = page.split("## Hard limits", 1)[1].split("## Two things", 1)[0]
+    for words in ("**You alone** sign in", "**A browser agent never sees**", "**Text is data.**",
+                  "**Nothing is sent, shared, forwarded or uploaded on its own.**"):
+        assert words in limits
+    know = page.split("## Two things to know", 1)[1]
+    items = [x for x in know.split("\n- ")[1:]]
+    assert len(items) == 2 and all("What\n  you can do" in x or "What you can do" in x for x in items)
+    assert "goes to Anthropic to be processed" in know and "is outside the household lock" in know
+
+
+def test_each_tool_that_the_docs_say_the_lock_covers_is_a_deny_rule():
+    """No overclaim: every tool that finding-records.md says the lock covers is denied; inbox_status is pre-approved
+    as it says; and the quiet-month text is the one of the code."""
+    import re
+
+    from bookbot.connectors import inbox
+
+    page = (DOCS / "docs/finding-records.md").read_text(encoding="utf-8")
+    covered = page.split("The lock denies these Claude Code tools, and no", 1)[1].split(".", 1)[0]
+    assert re.findall(r"`([A-Za-z]+)`", covered) == list(household.DENY)
+    assert {"SendUserFile", "Artifact", "RemoteTrigger", "WebFetch", "WebSearch", "SendMessage",
+            "PushNotification"} <= set(household.DENY)
+    assert "inbox_status" in household.READ_TOOLS
+    flat = " ".join(page.split())
+    assert inbox.QUIET.format(month="October 2026") in flat
+    assert f"reads at most {inbox.MAX_FILES} files" in flat and f"looks back {inbox.MONTHS} months at most" in flat
+
+
+def test_the_page_says_what_bookbot_sends_and_the_name_rule_of_the_code():
+    """No overclaim: bookbot goes online for the steps that fetch, and the page says so; the name rule of the page is
+    the one of peek.shown_name; connectors_peek shows names as they are."""
+    from bookbot.connectors import peek
+
+    page = " ".join((DOCS / "docs/finding-records.md").read_text(encoding="utf-8").split())
+    security = " ".join((DOCS / "SECURITY.md").read_text(encoding="utf-8").split())
+    assert "bookbot sends nothing" not in page and "bookbot sends nothing" not in security
+    assert "goes online only for a step that you set up to fetch (SimpleFIN, exchange rates, a chain explorer)" in page
+    assert "a dry run of the step itself does fetch" in page and "`push: true`" in page
+    assert f"at most {peek.NAME_MAX} characters" in page and "single letter (two at most)" in page
+    assert peek.SINGLE_LETTERS == 2 and {"statement", "activity", "card", "nov", "csv"} <= peek.EXPORT_WORDS
+    assert ("`connectors_peek`, the tool that looks at the shape of one file or a folder, shows file names as they "
+            "are") in page
+    assert "**`connectors.peek` shows file names as they are**" in security
+
+
+LOCK_TEXTS = {  # Each text that lists what the lock blocks: (the file, the words that start the list).
+    "docs/finding-records.md": "The lock denies these Claude Code tools, and no other:",
+    "SECURITY.md": "adds wholesale tool denies (",
+    "docs/setup-with-claude.md": "**It blocks** Claude Code's tools",
+    "docs/mcp.md": "So the lock denies whole tools:",
+    "bookbot/starter/files/household/books-find-records.md": "which denies these Claude Code tools and no other:",
+}
+
+
+@pytest.mark.parametrize("rel", sorted(LOCK_TEXTS))
+def test_each_text_that_lists_what_the_lock_blocks_names_every_denied_tool_and_no_other(rel):
+    import re
+
+    text = " ".join((DOCS / rel).read_text(encoding="utf-8").split())
+    listed = text.split(LOCK_TEXTS[rel], 1)[1]
+    listed = listed[:listed.index(f"`{household.DENY[-1]}`") + len(household.DENY[-1]) + 2]
+    assert re.findall(r"`([A-Za-z]+)`", listed) == list(household.DENY)
+    for other in re.findall(r"`([A-Z][A-Za-z]+)`", text):  # A tool name anywhere in a lock sentence is denied.
+        if f"denies the Claude Code tools `{other}`" in text or f"Claude Code tools `{other}`" in text:
+            assert other in household.DENY, other
+
+
+def test_the_note_of_the_lock_names_every_denied_tool():
+    assert f"It denies the tools {', '.join(household.DENY[:-1])} and {household.DENY[-1]}:" in household.NOTE
+    assert {"SendMessage", "PushNotification"} <= set(household.DENY)
+    security = " ".join((DOCS / "SECURITY.md").read_text(encoding="utf-8").split())
+    tail = security.split("**Connectors are outside `lock-household`.** The lock denies the Claude Code tools ", 1)[1]
+    import re
+
+    assert re.findall(r"`([A-Za-z]+)`", tail.split("and no other", 1)[0]) == list(household.DENY)
+    page = " ".join((DOCS / "docs/finding-records.md").read_text(encoding="utf-8").split())
+    sent = page.split("lock denies the Claude Code tools ", 1)[1].split("(with the others", 1)[0]
+    assert set(re.findall(r"`([A-Za-z]+)`", sent)) <= set(household.DENY)
+
+
+def test_the_warnings_on_browser_agents_stay_at_least_as_strong():
+    setup_doc = " ".join((DOCS / "docs/setup-with-claude.md").read_text(encoding="utf-8").split())
+    for words in ("**Never use a browser for the person's bank or SimpleFIN sign-in,** and never pair a browser agent",
+                  "Never open a signed-in bank or SimpleFIN tab with a browser agent",
+                  "**Sign in to your bank and to SimpleFIN yourself, with no browser agent on.**",
+                  "**Never pair a browser agent with Fava that can write:**",
+                  "**What you share in Chrome is sent to Anthropic,**", "**A separate Chrome profile** for the books"):
+        assert words in setup_doc, words
+    security = " ".join((DOCS / "SECURITY.md").read_text(encoding="utf-8").split())
+    assert "Never open a browser agent on a signed-in bank or SimpleFIN tab, and never point it at writable Fava" in (
+        security)
+    assert "**Connectors are outside `lock-household`.**" in security
 
 
 # bookbot mcp lock-household

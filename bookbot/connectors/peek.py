@@ -15,7 +15,9 @@ last day of the lines, and:
         `unknown`: both notes say to download a CSV from the bank.
 
 It never gives one cell of a line: no payee, memo, amount, total, balance, account number or name, user name or bank
-message, and no text of a row that cannot be read. The header names are the only text of a file that comes out:
+message, and no text of a row that cannot be read. It gives each file name as it is on the disk, so a file name that
+holds an account number comes out whole (inbox.status hides such a name). The header names are the only text inside a
+file that comes out:
   - A header row that a preset finds is cleaned (no control, format or bidirectional character, no `<` or `>`), a
     name with five digits in a row or with the words of an instruction is masked, and the names are cut.
   - A first row that no preset knows is a header only when each cell is a short label (letters, no number, no date,
@@ -39,6 +41,8 @@ files of the repo only, and it bounds its work:
     and QIF: one pass over the text, with no tree and no list of lines. A CSV file is read to MAX_LINES lines.
   - A folder scan goes down the folder, skips hidden names and every link, and takes at most MAX_FILES export
     files, in the order of their paths. One file that cannot be read never stops it.
+  - A folder scan gives the path of each file as it is on the disk: a name is data, as a header is. (inbox.status and
+    the preview of sources.add show only the names that shown_name allows.)
 
 Two notes say before an import what it would refuse: a quote mark that takes rows into one cell (CSV QUOTE, with the
 line of the mark), and days more than FUTURE_DAYS after today (FUTURE DATE).
@@ -183,6 +187,80 @@ def _safe(text: str, limit: int = MAX_TEXT) -> str:
             break
         out = cut
     return " ".join(out.split())[:limit].strip()
+
+
+# A name of a file or a folder that bookbot found on the disk, for inbox.status and the preview of sources.add: the
+# name of a download can be written by anybody. So a name comes out only when its form allows it (an allow rule, never
+# a list of bad words): ASCII; at most NAME_MAX characters of letters, digits, space and `. _ - ( )`; each word one of
+# EXPORT_WORDS or a single letter (at most SINGLE_LETTERS of those); and at most MAX_NAME_DIGITS digits in all, besides
+# one date and one copy counter. A bank name is hidden too.
+NAME_MAX = 60  # Characters of the whole name.
+NAME_CHARS = re.compile(r"[A-Za-z0-9 ._()-]+")
+SINGLE_LETTERS = 2  # Single letters in one name: more could spell a message (s.e.n.d).
+MONTHS_WORDS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                "november", "december")
+EXPORT_WORDS = frozenset({
+    "statement", "statements", "activity", "transaction", "transactions", "export", "download", "history", "checking",
+    "savings", "credit", "debit", "card", "account", "accounts", "bank", "ledger", "sample", *MONTHS_WORDS,
+    *(m[:3] for m in MONTHS_WORDS), "csv", "ofx", "qfx", "qbo", "qif", "pdf", "xls", "xlsx", "txt"})
+# The parts of a name: at each sign, at each change from a small to a capital letter, and between letters and digits.
+NAME_TOKEN = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+# The dates that a name may hold (YYYY-MM-DD, MM-DD-YYYY, YYYY-MM, YYYYMMDD, YYYYMM), and a copy counter "(1)" to
+# "(99)".
+NAME_DATES = (r"(?<![0-9])(?P<y>[0-9]{4})-(?P<m>[0-9]{2})-(?P<d>[0-9]{2})(?![0-9])",
+              r"(?<![0-9])(?P<m>[0-9]{2})-(?P<d>[0-9]{2})-(?P<y>[0-9]{4})(?![0-9])",
+              r"(?<![0-9])(?P<y>[0-9]{4})-(?P<m>[0-9]{2})(?![0-9])",
+              r"(?<![0-9])(?P<y>[0-9]{4})(?P<m>[0-9]{2})(?P<d>[0-9]{2})(?![0-9])",
+              r"(?<![0-9])(?P<y>[0-9]{4})(?P<m>[0-9]{2})(?![0-9])")
+COPY_COUNTER = re.compile(r"\((?:[1-9]|[1-9][0-9])\)")
+MAX_NAME_DIGITS = 4  # Digits of a name in all, besides its one date and its one copy counter.
+HIDDEN_NAME = "(name hidden {n})"
+
+
+def _no_date(name: str) -> str:
+    """The name with ONE date of NAME_DATES (the first valid one, years 1900 to 2100, in the order of NAME_DATES) and
+    ONE copy counter put out (a space). A second date or counter stays: its digits count."""
+    for pattern in NAME_DATES:
+        for m in re.finditer(pattern, name):
+            try:
+                day = dt.date(int(m["y"]), int(m["m"]), int(m.groupdict().get("d") or 1))
+            except ValueError:
+                continue
+            if 1900 <= day.year <= 2100:
+                name = name[:m.start()] + " " + name[m.end():]
+                return COPY_COUNTER.sub(" ", name, count=1)
+    return COPY_COUNTER.sub(" ", name, count=1)
+
+
+def shown_name(name: str) -> bool:
+    """True when a name of the disk may come out by its form (see NAME_MAX): ASCII letters, digits and `. _ - ( )`,
+    each word an export word (EXPORT_WORDS) or a single letter, and at most four digits in all besides one date and one
+    copy counter. Anything else is hidden."""
+    if not 0 < len(name) <= NAME_MAX or not NAME_CHARS.fullmatch(name):
+        return False
+    words = [t for t in NAME_TOKEN.findall(name) if not t.isdigit()]
+    if any(len(w) > 1 and w.casefold() not in EXPORT_WORDS for w in words):
+        return False
+    if sum(len(w) == 1 for w in words) > SINGLE_LETTERS:
+        return False
+    return sum(c.isdigit() for c in _no_date(name)) <= MAX_NAME_DIGITS  # Every digit, wherever it is.
+
+
+def shown_paths(paths: list[str], start: str) -> list[str]:
+    """Paths as they may come out (the file list of the sources.add preview): each part below `start` that is not
+    shown_name becomes "(name hidden N)", N counted in the list, so that each path stays one of its own."""
+    out, hidden = [], 0
+    for path in paths:
+        head = f"{start}/" if start else ""
+        parts = path[len(head):].split("/") if path.startswith(head) else path.split("/")
+        shown = []
+        for part in parts:
+            if not shown_name(part):
+                hidden += 1
+                part = HIDDEN_NAME.format(n=hidden)
+            shown.append(part)
+        out.append(head + "/".join(shown))
+    return out
 
 
 def _safe_path(text: str) -> bool:
@@ -1162,48 +1240,56 @@ def _summary(files: list[PeekFile], where: str, folder: bool) -> str:
     return f"{len(files)} export file(s) in {where} ({parts}), {sum(f.rows for f in files)} line(s) in all."
 
 
+def scan_folder(root: Path, real: Path, rel: str) -> tuple[list[PeekFile], list[str]]:
+    """The files of a folder scan, with their paths as they are on the disk, and the warnings of the scan. rel: the
+    folder from the root ("" the root). inbox.status screens the names (shown_name) before they come out."""
+    scan = _scan(root, real, rel)
+    budget, used, over = MAX_SCAN_BYTES, 0, 0  # Read at each call.
+    files: list[PeekFile] = []
+    for path, file, fst in scan.files[:MAX_FILES]:
+        if _kind_of(path) not in NEVER_OPENED and used + fst.st_size > budget:
+            over += 1
+            files.append(_Facts(_kind_of(path), notes=[
+                f"Not read: the scan already read {_size(budget)}, its limit. Name this file to read it."]
+            ).file(path))
+            continue
+        used += fst.st_size if _kind_of(path) not in NEVER_OPENED else 0
+        files.append(_peek_file(path, file, fst, named=False))
+    warnings = []
+    if len(scan.files) > MAX_FILES:
+        warnings.append(f"The folder has {len(scan.files)} export files: only the first {MAX_FILES} (by path) are "
+                        f"shown here, and {len(scan.files) - MAX_FILES} more are not. Name a smaller folder or one "
+                        "file to see the rest.")
+    if over:
+        warnings.append(f"{over} file(s) were not read: a folder scan reads at most {_size(budget)} in all. Name a "
+                        "file to read it.")
+    if scan.stopped:
+        warnings.append(f"The scan stopped after {MAX_SCAN_ENTRIES} folder entries: name a smaller folder.")
+    if scan.links:
+        warnings.append(f"{scan.links} link(s) were left out: a folder scan does not follow links. Name the file "
+                        "to read it.")
+    if scan.odd_names:
+        warnings.append(f"{scan.odd_names} file(s) have a name that is too long or has characters that are not "
+                        "allowed: they were left out.")
+    return files, warnings
+
+
 @op("connectors.peek", PeekIn, PeekOut, writes=False, ui="Inspect export file", surfaces=ALL_SURFACES)
 def peek(inp: PeekIn) -> PeekOut:
     """Look at a bank export file, or a folder of them, and say what each one is without showing any of its lines.
 
     For a CSV, OFX, QFX, QBO or QIF file (a PDF or an Excel file is only named): its kind, its header names, the
     number of its lines, their first and last day, the csv presets that read it, and the account keys of an OFX file
-    or the list types of a QIF file. It never shows a payee, a memo, an amount or an account number, and it reads
-    files of the repo only (no hidden file, no link out of the repo, no file that is not a bank export). It writes
+    or the list types of a QIF file. It never shows a line of a file (no payee, memo, amount or account number of a
+    line), and it reads files of the repo only (no hidden file, no link out of the repo, no file that is not a bank
+    export). File names come out as they are: a name that holds an account number comes out whole. It writes
     nothing."""
     root = _root(inp.root)
     parts = _parts(inp.path)
     where = "/".join(parts) or "."
     real, st = _target(root, parts)
     if stat.S_ISDIR(st.st_mode):
-        scan = _scan(root, real, "/".join(parts))
-        budget, used, over = MAX_SCAN_BYTES, 0, 0  # Read at each call.
-        files: list[PeekFile] = []
-        for path, file, fst in scan.files[:MAX_FILES]:
-            if _kind_of(path) not in NEVER_OPENED and used + fst.st_size > budget:
-                over += 1
-                files.append(_Facts(_kind_of(path), notes=[
-                    f"Not read: the scan already read {_size(budget)}, its limit. Name this file to read it."]
-                ).file(path))
-                continue
-            used += fst.st_size if _kind_of(path) not in NEVER_OPENED else 0
-            files.append(_peek_file(path, file, fst, named=False))
-        warnings = []
-        if len(scan.files) > MAX_FILES:
-            warnings.append(f"The folder has {len(scan.files)} export files: only the first {MAX_FILES} (by path) are "
-                            f"shown here, and {len(scan.files) - MAX_FILES} more are not. Name a smaller folder or one "
-                            "file to see the rest.")
-        if over:
-            warnings.append(f"{over} file(s) were not read: a folder scan reads at most {_size(budget)} in all. Name a "
-                            "file to read it.")
-        if scan.stopped:
-            warnings.append(f"The scan stopped after {MAX_SCAN_ENTRIES} folder entries: name a smaller folder.")
-        if scan.links:
-            warnings.append(f"{scan.links} link(s) were left out: a folder scan does not follow links. Name the file "
-                            "to read it.")
-        if scan.odd_names:
-            warnings.append(f"{scan.odd_names} file(s) have a name that is too long or has characters that are not "
-                            "allowed: they were left out.")
+        files, warnings = scan_folder(root, real, "/".join(parts))
         return PeekOut(ok=True, files=files, summary=_safe(_summary(files, where, True)),
                        warnings=[_safe(w) for w in warnings])
     if not stat.S_ISREG(st.st_mode):

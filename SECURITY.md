@@ -104,8 +104,9 @@ agent with a shell can write. Two things slow it down, and neither is a wall:
   does not get past a rule that names the whole flag. Keep Claude Code's permission prompt on for shell commands; do
   not allow `Bash(bookbot:*)` or `PowerShell(bookbot:*)`.
 - **`bookbot mcp lock-household`** (CLI-only) adds wholesale tool denies (`Bash`, `PowerShell`, `Write`, `Edit`,
-  `NotebookEdit`, `WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile` and `RemoteTrigger`: the last
-  three can carry the books off the computer) and pre-approves bookbot's read tools. Deny rules are
+  `NotebookEdit`, `WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`,
+  `SendMessage` and `PushNotification`: the last five can carry the books off the computer) and pre-approves
+  bookbot's read tools. Deny rules are
   enforced at the tool level, while allow rules are pre-approvals only and not a boundary. This is still not an OS
   sandbox: Claude's read tools and any other MCP servers or connectors you enable remain available. It warns when the
   settings have an `Elicitation` or `ElicitationResult` hook, and leaves the hook there.
@@ -198,6 +199,38 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
   and never point it at writable Fava (`bookbot fava` without `--read-only`). If you let a browser agent read your
   books, use a separate browser profile with no bank, email or password-manager sign-in, grant access to that single
   page only, and serve read-only (`bookbot fava --read-only`).
+
+## Finding records: hostile documents and connectors
+
+`docs/finding-records.md` and the household skill `/books-find-records` help a person find bank files and receipts in
+Downloads, Google Drive, email and a bank's help pages. Each of these is text that anybody can write.
+
+- **`inbox.status`** (tool `inbox_status`) only reads, and a locked household runs it with no question. It takes no
+  path: it scans `inbox/` with the code of `connectors.peek` (no hidden file, no link out of the repo, at most 20 files
+  and 40 MB), and loads each book once. It shows no payee, amount, balance, account number, account name or header name.
+  A file or folder name that it finds comes out only when its form allows it (an allow rule, not a list of bad words,
+  `bookbot.connectors.peek.shown_name`): ASCII, at most 60 characters of letters, digits, spaces and `. _ - ( )`; each
+  word, split also at capitals and between letters and digits, a word of a fixed list of export words (`statement`,
+  `activity`, `card`, `sample`, the months, the file kinds, ...) or a single letter (two at most); and at most four
+  digits in all, besides one date and one copy number (digits split by spaces, dashes or words still count together).
+  Else it shows as "(name hidden N)", a bank's name too. A folder that a step of `sources.yaml` names shows as it is.
+  The file list of the `sources.add` preview uses the same rule.
+- **`connectors.peek` shows file names as they are** on the disk, in a folder scan too, so a file name that holds an
+  account number comes out whole (rename such a file, or use `inbox.status`, which hides it). A name is data: a question
+  shows it only between the marks or in the escaped arguments.
+- **The chain from a document to a write.** Text of a receipt, a Drive document, a web page, a payee, an OFX memo, a
+  file name or a CSV header reaches bookbot only as the arguments of a tool or as bank data. A write tool runs its dry
+  run and asks the person; in the question that text shows only between the marks `<<<` and `>>>` or in the escaped
+  arguments, never in the first line, the word line or the way out, which bookbot writes. No tool takes an answer as an
+  argument. A client that cannot ask, a decline, a cancel or a wrong word writes nothing.
+  `tests/bookbot/test_prompt_injection_chain.py` checks each of these through the MCP server, in both protocol families.
+- **Connectors are outside `lock-household`.** The lock denies the Claude Code tools `Bash`, `PowerShell`, `Write`,
+  `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`,
+  `SendMessage` and `PushNotification`, and no other. A connector of the Claude app (Google Drive, Gmail, Claude in
+  Chrome) is not one of them: it follows its own settings. Turn one on for a search and off after, and approve nothing
+  that sends, shares, forwards or uploads.
+- **What Claude reads goes to Anthropic** to be processed: a receipt, a file name, a help page, like the chat. Start
+  with `inbox_status` and `connectors_peek`, which show no bank lines.
 
 ## The MCP token store
 

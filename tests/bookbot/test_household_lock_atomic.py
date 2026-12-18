@@ -15,7 +15,7 @@ from bookbot.mcp.cli import main as mcp_cli
 from bookbot.starter import init
 
 OLD_DENY = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "EnterWorktree"]
-NEW_DENY = ["Artifact", "SendUserFile", "RemoteTrigger"]
+NEW_DENY = ["Artifact", "SendUserFile", "RemoteTrigger", "SendMessage", "PushNotification"]
 NEW_READ = ("books_list", "snapshot_check")
 OWN = {"permissions": {"deny": ["Read(.env)", "Bash"], "allow": ["mcp__books__whoami"]}, "model": "x"}
 
@@ -231,7 +231,7 @@ def test_locking_again_adds_the_new_rules_and_unlock_gives_back_the_first_settin
     assert old["deny"] == OLD_DENY
     out = household.run(root, dry_run=False)
     deny = json.loads((root / household.SETTINGS).read_text(encoding="utf-8"))["permissions"]["deny"]
-    assert out["changed"] and deny[-3:] == NEW_DENY and set(OLD_DENY) <= set(deny)
+    assert out["changed"] and deny[-len(NEW_DENY):] == NEW_DENY and set(OLD_DENY) <= set(deny)
     record = json.loads((root / household.RECORD).read_text(encoding="utf-8"))
     assert record["deny"] == OLD_DENY + NEW_DENY and record["allow"][:len(old["allow"])] == old["allow"]
     assert {k: record[k] for k in ("schema", "permissions", "file")} == {k: old[k] for k in ("schema", "permissions",

@@ -754,7 +754,7 @@ def _mapping_entries(root: Path, pipeline: Pipeline, books: BookSet) -> set[str]
 
 def make_plan(books: BookSet, inp: SourceAddIn, *, preview: bool) -> SourcePlan:
     from bookbot.connectors import ConnectorError, check_options, load_connector
-    from bookbot.connectors.peek import _money_out
+    from bookbot.connectors.peek import _money_out, shown_paths
     from bookbot.connectors.post import load_rules
     from bookbot.pipeline.sources import load_pipeline
 
@@ -899,13 +899,14 @@ def make_plan(books: BookSet, inp: SourceAddIn, *, preview: bool) -> SourcePlan:
                 f"Folder: {rel}/" + ("" if there else " (new)")]
     if key != step_id and inp.connector == "csv":
         previews.append(f"The account in the file: {q(key)}")
-    for f in found[:SHOWN_FILES]:
+    shown_names = shown_paths([Path(f.path).name for f in found[:SHOWN_FILES]], "")  # The rule of inbox.status.
+    for f, label in zip(found[:SHOWN_FILES], shown_names, strict=True):
         what = f"{f.kind}, {f.rows} lines" + (f", {f.date_min} to {f.date_max}" if f.date_min else "")
         if f.suggested_presets:
             what += f"; presets {', '.join(f.suggested_presets)}"
         if f.account_keys:
             what += f"; keys {', '.join(f.account_keys)}"
-        previews.append(f"Found: {q(Path(f.path).name)}: {what}")
+        previews.append(f"Found: {q(label)}: {what}")
     if len(found) > SHOWN_FILES:
         previews.append(f"and {len(found) - SHOWN_FILES} more files")
     if not found:

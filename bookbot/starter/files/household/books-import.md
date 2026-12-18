@@ -7,8 +7,9 @@ description: Import a new bank or card statement (a CSV or OFX file the owner pu
 
 Follow the skill `books-household`: plain words, bookbot tools only, no commands, no file edits.
 
-1. Ask which bank or card it is, never an account number. The file goes in the folder `inbox/<source>/` of the books
-   (the owner can open it in Finder or Explorer). Do not read the file itself.
+1. Call `inbox_status` to see which files wait. Ask which bank or card it is, never an account number. The file goes
+   in the folder `inbox/<source>/` of the books (the owner moves it there in Finder or Explorer; you cannot move a
+   file). Do not read the file itself. When the owner cannot find the file: `/books-find-records`.
 2. `pipeline_plan`: is there a step for that bank? If there is, go to step 3. If none, add the bank:
    - `connectors_peek` with the path `inbox/<folder>`: the kind of the file, its lines and dates, and the presets
      that read a CSV (or the account keys of an OFX file). Never read the file itself.

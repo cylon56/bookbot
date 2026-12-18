@@ -11,8 +11,8 @@ running it with --no-dry-run.
 
 What it writes, and why. In Claude Code, an `allow` rule only skips a question: it is not a boundary. A `deny` rule
 is: the tool is blocked, in every permission mode. So the lock is made of denies:
-  deny    the tools that run commands, change files, reach the web, publish or send a file, start a remote run or make
-          a worktree (DENY). The deny rules that were there stay.
+  deny    the tools that run commands, change files, reach the web, publish or send a file, start a remote run, send a
+          message or a notification, or make a worktree (DENY). The deny rules that were there stay.
   allow   the bookbot tools that only read (READ_TOOLS), for the server `books` (.mcp.json) and `bookbot` (the local
           scope and Claude Desktop): Claude Code does not ask before each of these.
 The write tools of bookbot (review_decide, tx_edit, tx_add, accounts_add, rules_add, changes_undo, pipeline_execute,
@@ -57,21 +57,23 @@ SETTINGS = ".claude/settings.json"
 RECORD = ".claude/bookbot-household-lock.json"  # The rules that the lock added: --unlock takes away these only.
 # Whole tools: a deny rule is a real block. Commands, file changes, the web (payee text must not leave the computer
 # in a URL), a new worktree, and the tools that can carry the books off the computer: Artifact publishes a page,
-# SendUserFile sends a file, RemoteTrigger starts a run on another computer.
+# SendUserFile sends a file, RemoteTrigger starts a run on another computer, SendMessage writes to another Claude
+# session (one that may not be locked), PushNotification sends text to a phone.
 DENY = ("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "EnterWorktree", "Artifact",
-        "SendUserFile", "RemoteTrigger")
+        "SendUserFile", "RemoteTrigger", "SendMessage", "PushNotification")
 READ_TOOLS = ("whoami", "check_all", "review_list", "tx_find", "history_list", "pipeline_plan", "pipeline_status",
               "pipeline_morning", "periods_list", "report_determinism", "setup_problem", "dashboards_list",
-              "mapping_list", "export_summary", "connectors_peek", "books_list", "snapshot_check")
+              "mapping_list", "export_summary", "connectors_peek", "books_list", "snapshot_check", "inbox_status")
 SERVERS = (setup.PROJECT_SERVER, setup.SERVER)  # books (.mcp.json) and bookbot (local scope, Claude Desktop).
 SCHEMA = "https://json.schemastore.org/claude-code-settings.json"
-NOTE = ("This locks the Claude Code sessions of this folder: Claude cannot run a command, change a file, fetch or "
-        "search the web, publish or send a file, or make a worktree, and each bookbot write still asks you to type its "
-        "word. It does not cover Claude's read tools (it can still read the files here), or any other MCP server or "
-        "connector that you turned on: this file does not name them. It is not a wall in the computer: anyone who uses "
-        "this user account can still change the files. For that, keep the books in their own user account. To do a "
-        "setup task later, run `bookbot mcp lock-household --unlock --no-dry-run` in a terminal, do it, then lock "
-        "again.")
+NOTE = ("This locks the Claude Code sessions of this folder. It denies the tools " + ", ".join(DENY[:-1]) + " and "
+        + DENY[-1] + ": Claude cannot run a command, change a file, fetch or search the web, make a worktree, publish "
+        "or send a file, start a remote run, or send a message or a notification, and each bookbot write still asks "
+        "you to type its word. It does not cover Claude's read tools (it can still read the files here), or any other "
+        "MCP server or connector that you turned on: this file does not name them. It is not a wall in the computer: "
+        "anyone who uses this user account can still change the files. For that, keep the books in their own user "
+        "account. To do a setup task later, run `bookbot mcp lock-household --unlock --no-dry-run` in a terminal, do "
+        "it, then lock again.")
 UNLOCK_NOTE = ("This takes away only the rules that the lock added: Claude Code in this folder may again run commands "
                "and change files, and it asks you first. A rule that was there before the lock stays. Lock again "
                "when the setup task is done: `bookbot mcp lock-household --no-dry-run` in a terminal.")

@@ -20,7 +20,7 @@ does not start if a tool has no kind.
 
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
-| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
+| read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `inbox_status`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
 | confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
@@ -58,8 +58,22 @@ file where an agent chooses, and no tool opens a browser.
 A bank export file before a step reads it (`docs/connectors.md`): `connectors_peek` gives the kind of a file in the
 repo (or of each file of a folder), its header names, the number of its lines, their first and last day, the csv
 presets that read it, the account keys of an OFX file (`checking-9876`) and the list types of a QIF file (`Bank`,
-`CCard`). It never gives a payee, an amount or an account number, and it reads bank export files of the repo only
-(no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too.
+`CCard`). It never gives a line of a file (no payee, amount or account number of a line), and it reads bank export
+files of the repo only (no hidden file, no link out of the repo). A path uses `/`; on Windows a `\` works too. It
+shows file names as they are on the disk, so a file name that holds an account number comes out whole: rename such a
+file before it goes into `inbox/`, or use `inbox_status`, which hides it. A name is data, and a question shows it
+only as data (between the marks, or in the arguments).
+
+What waits in `inbox/` (`docs/finding-records.md`): `inbox_status` takes no path. For each step that reads bank files it
+gives the last day of a transaction on the accounts that the step feeds, the months of the last 12 that ended with no
+transaction ("a quiet month, or a missing file": never "missing"), the files of its folder that have newer lines or
+cannot be read, and the files of `inbox/` that no step reads. It uses the folder scan of `connectors_peek` (the same
+path, link and size limits), and shows no payee, amount, balance, account number, account name or header name. A file or
+folder name shows only when its form allows it: ASCII, at most 60 characters, each word an export word (`statement`,
+`activity`, `card`, a month, a file kind, ...) or a single letter (two at most), and at most four digits in all besides
+one date and one copy number. Else it is "(name hidden N)": a bank's name too. A folder that a step names in
+`sources.yaml` shows as it is. The `Found:` lines of the `sources_add` preview use the same rule. `today` may be any
+day: the months stay 12 at most.
 
 Data mappings (`docs/connectors.md`): `mapping_list` gives the bank accounts, categories and skipped accounts of each
 connector step; `mapping_set` changes them in the data-only mappings file of a step (`<ledger_dir>/rules/`), never in
@@ -275,12 +289,14 @@ bookbot mcp lock-household --unlock --no-dry-run   # take it away again, for a s
 
 In Claude Code an `allow` rule only skips a question: it is not a boundary. A `deny` rule is: the tool is blocked in
 every permission mode. So the lock denies whole tools: `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`,
-`WebFetch`, `WebSearch` and `EnterWorktree` (so payee text cannot leave in a URL, and no worktree appears unasked),
-and `Artifact`, `SendUserFile` and `RemoteTrigger` (tools that can carry the books off the computer). The deny
+`WebFetch`, `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and
+`PushNotification`. So payee text cannot leave in a URL, no worktree appears unasked, and the tools that can carry
+the books off the computer (a page, a file, a remote run, a message to another session, a notification) are
+closed. The deny
 rules that were there stay. It pre-approves only the bookbot tools that read (`whoami`, `check_all`, `review_list`,
 `tx_find`, `history_list`, `pipeline_plan`, `pipeline_status`, `pipeline_morning`, `periods_list`, `report_determinism`,
 `setup_problem`, `dashboards_list`, `mapping_list`, `export_summary`, `connectors_peek`, `books_list`,
-`snapshot_check`), for both server names
+`snapshot_check`, `inbox_status`), for both server names
 (`mcp__books__...` of `.mcp.json` and `mcp__bookbot__...` of the local scope). Each write tool still runs its dry
 run and asks the owner to type its word.
 

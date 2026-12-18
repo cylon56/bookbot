@@ -9,7 +9,7 @@ passes at once.
                                        the MCP server with no token (books.yaml mcp.require_token false: one person,
                                        one computer, stdio), and plain-words Claude Code skills
                                        (.claude/skills/books-household, books-import, books-review, books-edit,
-                                       books-month, books-undo, books-dashboard)
+                                       books-month, books-undo, books-dashboard, books-find-records)
   bookbot init mybooks --household --demo [--demo-end YYYY-MM-DD]
                                        the household kit with about six months of an invented household up to that
                                        day (default: today): household_demo.py. The same day gives the same files
@@ -121,7 +121,7 @@ def _uv_files(files: dict[str, str]) -> dict[str, str]:
 
 HOUSEHOLD = FILES / "household"
 HOUSEHOLD_SKILLS = ("books-household", "books-import", "books-review", "books-edit", "books-month", "books-undo",
-                    "books-dashboard")
+                    "books-dashboard", "books-find-records")
 MCP_BLOCK = re.compile(r"^# The MCP server .*?^  token: [^\n]*\n", re.M | re.S)  # The mcp: section of books.yaml.
 
 

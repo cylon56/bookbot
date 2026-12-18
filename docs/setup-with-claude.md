@@ -306,8 +306,9 @@ transfer account, Salary, Other income, Housing, Groceries, Dining, Transport, H
 Subscriptions, Personal, Travel, Gifts, Uncategorized in and out, Opening balances). It sets `require_token: false`
 in `books.yaml`: one person, one computer, and Claude starts the server on this computer, so Claude needs no token
 and there is no 90-day end date. And it adds the skills that the owner uses later: `/books-import`, `/books-review`,
-`/books-edit`, `/books-dashboard`, `/books-month` and `/books-undo` (with `books-household`, the plain-words rules
-behind them). A Solo person who wants the plain accounts and no token may choose `--household` too.
+`/books-edit`, `/books-dashboard`, `/books-month`, `/books-undo` and `/books-find-records` (with `books-household`,
+the plain-words rules behind them). A Solo person who wants the plain accounts and no token may choose
+`--household` too.
 
 Say: "This made the folder of your books. `AGENTS.md` in it has the rules that I follow. From now on I cannot change
 `books.yaml` or `sources.yaml` myself, and I cannot make a real change: you do those."
@@ -666,8 +667,9 @@ write checks the books after it and puts every file back when a check fails.
    `manifest.json`).
 5. **A mistake.** `history_list` shows the last changes in plain words and whether the last one can be undone. Then
    `changes_undo`; the person types UNDO. It undoes data changes only, never a lock or a setting.
-6. **The monthly routine**, to tell the person: download the new export, put it in `inbox/<source>/`, ask Claude to
-   import it (Household: `/books-import`), decide the waiting lines (`/books-review`), and look at the month
+6. **The monthly routine**, to tell the person: download the new export, put it in `inbox/<source>/` (where to find
+   it: `/books-find-records` and [finding-records.md](finding-records.md)), ask Claude to import it (Household:
+   `/books-import`), decide the waiting lines (`/books-review`), and look at the month
    (`/books-month`, or `bookbot view`). Fixes: `/books-edit`; a dashboard: `/books-dashboard`; a mistake:
    `/books-undo`.
 
@@ -713,8 +715,9 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
 
    Then quit Claude Code and start it again. Explain it honestly:
    - **It blocks** Claude Code's tools `Bash`, `PowerShell`, `Write`, `Edit`, `NotebookEdit`, `WebFetch`,
-     `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile` and `RemoteTrigger` in this folder: Claude can no longer
-     run commands, change files, use the web, make worktrees, publish or send a file, or start a remote run. It
+     `WebSearch`, `EnterWorktree`, `Artifact`, `SendUserFile`, `RemoteTrigger`, `SendMessage` and
+     `PushNotification` in this folder: Claude can no longer run commands, change files, use the web, make
+     worktrees, publish or send a file, start a remote run, or send a message or a notification. It
      pre-approves the bookbot tools that only read. Each bookbot write still shows its dry run and asks for its word.
    - **It does not cover** Claude Code's read tools (Claude can still read the files of the folder), other MCP
      servers or connectors that the owner turned on, or the computer itself: it is not a wall between users of the
@@ -815,7 +818,8 @@ write with. Set it up like this:
   in its details. Reading it with Claude in Chrome is not tested yet; `bookbot fava --read-only` is the usual way.
 
 **Finding the export button of a bank:** ask Claude in the normal chat where a bank usually puts its CSV or OFX
-export. Never open a signed-in bank or SimpleFIN tab with a browser agent: Anthropic advises against using Claude in
+export ([finding-records.md](finding-records.md) has the four ways to find a statement, and who does what). Never
+open a signed-in bank or SimpleFIN tab with a browser agent: Anthropic advises against using Claude in
 Chrome on sensitive sites such as banks, and blocks sites of some categories, such as financial services, by
 default.
 

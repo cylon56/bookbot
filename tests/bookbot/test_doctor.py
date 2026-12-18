@@ -470,8 +470,9 @@ def test_the_household_row_says_off_on_and_on_with_rules_missing(books, monkeypa
         m.setattr(household, "READ_TOOLS", household.READ_TOOLS[:-2])
         household.run(root, dry_run=False)
     old = row()
-    assert old.detail.startswith("on, with rules of this version missing: 3 blocked tool(s) (Artifact, SendUserFile, "
-                                 "RemoteTrigger)") and "4 read tool(s)" in old.detail and "Lock again" in old.fix
+    assert old.detail.startswith("on, with rules of this version missing: 5 blocked tool(s) (Artifact, SendUserFile, "
+                                 "RemoteTrigger, SendMessage, PushNotification)")
+    assert "4 read tool(s)" in old.detail and "Lock again" in old.fix
     household.run(root, dry_run=False)
     assert row().detail.startswith("on: ") and row().fix == ""
     path = root / household.SETTINGS
@@ -498,9 +499,9 @@ def test_a_clone_of_a_folder_that_an_older_bookbot_locked_is_not_off(books):
         (found,) = doctor.household_row(root)
         return found.detail
 
-    assert row(v060).startswith("on, with rules of this version missing: 3 blocked tool(s) (Artifact, SendUserFile, "
-                                "RemoteTrigger)")
-    assert row(v060[:4]).startswith("on, with rules of this version missing: 7 blocked tool(s)")
+    assert row(v060).startswith("on, with rules of this version missing: 5 blocked tool(s) (Artifact, SendUserFile, "
+                                "RemoteTrigger, SendMessage, PushNotification)")
+    assert row(v060[:4]).startswith("on, with rules of this version missing: 9 blocked tool(s)")
     for rule in v060[:4]:  # One way to run a command or to change a file is open.
         assert row([r for r in v060 if r != rule]).startswith("off:"), rule
 

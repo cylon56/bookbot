@@ -20,9 +20,11 @@ passes at once.
 It writes these files. It refuses when one of them exists, and then it writes nothing:
 
   books.yaml, sources.yaml            the facts of the repo and the refresh pipeline (no step yet)
-  books/<name>/main.beancount         options, plugins and includes, and the line that turns on the dashboards
+  books/<name>/main.beancount         options, plugins and includes, and the lines that turn on the dashboards, make
+                                      them the first page of Fava and link each of them in its sidebar
   books/<name>/dashboards.tsx         the starter Fava dashboards (fava-dashboards 2.x): overview, net worth,
                                       spending, income and expenses, cash and cards, review
+  books/<name>/dashboard-prefs.yaml   with --household: how the dashboards look (names, groups, the first page)
   books/<name>/accounts.beancount     open entries and commodities
   books/<name>/prices.beancount       prices
   books/<name>/locks.beancount        the year and month locks (bookbot periods.lock writes them)
@@ -59,6 +61,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +102,15 @@ def quoted_title(title: str) -> str:
         raise InitError(f"the title is 1 to {TITLE_MAX} characters, not {len(title)}")
     if any(unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp") for c in title):
         raise InitError("the title is one line of plain text: no line break, tab, control or invisible character")
+    from bookbot.launch import RESERVED_SLUGS, slugify
+
+    slug = slugify(title)  # The address of the book in Fava, and the start of each link that init writes.
+    if not slug:
+        raise InitError(f"the title {title!r} has no letter and no digit. Fava makes the address of the book from "
+                        'them: add one, for example "Our books"')
+    if slug in RESERVED_SLUGS:
+        raise InitError(f"the title {title!r} gives the book the address /{slug}/, which Fava or bookbot uses for its "
+                        f'own files. Use another title, for example "{title.strip()} books"')
     return title.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -132,10 +144,23 @@ def _household(files: dict[str, str], name: str, v: dict[str, str]) -> dict[str,
     books_yaml, n = MCP_BLOCK.subn(_template("household/mcp.yaml", **v).replace("\\", "\\\\"), files["books.yaml"])
     if n != 1:
         raise InitError("the books.yaml template has no mcp: section to replace (a bug of bookbot)")
-    out = {**files, "books.yaml": books_yaml, f"{book}/accounts.beancount": _template("household/accounts.beancount", **v)}
+    out = {**files, "books.yaml": books_yaml,
+           f"{book}/accounts.beancount": _template("household/accounts.beancount", **v),
+           f"{book}/dashboard-prefs.yaml": _template("household/dashboard-prefs.yaml", **v)}
     for skill in HOUSEHOLD_SKILLS:
         out[f".claude/skills/{skill}/SKILL.md"] = _template(f"household/{skill}.md", **v)
     return out
+
+
+def sidebar_links(title: str, year: int) -> str:
+    """The lines of the main file that link each starter page in the sidebar of Fava, in the order of the tabs. Fava
+    takes a link as it is, so it is the whole address: the book (Fava makes it from the title) and the page."""
+    from bookbot.dashboards.custom import STARTER, fava_slug
+    from bookbot.launch import slugify
+
+    slug = urllib.parse.quote(slugify(title))  # Never empty and never an address of Fava itself: quoted_title.
+    return "\n".join(f'{year}-01-01 custom "fava-sidebar-link" "{name}" '
+                     f'"/{slug}/extension/FavaDashboards/?dashboard={fava_slug(name)}"' for _, name, _ in STARTER)
 
 
 def plan(name: str, *, year: int, title: str, uv: bool = False, household: bool = False) -> dict[str, str]:
@@ -147,7 +172,7 @@ def plan(name: str, *, year: int, title: str, uv: bool = False, household: bool 
 
     opens = str(year - 1 if household else year)
     v = {"name": name, "title": quoted_title(title), "year": str(year), "version": __version__, "opens": opens,
-         "since": opens}
+         "since": opens, "links": sidebar_links(title, year)}
     from bookbot.periods.ops import HEADER  # The header that periods.lock writes in a new locks file.
 
     files = {

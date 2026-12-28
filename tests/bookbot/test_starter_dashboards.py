@@ -47,6 +47,7 @@ def test_the_bundle_is_one_file_for_fava_dashboards():
     assert text.startswith("// The starter dashboards of bookbot")
     assert set(IMPORT_RE.findall(text)) == {"fava-dashboards", "react"}  # The only imports that Fava resolves.
     assert "@kit" not in text  # The kit is inlined.
+    assert build.read_stamp(text) is not None  # The version and the hash: test_dashboard_upgrade.py.
     # Preserved JSX compiles to React.createElement in the browser: React must stay imported under that name.
     assert re.search(r'^import React from "react";$', text, re.MULTILINE)
     for name in NAMES:

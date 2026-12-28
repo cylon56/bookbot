@@ -345,6 +345,7 @@ PAGE = page(panels=[panel(title="Food this year", accounts=["Expenses:Food"]),
 
 def test_the_dry_run_computes_each_panel_and_writes_nothing(repo):
     before = tsx(repo)
+    assert custom.bundle_state(before)[0] == "current"
     out = run("dashboards.save", repo, page=PAGE)
     assert out["ok"] and out["dry_run"] and not out["written"]
     assert out["files"] == [f"{BOOK}/custom-dashboards.yaml", f"{BOOK}/dashboards.tsx"] and out["slot"] is True

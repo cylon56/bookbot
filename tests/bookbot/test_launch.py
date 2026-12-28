@@ -308,11 +308,62 @@ def test_the_slug_is_url_encoded_and_the_main_folder_is_searched_too(tmp_path):
     assert not plan["empty"] and plan["url"] == "http://127.0.0.1:5077/caf%C3%A9-books/extension/FavaDashboards/"
 
 
-def test_no_browser_says_where_and_read_only_passes_the_flag(root):
+def test_no_browser_says_where_and_read_only_serves_the_app_of_bookbot(root):
     plan = launch.fava_plan(root, fava="/x/fava", taken=lambda p: False, browser=False, read_only=True)
     assert plan["message"].startswith("Your books are at http://127.0.0.1:5077/")
     assert "in your browser" not in plan["message"] and "Read-only: nothing can change through Fava" in plan["message"]
-    assert plan["command"][:6] == ["/x/fava", "--host", "127.0.0.1", "--port", "5077", "--read-only"]
+    assert plan["mode"] == "read-only" and plan["command"] == []  # No Fava of its own: this process serves the wall.
+
+
+@pytest.mark.parametrize("flags, mode", [([], ""), (["--read-only"], "read-only"), (["--household"], "household")])
+def test_the_flags_pick_what_runs(root, monkeypatch, flags, mode):
+    """Plain `bookbot fava` starts the fava command as v0.6.1 did, so it has no /_bookbot/."""
+    monkeypatch.setattr(launch, "free_port", lambda start, taken=None: start)
+    started, served = [], []
+
+    def serve(folder, plan, first_port, **options):
+        served.append((plan["mode"], first_port, options["strict_port"], options["opener"]))
+        return 0
+
+    code = launch.fava_main(["--root", str(root), "--no-browser", *flags], popen=lambda cmd: started.append(cmd)
+                            or FakeProcess(), serve=serve, fava="/bin/fava")
+    main = str(root / "books/personal/main.beancount")
+    assert code == 0 and served == ([(mode, 5077, False, None)] if mode else [])
+    assert started == ([] if mode else [["/bin/fava", "--host", "127.0.0.1", "--port", "5077", main]])
+
+
+def test_household_and_read_only_together_are_refused(root, capsys):
+    with pytest.raises(SystemExit) as stop:
+        launch.fava_main(["--root", str(root), "--household", "--read-only"], fava="fava")
+    assert stop.value.code == 2 and "not allowed with argument" in capsys.readouterr().err
+    with pytest.raises(launch.LaunchError, match="not both"):
+        launch.fava_plan(root, household=True, read_only=True, taken=lambda p: False)
+
+
+@pytest.mark.parametrize("flags", [[], ["--read-only"], ["--household"]])
+def test_a_strict_port_that_is_taken_is_an_error_and_no_other_port_is_tried(root, flags, capsys):
+    import socket
+
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        code = launch.fava_main(["--root", str(root), "--strict-port", "--port", str(port), "--no-browser", *flags],
+                                popen=lambda cmd: pytest.fail("started"), serve=lambda *a, **k: pytest.fail("served"),
+                                fava="/bin/fava")
+    assert code == 2 and f"the port {port} is taken" in capsys.readouterr().err
+    asked = []
+    with pytest.raises(launch.LaunchError, match="5077 is taken"):
+        launch.fava_plan(root, strict_port=True, taken=lambda p: asked.append(p) or True)
+    assert asked == [5077]
+
+
+@pytest.mark.parametrize("flags", [{"household": True}, {"read_only": True}])
+def test_the_new_modes_open_the_first_page_of_the_preferences(root, flags):
+    add_transaction(root)
+    plan = launch.fava_plan(root, taken=lambda p: p == 5077, **flags)
+    assert plan["url"] == "http://127.0.0.1:5078/" and plan["port"] == 5078  # "/" leads to it, whatever the title is.
+    assert ("http://127.0.0.1:5078/_bookbot/help" in plan["message"]) is ("household" in flags)
 
 
 def test_fava_is_stopped_when_bookbot_fava_fails_or_gets_sigterm(root, monkeypatch, capsys):

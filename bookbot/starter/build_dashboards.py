@@ -6,6 +6,10 @@
 For the maintainers of bookbot only. It needs Node and npx (bookbot.dashboards.build). The users of bookbot never
 run it: `bookbot init` copies the bundle into the book, and a user edits that copy, or the sources and then
 `python -m bookbot.dashboards.build` (see docs/dashboards.md).
+
+The last line of the header is a stamp: the version of bookbot and a hash of the body (bookbot.dashboards.build). So a
+change of `__version__` needs a new build too. The stamp says which bundles nobody edited: `bookbot fava --household`
+replaces only those (bookbot.dashboards.custom, upgrade_pages).
 """
 
 import argparse
@@ -18,8 +22,11 @@ ROOT = Path(__file__).resolve().parent / "dashboards"
 SOURCES = ROOT / "src"
 BUNDLE = ROOT / "dashboards.tsx"
 HEADER = ("// The starter dashboards of bookbot, for fava-dashboards 2.x (one file: fava-dashboards reads no other).\n"
-          "// bookbot init wrote this file. It is yours now: edit it, or edit the sources and build again (see\n"
-          "// docs/dashboards.md of bookbot). Built from {entry} of bookbot and the files it imports.\n")
+          "// bookbot init wrote this file. It is yours: edit it, or edit the sources and build again (see\n"
+          "// docs/dashboards.md of bookbot). Built from {entry} of bookbot and the files it imports.\n"
+          "// While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The\n"
+          "// next line tells that: the version, and a hash of all that follows it.\n"
+          "{stamp}\n")
 
 
 def options() -> dict:

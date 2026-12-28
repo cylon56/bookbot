@@ -20,7 +20,8 @@ prints one JSON line instead: the files, the checks and the next steps (a script
 
 The title (`--title`, default "The <name> book") is one line of plain text, up to 80 characters. A quote or a
 backslash in it is fine: it is escaped in the main file and in `books.yaml`. A line break, a tab, a control or an
-invisible character is refused, and nothing is written.
+invisible character is refused, and nothing is written. Fava makes the address of the book from the title, so a title
+with no letter and no digit is refused too, and so is one whose address is taken (`Static`, `Jump`, `Toggle`).
 
 The book id is lower case letters, digits, `-` and `_`, and starts with a letter. A name that Windows keeps for a device
 (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) is refused on every system, because a books folder can
@@ -32,8 +33,9 @@ move to Windows later.
 |---|---|
 | `books.yaml` | The facts of the repo: the book, its main file, its locks file, the snapshot file. |
 | `sources.yaml` | The refresh pipeline. It has no step yet, and one example `csv` step in comments. |
-| `books/<name>/main.beancount` | Options, plugins and includes, and the line that turns on the dashboards. Never an entry of the books. |
+| `books/<name>/main.beancount` | Options, plugins and includes, the line that turns on the dashboards, and the lines that make them the first page of Fava and link each of them in its sidebar. Never an entry of the books. |
 | `books/<name>/dashboards.tsx` | The starter dashboards of Fava (fava-dashboards 2.x): Overview, Net worth, Spending, Income and expenses, Cash and cards, Review. Yours to edit. See `docs/dashboards.md`. |
+| `books/<name>/dashboard-prefs.yaml` | With `--household`: how the dashboards look (names, groups of categories, the first page). See `docs/dashboards.md`. |
 | `books/<name>/accounts.beancount` | Open entries and commodities. |
 | `books/<name>/prices.beancount` | Prices. |
 | `books/<name>/locks.beancount` | The year and month locks. `bookbot periods.lock` writes them. |
@@ -116,6 +118,8 @@ Nothing is locked in it. `--demo` alone still makes the bean-example demo above,
   a card-payments transfer account, Salary, Other income, Housing (rent or mortgage and utilities), Groceries,
   Dining, Transport, Health, Home supplies, Subscriptions, Personal, Travel, Gifts, an Uncategorized account for
   money in and one for money out (the waiting transactions), and Opening balances.
+- `dashboard-prefs.yaml`, the settings of the dashboards, with generic groups for the categories: Home, Food, Getting
+  around, Health, Fun, Bills and Everything else (`docs/dashboards.md`).
 - `books.yaml` with `mcp: {require_token: false}`: one person, one computer, and the Claude app starts the server
   over stdio, so there is no token and no 90-day end date. A comment says how to turn tokens on for more than one
   client (`require_token: true` and a token in the keychain).
@@ -165,6 +169,6 @@ nothing is written at all. Like the rest, it is a dry run without `--no-dry-run`
 6. Lock a year when it is final: see `docs/locks.md`.
 7. `bookbot doctor` checks the setup and says what to fix.
 
-The dashboards are on at once: start Fava and choose "Dashboards" in the sidebar (they need the `fava` extra; see
-`docs/dashboards.md`). For the Bookbot page in Fava, add this entry to a ledger file (it loads code of bookbot, so it
-is not on by default): `2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"`.
+The dashboards are on at once: `bookbot open` opens them in the browser, or start Fava yourself (they need the `fava`
+extra; see `docs/dashboards.md`). For the Bookbot page in Fava, add this entry to a ledger file (it loads code of
+bookbot, so it is not on by default): `2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"`.

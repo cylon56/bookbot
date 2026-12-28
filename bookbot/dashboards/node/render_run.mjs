@@ -187,6 +187,10 @@ async function expand(inst, node, path, depth) {
   if (!node || typeof node !== "object" || !("type" in node)) return node;
   const children = await Promise.all((node.children || []).map((c, i) => expand(inst, c, `${path}.${i}`, depth)));
   const props = { ...node.props };
+  // A chart of a react panel: its spec is what an echarts panel returns.
+  if (node.type === "EChartsPanel" && (!props.spec || typeof props.spec !== "object")) {
+    throw new Error("EChartsPanel has no spec");
+  }
   if (typeof node.type === "function" && depth < 6) {
     let kid = inst.kids.get(path);
     if (!kid) inst.kids.set(path, (kid = newInst()));

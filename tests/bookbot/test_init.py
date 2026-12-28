@@ -306,6 +306,67 @@ def test_household_init_writes_plain_accounts_no_token_mode_and_skills(tmp_path)
     assert (root / ".claude/settings.json").read_text() == (plain / ".claude/settings.json").read_text()
 
 
+def test_household_init_writes_the_settings_of_the_dashboards_and_a_plain_init_does_not(tmp_path):
+    from bookbot.dashboards import prefs
+
+    for household in (True, False):
+        root = tmp_path / str(household)
+        out = init(root, year=2026, household=household)
+        path = root / "books/personal" / prefs.FILE_NAME
+        assert out["ok"] and (f"books/personal/{prefs.FILE_NAME}" in out["files"]) is household is path.is_file()
+        assert prefs.load(path, root).state == ("ok" if household else "missing")
+
+
+@pytest.mark.parametrize("title, slug", [("Our money", "our-money"), ('Café "R" \\ us', "caf%C3%A9-r-us"),
+                                         ("日本", "%E6%97%A5%E6%9C%AC"), ("Static books", "static-books")])
+def test_init_makes_the_dashboards_the_first_page_and_links_each_of_them(tmp_path, title, slug):
+    """bean-check and Fava read the lines with no error, and each link leads to a page of the dashboards."""
+    pytest.importorskip("fava_dashboards")
+    from fava.application import create_app
+
+    from bookbot.dashboards.custom import STARTER, fava_slug
+
+    root = tmp_path / "books"
+    assert init(root, year=2026, title=title)["ok"]
+    main = str(root / "books/personal/main.beancount")
+    assert subprocess.run([sys.executable, "-m", "beancount.scripts.check", main], capture_output=True,
+                          check=False).returncode == 0
+    app = create_app([main], load=True, poll_watcher=True)
+    ledger = app.config["LEDGERS"].ledgers[0]
+    assert not ledger.load_errors and not ledger.fava_options_errors
+    assert ledger.fava_options.default_page == "extension/FavaDashboards/"
+    links = ledger.misc.sidebar_links
+    assert links == [(name, f"/{slug}/extension/FavaDashboards/?dashboard={fava_slug(name)}") for _, name, _ in STARTER]
+    assert links[0][0] == "Overview"
+    client = app.test_client()
+    first = client.get("/", headers={"Host": "127.0.0.1"})
+    assert first.headers["Location"].endswith(f"/{slug}/extension/FavaDashboards/")
+    for _, link in links:
+        assert client.get(link, headers={"Host": "127.0.0.1"}).status_code == 200, link
+
+
+@pytest.mark.parametrize("title, words", [("!!!", "no letter and no digit"), ("Static", '"Static books"'),
+                                          ("_bookbot", "/_bookbot/"), ("jump!", "/jump/"), ("Toggle", "/toggle/")])
+def test_init_refuses_a_title_whose_address_would_lead_to_no_book(tmp_path, title, words):
+    from bookbot.starter import InitError
+
+    with pytest.raises(InitError) as refusal:
+        init(tmp_path / "books", year=2026, title=title)
+    assert words in str(refusal.value) and not (tmp_path / "books").exists()
+
+
+def test_the_docs_give_the_lines_for_a_book_that_exists(tmp_path):
+    import re
+    from pathlib import Path
+
+    from bookbot.starter import sidebar_links
+
+    text = (Path(__file__).resolve().parents[2] / "docs/dashboards.md").read_text(encoding="utf-8")
+    pattern = re.compile(r'custom "fava-sidebar-link" "[^"]+" "([^"]+)"')
+    assert pattern.findall(text) == pattern.findall(sidebar_links("Home", 2026)) != []
+    assert '2026-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"' in text
+
+
 FOUR_WAYS = ("| Downloads and Desktop |", "| Google Drive connector |", "| Gmail or email receipts |",
              "| Claude in Chrome |")
 

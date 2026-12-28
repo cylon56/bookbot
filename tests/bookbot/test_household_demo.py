@@ -63,6 +63,17 @@ def test_the_demo_passes_the_checks_and_has_no_entry_after_its_last_day(tmp_path
         f"{y}.beancount" for y in range(first.year, end.year + 1)]
 
 
+def test_the_demo_has_the_settings_of_the_dashboards_with_no_place_for_a_real_name(tmp_path):
+    from bookbot.dashboards import prefs
+
+    root = demo(tmp_path)
+    got = prefs.load(root / "books/personal" / prefs.FILE_NAME, root)
+    assert got.state == "ok" and got.prefs.mixed_stores == [] and got.prefs.accounts == []
+    spent = {p.account for t in transactions(root) for p in t.postings if p.account.startswith("Expenses:")}
+    rows = {r["account"]: r["group"] for r in prefs.categories_of(sorted(spent), got.prefs)}
+    assert rows["Expenses:Groceries"] == "food" and rows["Expenses:Gifts"] == "everything-else"
+
+
 def test_the_same_last_day_gives_the_same_bytes_in_another_process(tmp_path):
     here = files_of(demo(tmp_path, name="a"))
     env = {**os.environ, "TZ": "Pacific/Kiritimati", "LC_ALL": "C", "LANG": "C"}

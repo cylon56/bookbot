@@ -1,6 +1,9 @@
 // The starter dashboards of bookbot, for fava-dashboards 2.x (one file: fava-dashboards reads no other).
-// bookbot init wrote this file. It is yours now: edit it, or edit the sources and build again (see
+// bookbot init wrote this file. It is yours: edit it, or edit the sources and build again (see
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
+// While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
+// next line tells that: the version, and a hash of all that follows it.
+// bookbot-dashboards 0.6.1 sha256:43d87962152f8cc7bd0946d8b199886063c0c20d6bc3c4eaf2654b49d2d4b3d7
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 

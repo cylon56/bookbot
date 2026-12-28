@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fava.application import create_app
+from flask.testing import Client
 
 from bookbot import builtin, checks, ops  # noqa: F401
 from bookbot.testing import copy_repo
@@ -210,3 +211,18 @@ def test_an_input_that_is_not_an_object_is_a_json_error_400(client, given):
 def test_a_missing_or_null_input_is_an_empty_one(client, body):
     r = client.post(f"{client.base}/run", headers=POST, json={"name": "books.list", **body})
     assert r.status_code == 200 and "error" not in r.get_json()
+
+
+def test_the_page_runs_nothing_in_the_household_server(client):
+    """The Bookbot page of Fava has buttons that write with `fava: {writes: true}`. The wall lets none of them by."""
+    from bookbot.fava import household_wsgi
+
+    for mode in household_wsgi.MODES:
+        app = household_wsgi.make_app(client.repo, "biz", 5077, mode)
+        base = f"/{app.slug()}/extension/BookbotOps"
+        body = {"name": "check.all", "input": {"commands": False}}
+        second = app.fava.test_client().post(f"{base}/run", headers={"Host": "127.0.0.1"}, json=body)
+        assert second.status_code == 401  # The second wall: Fava is read-only itself.
+        web, local = Client(app), {"Host": "127.0.0.1:5077"}
+        assert web.get(f"{base}/operations", headers=local).status_code == 200
+        assert web.post(f"{base}/run", headers=local, json=body).status_code == 403

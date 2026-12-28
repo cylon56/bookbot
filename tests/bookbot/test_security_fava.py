@@ -8,7 +8,7 @@ import pytest
 from fava.application import create_app
 
 from bookbot import builtin, checks, ops  # noqa: F401
-from bookbot.fava.guard import check
+from bookbot.fava.guard import PROXY_HEADERS, check, household
 from bookbot.fava.ops_ext import WRITES_ENV
 from bookbot.testing import copy_repo
 
@@ -118,3 +118,44 @@ def test_the_request_cannot_set_the_trigger(tmp_path, surface, trigger):
     body = {**REAL, "input": {"dry_run": False, "trigger": "cli"}, "surface": surface}
     assert c.post(f"{c.base}/run", headers=POST, json=body).get_json()["started"] is True
     assert wait_for(c.repo / "ran.txt") == trigger
+
+
+# The stricter rules of the household server (test_household_security.py has the whole server)
+
+
+GOOD = {"Host": "127.0.0.1:5077", "Origin": "http://127.0.0.1:5077", "Sec-Fetch-Site": "same-origin"}
+
+
+def test_the_rules_of_the_household_server():
+    assert household(GOOD, 5077, post=True) is None and household(GOOD, 5078, post=True) == "bad host"
+    for missing, why in (("Host", "bad host"), ("Origin", "bad origin"), ("Sec-Fetch-Site", "cross-site request")):
+        assert household({k: v for k, v in GOOD.items() if k != missing}, 5077, post=True) == why
+    assert household({**GOOD, "Origin": "http://localhost:5077"}, 5077, post=True) == "bad origin"
+    assert household({**GOOD, "Sec-Fetch-Site": "same-site"}, 5077, post=True) == "cross-site request"
+    assert household({"Host": "127.0.0.1:5077"}, 5077, post=False) is None  # curl, and an address that is typed.
+    assert household({**GOOD, "Sec-Fetch-Site": "Cross-Site"}, 5077, post=False) == "cross-site request"
+
+
+# What proxies, tunnels and gateways send, from their own docs, and not from the list of the guard.
+SENT_BY_PROXIES = (
+    *PROXY_HEADERS, "Via", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix",
+    "X-Forwarded-Ssl", "X-Forwarded-Scheme", "X-Forwarded-Uri", "X-Forwarded-User", "X-Forwarded-By", "X-Forwarded",
+    "X-Original-Host", "X-Original-URL", "X-Original-URI", "X-Original-Forwarded-For", "X-Rewrite-URL", "X-Real-Port",
+    "X-Client-IP", "X-Cluster-Client-IP", "True-Client-IP", "CF-Connecting-IP", "CF-Ray", "Fly-Client-IP",
+    "Fastly-Client-IP", "Tailscale-User-Login", "X-Envoy-External-Address", "X-Amzn-Trace-Id", "X-Azure-ClientIP",
+    "CloudFront-Viewer-Address", "CDN-Loop")
+
+
+@pytest.mark.parametrize("header", SENT_BY_PROXIES)
+def test_each_header_of_a_proxy_is_refused_in_any_case(header):
+    for name in (header, header.lower(), header.upper()):
+        for post in (True, False):
+            for value in ("", "203.0.113.9"):
+                assert household({**GOOD, name: value}, 5077, post=post) == "request through a proxy", name
+
+
+def test_a_header_of_a_browser_is_no_proxy():
+    sent = ("Accept", "Accept-Encoding", "Accept-Language", "Cache-Control", "Connection", "Content-Type", "Cookie",
+            "DNT", "If-None-Match", "Pragma", "Priority", "Referer", "Sec-CH-UA", "Sec-Fetch-Dest", "Sec-Fetch-Mode",
+            "Sec-GPC", "Upgrade-Insecure-Requests", "User-Agent", "X-Bookbot-CSRF", "X-Requested-With")
+    assert household({**GOOD, **dict.fromkeys(sent, "x")}, 5077, post=True) is None

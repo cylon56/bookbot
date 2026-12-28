@@ -1,12 +1,19 @@
-"""Open the books with no terminal skills: `bookbot fava` starts Fava and opens the browser, and `bookbot shortcut`
-writes three double-click launchers.
+"""Open the books with no terminal skills: `bookbot fava` starts Fava and opens the browser, `bookbot open` opens the
+books that run already or starts them, and `bookbot shortcut` writes three double-click launchers.
 
-  bookbot fava [--book ID] [--port 5077] [--no-browser] [--read-only] [--root DIR]
+  bookbot fava [--book ID] [--port 5077] [--strict-port] [--no-browser] [--household | --read-only] [--root DIR]
       Start Fava for the book on 127.0.0.1 only (never another address), on the port (1024 to 65535) or the next free
       one, print where it is, and open the Dashboards page in the browser. Ctrl+C (or a SIGTERM) stops it, and Fava
       with it. A book with no transaction yet opens the main page of Fava: fava-dashboards (2.x) refuses a book with
-      no transaction ("no transactions found"), before the dashboards run. --read-only starts Fava with --read-only:
-      no change through Fava at all (its editor, and the Bookbot page, which then runs nothing).
+      no transaction ("no transactions found"), before the dashboards run. --strict-port: a port that is taken is an
+      error, and no other port is tried.
+      --household and --read-only serve one app from this process (bookbot.fava.household_wsgi): Fava, made read-only in
+      both, behind a wall, and the routes of bookbot at /_bookbot/. With --household the pages of bookbot can save,
+      after a preview. With --read-only nothing can: it is the one mode for a browser agent (SECURITY.md).
+  bookbot open [--book ID] [--port 5077] [--no-browser] [--root DIR]
+      Open the books in the browser. When a server of this books folder runs on the port, open it. When nothing answers
+      there, start `bookbot fava --household --strict-port` in the background, wait until it answers, and open it. When
+      another program or another books folder has the port, say so and start nothing.
   bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--replace] [--no-dry-run]
                    [--root DIR] [--json]
       Three launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
@@ -20,13 +27,15 @@ writes three double-click launchers.
 The launchers start Claude Code as a person would in a terminal: they never pass a flag that skips its questions
 (no --dangerously-skip-permissions, no --permission-mode). A path with a control character (a new line, a tab) is
 refused, so a launcher can never run a second command; on Windows a `"`, `%` or `^` is refused too, and the .cmd
-file turns delayed expansion off (`!` stays a plain character). This module opens the browser only from `bookbot fava`, a
-command that the person runs: the MCP server never does.
+file turns delayed expansion off (`!` stays a plain character). This module opens the browser only from `bookbot fava`
+and `bookbot open`, commands that the person runs: the MCP server never does.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
+import importlib.util
 import json
 import os
 import re
@@ -35,9 +44,11 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.request
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
@@ -46,6 +57,12 @@ HOST = "127.0.0.1"  # Fava listens here only.
 PORT = 5077
 PORTS_TRIED = 20  # The port and the next ones, until one is free.
 WAIT = 20.0  # Seconds to wait for Fava to listen before the browser opens anyway.
+OPEN_WAIT = 90.0  # Seconds that `bookbot open` waits for its new server: the first start can check and save new pages.
+LOG_ENV = "BOOKBOT_SERVER_LOG"  # 1: the server writes its log to the file, as with no terminal (bookbot open sets it).
+SILENT = {"silent": True}  # What ask_health says of a port that takes a connection and does not answer in time.
+SILENT_WAIT = 20.0  # Seconds until `bookbot open` takes such a port for another program: a server of bookbot may start.
+NO_FAVA = ("Fava is not installed. Install bookbot with the fava extra: uv tool install 'bookbot-ledger[fava,mcp]' "
+           "(see the README of bookbot), then try again.")
 EMPTY = "No transactions yet — import your first statement to see your dashboards."
 PLATFORMS = ("darwin", "linux", "win32")
 MARKER = "Written by `bookbot shortcut`"  # In each launcher: --replace overwrites only a file that holds it.
@@ -61,6 +78,10 @@ class LaunchError(Exception):
 
 
 # bookbot fava
+
+
+# The first parts of an address that Fava and bookbot use themselves: a book cannot have one of them as its address.
+RESERVED_SLUGS = frozenset({"static", "jump", "toggle", "_bookbot"})
 
 
 def slugify(text: str) -> str:
@@ -80,6 +101,27 @@ def free_port(start: int, taken: Callable[[int], bool] | None = None) -> int:
             return port
     raise LaunchError(f"the ports {start} to {start + PORTS_TRIED - 1} are all taken. Close another Fava, or give "
                       "--port with another number")
+
+
+def in_use(port: int) -> bool:
+    """True when a program has the port of 127.0.0.1. The old connections of a server that ended just now do not count:
+    a new server can take the port at once (household_wsgi.HouseholdServer binds in the same way)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if sys.platform != "win32":  # There this option would share the port of a running program.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((HOST, port))
+        except OSError:
+            return True
+    return _listening(port)
+
+
+def one_port(port: int, taken: Callable[[int], bool] = in_use) -> int:
+    """--strict-port: this port, or a LaunchError that names it."""
+    if taken(port):
+        raise LaunchError(f"the port {port} is taken. Close the program that uses it, or give --port with another "
+                          "number")
+    return port
 
 
 def fava_command(which: Callable[[str], str | None] = shutil.which, executable: str | None = None) -> str | None:
@@ -122,8 +164,14 @@ def pick_book(root: Path | str, book: str = ""):
 
 
 def fava_plan(root: Path | str, book: str = "", port: int = PORT, *, taken: Callable[[int], bool] | None = None,
-              fava: str | None = None, browser: bool = True, read_only: bool = False) -> dict:
-    """What `bookbot fava` runs, as data: the command, the port, the URL to open and the message. Starts nothing."""
+              fava: str | None = None, browser: bool = True, read_only: bool = False, household: bool = False,
+              strict_port: bool = False) -> dict:
+    """What `bookbot fava` runs, as data: the command, the port, the URL to open and the message. Starts nothing.
+    mode: "" for a Fava of its own (`command` starts it), else the mode of the app that this process serves (then there
+    is no command, and "/" leads to the first page of the preferences)."""
+    if household and read_only:
+        raise LaunchError("give --household or --read-only, not both")
+    mode = "household" if household else "read-only" if read_only else ""
     if not PORTS[0] <= port <= PORTS[1]:
         raise LaunchError(f"--port is a number from {PORTS[0]} to {PORTS[1]}, not {port}")
     b = pick_book(root, book)
@@ -133,12 +181,16 @@ def fava_plan(root: Path | str, book: str = "", port: int = PORT, *, taken: Call
     text = main.read_text(encoding="utf-8", errors="replace")
     found = TITLE.search(text)
     slug = urllib.parse.quote(slugify(found.group(1))) if found else ""  # A title with é or a space: a safe URL.
-    chosen = free_port(port, taken)
+    if taken is None and (mode or strict_port):
+        taken = in_use
+    chosen = one_port(port, taken or in_use) if strict_port else free_port(port, taken)
     base = f"http://{HOST}:{chosen}/"
     empty = not has_transactions(b.ledger_path, main.parent)
     page = base + (f"{slug}/" if slug else "")
     if slug and not empty and DASHBOARDS_LINE.search(text):
         page = f"{base}{slug}/extension/FavaDashboards/"
+    if mode:
+        page = base
     lines = [f"Opening your books in your browser at {page}" if browser else f"Your books are at {page}"]
     if chosen != port:
         lines.append(f"(The port {port} is taken, so this Fava uses {chosen}.)")
@@ -147,9 +199,10 @@ def fava_plan(root: Path | str, book: str = "", port: int = PORT, *, taken: Call
     lines.append("Press Ctrl+C when you're done.")
     if read_only:
         lines.insert(-1, "Read-only: nothing can change through Fava (its editor and the Bookbot page are off).")
-    command = [fava, "--host", HOST, "--port", str(chosen), *(["--read-only"] if read_only else []), str(main)] \
-        if fava else []
-    return {"ok": True, "book": b.id, "main": str(main), "port": chosen, "url": page, "empty": empty,
+    if household:
+        lines.insert(-1, f"If a page does not work, open {base}_bookbot/help")
+    command = [fava, "--host", HOST, "--port", str(chosen), str(main)] if fava and not mode else []
+    return {"ok": True, "book": b.id, "main": str(main), "port": chosen, "url": page, "empty": empty, "mode": mode,
             "command": command, "message": "\n".join(lines)}
 
 
@@ -165,15 +218,19 @@ def _listening(port: int) -> bool:
 
 def fava_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Popen,
               opener: Callable[[str], object] = webbrowser.open, listening: Callable[[int], bool] = _listening,
-              fava: str | None = None) -> int:
-    """`bookbot fava`. popen, opener, listening and fava: for a test."""
+              fava: str | None = None, serve: Callable[..., int] | None = None) -> int:
+    """`bookbot fava`. popen, opener, listening, fava and serve: for a test."""
     ap = argparse.ArgumentParser(prog="bookbot fava", allow_abbrev=False, description=__doc__.splitlines()[0])
     ap.add_argument("--book", default="", help="the book id (default: the only book of books.yaml)")
     ap.add_argument("--port", type=int, default=PORT, help=f"the port to try first, {PORTS[0]} to {PORTS[1]} "
                     "(default: %(default)s)")
+    ap.add_argument("--strict-port", action="store_true", help="a port that is taken is an error: try no other port")
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
-    ap.add_argument("--read-only", action="store_true", help="start Fava with --read-only: no change through Fava "
-                    "(its editor and the Bookbot page are off)")
+    modes = ap.add_mutually_exclusive_group()
+    modes.add_argument("--household", action="store_true", help="the pages of bookbot can save, after a preview. Fava "
+                       "itself is read-only")
+    modes.add_argument("--read-only", action="store_true", help="no change through Fava or bookbot at all (its editor "
+                       "and the Bookbot page are off): the mode for a browser agent")
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     args = ap.parse_args(argv)
     from bookbot.config import ConfigError, find_root
@@ -181,14 +238,15 @@ def fava_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Pop
     try:
         root = Path(args.root).expanduser() if args.root else find_root()
         plan = fava_plan(root, args.book, args.port, fava=fava or fava_command(), browser=not args.no_browser,
-                         read_only=args.read_only)
+                         read_only=args.read_only, household=args.household, strict_port=args.strict_port)
+        if plan["mode"]:
+            return (serve or serve_app)(root, plan, args.port, strict_port=args.strict_port,
+                                        opener=None if args.no_browser else opener)
     except (LaunchError, ConfigError, FileNotFoundError, OSError) as e:
         print(f"bookbot fava: {e}", file=sys.stderr)
         return 2
     if not plan["command"]:
-        print("bookbot fava: Fava is not installed. Install bookbot with the fava extra: "
-              "uv tool install 'bookbot-ledger[fava,mcp]' (see the README of bookbot), then try again.",
-              file=sys.stderr)
+        print(f"bookbot fava: {NO_FAVA}", file=sys.stderr)
         return 2
     print(plan["message"], flush=True)
     process = popen(plan["command"])
@@ -230,6 +288,186 @@ def _stop(process) -> None:
         process.wait(timeout=10)
     except subprocess.TimeoutExpired:
         process.kill()
+
+
+# bookbot fava --household and --read-only: the app of bookbot, in this process
+
+
+def serve_app(root: Path | str, plan: dict, first_port: int, *, strict_port: bool = False,
+              opener: Callable[[str], object] | None = None, started: Callable[[object], None] | None = None) -> int:
+    """Serve bookbot.fava.household_wsgi until Ctrl+C or a SIGTERM. started: for a test, called with the server when it
+    listens. LaunchError when no port is free or Fava is not installed: then nothing listens."""
+    try:
+        import fava.application  # noqa: F401
+
+        from bookbot.fava import household_wsgi
+    except ImportError as e:
+        raise LaunchError(NO_FAVA) from e
+    from bookbot.config import load_books
+    from bookbot.write.lock import held_names
+
+    household = plan["mode"] == "household"
+    folder = load_books(root).root
+    to_file = household_wsgi.give_streams() or os.environ.get(LOG_ENV) == "1"
+    state = folder / load_books(root).names.lock_dir
+    # Read-only changes no file of the books folder at all, so it has no log file there, also with no terminal.
+    household_wsgi.set_up_log(state if to_file and household else None)
+    for name in held_names(folder):  # This server is no child of a writer: it takes the ledger lock itself.
+        os.environ.pop(name, None)
+    port, server = plan["port"], None
+    while server is None:
+        app = household_wsgi.make_app(folder, plan["book"], port, plan["mode"])
+        try:
+            server = household_wsgi.make_server(app)
+        except OSError:  # Another program took the port since the plan.
+            if strict_port or port + 1 >= min(first_port + PORTS_TRIED, PORTS[1] + 1):
+                raise LaunchError(f"the port {port} is taken. Close the program that uses it, or give --port with "
+                                  "another number") from None
+            port = free_port(port + 1, in_use)
+    message = plan["message"].replace(f"{HOST}:{plan['port']}/", f"{HOST}:{port}/")
+    url = plan["url"].replace(f":{plan['port']}/", f":{port}/")
+    previous = None
+
+    def on_term(signum, frame):  # As Ctrl+C.
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError):  # Not the main thread.
+        previous = None
+    try:
+        if household:
+            from bookbot.dashboards.custom import upgrade_pages
+
+            app.house.clean_uploads()
+            app.house.upgrade = upgrade_pages(folder, plan["book"])
+        print(message, flush=True)
+        household_wsgi.log.info("started: bookbot %s, %s, port %s", household_wsgi.__version__, plan["mode"], port)
+        if started is not None:
+            started(server)
+        if opener is not None:  # The port listens already, so the page waits for its answer.
+            threading.Thread(target=opener, args=(url,), daemon=True).start()
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        if app.house.busy():  # The threads of the server end with Python: not in a write, and not in a job.
+            print("\nbookbot still saves a change. It ends when that is done.", flush=True)
+        app.house.close()
+        household_wsgi.log.info("stopped")
+        print("\nFava stopped. Your books are saved.", flush=True)
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+    return 0
+
+
+# bookbot open
+
+
+def ask_health(port: int, timeout: float = 3.0) -> dict | None:
+    """What answers at the port of 127.0.0.1: the health of a bookbot server, SILENT when nothing comes in time, {} for
+    anything else, and None when nothing listens. No proxy of the environment gets the request. No redirect is
+    followed."""
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    if not _listening(port):
+        return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(f"http://{HOST}:{port}/_bookbot/health", timeout=timeout) as answer:
+            data = json.loads(answer.read(64 * 1024).decode("utf-8"))
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        late = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        return dict(SILENT) if late else {}
+    return data if isinstance(data, dict) and data.get("app") == "bookbot" else {}
+
+
+def server_command(root: Path, book: str, port: int, executable: str | None = None) -> list[str]:
+    """The command of the background server. On Windows pythonw, so that no black window stays open. -P: no file of the
+    books folder can stand in for a module."""
+    python = Path(executable or sys.executable)
+    quiet = python.with_name("pythonw.exe")
+    if sys.platform == "win32" and quiet.is_file():
+        python = quiet
+    return [str(python), "-P", "-m", "bookbot", "fava", "--household", "--strict-port", "--no-browser", "--port",
+            str(port), "--root", str(root), "--book", book]
+
+
+def open_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Popen,
+              opener: Callable[[str], object] = webbrowser.open, health: Callable[[int], dict | None] = ask_health,
+              wait: float = OPEN_WAIT, sleep: Callable[[float], None] = time.sleep) -> int:
+    """`bookbot open`. popen, opener, health, wait and sleep: for a test."""
+    ap = argparse.ArgumentParser(prog="bookbot open", allow_abbrev=False, description="Open the books in the browser: "
+                                 "the ones that are open already, or a new server in the background.")
+    ap.add_argument("--book", default="", help="the book id (default: the only book of books.yaml)")
+    ap.add_argument("--port", type=int, default=PORT, help=f"the port, {PORTS[0]} to {PORTS[1]} (default: %(default)s)")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
+    args = ap.parse_args(argv)
+    from bookbot.config import ConfigError, find_root
+
+    def fail(why: object) -> int:
+        print(f"bookbot open: {why}", file=sys.stderr)
+        return 2
+
+    try:
+        if not PORTS[0] <= args.port <= PORTS[1]:
+            raise LaunchError(f"--port is a number from {PORTS[0]} to {PORTS[1]}, not {args.port}")
+        root = (Path(args.root).expanduser() if args.root else find_root()).resolve()
+        book = pick_book(root, args.book)
+        if not book.main_path.is_file():
+            raise LaunchError(f"the main file of the book {book.id} is not there: {book.main_path}")
+        if importlib.util.find_spec("fava") is None:
+            raise LaunchError(NO_FAVA)
+    except (LaunchError, ConfigError, FileNotFoundError, OSError) as e:
+        return fail(e)
+    from bookbot.fava.household_wsgi import folder_id
+
+    url = f"http://{HOST}:{args.port}/"
+    other = "Close it, or give --port with another number. Nothing was started"
+
+    def show(found: dict) -> int:
+        """The answer to a server on the port: 0 when it has these books (the browser opens), else 2."""
+        if not found or found == SILENT:
+            return fail(f"another program uses the port {args.port}. {other}")
+        if found.get("folder") != folder_id(root):
+            return fail(f"another books folder is open on the port {args.port}. {other}")
+        if found.get("book") != folder_id(root, book.id):
+            return fail(f"another book of this folder is open on the port {args.port}. {other}")
+        note = " They are open for reading only." if found.get("mode") == "read-only" else ""
+        print(f"Your books are open at {url}{note}", flush=True)
+        if not args.no_browser:
+            opener(url)
+        return 0
+
+    found = health(args.port)
+    end = time.monotonic() + min(wait, SILENT_WAIT)
+    while found == SILENT and time.monotonic() < end:
+        sleep(0.25)
+        found = health(args.port)
+    if found is not None:
+        return show(found)
+    from bookbot import platform
+
+    process = popen(server_command(root, book.id, args.port), cwd=str(root), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, LOG_ENV: "1"},
+                    **platform.detached_kwargs())
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        ended = process.poll() is not None  # Before the question: a server that lost the port to another one of these.
+        found = health(args.port)
+        if found and found != SILENT:
+            return show(found)
+        if ended:
+            return show(found) if found is not None else fail(
+                "the books did not open. Run `bookbot doctor`, or `bookbot fava --household` to see why")
+        sleep(0.25)
+    _stop(process)
+    return fail("the books did not open in time. Run `bookbot fava --household` to see why")
 
 
 # bookbot shortcut

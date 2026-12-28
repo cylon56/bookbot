@@ -18,12 +18,100 @@ fava --host 127.0.0.1 -p 5077 books/personal/main.beancount
 Or, in the books folder, `bookbot fava`: it starts Fava on `127.0.0.1` only (port 5077, or the next free one; a
 `--port` from 1024 to 65535), prints where, and opens the Dashboards page in your browser (`--no-browser` does not).
 Ctrl+C stops it, and Fava with it (a SIGTERM too). `--book ID` picks the book when books.yaml has more than one.
-`bookbot fava --read-only` starts Fava with its own `--read-only`: then nothing can change through Fava at all. That
+`bookbot fava --read-only` serves Fava read-only: then nothing can change through Fava at all. That
 turns off Fava's built-in editor (and its other ways to change a file) and the Bookbot page (its buttons run
-nothing, not even a dry run). `bookbot shortcut --no-dry-run` puts a double-click launcher for it on the Desktop
-(`docs/init.md`).
+nothing, not even a dry run). `--strict-port` makes a port that is taken an error: no other port is tried.
+`bookbot shortcut --no-dry-run` puts a double-click launcher for it on the Desktop (`docs/init.md`).
 
 <p align="center"><img src="img/dashboard-overview.png" alt="The Overview dashboard of the demo book: number cards, net worth by month, income and expenses, spending by category, the largest expenses" width="880"></p>
+
+## Open the books: `bookbot open` and `--household`
+
+```
+bookbot open                                        # open your books in the browser, and start them if needed
+bookbot fava --household                            # the same server, in this terminal
+bookbot fava --read-only --port 5078 --strict-port  # a server that cannot save, for a browser agent
+```
+
+With `--household`, the pages of bookbot can save. You see a preview in plain words, and you click. Fava itself is
+read-only. With `--read-only`, nothing can save. Both serve Fava and the routes of bookbot (`/_bookbot/`) from one
+process, on `127.0.0.1` only. `SECURITY.md` says what protects a save, and what does not.
+
+`bookbot open` first asks the port (5077, or `--port`) who is there:
+
+- Your books: it opens them in the browser.
+- Nothing: it starts `bookbot fava --household` in the background, waits until it answers, and opens the browser. The
+  server runs until you end it or restart the computer. Its log is `.ingest/household.log` (at most 1 MB, and one older
+  copy).
+- Another program, or another books folder: it says so and starts nothing.
+
+**The first page.** `http://127.0.0.1:5077/` leads to the page that `dashboard-prefs.yaml` names (`view.home`), or to
+Overview. The address of a book in Fava is its title. After a change of the title, an old bookmark still leads to the
+same page. A title that is an address of Fava itself, such as "Static", gives `/book-static/`.
+
+**When a page does not work**, open `http://127.0.0.1:5077/_bookbot/help`. bookbot makes this page itself, with no
+dashboards and no Fava. It opens also when the pages, the settings or the books are broken. It says how your books are,
+undoes the last change, and puts the standard pages back.
+
+### The sidebar and the first page of Fava
+
+`bookbot init` writes these lines into the main file, so that Fava opens the dashboards first and has a link to each
+page in its sidebar. For a book that you have already, add them yourself. In place of `/home/`, write the part of the
+address that Fava has for your book (its title in lower case, with `-` for each space):
+
+```beancount
+2026-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"
+2026-01-01 custom "fava-sidebar-link" "Overview" "/home/extension/FavaDashboards/?dashboard=overview"
+2026-01-01 custom "fava-sidebar-link" "Net worth" "/home/extension/FavaDashboards/?dashboard=net-worth"
+2026-01-01 custom "fava-sidebar-link" "Spending" "/home/extension/FavaDashboards/?dashboard=spending"
+2026-01-01 custom "fava-sidebar-link" "Income, expenses" "/home/extension/FavaDashboards/?dashboard=income-and-expenses"
+2026-01-01 custom "fava-sidebar-link" "Cash and cards" "/home/extension/FavaDashboards/?dashboard=cash-and-cards"
+2026-01-01 custom "fava-sidebar-link" "Review" "/home/extension/FavaDashboards/?dashboard=review"
+```
+
+Then run `bookbot check.all`. The links do not follow a change of the title in plain `bookbot fava`. With `--household`
+and `--read-only` they do.
+
+## The settings: `dashboard-prefs.yaml`
+
+This file is next to `dashboards.tsx`. It says how the dashboards look. It changes no entry of the books.
+`bookbot init --household` writes one with these groups: Home, Food, Getting around, Health, Fun, Bills, Everything
+else. A book with no such file has the defaults below.
+
+```yaml
+version: 1
+view: {home: overview, simple: true, spending_includes_taxes: true}
+accounts: []          # account, name, order, hidden
+categories: []        # account, name, group
+groups: []            # id, name, color
+mixed_stores: []      # stores that sell many kinds of things: no automatic suggestion
+cash: {account: Assets:Cash, untracked: Expenses:Cash:Untracked}
+automation: {morning_check: false, time: "07:00"}
+```
+
+| Key | What it is |
+|---|---|
+| `version` | The version of the form of this file: 1. |
+| `view.home` | The id of the first page: a starter page (`overview`, `net-worth`, `spending`, `income-and-expenses`, `cash-and-cards`, `review`) or a custom page. An id that no page has gives Overview. |
+| `view.simple` | `true`: the pages show the simple view. |
+| `view.spending_includes_taxes` | `true`: taxes count as spending. |
+| `accounts` | For a bank, card or cash `account`: its `name` to show, its `order` (a whole number, 0 first), and `hidden: true` to leave it out. |
+| `categories` | For an Expenses or Income `account`: its `name` to show, and the id of its `group`. |
+| `groups` | An `id` (lowercase letters, digits and `-`), a `name`, and a `color`: `blue`, `orange`, `green`, `red`, `teal`, `yellow`, `purple`, `pink`, `brown` or `gray`. |
+| `mixed_stores` | Names of stores that sell many kinds of things. bookbot suggests no category for them. |
+| `cash.account` | The account of the cash in your wallet. |
+| `cash.untracked` | The category for cash that you do not remember. |
+| `automation.morning_check` | `true`: the bank check in the morning is on. It is off by default. |
+| `automation.time` | The time of that check, such as `"07:00"`. |
+
+- A category that no group names is in the group "Everything else".
+- A name is one line of text, at most 60 characters. HTML, CSS (such as `margin: 0px` or `fill: red`) and a color
+  value such as `#ff0000` are refused. "Kids: school" and "Flat #204" are fine.
+- A file that bookbot cannot read, or one of a newer version, does not stop the pages: they use the defaults and show a
+  banner. bookbot never writes over such a file. A key that is there two times, a key above with nothing after it, a
+  file that says only `null`, and a file of more than 256 KB count as such a file too. An empty file is fine.
+- bookbot keeps a key that it does not know, but it does not use it. A save writes the file in a fixed form, so a
+  comment does not stay.
 
 ## The pages
 
@@ -142,16 +230,18 @@ var CUSTOM_DASHBOARDS_JSON = "[]";
 
 which gets the pages as one JSON string (every character that could end the string or the script is escaped). The
 custom-page code of the starter dashboards (`src/pages/custom.tsx`) reads it and checks it again. No other line of
-the file changes, so your own edits stay. A `dashboards.tsx` from before this slot (bookbot 0.5) is never changed:
-the yaml is saved and a warning says what to do. To add the slot, keep a copy of your file, then copy the starter
-bundle of this bookbot (`bookbot/starter/dashboards/dashboards.tsx`) over it and save the page again; or bring
-`src/pages/custom.tsx` and the `customPages()` line of `src/pages/index.tsx` into your own sources and build again.
+the file changes, so your own edits stay. `dashboards.save` never changes a `dashboards.tsx` from before this slot
+(bookbot 0.5): the yaml is saved and a warning says what to do. To add the slot, keep a copy of your file, then copy
+the starter bundle of this bookbot (`bookbot/starter/dashboards/dashboards.tsx`) over it and save the page again; or
+bring `src/pages/custom.tsx` and the `customPages()` line of `src/pages/index.tsx` into your own sources and build
+again.
 `changes.undo` does not undo a change of `dashboards.tsx` (it undoes data only): remove a page with
 `dashboards.remove`.
 
 ## Change them
 
-The file in your book is yours: `bookbot init` writes it once and never again. Two ways to change it:
+The file in your book is yours: `bookbot init` writes it once, and bookbot never replaces a file that you edited without
+asking you. Two ways to change it:
 
 1. Edit `books/<name>/dashboards.tsx` itself. It is one file for fava-dashboards 2.x: a kit (colors, formats,
    queries) first, then one block for each page, then the list of pages at the end. Fava reads it again when you
@@ -177,8 +267,21 @@ python -m bookbot.dashboards.render --book books/personal/main.beancount
 
 ### Refresh the pages after an update of bookbot
 
-A new version of bookbot does not change the `dashboards.tsx` of a book that is there already: the book keeps its own
-copy. To get the newer pages:
+The header of `dashboards.tsx` has the version of bookbot and a hash of the rest of the file. So bookbot knows if you
+edited it. A custom page is not an edit.
+
+- **You did not edit the file.** The next start of `bookbot fava --household` (or `bookbot open`) replaces it with the
+  pages of the new version, in one commit of its own, with your custom pages. This works for the files of bookbot
+  0.5.0, 0.6.0 and 0.6.1 too. bookbot leaves the old file when the books folder has other changes that are not
+  committed, when another program holds the ledger lock, or when the checks fail. The help page then says why.
+- **You edited the file.** bookbot leaves it. "Use the standard pages" on the help page replaces it, after a preview.
+  Your edits go away, and Undo brings them back, byte for byte, also when you did not commit them (git keeps them under
+  `refs/bookbot/pages/` in this folder). When other files have changes that are not committed, when git has a staged
+  version of the pages that is not the one in the folder, or when the checks fail, nothing changes and the help page
+  says why.
+- **You took an update of the pages back.** The older pages stay until you choose "Use the standard pages".
+
+To get the newer pages with no household server:
 
 1. Commit the books folder, so that you can go back. If you edited `dashboards.tsx` by hand, keep a copy: step 2
    replaces those edits, and you bring them back yourself.

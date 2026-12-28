@@ -189,6 +189,81 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
   `BOOKBOT_FAVA_WRITES=0` turns the writes off for one Fava process, whatever `books.yaml` says. It cannot turn them
   on. With writes off, a dry run still works, and the operations list shows no confirmation word.
 
+## The household server
+
+`bookbot fava --household` lets the pages of bookbot save. `bookbot fava --read-only` lets nothing save. Both serve one
+app from one process, on `127.0.0.1` only: Fava behind a wall, and the routes of bookbot at `/_bookbot/`. Plain
+`bookbot fava`, with neither flag, starts Fava as before and has no `/_bookbot/`.
+
+A save on these pages is a click, after a preview in plain words. There is no word to type, so all of these hold
+together:
+
+- **Fava is read-only in both modes.** The app of Fava is made with `read_only=True`. In front of it, bookbot refuses
+  each request that is not a GET with HTTP 403, and also a GET of the editor, the import page, the text of the source
+  files and the importers, for each book. The path is decoded and normalized first, and Fava gets the path that was
+  checked.
+- **Who may ask.** `Host` must be exactly `127.0.0.1:<port>`, and there may be no header of a proxy. A POST also needs
+  an `Origin` that is exactly `http://127.0.0.1:<port>`, `Sec-Fetch-Site: same-origin`, the session cookie
+  `bookbot_<port>` (`HttpOnly`, `SameSite=Strict`), and the CSRF value of that session in a header. A session is in the
+  memory of the server: it ends with it, or after 12 hours with no request.
+- **No frame and no CORS.** Each answer has `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other page can
+  put a Save button under a click. A policy that Fava sets itself stays. No answer has a CORS header.
+- **A document is no page.** A document of the books that can hold a script (HTML, SVG, XML) is a download, with a
+  policy that takes its rights away (`sandbox`). Only PDF, plain text, CSV and pictures (PNG, JPEG, GIF, WebP) open in
+  the browser.
+- **A short list of actions.** Sort, change, split and add transactions, add an account or a rule, undo, and the
+  settings and the pages of the dashboards. Never a lock, a snapshot, a task, a plugin or `books.yaml`. The server sets
+  the repo, the book, the commit and the word of the operation. A request that names one of them is refused.
+- **One book, in one currency.** The server changes the book that it serves, and no other book of the repo. Undo takes
+  back the last change only when it is of that book alone. An entry with another currency, a cost or a price does not
+  change here, and no new one is made. That holds for an undo too: it looks at each entry that it takes away or brings
+  back. A book that names no currency, or more than one (`operating_currency`), gets no such change from the pages.
+- **Only the banks of bookbot.** A refresh takes a step with the connector `simplefin`, `csv`, `ofx` or `qif`, for the
+  served book. A command, and a connector of a plugin or of the repo, is not in the list and is never loaded for it. The
+  pages add no rule while `sources.yaml` names such a connector: the preview of a rule would load it.
+- **A refresh runs no command of `sources.yaml` and pushes nothing.** A click leaves out `preflight`, `checks`,
+  `pre_commit` and `push` of the pipeline; `bookbot pipeline.execute` in a terminal uses them. `check.all` runs, with
+  the command checks that `books.yaml` names, as before each save. The hooks of your git repo run too.
+- **The commit of a refresh has what its connector wrote, and the run log.** It has the exact versions that were
+  checked, and no other file, also when somebody saves or stages one in the meantime. A refresh does not start when
+  something is staged, or when its files have changes that are not committed. The log must be a log of the served book
+  alone, and the state folder must be apart from the books; else there is no refresh.
+- **A save is what the preview showed.** The id of a preview works one time, for 10 minutes, for one session. It is
+  bound to the action, the exact input, the last commit and a digest of the whole dry run. Before the write, the dry run
+  runs again under the ledger lock. When something changed, nothing is written. The preview names each account, amount
+  and day. What is too long to show in full is refused, never cut.
+- **Checks, one commit, undo.** A write runs `check.all`. When it fails, or git refuses the commit, each file goes back.
+  A write that works is one git commit, and the pages can undo it. A file that somebody else saves in the meantime is
+  not lost: it stays, or its copy is in `kept/` of the state folder.
+- **Errors and logs say little.** An error is a code and a fixed sentence: no path, no bank text, no traceback. The log
+  has the time, the route and the status. It has no address of a page, no query, no amount and no name.
+- **Files and secrets.** An uploaded bank file goes to `.ingest/uploads/` (not in git, mode 600) under a name that the
+  server makes; the name in the request is never a path. bookbot removes only files there that it made itself. It keeps
+  their names in `staged.json`, and it does not write over another file with that name. A SimpleFIN setup token is
+  claimed once, and the access URL goes to the credential store of the system. Neither is in an answer, an error, a log
+  or a file of the books. The server does not end between the claim and the store.
+- **Read-only is strict.** With `--read-only`, `/_bookbot/` answers GET only, gives no session and starts no job. No
+  request changes a file, and the server writes no log file, also when it has no terminal.
+
+**What the wall does not do.**
+
+- Another program that runs on this computer can reach the port. It can send each header that a browser sends, so it can
+  ask for a session, make a preview and save it. The wall stops web pages of other sites, not programs that run as you
+  (or, on a computer with more than one user, programs of another user). To stop them, do not run the household server
+  there: use `--read-only`, or no server.
+- A browser agent on the household port could click Save. It acts in your browser, so for bookbot it is you. A payee
+  or a description is text from outside, and it can hold an instruction for such an agent. Give an agent a server of
+  its own, on a second port, that cannot save:
+
+  ```
+  bookbot fava --read-only --port 5078 --strict-port
+  ```
+
+  Let the agent open that port only, never the household port. `--strict-port` makes sure that the server is on the
+  port that you gave.
+- An extension of your browser can read and change each page that you let it. bookbot cannot see that.
+- Each person and each program that reaches either port can read the books. There is no login.
+
 ## The static view and browser agents
 
 - **`bookbot view`** is a CLI-only read command (never an MCP tool and never a server). It writes one self-contained
@@ -199,6 +274,8 @@ The extension `bookbot.fava.ops_ext` gives the operations as HTTP endpoints and 
   and never point it at writable Fava (`bookbot fava` without `--read-only`). If you let a browser agent read your
   books, use a separate browser profile with no bank, email or password-manager sign-in, grant access to that single
   page only, and serve read-only (`bookbot fava --read-only`).
+  The household server (`bookbot fava --household`, `bookbot open`) can save with one click: never point a browser
+  agent at it. See "The household server" for the command with a second port.
 
 ## Finding records: hostile documents and connectors
 

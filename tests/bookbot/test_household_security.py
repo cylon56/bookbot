@@ -760,6 +760,25 @@ def test_the_server_over_a_socket(served):
     assert "accounts.add" in git(root, "log", "-1", "--format=%s")
 
 
+def test_a_bad_or_http_0_9_first_line_gets_a_status_line_and_the_headers_of_the_wall(served):
+    """The standard library writes no status line and no header while the version of a request is HTTP/0.9."""
+    port, root = served
+    host = b"Host: 127.0.0.1:%d\r\n" % port
+    old = b"GET /_bookbot/health HTTP/0.9\r\n" + host
+    bad = b"400 Bad Request"
+    for request, wanted in ((b"NONSENSE HTTP/1.1\r\n" + host + b"\r\n", bad), (b"POST /\r\n\r\n", bad),
+                            (b"GET /\r\n\r\n", bad), (b"GET /_bookbot/health\r\n\r\n", bad),
+                            (b"GET evil.example\r\n\r\n", bad), (old + b"\r\n", bad),
+                            (old + b"X: y\r\n" * 101 + b"\r\n", b"431 Request Header Fields Too Large")):
+        head, _, body = raw(port, request).partition(b"\r\n\r\n")
+        lines = head.split(b"\r\n")
+        assert lines[0] == b"HTTP/1.0 " + wanted, request[:40]
+        for header in (b"X-Frame-Options: DENY", b"Cache-Control: no-store",
+                       b"Content-Security-Policy: frame-ancestors 'none'"):
+            assert header in lines, (request[:40], header)
+        assert json.loads(body)["code"] == "not-allowed" and b"evil" not in body, request[:40]
+
+
 def test_the_server_listens_on_127_0_0_1_only(root):
     app = household_wsgi.make_app(root, "", free_port(), "household")
     server = household_wsgi.make_server(app)

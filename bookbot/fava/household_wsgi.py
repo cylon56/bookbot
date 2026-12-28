@@ -599,7 +599,8 @@ class _Request(WSGIRequestHandler):
             return
         if not self.raw_requestline or not self.parse_request():  # parse_request sent the error itself.
             return
-        if not self.path.startswith("/"):  # An address with a host in it is for a proxy.
+        # An answer to HTTP/0.9 has no headers, so the app gets no such request. An address with a host is for a proxy.
+        if self.request_version == "HTTP/0.9" or not self.path.startswith("/"):
             self.send_error(400)
             return
         answer = _Answer(self.rfile, cast("IO[bytes]", self.wfile), _Nothing(), self.get_environ(), multithread=True)
@@ -610,6 +611,7 @@ class _Request(WSGIRequestHandler):
         """An answer to a request that is not HTTP as it should be. It repeats nothing of the request."""
         log.info("a bad request: %s", int(code))
         body = json.dumps({"ok": False, "code": "not-allowed", "error": "This is no request that bookbot can read."})
+        self.request_version = self.protocol_version  # With "HTTP/0.9" the status line and headers are left out.
         self.send_response_only(code)
         for name, value in (*_safe_headers([("Content-Type", "application/json"), ("Cache-Control", "no-store")]),
                             ("Content-Length", str(len(body))), ("Connection", "close")):

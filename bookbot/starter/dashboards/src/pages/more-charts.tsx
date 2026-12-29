@@ -1,13 +1,18 @@
 // More charts: net worth, spending, and income and expenses, one after another. These were pages of their own once:
 // an old link to one of them leads here, to its part (MOVED in the kit, and `chart` in the address).
 import React from "react";
-import { MOVED, panel, setAddress, useAddress } from "@kit";
+import { MOVED, panel, setAddress, unless, useAddress } from "@kit";
+import { netWorthGuard } from "./accounts";
 import incomeAndExpenses from "./income-and-expenses";
 import netWorth from "./net-worth";
 import spending from "./spending";
 
+// The panels with a net worth in them show "Add your starting balances" until each account has one. The table of the
+// accounts has no net worth in it.
+const [worth, byMonth, ...others] = netWorth;
 const PARTS = [
-  { id: MOVED["net-worth"], name: "Net worth", panels: netWorth },
+  { id: MOVED["net-worth"], name: "Net worth",
+    panels: [unless(worth, netWorthGuard), unless(byMonth, netWorthGuard), ...others] },
   { id: MOVED.spending, name: "Spending", panels: spending },
   { id: MOVED["income-and-expenses"], name: "Income and expenses", panels: incomeAndExpenses },
 ];

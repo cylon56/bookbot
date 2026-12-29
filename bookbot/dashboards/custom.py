@@ -88,8 +88,8 @@ TABS = (
     ("overview", "Overview", "what came in, what went out, what is left and what waits, this month"),
     ("money-flow", "Money flow", "where the money of a month or a year came from, and where it went"),
     ("transactions", "Transactions", "every transaction, with a search and filters"),
-    ("review", "Review", "the lines that wait for a decision"),
-    ("cash-and-cards", "Cash and cards", "cash, cards and loans, and the date of the last entry of each"),
+    ("to-sort", "To sort", "the lines that wait for a decision, by store, to sort many in one save"),
+    ("accounts", "Accounts", "your bank accounts, your cash, your cards and loans, and your net worth"),
     ("more-charts", "More charts", "net worth, spending by category, and income and expenses by month"),
 )
 # Three pages of bookbot 0.6 are parts of More charts now. Their addresses still work: a bookmark, a link in the main
@@ -99,12 +99,15 @@ MOVED = (
     ("spending", "Spending", "a part of More charts: spending by category and month, and the largest expenses"),
     ("income-and-expenses", "Income and expenses", "a part of More charts: income, expenses and the savings rate"),
 )
-# Each address that leads to a page of bookbot. A new custom page may not take one of these ids or names.
-STARTER = (*TABS, *MOVED)
+# Two pages of bookbot 0.6 have another name now: old address -> the page (src/pages/index.tsx RENAMED). A bookmark, a
+# link in the main file and `view.home` lead to the page as it is called now.
+RENAMED = {"review": "to-sort", "cash-and-cards": "accounts"}
+STARTER = (*TABS, *MOVED)  # Each page and part that has a link of its own in the sidebar of a new book.
 # The starter pages that bookbot 0.6 did not have. A custom page of that time can have one of these ids or names. It
 # still loads, with " (custom)" after its name (free_name), and only a new page like that is refused (_save_plan).
-NEW_STARTER = frozenset({"money-flow", "transactions", "more-charts"})
-RESERVED_IDS = frozenset({p[0] for p in STARTER} | {"data", "custom", "index", "kit"})
+NEW_STARTER = frozenset({"money-flow", "transactions", "to-sort", "accounts", "more-charts"})
+# A new custom page may not take the id or the name of an address that leads to a page of bookbot.
+RESERVED_IDS = frozenset({p[0] for p in STARTER} | set(RENAMED) | {"data", "custom", "index", "kit"})
 
 
 def fava_slug(name: str) -> str:
@@ -115,7 +118,7 @@ def fava_slug(name: str) -> str:
     return re.sub(r"-{2,}", "_", out).lower()
 
 
-RESERVED_SLUGS = frozenset(fava_slug(p[1]) for p in STARTER)
+RESERVED_SLUGS = frozenset({fava_slug(p[1]) for p in STARTER} | set(RENAMED))
 
 
 def free_name(name: str, taken: set[str]) -> str:

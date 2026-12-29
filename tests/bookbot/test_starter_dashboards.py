@@ -206,7 +206,7 @@ def test_two_postings_of_one_transaction_are_two_rows_and_open_the_right_entry(t
     ids = {e.payee: hash_entry(e) for e in entries if isinstance(e, data.Transaction)}
     market, shop = ids["Corner Market"], ids["Mystery Shop"]
     names = ("Overview / Largest expenses this month", "More charts / The largest expenses of the month",
-             "Food page / Top", "Review / The waiting lines", "Transactions / All transactions")
+             "Food page / Top", "To sort / The lines that wait for you", "Transactions / All transactions")
     out = _panels(tmp_path, root, open=[n.split(" / ")[1] for n in names])["out"]
 
     def seen(name, *entries):
@@ -255,8 +255,10 @@ def test_every_page_of_a_book_with_no_transaction_is_calm(tmp_path, household):
         "More charts / Spending at a glance": first,
         "More charts / Spending by category, last 12 months": "No spending yet.",
         "More charts / Month by month": "No income or expenses yet.",
-        "Cash and cards / Cash accounts": "No USD account with a balance yet.",
-        "Review / The waiting lines": "Nothing waits. A line shows up here when bookbot does not know its category.",
+        "Accounts / Bank accounts and cash": "No USD account with a balance yet.",
+        "Accounts / Cards and loans": "Nothing owed.", "Accounts / Net worth": "No balances yet.",
+        "To sort / The lines that wait for you": "Nothing waits. A line shows up here when bookbot does not know its "
+                                                 "category.",
     }.items():
         assert re.search(sentence, said[name]), (name, said[name])
     assert {name.split(" / ")[0] for name in out} == set(NAMES)
@@ -393,7 +395,7 @@ def test_no_name_is_ever_markup_or_a_style():
                                       "wide(c)", "size"}
     theme = code["kit/theme.tsx"]
     assert "Object.hasOwn(THEME.GROUPS, name) ? THEME.GROUPS[name] : THEME.GROUPS.gray" in theme
-    assert "color: groupColor(g.color)" in code["kit/tx-modal.tsx"] and "color: groupColor(g.color)" in code[
+    assert "color: groupColor(g.color)" in code["kit/category-picker.tsx"] and "color: groupColor(g.color)" in code[
         "pages/money-flow.tsx"]
 
 
@@ -402,6 +404,7 @@ def test_only_the_store_talks_to_bookbot():
     assert [name for name, text in code.items() if "_bookbot" in text] == ["kit/store.tsx"]
     assert [name for name, text in code.items() if re.search(r"\bfetch\(", text)] == ["kit/store.tsx"]
     assert "commit: true" not in code["kit/tx-modal.tsx"] and "was: {" in code["kit/tx-modal.tsx"]
+    assert not any("commit: true" in text for text in code.values()) and "was: {" in code["pages/to-sort.tsx"]
 
 
 BOOKS = {
@@ -496,7 +499,8 @@ def test_the_simple_view_links_to_no_accounting_page(pages, tmp_path, simple):
     try:
         base = f"{fava.base}/{fava.slugs({'personal': main})['personal']}"
         got = pages.run(PANELS, base, answers=driver.answers_of(root, simple=simple), open=[
-            "Largest expenses this month", "Cash accounts", "The waiting lines", "Accounts now and 12 months ago"])
+            "Largest expenses this month", "Bank accounts and cash", "The lines that wait for you",
+            "Accounts now and 12 months ago"])
     finally:
         fava.stop()
     links = [link for panel in got["out"].values() for link in [*panel["links"], *panel["hrefs"]]]

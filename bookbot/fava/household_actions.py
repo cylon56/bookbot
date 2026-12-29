@@ -78,6 +78,8 @@ PREVIEW_SECONDS = 10 * 60
 PREVIEWS_MAX = 200
 FRESH_NS = 2 * 10**9  # A file with a change this new is read again for the next answer.
 PAGE = 50  # The lines of one page of `waiting`.
+SURE_TIMES = 3  # A store with this many earlier lines, all in one category, has a suggestion that can be accepted.
+MEET_DAYS = 10  # The two sides of a payment between two accounts of the household are at most this far apart.
 SENTENCE_MAX = 500  # A longer one goes on in the next line.
 SENTENCES_MAX = 2000  # A change that needs more lines than a person can look through is refused, never cut.
 UPLOAD_TYPES = ("csv", "ofx", "qfx", "qbo", "qif")
@@ -141,6 +143,9 @@ SHORT_FORMS = ("The list of your banks and files (sources.yaml) uses the short f
 RULES_SHORT_FORMS = ("The file with the rules for new lines uses the short forms & and * of YAML. This page does not "
                      "read them, so nothing was changed.")
 RULES_UNREAD = "The file with the rules for new lines could not be read, so nothing was changed."
+MAPPINGS_SHORT_FORMS = ("The file that says where the lines of your banks go (mappings.yaml) uses the short forms & "
+                        "and * of YAML. This page does not read them. Write each value in full.")
+MAPPINGS_UNREAD = "The file that says where the lines of your banks go (mappings.yaml) could not be read."
 ODD_PLACES = ("The settings of the refresh (sources.yaml) name a place for its log or its state that this page may not "
               "write to, so it does not run.")
 CHANGED_WHILE = ("A file of the books changed while the refresh ran, so the refresh saved nothing in the history. That "
@@ -253,6 +258,13 @@ def full_name(account: str) -> str:
 class Ready(str):
     """A line that is ready to show: its accounts have their names already, and the text of a person in it (a payee, a
     note) stays as it is, also when it looks like an account."""
+
+
+def change_detail(subject: str) -> str:
+    """What a save of many things did, from the subject that bookbot gave its commit: "changed 2 entries and added 1
+    rule". "" for any other change."""
+    found = re.search(r"(?:^|: |\")bookbot (?:plan\.apply|cash\.add): ([a-z0-9 ,]+)\"*$", subject)
+    return found.group(1) if found else ""
 
 
 def shown_names(names: dict[str, str]) -> Callable[[str], str]:
@@ -589,10 +601,27 @@ def bank_pipeline(root: Path) -> Pipeline | None:
                 raise ValueError("two steps have one id")
             # What a step needs is no part of a refresh of that step alone.
             raw["steps"] = [{k: v for k, v in s.items() if k != "needs"} for s in banks]
+            plain_mappings(root, banks)
         return Pipeline.model_validate(raw, context={"root": root})
     except (ValueError, TypeError, OSError, RecursionError, yaml.YAMLError):
         pass
     raise Refusal("check-failed", "The list of your banks and files could not be read.")
+
+
+def plain_mappings(root: Path, steps: Iterable[dict]) -> None:
+    """Refusal when the mappings file of one of these steps has an anchor or an alias, or is not YAML. check_options
+    reads it with a loader that takes aliases, and goes through all of it, so no step is checked before this. A path
+    that leads out of the books folder is not opened: check_options refuses it."""
+    options = [s["options"] for s in steps if isinstance(s.get("options"), dict)]
+    for name in dict.fromkeys(o["mappings"] for o in options if isinstance(o.get("mappings"), str)):
+        try:
+            path = (root / name).resolve()
+            if path.is_relative_to(root.resolve()) and path.is_file():
+                plain_yaml(path.read_text(encoding="utf-8"))
+        except ShortForm:
+            raise Refusal("check-failed", MAPPINGS_SHORT_FORMS) from None
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            raise Refusal("check-failed", MAPPINGS_UNREAD) from None
 
 
 def step_digest(pipeline: Pipeline, step: Step) -> str:
@@ -764,6 +793,19 @@ def store_key(text: str) -> str:
 
     words = [w for w in exact_key(text).split() if not any(c.isdigit() for c in w)]
     return " ".join(words) or exact_key(text)
+
+
+@dataclass
+class _Store:
+    """How the lines of one store were sorted before."""
+
+    seen: dict[str, list] = field(default_factory=dict)  # Category or transfer account -> [how often, the last day].
+    lines: int = 0  # The lines that are sorted, also one that went to an account of another kind.
+
+    def rows(self, names: dict[str, str]) -> list[dict]:
+        """The most frequent one first."""
+        return [{"account": a, "name": names.get(a) or prefs.plain_name(a), "count": n, "last": day.isoformat()}
+                for a, (n, day) in sorted(self.seen.items(), key=lambda x: (-x[1][0], -x[1][1].toordinal(), x[0]))]
 
 
 class _OneStep(Pipeline):
@@ -997,6 +1039,8 @@ class Household:
         self._files = threading.Lock()  # For the list of the staged files.
         self._loading = threading.Lock()
         self._loaded: tuple[tuple, Ledger] | None = None
+        self._sorted: tuple[Ledger, dict[str, _Store]] | None = None  # The stores of the ledger that was loaded last.
+        self._made: set[str] = set()  # The commits that the pages of this server made.
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # A `git status` for a GET does not write .git/index, whatever was set.
 
     # Reading
@@ -1028,7 +1072,8 @@ class Household:
             return ledger
 
     def _names(self, ledger: Ledger) -> dict[str, str]:
-        return prefs.display_names(sorted(ledger.opens), prefs.of_ledger(ledger).prefs)
+        settings = prefs.of_ledger(ledger).prefs  # A withdrawal can open the category of untracked cash: name it too.
+        return prefs.display_names(sorted({*ledger.opens, settings.cash.untracked}), settings)
 
     @staticmethod
     def _bank_text(e) -> str:
@@ -1054,7 +1099,7 @@ class Household:
 
         return {"tx_id": ledger.tx_id(e), "import_id": str(meta.get("import-id") or ""),
                 "bank_payee": str(meta.get("bank-payee") or ""),
-                "bank_text": core.bank_text(e) if core.import_id_of(e) else "",
+                "bank_text": core.bank_text(e) if core.import_id_of(e) else "", "withdrawal": self._withdrawal(e, main),
                 "problem": self._why_not(ledger, e), "date": e.date.isoformat(), "flag": e.flag or "",
                 "payee": e.payee or "", "narration": e.narration or "", "waiting": core.waiting(e),
                 "locked": bool(ledger.locked(e.date)), "hint": str(meta.get("category") or ""),
@@ -1062,6 +1107,14 @@ class Household:
                 "currency": str(getattr(main.units, "currency", "") or "") if main is not None else "",
                 "postings": [named(p) for p in e.postings], "file": ledger.rel(meta.get("filename")),
                 "line": int(meta.get("lineno") or 0)}
+
+    @staticmethod
+    def _withdrawal(e, main) -> bool:
+        """True for cash that came out of a bank or card account, all of it to one place: the pages ask what became of
+        the cash."""
+        number = getattr(main.units, "number", None) if main is not None else None
+        return (isinstance(number, Decimal) and number < 0 and len(e.postings) == 2
+                and not core.is_transfer_target(main.account) and edit_ops.withdrawal(e))
 
     @staticmethod
     def _why_not(ledger: Ledger, e) -> str:
@@ -1115,14 +1168,93 @@ class Household:
         return {"ok": True, "entry": self._row(ledger, e, self._names(ledger))}
 
     def waiting(self, offset: int) -> dict:
+        """A page of the lines that wait, and for each store on it how its lines were sorted before."""
         ledger = self.ledger()
-        names = self._names(ledger)
+        names, settings = self._names(ledger), prefs.of_ledger(ledger).prefs
         lines = sorted((e for e in ledger.transactions() if core.waiting(e)),
                        key=lambda e: (e.date, str(e.meta.get("filename", "")), int(e.meta.get("lineno") or 0)))
         page = lines[offset:offset + PAGE]
         after = offset + len(page)
+        sides = self._sides(ledger)
+        items = [{**self._row(ledger, e, names), "store": store_key(self._bank_text(e)),
+                  "other_sides": self._other_sides(e, sides, names)} for e in page]
+        mixed = {store_key(s) for s in settings.mixed_stores}
         return {"ok": True, "total": len(lines), "offset": offset, "next_offset": after if after < len(lines) else None,
-                "items": [self._row(ledger, e, names) for e in page]}
+                "items": items, "stores": {key: self._suggestion(ledger, key, key in mixed, names)
+                                           for key in {i["store"] for i in items}}}
+
+    def _suggestion(self, ledger: Ledger, key: str, mixed: bool, names: dict[str, str]) -> dict:
+        """What the earlier lines of a store say about the next one. account: "" when they say nothing. sure: at least
+        SURE_TIMES earlier lines, all in one category, and not a store that sells many kinds of things."""
+        store = self._stores(ledger).get(key) if key else None
+        rows = store.rows(names) if store is not None and not mixed else []
+        top = rows[0] if rows and not ledger.inactive(rows[0]["account"], core.today()) else None
+        if store is None or top is None:
+            return {"account": "", "name": "", "count": 0, "times": 0, "sure": False, "mixed": mixed}
+        return {"account": top["account"], "name": top["name"], "count": top["count"], "times": store.lines,
+                "sure": top["count"] == store.lines >= SURE_TIMES and len(rows) == 1, "mixed": False}
+
+    def _stores(self, ledger: Ledger) -> dict[str, _Store]:
+        """store_key -> how its lines were sorted before, by what the bank wrote and by the name of now."""
+        if self._sorted is not None and self._sorted[0] is ledger:
+            return self._sorted[1]
+        out: dict[str, _Store] = {}
+        for e in ledger.transactions():
+            if core.waiting(e):
+                continue
+            paid = bank_side(e)  # Where the money came from says nothing about how the line was sorted.
+            went = {p.account for p in e.postings if p is not paid and (
+                p.account.startswith(core.CATEGORY) or core.is_transfer_target(p.account))}
+            for key in {store_key(self._bank_text(e)), store_key(e.payee or "")} - {""}:
+                store = out.setdefault(key, _Store())
+                store.lines += 1
+                for account in went:
+                    row = store.seen.setdefault(account, [0, e.date])
+                    row[0], row[1] = row[0] + 1, max(row[1], e.date)
+        self._sorted = (ledger, out)
+        return out
+
+    @staticmethod
+    def _sides(ledger: Ledger) -> dict[tuple[str, Decimal], list[tuple]]:
+        """(currency, amount) -> each line of one bank or card account with that amount that waits or that went to a
+        transfer account, as (account, the entry, the transfer account or ""): one side of a payment between two
+        accounts of the household."""
+        out: dict[tuple[str, Decimal], list[tuple]] = {}
+        for e in ledger.transactions():
+            own = [p for p in core.funding(e) if not core.is_transfer_target(p.account)]
+            via = next((p.account for p in e.postings if p.account.startswith(core.TRANSFERS)), "")
+            if len(own) != 1 or not (via or core.waiting(e)):
+                continue
+            number = getattr(own[0].units, "number", None)
+            if isinstance(number, Decimal) and number:
+                out.setdefault((own[0].units.currency, number), []).append((own[0].account, e, via))
+        return out
+
+    @staticmethod
+    def _other_sides(e, sides: dict[tuple[str, Decimal], list[tuple]], names: dict[str, str]) -> list[dict]:
+        """The other accounts of the household that have the other side of this line: the same amount the other way, at
+        most MEET_DAYS apart. A side that met another line of this account already is not free any more."""
+        main = bank_side(e)
+        number = getattr(main.units, "number", None) if main is not None else None
+        if main is None or not isinstance(number, Decimal) or core.is_transfer_target(main.account):
+            return []
+
+        def near(amount: Decimal) -> list[tuple]:
+            rows = sides.get((main.units.currency, amount), [])
+            return [x for x in rows if abs((x[1].date - e.date).days) <= MEET_DAYS]
+
+        met = sum(1 for account, x, via in near(number) if account == main.account and via and x is not e)
+        found: dict[str, list[tuple]] = {}
+        for account, x, via in near(-number):
+            if account != main.account:
+                found.setdefault(account, []).append((x, via))
+        out = []
+        for account, rows in sorted(found.items()):
+            if len(rows) > met:
+                x, via = min(rows, key=lambda r: (abs((r[0].date - e.date).days), r[0].date))
+                out.append({"account": account, "name": names.get(account) or prefs.plain_name(account),
+                            "date": x.date.isoformat(), "waiting": core.waiting(x), "via": via})
+        return out
 
     def categories(self) -> dict:
         ledger = self.ledger()
@@ -1132,7 +1264,19 @@ class Household:
         return {"ok": True, "categories": prefs.categories_of(accounts, settings), "groups": prefs.groups_of(settings),
                 "names": names,  # Of every account, also a closed one and a bank: the pages show old entries too.
                 "transfers": [{"account": a, "name": names[a]} for a in sorted(ledger.opens)
-                              if core.is_transfer_target(a) and not ledger.inactive(a, core.today())]}
+                              if core.is_transfer_target(a) and not ledger.inactive(a, core.today())],
+                "accounts": [{"account": a, "name": names[a],
+                              "kind": "card" if a.startswith("Liabilities:") else "bank"}
+                             for a in self._own_accounts(ledger)]}
+
+    @staticmethod
+    def _own_accounts(ledger: Ledger) -> list[str]:
+        """The bank and card accounts of the household that are open today and take its currency."""
+        home = ledger.currency()
+        return sorted({e.account for e in ledger.entries
+                       if isinstance(e, bc.Open) and e.account.startswith(core.FUNDING)
+                       and not core.is_transfer_target(e.account) and home in (e.currencies or [home])
+                       and not ledger.inactive(e.account, core.today())})
 
     def store_history(self, args: dict[str, str]) -> dict:
         """How the lines of one store were sorted before: the category, how often, and the last day."""
@@ -1142,18 +1286,8 @@ class Household:
             ledger, e = self.find(args)
             text = self._bank_text(e)
         settings, names, wanted = prefs.of_ledger(ledger).prefs, self._names(ledger), store_key(text)
-        seen: dict[str, list] = {}
-        for e in ledger.transactions():
-            if not wanted or core.waiting(e) or wanted not in (store_key(self._bank_text(e)), store_key(e.payee or "")):
-                continue
-            paid = bank_side(e)  # Where the money came from says nothing about how the line was sorted.
-            for account in {p.account for p in e.postings if p is not paid and (
-                    p.account.startswith(core.CATEGORY) or core.is_transfer_target(p.account))}:
-                row = seen.setdefault(account, [0, e.date])
-                row[0], row[1] = row[0] + 1, max(row[1], e.date)
-        rows = [{"account": a, "name": names.get(a) or prefs.plain_name(a), "count": n, "last": day.isoformat()}
-                for a, (n, day) in sorted(seen.items(), key=lambda x: (-x[1][0], -x[1][1].toordinal(), x[0]))]
-        return {"ok": True, "store": " ".join(text.split()), "history": rows,
+        store = self._stores(ledger).get(wanted, _Store())
+        return {"ok": True, "store": " ".join(text.split()), "history": store.rows(names),
                 "mixed": any(store_key(s) == wanted for s in settings.mixed_stores)}
 
     def pages(self, ledger: Ledger) -> list[custom.CustomPage]:
@@ -1216,6 +1350,8 @@ class Household:
             return {"ok": True, "changes": [], "can_undo": False}
         many = len(list(self.books)) > 1
 
+        other = "Changed another book"
+
         def words(commit: str, subject: str, names: list[str]) -> str:
             if not names and subject.startswith((custom.RESET, custom.UPGRADE, custom.UNDO)):
                 file = custom.pages_file_of(self.root, commit)
@@ -1223,10 +1359,14 @@ class Household:
                     return "Changed outside these pages: " + redact(" ".join(subject.split()))[:120]
                 names = [file]
             owners = set().union(*(self._owners(n) for n in names)) if many else set()
-            return "Changed another book" if owners and self.book.id not in owners else change_words(subject)
+            return other if owners and self.book.id not in owners else change_words(subject)
 
-        rows = [{"date": day, "what": words(commit, subject, names)}
+        # here: made by the pages of this server. An import, a command and a change from before its start are not.
+        rows = [{"date": day, "what": words(commit, subject, names), "detail": change_detail(subject), "commit": commit,
+                 "here": commit in self._made}
                 for commit, day, subject, names in log_with_files(self.root, limit)]
+        for row in rows:
+            row["detail"] = "" if row["what"] == other else row["detail"]
         return {"ok": True, "changes": rows, "can_undo": self.can_undo()}
 
     def _banks(self) -> tuple[Pipeline | None, list[Step]]:
@@ -1462,13 +1602,22 @@ class Household:
         if name == "pages.undo" and "expect" in data:  # changes.undo takes it, and the pages are taken back by it too.
             self._newest_is(data["expect"])
             data = {k: v for k, v in data.items() if k != "expect"}
-        spec = registry[name]
+        spec, given = registry[name], {}
+        if name in ("plan.apply", "cash.add"):  # Their sentences name accounts: with the names of the pages.
+            ledger = self.ledger()
+            shown, settings = shown_names(self._names(ledger)), prefs.of_ledger(ledger).prefs
+            # Not of a category that this plan makes: its name is saved in a step before, between two previews.
+            known = {*ledger.opens, settings.cash.untracked}
+            given = {account: shown(account) for account in prefs.given_names(settings) if account in known}
         fixed = {"root": str(self.root), "book": self.book.id, "commit": True, "trigger": "button", "dry_run": dry_run}
         full = {**data, **{k: v for k, v in fixed.items() if k in spec.input.model_fields}}
+        token = edit_ops.GIVEN_NAMES.set(given)
         try:
             return ops.call(name, full, surface="api", confirm="" if dry_run else spec.confirm, registry=registry)
         except ops.OpError as e:
             raise explain(str(e)) from None
+        finally:
+            edit_ops.GIVEN_NAMES.reset(token)
 
     def _rule_files(self) -> list[Path]:
         """The files with the rules of this book: the ones of books.yaml, and the one that a new rule goes to."""
@@ -1489,9 +1638,11 @@ class Household:
     @staticmethod
     def _failed(out: dict) -> Refusal:
         """The refusal for a result that is not ok."""
-        refused = [str(r.get("text", "")) for r in out.get("refused") or []]
+        refused = [(str(r.get("row", "")), explain(str(r.get("text", "")))) for r in out.get("refused") or []]
         if refused:  # plan.apply says it for each row: no check ran, and the first one is what the person must fix.
-            return explain(refused[0])
+            first = refused[0][1]
+            return Refusal(first.code, first.sentence, rows=[
+                {"row": row, "code": why.code, "error": why.sentence} for row, why in refused])
         said = " ".join([str(out.get("summary", "")), *map(str, out.get("problems") or [])])
         found = explain(said)
         return found if found.code in ("busy", "check-failed", "closed-period") else Refusal("check-failed")
@@ -1580,6 +1731,8 @@ class Household:
                         data = {**data, "before": out["before"]}
                     out = self._call(name, registry, data, dry_run=False)
                     self.writes += 1
+                    if out.get("committed"):
+                        self._made.add(gitfiles.head(self.root))
                     if not out.get("ok", True):
                         raise self._failed(out)
                     if registry is PAGE_OPS and name.startswith("pages."):

@@ -74,6 +74,16 @@ def test_the_demo_has_the_settings_of_the_dashboards_with_no_place_for_a_real_na
     assert rows["Expenses:Groceries"] == "food" and rows["Expenses:Gifts"] == "everything-else"
 
 
+def test_each_account_of_the_demo_has_a_starting_balance(tmp_path):
+    """So the pages of the demo show a net worth, and not the request to add the starting balances."""
+    used, started = set(), set()
+    for t in transactions(demo(tmp_path)):
+        own = {p.account for p in t.postings if p.account.startswith(("Assets:", "Liabilities:"))}
+        used |= own
+        started |= own if any(p.account == "Equity:Opening-Balances" for p in t.postings) else set()
+    assert used == started and len(used) == 4
+
+
 def test_the_same_last_day_gives_the_same_bytes_in_another_process(tmp_path):
     here = files_of(demo(tmp_path, name="a"))
     env = {**os.environ, "TZ": "Pacific/Kiritimati", "LC_ALL": "C", "LANG": "C"}

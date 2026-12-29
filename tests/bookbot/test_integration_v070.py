@@ -564,15 +564,77 @@ answer(out);
 
 
 @pytest.mark.node
+def test_an_entry_that_is_not_there_any_more_has_no_field(pages, root, served):
+    """An entry with no id of an import is found by its place and its words. After Undo they are other ones: the page
+    says so, and the fields for the entry of before are gone. When nobody answers, what was typed stays."""
+    got = pages.run(START + """
+const p = await open("oddfellow mercantile");
+await press(p, 0);
+await p.type("Name", "The odd shop");
+await p.press("Look it over");
+await p.press("Save");
+const q = await open("the odd shop");
+const fields = () => inDialog(q).filter((n) => ["input", "select"].includes(n.type)).length;
+p.leave();
+await press(q, 0);
+const out = { before: [fields(), q.has("Load the page again")] };
+page.hooks.before = () => { throw new TypeError("fetch failed"); };
+kit.saved();
+await q.settle();
+out.gone = [q.dialog().includes("The odd shop"), q.has("Load the page again")];
+page.hooks.before = null;
+await kit.session({ again: true });
+kit.saved();
+await q.settle();
+out.back = [fields(), q.has("Load the page again")];
+await q.press("Undo");
+out.after = [fields(), q.find("Look it over").length, q.has("The books changed after this page was loaded.")];
+await q.press("Load the page again");
+out.closed = q.dialog();
+answer(out);
+""", served.base, server=True)
+    assert got["before"][0] > 0 and got["before"][1] is False and got["gone"] == [True, False]
+    assert got["back"] == got["before"] and got["after"] == [0, 0, True] and got["closed"] == ""
+
+
+@pytest.mark.node
+def test_the_dialog_asks_what_became_of_cash_from_the_bank(pages, root, served):
+    got = pages.run(START + """
+const p = await open("atm withdrawal");
+await press(p, 0);
+const out = { asks: p.dialog() };
+await p.press("I don’t remember");
+await p.press("Look it over");
+out.preview = p.nodes().filter((n) => n.type === "li").map(textOf);
+await p.press("Go back");
+await p.press("In my wallet");
+await p.press("Look it over");
+out.edit = sent("preview").pop().body.input.edits[0];
+await p.press("Save");
+out.after = rows(p)[0];
+await press(p, 0);
+const pressed = () => p.nodes().filter((n) => n.type === "button" && n.props["aria-pressed"]).map(textOf);
+out.now = [pressed(), p.one("Look it over").props.disabled];
+await p.press("This was not cash");
+out.plain = p.nodes().filter((n) => n.type === "button" && "aria-expanded" in n.props).map(textOf);
+answer(out);
+""", served.base, server=True)
+    assert "What happened to this cash?In my walletSpent on one thingI don’t remember" in got["asks"]
+    assert "goes to Cash, not tracked. This makes the new account" in got["preview"][0]
+    assert (got["edit"]["category"], got["edit"]["settle"]) == ("Assets:Cash", "wallet")
+    assert got["after"][2] == "Cash" and got["now"] == [["In my wallet"], True] and got["plain"] == ["Cash"]
+
+
+@pytest.mark.node
 def test_each_open_panel_shows_the_new_numbers_after_a_save(pages, root, served):
     """No reload of the page: three panels are open, and one save changes them all."""
     got = pages.run(START + """
 const open3 = [];
 for (const [d, t] of [["Overview", "At a glance"], ["Money flow", "Where the money came from, and where it went"],
-                      ["Review", "Waiting for a decision"]]) {
+                      ["To sort", "Waiting for you"]]) {
   open3.push(await mount(panelOf(d, t), { ledger, variables: {} }));
 }
-const seen = () => open3.map((p) => p.find(/›/).map(textOf));
+const seen = () => [...open3.slice(0, 2).map((p) => p.find(/›/).map(textOf)), [open3[2].text()]];
 const before = seen();
 await kit.saveNow("plan.apply", { edits: [input.edit] });
 await kit.saveNow("cash.add", input.cash);

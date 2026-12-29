@@ -698,7 +698,8 @@ def test_fava_renders_the_custom_page_with_the_numbers_of_python(tmp_path):
     finally:
         fava.stop()
     assert done.returncode == 0, done.stderr[-2000:]
-    browser = json.loads(done.stdout)
+    strip, *browser = json.loads(done.stdout)
+    assert strip["kind"] == "view"  # The strip at the top of each tab, also of a page of your own.
     assert [b["kind"] for b in browser] == ["view"] * 5 + ["chart"] * 3 + ["table", "view", "view"]
     assert python[-1].unpriced_currencies == ["GBP", "HOOL"] and python[-1].unpriced_count == 2
     assert python[0].unpriced_count == 1 and python[4].unpriced_count == 0
@@ -774,7 +775,7 @@ def test_a_name_that_gives_the_fava_link_of_a_starter_page_is_refused(name):
 
 
 OLD_PAGES = [("trips", "Transactions"), ("transactions", "My own list"), ("flow", "money-FLOW"),
-             ("more-charts", "More charts")]
+             ("more-charts", "More charts"), ("accounts", "Accounts"), ("sorting", "To sort")]
 
 
 @pytest.mark.parametrize("page_id, name", OLD_PAGES)
@@ -819,7 +820,7 @@ def test_the_browser_gives_an_old_page_the_same_name(tmp_path):
     from bookbot.dashboards import render
 
     pages = [page(id="a", name="Transactions (custom)"), page(id="b", name="Transactions"),
-             page(id="c", name="More-charts"), page(id="d", name="Trips")]
+             page(id="c", name="More-charts"), page(id="d", name="Trips"), page(id="e", name="Accounts")]
     raw = CustomDashboards.model_validate({"pages": pages})
     source = tmp_path / "dashboards.tsx"
     write(source, custom.splice(DASHBOARDS.read_text(encoding="utf-8"), custom.payload(raw)))
@@ -834,7 +835,8 @@ def test_the_browser_gives_an_old_page_the_same_name(tmp_path):
                           timeout=60, env=env, check=False, encoding="utf-8", errors="replace")
     assert done.returncode == 0, done.stderr[-2000:]
     names = [p.name for p in custom.with_free_names(raw).pages]
-    assert names == ["Transactions (custom)", "Transactions (custom 2)", "More-charts (custom)", "Trips"]
+    assert names == ["Transactions (custom)", "Transactions (custom 2)", "More-charts (custom)", "Trips",
+                     "Accounts (custom)"]
     assert json.loads(done.stdout) == [*(name for _, name, _ in custom.TABS), *names]
 
 

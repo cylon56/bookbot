@@ -3,9 +3,8 @@
 import React from "react";
 import {
   ATTENTION, AXIS, BAD, Card, Cards, Empty, GOOD, INK, MUTED, NEUTRAL, PALETTE, SPLIT_LINE, ViewChoices, addMonths,
-  dateName, daysSince, emptyChart, emptyTable, inColor, money, monthChart, monthName, monthShort, monthsFrom,
-      openList, openTx,
-  panel, plural, signColor, table,
+  dashboardUrl, dateName, daysSince, emptyChart, emptyTable, inColor, money, monthChart, monthName, monthShort,
+  monthsFrom, openList, openTx, panel, plural, signColor, table,
 } from "@kit";
 import {
   EXPENSES, INCOME, NOTHING_YET, category, flowRows, isFlow, isSpending, isTax, largestExpenses, monthTotals,
@@ -64,6 +63,11 @@ const cards = panel({
                 note={waiting.length ? `${plural(waiting.length, "line")} to sort` : "Nothing waits"}
                 onOpen={() => openList("Waits for you", waitingLines, { address: { show: "waiting" } })} />
         </Cards>
+        {waiting.length ? (
+          <p className="bb-note">
+            <a className="bb-button" href={dashboardUrl(ledger, "To sort")}>Sort the lines that wait</a>
+          </p>
+        ) : null}
         <p className="bb-note">
           {`The newest entry is of ${dateName(newest)}`}
           <span style={inColor(age > 14 ? ATTENTION : MUTED)}>

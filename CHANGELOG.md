@@ -13,13 +13,14 @@ imported adds no line.
 
 Changes that a repo must act on:
 
-- **The starter pages are other ones now.** Overview, Money flow, Transactions, Review, Cash and cards, More charts.
-  Net worth, Spending and Income and expenses are parts of More charts, and their old addresses lead there.
+- **The starter pages are other ones now.** Overview, Money flow, Transactions, To sort, Accounts, More charts. To sort
+  was Review, and Accounts was Cash and cards. Net worth, Spending and Income and expenses are parts of More charts. The
+  old addresses lead to the new places.
   `bookbot fava --household` (or `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody
   edited, in one commit, with your custom pages. It leaves a file that you edited: docs/dashboards.md says how to
   refresh it.
-- **A new custom page may not be called "Money flow", "Transactions" or "More charts".** One that you have already
-  still works, with " (custom)" after its name.
+- **A new custom page may not be called "Money flow", "Transactions", "To sort", "Accounts" or "More charts".** One that
+  you have already still works, with " (custom)" after its name.
 - **A book of an older bookbot lacks the first page and the sidebar links of Fava.** `bookbot doctor` gives the lines
   to add to the main file of a household book.
 - **`bookbot fava --read-only` serves another program in front of Fava.** It answers GET only, and not for the editor,
@@ -38,6 +39,19 @@ The pages in the browser:
 - The dialog of a transaction shows what the bank wrote, and changes the name, the category or the parts of a split
   bill. It suggests the category that you gave the store before, and says why. It can make a rule for the store, for
   any card or for one. A preview in plain sentences comes before each save, and Undo after it.
+- **To sort** has every line that waits, by store, the largest group first. A whole store or one line gets a category, a
+  split, "Payment to my card" or "Between my own accounts", or waits on. "Accept these suggestions" fills in the stores
+  that bookbot knows well. You look all of it over and save up to 200 lines in one commit, and one Undo takes it back.
+  A line that somebody sorted in the meantime is never written over, and your other choices stay.
+- **+ Add cash**, on every page, books cash that you spent. It shows an entry that looks the same, and says when the
+  money of a withdrawal would count twice. A withdrawal at the bank asks one question: in my wallet, spent on one thing,
+  or I don't remember.
+- **Accounts** has your bank accounts, cash and cards with your names and in your order. "Fix" sets the wallet to the
+  cash that you counted. A net worth shows only when each account with an entry has a starting balance, here and on More
+  charts. Until then the pages ask for the starting balances, and work them out from what your bank shows today and
+  what is in your wallet.
+- Each page begins with a strip: when your banks were checked, and your last change with Undo or "Put it back". For a
+  change that was not made on the pages, such as an import, it first shows what goes back.
 - `dashboard-prefs.yaml` holds the names, groups and colors of the pages, the first page, and whether taxes count as
   spending: one setting for every page, and each total says which way it counts. `init --household` writes one.
 - The simple view hides the accounting menu of Fava. "Show accounting menu (experts)" on Overview brings it back.
@@ -50,7 +64,10 @@ Commands and tools:
 
 - `plan.apply` (MCP `plan_apply`, word APPLY) makes many changes in one write and one commit: new categories, edits,
   splits, cash and rules. All of them or none. It has no `commit`: a real run always commits. Each edit says in `was`
-  the date and the amount that you saw. At most 200 rows, and 15 on MCP.
+  the date and the amount that you saw. At most 200 rows, and 15 on MCP. An edit can say what became of the cash of a
+  withdrawal (`settle`), and that the line still waited when you saw it (`waiting`): then a line that somebody sorted
+  since is refused. `categories` can also open a transfer account (`Assets:Transfers:...`).
+- `tx.add` takes a starting balance of 0: one bank, card or cash account against an Equity account.
 - `cash.add` (MCP `cash_add`, word CASH) books cash that you spent, says what became of a withdrawal, and sets the
   wallet to the cash that you counted. It warns when the same money would count twice.
 - `review.list` and `tx.find` give the `import_id` and what the bank wrote (`bank_payee`), and `review.list` has pages
@@ -76,9 +93,9 @@ Security:
   read, a fixed list of actions, and a save of exactly what the preview showed. No page reaches a lock, a snapshot, a
   task, a plugin or `books.yaml`. SECURITY.md says what this protects, and what it does not.
 - No name of a store, a category, an account or a bank is ever markup or a style in the pages. The server reads
-  `sources.yaml`, the rules and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file cannot stand for
-  a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the file, and show no
-  custom page.
+  `sources.yaml`, the rules, the mappings and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file
+  cannot stand for a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the
+  file, and show no custom page.
 
 ## 0.6.1 (2026-12-17)
 

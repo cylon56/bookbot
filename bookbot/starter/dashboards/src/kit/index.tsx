@@ -10,4 +10,7 @@ export * from "./store";
 export * from "./simple-view";
 export * from "./dialog";
 export * from "./panel";
+export * from "./category-picker";
 export * from "./tx-modal";
+export * from "./cash-modal";
+export * from "./top-strip";

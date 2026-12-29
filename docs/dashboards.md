@@ -64,16 +64,16 @@ address that Fava has for your book (its title in lower case, with `-` for each 
 2026-01-01 custom "fava-sidebar-link" "Overview" "/home/extension/FavaDashboards/?dashboard=overview"
 2026-01-01 custom "fava-sidebar-link" "Money flow" "/home/extension/FavaDashboards/?dashboard=money-flow"
 2026-01-01 custom "fava-sidebar-link" "Transactions" "/home/extension/FavaDashboards/?dashboard=transactions"
-2026-01-01 custom "fava-sidebar-link" "Review" "/home/extension/FavaDashboards/?dashboard=review"
-2026-01-01 custom "fava-sidebar-link" "Cash and cards" "/home/extension/FavaDashboards/?dashboard=cash-and-cards"
+2026-01-01 custom "fava-sidebar-link" "To sort" "/home/extension/FavaDashboards/?dashboard=to-sort"
+2026-01-01 custom "fava-sidebar-link" "Accounts" "/home/extension/FavaDashboards/?dashboard=accounts"
 2026-01-01 custom "fava-sidebar-link" "More charts" "/home/extension/FavaDashboards/?dashboard=more-charts"
 2026-01-01 custom "fava-sidebar-link" "Net worth" "/home/extension/FavaDashboards/?dashboard=net-worth"
 2026-01-01 custom "fava-sidebar-link" "Spending" "/home/extension/FavaDashboards/?dashboard=spending"
 2026-01-01 custom "fava-sidebar-link" "Income, expenses" "/home/extension/FavaDashboards/?dashboard=income-and-expenses"
 ```
 
-The last three lead to the parts of More charts. `bookbot doctor` says when a household book lacks a line for one of
-the six pages, and gives the lines for your book.
+The last three lead to the parts of More charts. A link of an older bookbot to Review or to Cash and cards still works.
+`bookbot doctor` says when a household book lacks a line for one of the six pages, and gives the lines for your book.
 
 Then run `bookbot check.all`. The links do not follow a change of the title in plain `bookbot fava`. With `--household`
 and `--read-only` they do.
@@ -98,7 +98,7 @@ automation: {morning_check: false, time: "07:00"}
 | Key | What it is |
 |---|---|
 | `version` | The version of the form of this file: 1. |
-| `view.home` | The id of the first page: a starter page (`overview`, `money-flow`, `transactions`, `review`, `cash-and-cards`, `more-charts`), a part of More charts (`net-worth`, `spending`, `income-and-expenses`) or a custom page. An id that no page has gives Overview. |
+| `view.home` | The id of the first page: a starter page (`overview`, `money-flow`, `transactions`, `to-sort`, `accounts`, `more-charts`), a part of More charts (`net-worth`, `spending`, `income-and-expenses`) or a custom page. An id that no page has gives Overview. |
 | `view.simple` | `true`: the pages show the simple view ("The simple view" below). |
 | `view.spending_includes_taxes` | `true`: taxes count as spending, on every page. Each total says "Taxes included" or "Taxes not counted". |
 | `accounts` | For a bank, card or cash `account`: its `name` to show, its `order` (a whole number, 0 first), and `hidden: true` to leave it out. |
@@ -106,7 +106,7 @@ automation: {morning_check: false, time: "07:00"}
 | `groups` | An `id` (lowercase letters, digits and `-`), a `name`, and a `color`: `blue`, `orange`, `green`, `red`, `teal`, `yellow`, `purple`, `pink`, `brown` or `gray`. |
 | `mixed_stores` | Names of stores that sell many kinds of things. bookbot suggests no category for them. |
 | `cash.account` | The account of the cash in your wallet. |
-| `cash.untracked` | The category for cash that you do not remember. |
+| `cash.untracked` | The category for cash that you do not remember. The pages call it "Cash, not tracked", or the name that you give it in `categories`. |
 | `automation.morning_check` | `true`: the bank check in the morning is on. It is off by default. |
 | `automation.time` | The time of that check, such as `"07:00"`. |
 
@@ -126,16 +126,20 @@ automation: {morning_check: false, time: "07:00"}
 | Overview | This month: what came in, what went out, what is left, and how many lines wait for you. Each month of the last 12, spending this month by category against a usual month, and the largest expenses. |
 | Money flow | Where the money of a month or a year came from, and where it went, as one picture. "Show as a list" gives the same numbers as a table. |
 | Transactions | All transactions, with a search and filters: category, account, store, days, money in or out, waiting, and split bills. The newest or the largest first. The filters are in the address, so a bookmark and the Back button work. |
-| Review | The lines that wait for a decision: a transaction with the flag `!`, or a line on an `Uncategorized` account. |
-| Cash and cards | The accounts that hold only the operating currency: cash (Assets) and cards and loans (Liabilities), with the date of the last entry of each. Cash and what you owe by month. |
+| To sort | The lines that wait for a decision, by store: a transaction with the flag `!`, or a line on an `Uncategorized` account. You sort many of them and save one time. |
+| Accounts | Your bank accounts and cash, and your cards and loans, with your names and in your order (`accounts` in the settings), and the date of the last entry of each. The cash in your wallet, your net worth, and cash and what you owe by month. These lists have the accounts that hold only the operating currency. |
 | More charts | Net worth: assets, liabilities and net worth by month, and each account now and 12 months ago. Spending: by category and month, this year against the same months of last year, and the largest expenses. Income and expenses: by month, with the savings rate, and income by source. |
 
 A press on a card, a bar, a part of the picture or a row opens a dialog in the page, with the transactions behind the
 number. A press on one of them shows it: the day, the name, the amount, what paid it, what the bank wrote, and the
 category or the parts.
 
+Each page begins with the same strip: **+ Add cash**, when your banks were checked, and your last change with **Undo**
+or **Put it back** ("The strip at the top" below).
+
 Net worth, Spending and Income and expenses were pages of their own in bookbot 0.6. Their old addresses
-(`?dashboard=net-worth`, `spending`, `income-and-expenses`) lead to their part of More charts.
+(`?dashboard=net-worth`, `spending`, `income-and-expenses`) lead to their part of More charts. Review is called To sort
+now, and Cash and cards is called Accounts. Their old addresses (`?dashboard=review`, `cash-and-cards`) lead there.
 
 Each figure follows Fava's filters (time, account, tag). "This month" is the month of the newest entry that the
 filter keeps. Money flow and Transactions say it when the address has a time filter.
@@ -165,6 +169,48 @@ your own accounts, and one whose parts go both ways. The dialog says why.
 With `bookbot fava --read-only`, with plain `bookbot fava`, and when the server is gone, the pages show the same
 numbers and have no button to change anything. Plain `bookbot fava` does not give the pages your settings: they use the
 defaults, with names made of the accounts and the group "Everything else".
+
+### To sort
+
+The page asks bookbot for the lines, so it has all of them, also when the address has a time filter. The store with the
+most lines comes first. For a whole store, or for each line of it:
+
+- **Category.** When you sorted this store before, the page says where its lines went ("11 of 12 times").
+- **Split.** The parts of a bill. For several lines with other amounts, the parts are percents.
+- **Skip.** The line stays waiting. "Bring back" is at the end of the page.
+- **Payment to my card** and **Between my own accounts.** Money that stays with you is no spending. Choose the other
+  account. The page looks there for the same amount the other way, at most 10 days apart, and says when it is not there.
+  Both sides meet in a transfer account (`Assets:Transfers:...`). A new one is opened when you have none for this.
+- **Cash from the bank.** The page asks what happened to it: "In my wallet", "Spent on one thing" or "I don't remember".
+
+"Accept these suggestions" fills in the stores that bookbot knows well: at least 3 earlier lines, all in one category,
+and not one of `mixed_stores`. It saves nothing.
+
+"Look them over", at the foot of the page, shows in plain sentences all that will change. "Save" saves it in one commit,
+and one Undo takes all of it back. One save takes 200 lines. With more, the first 200 are saved and the rest stays
+ready. A choice that is not saved is still there when you come back from another tab, and the browser asks before it
+loads the page again. When another tab or program sorted a line in the meantime, nothing is saved over it: the page says
+so, and keeps your other choices.
+
+### Cash and accounts
+
+- **+ Add cash** asks how much, where, what for and when. You can split it. When the books have an entry with the same
+  amount, at most 3 days apart, the page shows it, and you decide. When a withdrawal of the last 31 days was booked as
+  spending already, the page says that the same money would count twice.
+- **Cash in your wallet** is what your books say. With **Fix** you count your cash. bookbot books the difference as
+  "Cash, not tracked", in one new entry.
+- **Net worth** needs a starting balance for each account that has an entry. Until then, the pages show "Add your
+  starting balances" in its place, here and on More charts. Say what your bank shows today, or count the cash in
+  your wallet, and bookbot works out the start: one entry on the first day of the account, against
+  `Equity:Opening-Balances`. For a new account that is 0.
+- "On its way" is money between two of your accounts whose other side is not in your books yet.
+
+### The strip at the top
+
+- **Banks checked** says how old the last good check is. A bank that was not checked with the others has its name there.
+- **Last change** is the newest commit of your books, and Undo takes back that one. One that you made on these pages
+  goes back with one press. For any other one, such as an import, bookbot first shows what goes back.
+- With `bookbot fava --read-only`, the strip shows only when the banks were checked.
 
 ### Money flow
 

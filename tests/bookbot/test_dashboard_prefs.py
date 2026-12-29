@@ -222,10 +222,10 @@ def test_a_save_changes_its_part_and_keeps_what_it_does_not_know(root):
 def test_a_save_in_a_book_with_no_file_makes_one(root):
     git(root, "rm", "-q", f"{BOOK}/{prefs.FILE_NAME}")
     git(root, "commit", "-qm", "no file")
-    dry = save(root, view={"home": "review"}, dry_run=True)
-    assert dry["ok"] and dry["sentences"] == ["The first page will be Review."] and not file(root).exists()
-    assert save(root, view={"home": "review"})["written"]
-    assert yaml.safe_load(file(root).read_text(encoding="utf-8")) == {"version": 1, "view": {"home": "review"}}
+    dry = save(root, view={"home": "to-sort"}, dry_run=True)
+    assert dry["ok"] and dry["sentences"] == ["The first page will be To sort."] and not file(root).exists()
+    assert save(root, view={"home": "to-sort"})["written"]
+    assert yaml.safe_load(file(root).read_text(encoding="utf-8")) == {"version": 1, "view": {"home": "to-sort"}}
 
 
 def big(size: int) -> dict:
@@ -291,7 +291,8 @@ def test_the_file_of_init_has_generic_groups_and_only_known_accounts(root):
 def test_an_unknown_home_gives_overview():
     panel = {"kind": "kpi_total", "title": "x", "accounts": ["Income"]}
     page = custom.CustomPage(id="travel", name="Trips", panels=[panel])
-    for home, want in (("overview", "Overview"), ("spending", "Spending"), ("travel", "Trips"), ("nope", "Overview")):
+    for home, want in (("overview", "Overview"), ("spending", "Spending"), ("travel", "Trips"), ("nope", "Overview"),
+                       ("review", "To sort"), ("cash-and-cards", "Accounts")):  # Two pages of 0.6 with a new name.
         assert prefs.home_page(prefs.Prefs(view={"home": home}), [page])[1] == want
 
 
@@ -305,6 +306,15 @@ def test_names_and_groups_to_show():
                     "Expenses:Boat:Fuel": ("Fuel (Boat)", "everything-else"),
                     "Expenses:Pet-Care": ("Pet care", "everything-else")}
     assert prefs.groups_of(settings)[-1] == {"id": "everything-else", "name": "Everything else", "color": "gray"}
+
+
+def test_cash_that_nobody_remembers_has_a_name_of_its_own():
+    lost = "Expenses:Cash:Untracked"
+    assert prefs.display_names([lost], prefs.Prefs()) == {lost: "Cash, not tracked"} == prefs.given_names(prefs.Prefs())
+    named = prefs.parse(f"categories:\n- {{account: {lost}, name: Pocket money}}\n").prefs
+    assert prefs.display_names([lost], named) == {lost: "Pocket money"}
+    other = prefs.parse("cash: {untracked: Expenses:Odds}\naccounts:\n- {account: Assets:Cash, name: Purse}\n").prefs
+    assert prefs.given_names(other) == {"Expenses:Odds": "Cash, not tracked", "Assets:Cash": "Purse"}
 
 
 def test_the_docs_name_each_key_and_each_color():

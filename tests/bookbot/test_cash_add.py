@@ -448,3 +448,27 @@ def test_a_note_after_the_mark_stays_when_it_changes(repo):
     text = (repo / "biz/ledger/2025.beancount").read_text(encoding="utf-8")
     assert '  cash-settled: "wallet" ; the receipt\n' in text
     assert not cash(repo, import_id="atm", settle="wallet")["written"]
+
+
+# A starting balance
+
+
+def start(root: Path, *postings: tuple[str, str]) -> dict:
+    return ops.call("tx.add", {"root": str(root), "book": "biz", "date": "2025-12-01", "payee": "Starting balance",
+                               "postings": [{"account": a, "amount": n} for a, n in postings], "commit": True,
+                               "dry_run": False}, confirm="ADD")
+
+
+def test_an_account_can_start_with_nothing(repo):
+    """The one entry with an amount of 0: it says that an account was empty on its first day."""
+    accounts = repo / "biz/ledger/accounts.beancount"
+    if "open Equity:Opening-Balances" not in accounts.read_text(encoding="utf-8"):
+        append(accounts, "2025-01-01 open Equity:Opening-Balances USD\n")
+        git(repo, "commit", "-q", "-a", "-m", "an account")
+    assert start(repo, (BANK, "0.00"), ("Equity:Opening-Balances", "0.00"))["committed"]
+    [e] = [e for e in book(repo) if isinstance(e, data.Transaction) and e.payee == "Starting balance"]
+    assert [p.units.number for p in e.postings] == [0, 0]
+    for postings in (((BANK, "0"), (FOOD, "0")), (("Equity:Opening-Balances", "0"), (FOOD, "0")),
+                     ((BANK, "0"), ("Equity:Opening-Balances", "0"), (FOOD, "0"))):
+        with pytest.raises(OpError, match="the amount is 0"):
+            start(repo, *postings)

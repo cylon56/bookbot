@@ -38,6 +38,7 @@ export class Refused extends Error {
     this.code = data.code || "not-allowed";
     this.status = status;
     this.preview = data.preview || null;
+    this.rows = data.rows || []; // The rows of a plan that stop it: { row: "edit 3", code, error }.
   }
 }
 const GONE = "bookbot does not answer any more. Open your books again, and look at what was saved.";
@@ -111,12 +112,46 @@ async function post(route, body) {
 
 export const entry = (place) => get("entry", place).then((got) => got.entry);
 export const storeHistory = (place) => get("store-history", place);
+export const bankChecks = () => get("banks").then((got) => got.banks);
+export const lastChanges = () => get("history");
+
+// All lines that wait, the oldest first, and how the lines of each store were sorted before: { total, items, stores }.
+// They come from bookbot and not from Fava, so a filter in the address takes none away. The books can change between
+// two pages of the answer: then it starts again.
+let waiting = { epoch: -1, promise: null };
+export function allWaiting() {
+  if (waiting.epoch !== state.epoch) {
+    const promise = loadWaiting();
+    waiting = { epoch: state.epoch, promise };
+    promise.catch(() => {
+      if (waiting.promise === promise) waiting = { epoch: -1, promise: null };
+    });
+  }
+  return waiting.promise;
+}
+async function loadWaiting(tries = 3) {
+  const items = [];
+  const stores = {};
+  let total = null;
+  for (let offset = 0; offset !== null;) {
+    const got = await get("waiting", { offset });
+    if (total !== null && got.total !== total && tries) return loadWaiting(tries - 1);
+    total = got.total;
+    items.push(...got.items);
+    Object.assign(stores, got.stores);
+    offset = got.next_offset;
+  }
+  return { total, items, stores };
+}
 
 // The names, the groups and the choices of dashboard-prefs.yaml, for all pages. When nobody answers any more: the last
 // ones that were loaded, so the simple view stays as it is. With nobody to ask from the start: the defaults, and names
 // made of the accounts. { asked, simple, taxes, name(account), groups, group(account), categories, transfers,
-// mine, prefs, home, warning }. asked: false when these are only the defaults.
+// accounts, order(account), hidden(account), cash, prefs, warning }. asked: false when these are only the defaults.
+// order: the place of a bank, card or cash account in a list. cash: { account, untracked }, two accounts.
 const OTHER = { id: "everything-else", name: "Everything else", color: "gray" }; // bookbot.dashboards.prefs.OTHER_ID
+const CASH = { account: "Assets:Cash", untracked: "Expenses:Cash:Untracked" }; // bookbot.dashboards.prefs.CashPref
+const LAST = 10000; // After each account that the preferences give a place.
 
 function settingsOf(got, lists) {
   const prefs = got ? got.prefs : null;
@@ -124,16 +159,22 @@ function settingsOf(got, lists) {
   const byAccount = new Map(((prefs && prefs.categories) || []).map((c) => [c.account, c.group]));
   const groups = prefs ? prefs.groups : [OTHER];
   const known = new Map(groups.map((g) => [g.id, g]));
+  const own = new Map(((prefs && prefs.accounts) || []).map((a) => [a.account, a]));
+  const cash = (prefs && prefs.cash) || CASH;
   return {
     asked: !!prefs,
     simple: prefs ? prefs.view.simple !== false : false,
     taxes: prefs ? prefs.view.spending_includes_taxes !== false : true,
     name: (account) => (/(^|:)Uncategorized$/.test(account) ? "Not sorted yet" : names.get(account)
-        || plainName(account)),
+        || (account === cash.untracked ? "Cash, not tracked" : plainName(account))),
     groups,
     group: (account) => known.get(byAccount.get(account)) || known.get(OTHER.id) || OTHER,
     categories: (lists && lists.categories) || [],
     transfers: (lists && lists.transfers) || [],
+    accounts: (lists && lists.accounts) || [],
+    order: (account) => own.get(account)?.order ?? LAST,
+    hidden: (account) => !!own.get(account)?.hidden,
+    cash,
     prefs,
     warning: got ? got.warning || "" : "",
   };
@@ -211,6 +252,15 @@ async function datesOf() {
   } catch (e) {
     return {}; // The dates of before. The queries of the panel say what is wrong.
   }
+}
+
+// The rows of a query over the whole book, whatever days or accounts the address of the page names.
+export async function wholeBook(bql) {
+  const query = new URLSearchParams({ bql });
+  const answer = await fetch(new URL(`${base()}/extension/FavaDashboards/query?${query}`, window.location.href).href);
+  const { success, data, error } = await answer.json();
+  if (!success) throw new Error(error || "The books did not answer.");
+  return data.result;
 }
 
 // { value, error } of an async function of the ledger: load(ledger, settings). It runs again after a save and when one

@@ -8,7 +8,8 @@
 //   income and expenses: each posting is converted at the price of its own date (BQL convert). A posting in a
 //     commodity with no price is left out (for example vacation hours).
 import {
-  amountIn, cachedQuery, dateName, monthEnd, monthName, monthOf, monthsFrom, once, openList, str, toCents, ym,
+  amountIn, cachedQuery, dateName, monthEnd, monthName, monthOf, monthsFrom, once, openList, str, toCents, wholeBook,
+  ym,
 } from "@kit";
 
 // ---- Choices: change them here ----
@@ -211,6 +212,49 @@ export const accountBalances = once(async (ledger, month = null) => {
 
 // True when an account holds the operating currency only (no shares, no points): a cash account or a card.
 export const cashLike = (a, ccy) => Object.entries(a.units).every(([c, n]) => c === ccy || Math.abs(n) < 1e-9);
+
+// A transfer account: money on its way from one account of the household to another. It is no account of a bank.
+export const isTransfer = (account) => account.startsWith(`${ASSETS}:Transfers:`);
+
+// What a net worth needs: what was in each account on its first day. Without it, a balance says only what came and went
+// since. An account has a starting balance when an entry books it against an account for opening balances, or against
+// any Equity account on its first day. A wallet that was counted has one too. The answer is of the whole book, whatever
+// days the address of the page names: Fava puts a balance of its own at the start of a filter.
+//   missing: [{ account, first, cents }], the bank, cash and card accounts with no starting balance: the first day with
+//            an entry, and the sum of all entries
+//   other:   accounts with none that hold something else than the operating currency (shares, for example)
+//   used:    each account that has an entry
+// An account with no entry, and a closed one with nothing left in it, change no net worth.
+export const startingBalances = once(async (ledger) => {
+  const [rows, first, named] = await Promise.all([
+    wholeBook(`SELECT account, close_date(account) AS closed, currency, sum(number) AS n, min(date) AS day
+      WHERE ${BALANCE_ACCOUNTS} GROUP BY account, closed, currency`),
+    wholeBook(`SELECT account, min(date) AS day WHERE ${BALANCE_ACCOUNTS} AND has_account('^Equity:')
+      GROUP BY account`),
+    wholeBook(`SELECT account, payee, count(*) AS n WHERE ${BALANCE_ACCOUNTS}
+      AND (has_account('^Equity:(.*:)?Opening') OR payee = 'Cash count') GROUP BY account, payee`),
+  ]);
+  const known = new Set(named.filter((r) => r.payee !== "Cash count" || r.account.startsWith(`${ASSETS}:Cash`))
+    .map((r) => r.account));
+  const equity = new Map(first.map((r) => [r.account, String(r.day)]));
+  const accounts = new Map();
+  for (const r of rows) {
+    const a = accounts.get(r.account) || { account: r.account, first: String(r.day), units: {}, closed: !!r.closed };
+    a.units[r.currency] = (a.units[r.currency] || 0) + r.n;
+    if (String(r.day) < a.first) a.first = String(r.day);
+    accounts.set(r.account, a);
+  }
+  const out = { missing: [], other: [], used: new Set(accounts.keys()) };
+  for (const a of [...accounts.values()].sort((x, y) => (x.account < y.account ? -1 : 1))) {
+    const empty = Object.values(a.units).every((n) => Math.abs(n) < 0.005);
+    if (isTransfer(a.account) || known.has(a.account) || (equity.get(a.account) || "9999") <= a.first
+        || (a.closed && empty)) continue;
+    if (cashLike(a, ledger.ccy)) {
+      out.missing.push({ account: a.account, first: a.first, cents: toCents(a.units[ledger.ccy] || 0) });
+    } else out.other.push(a.account);
+  }
+  return out;
+});
 
 // ---- Income and expenses ----
 

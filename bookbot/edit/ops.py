@@ -27,6 +27,7 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -936,6 +937,14 @@ def year_file(ledger: Ledger, year: int) -> Path:
                   f"in {ledger.book.main} first (a change of the main file is a change by review)")
 
 
+def _starts_empty(specs: list[PostingSpec]) -> bool:
+    """A starting balance of 0: one bank, card or cash account against an Equity account. It says that nothing was
+    there on the first day, so the only entry with an amount of 0 is this one."""
+    accounts = [s.account.strip() for s in specs]
+    return (len(accounts) == 2 and any(a.startswith("Equity:") for a in accounts)
+            and any(a.startswith(FUNDING) for a in accounts))
+
+
 def _postings(ledger: Ledger, specs: list[PostingSpec], day: dt.date) -> list[tuple[str, Decimal, str]]:
     default = ledger.currency()
     rows: list[tuple[str, Decimal | None, str]] = []
@@ -952,7 +961,7 @@ def _postings(ledger: Ledger, specs: list[PostingSpec], day: dt.date) -> list[tu
             rows.append((account, None, currency))
             continue
         amount = core.number_of(spec.amount, f"amount of posting {n}")
-        if amount == 0:
+        if amount == 0 and not _starts_empty(specs):
             raise OpError(f"posting {n}: the amount is 0")
         rows.append((account, amount, currency))
     if len(missing) > 1:
@@ -1535,6 +1544,9 @@ def rules_add(inp: RuleIn) -> dict:
 ACCOUNT_IN_TEXT = re.compile(r"\b(?:Assets|Liabilities|Equity|Income|Expenses)(?::[^\W_][\w-]*)+")
 ROOT_IN_TEXT = re.compile(r"\b(Assets|Liabilities|Equity|Income|Expenses):")
 SPLIT_MAX = 20  # The most parts of one entry.
+# Account -> the name that a person gave it. The household server sets it (dashboard-prefs.yaml), so that a sentence of
+# a preview has the names of the pages.
+GIVEN_NAMES: ContextVar[Mapping[str, str] | None] = ContextVar("bookbot_given_names", default=None)
 
 
 class _Words:
@@ -1543,11 +1555,11 @@ class _Words:
     def __init__(self, ledger: Ledger) -> None:
         from bookbot.view import plain_account, plain_accounts
 
-        self.plain, self.many = plain_account, plain_accounts
-        self.names = plain_accounts(sorted(ledger.opens))
+        self.plain, self.many, self.given = plain_account, plain_accounts, dict(GIVEN_NAMES.get() or {})
+        self.names = plain_accounts(sorted(ledger.opens)) | self.given
 
     def learn(self, account: str) -> None:
-        self.names = self.many(sorted({*self.names, account}))
+        self.names = self.many(sorted({*self.names, account})) | self.given
 
     def account(self, account: str) -> str:
         """"Groceries", "Card Payments (a transfer, not spending)"."""
@@ -1603,7 +1615,8 @@ class PlanPart(BaseModel):
 
 class PlanCategory(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    account: str = Field(description="the new category, for example Expenses:Pets")
+    account: str = Field(description="the new category, for example Expenses:Pets (or a new transfer account, "
+                                     "Assets:Transfers:...)")
     open_date: str = Field("", description="the day it opens (default: the first open day of the book)")
     note: str = Field("", description="what it is for (kept as metadata)")
 
@@ -1618,6 +1631,12 @@ class PlanEdit(BaseModel):
                                    "to its amount")
     payee: str = Field("", description="a new name (empty: keep it). The text of the bank stays in the metadata")
     note: str = Field("", description="a new description, the narration (empty: keep it)")
+    settle: Literal["wallet", "spent", "untracked"] | None = Field(
+        None, description="for a cash withdrawal at the bank, what became of the cash. wallet: it is in the cash "
+                          "account (`category`, or Assets:Cash). spent: all of it went to `category`. untracked: "
+                          "nobody remembers (`category`, or Expenses:Cash:Untracked). A missing account is opened")
+    waiting: bool = Field(False, description="true: the entry waited for a decision when you saw it. The edit is "
+                                             "refused when somebody sorted it since, in another way")
 
 
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")  # With fullmatch.
@@ -1668,6 +1687,14 @@ THREE_DECIMALS = frozenset({"BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"})
 UNTRACKED = "Expenses:Cash:Untracked"  # Cash that nobody remembers.
 
 
+def withdrawal(e) -> bool:
+    """Cash that a person took out of the bank: somebody said so (core.CASH_SETTLED), or the words of the line do."""
+    meta = e.meta or {}
+    text = [core.bank_text(e), e.payee, e.narration, meta.get("raw-description"), meta.get("category")]
+    return (core.mark_is_ours(core.CASH_SETTLED, meta.get(core.CASH_SETTLED))
+            or any(WITHDRAWAL.search(str(t)) for t in text if t))
+
+
 class _Draft:
     """The changes of one plan, from one load of the book: edited entries, new entries, new accounts and rules, each
     file once. An account that the plan opens is open for its later rows."""
@@ -1712,7 +1739,8 @@ class _Draft:
 
     def category(self, row: PlanCategory) -> _Done:
         account = row.account.strip()
-        if not account.startswith(CATEGORY) or UNCATEGORIZED.match(account):
+        transfers = account.startswith(core.TRANSFERS)
+        if not (transfers or account.startswith(CATEGORY)) or UNCATEGORIZED.match(account):
             raise OpError(f"{account!r} is not a new category: give an Expenses or Income account with a name of its "
                           "own. For a bank or card account, use accounts.add")
         opened = self.ledger.opens.get(account)
@@ -1727,7 +1755,8 @@ class _Draft:
             return _Done(f"The category {self.words.account(account)} is there already.", change=False)
         twin = next((a for a in self.ledger.opens if a.casefold() == account.casefold()), "")
         line = self.open(account, open_date=row.open_date, note=row.note)
-        return _Done(f"Make a new category: {self.words.account(account)}.", [line],
+        what = "account for transfers" if transfers else "category"
+        return _Done(f"Make a new {what}: {self.words.account(account)}.", [line],
                      [f"{account} and {twin} differ only in capital letters"] if twin else [])
 
     # Edits
@@ -1756,13 +1785,45 @@ class _Draft:
         if id(e) in self.touched:
             raise OpError(f"two rows of the plan name the entry of {e.date}. Give one row for each entry")
         self.touched.add(id(e))
-        if not (row.category.strip() or row.splits or row.payee.strip() or row.note.strip()):
-            raise OpError("the row changes nothing: give category, splits, payee or note")
+        if not (row.category.strip() or row.splits or row.payee.strip() or row.note.strip() or row.settle):
+            raise OpError("the row changes nothing: give category, splits, payee, note or settle")
+        if row.settle and row.splits:
+            raise OpError("give splits or settle, not both")
         if row.tx_id.strip():
             self.sent[core.tx_id_of(row.tx_id)] = e
             if not again:
                 self.named[id(e)] = e
-        return self.edit_entry(e, row, again=again)
+        if row.settle:
+            target = row.category.strip() or {"wallet": CASH, "untracked": UNTRACKED}.get(row.settle, "")
+            done = self.settle(e, row.settle, target, row, again=again)
+        else:
+            done = self.edit_entry(e, row, again=again)
+        if row.waiting and done.change and not core.waiting(e):
+            raise OpError(f"the entry of {e.date} does not wait any more: somebody sorted it, so it changed since it "
+                          "was listed. Look at it again")
+        return done
+
+    def settle(self, e, how: str, target: str, row: PlanEdit, *, again: bool = False) -> _Done:
+        """What became of the cash of a withdrawal at the bank: its other side goes to target, and the bank side stays.
+        An account that is missing is opened."""
+        number, currency = _simple(e)
+        own = e.postings[core.own_sides(e.postings)[0]].account
+        if number > 0 or core.is_transfer_target(own):
+            raise OpError(f"the entry of {e.date} is not a withdrawal: no money went out of a bank or card account")
+        if len(e.postings) != 2:
+            raise OpError(f"the entry of {e.date} is split already: change its parts with plan.apply")
+        why = self.ledger.locked(e.date)
+        if why:
+            raise OpError(f"the entry is dated {e.date}: {why}, and a closed period does not change")
+        if how == "wallet":
+            target, _, opened = self.wallet(target, e.date, currency)
+        else:
+            target = _spending(target, "untracked category" if how == "untracked" else "category")
+            opened = self.open_missing(target, e.date, currency)
+        done = self.edit_entry(e, row.model_copy(update={"category": target}), again=again, settled=how)
+        done.sentence += _opened_words(self.words, opened, target)
+        done.previews[:0] = opened
+        return done
 
     def keep_ids(self) -> list[str]:
         """The plan can move an entry that a row names by its tx_id, or change it for another row: then the entry gets
@@ -2180,11 +2241,7 @@ def _counts_twice(ledger: Ledger, day: dt.date, currency: str, after: Mapping[in
         if (core.is_transfer_target(bank.account) or cur != currency or not number or Decimal(number) >= 0
                 or booked <= 0):
             continue
-        meta = e.meta or {}
-        text = [core.bank_text(e), e.payee, e.narration, meta.get("raw-description"), meta.get("category")]
-        if (core.mark_is_ours(core.CASH_SETTLED, meta.get(core.CASH_SETTLED))
-                or any(WITHDRAWAL.search(str(t)) for t in text if t)
-                or any(a.startswith("Expenses:Cash:") for a, _ in spent)):
+        if withdrawal(e) or any(a.startswith("Expenses:Cash:") for a, _ in spent):
             part = f"{words.money(booked, cur)} of " if booked < abs(Decimal(number)) else ""
             return [f"{part}the cash withdrawal of {words.day(e.date)} ({words.money(Decimal(number), cur)}) is booked "
                     f"as spending already ({_and(sorted({words.account(a) for a, n in spent if n > 0}))}), so the same "
@@ -2385,33 +2442,15 @@ def _spending(account: str, what: str) -> str:
 
 
 def _settle(draft: _Draft, inp: CashIn) -> _Done:
-    """What became of the cash of a withdrawal at the bank: its other side changes, and the bank side stays."""
+    """What became of the cash of a withdrawal at the bank (_Draft.settle)."""
     _not_with(inp, "a withdrawal (import_id)", ("amount", "splits", "date", "key", "counted"))
     if inp.settle is None:
         raise OpError("say with settle what became of the cash: wallet, spent or untracked")
     if (inp.settle == "spent") != bool(inp.category.strip()):
         raise OpError("give the category of the spending with settle spent, and only then")
     e = core.locate(draft.ledger, import_id=inp.import_id, was=inp.was, what="withdrawal")
-    number, currency = _simple(e)
-    own = e.postings[core.own_sides(e.postings)[0]].account
-    if number > 0 or core.is_transfer_target(own):
-        raise OpError(f"the entry of {e.date} is not a withdrawal: no money went out of a bank or card account")
-    if len(e.postings) != 2:
-        raise OpError(f"the entry of {e.date} is split already: change its parts with plan.apply")
-    why = draft.ledger.locked(e.date)
-    if why:
-        raise OpError(f"the entry is dated {e.date}: {why}, and a closed period does not change")
-    if inp.settle == "wallet":
-        target, _, opened = draft.wallet(inp.cash_account, e.date, currency)
-    else:
-        target = _spending(inp.untracked, "untracked category") if inp.settle == "untracked" else _spending(
-            inp.category, "category")
-        opened = draft.open_missing(target, e.date, currency)
-    done = draft.edit_entry(e, PlanEdit.model_validate({"category": target, "payee": inp.payee, "note": inp.note}),
-                            settled=inp.settle)
-    done.sentence += _opened_words(draft.words, opened, target)
-    done.previews[:0] = opened
-    return done
+    target = {"wallet": inp.cash_account, "spent": inp.category, "untracked": inp.untracked}[inp.settle]
+    return draft.settle(e, inp.settle, target, PlanEdit.model_validate({"payee": inp.payee, "note": inp.note}))
 
 
 def _set_wallet(draft: _Draft, inp: CashIn) -> _Done:

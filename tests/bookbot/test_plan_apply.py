@@ -2573,3 +2573,79 @@ def test_other_line_ends_in_git_are_fine(repo):
     assert out["committed"] and git(repo, "status", "--porcelain") == "", out["summary"]
     assert b"\r" not in subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{YEAR}"], capture_output=True,
                                        check=True).stdout
+
+
+# What the page To sort asks of a plan
+
+
+def test_a_line_that_somebody_sorted_since_is_refused_when_the_row_says_that_it_waited(repo):
+    row = {**SEEN["shop"], "category": FOOD, "waiting": True}
+    assert apply(repo, edits=[{**row, "category": HOME}], dry_run=False)["committed"]
+    head = git(repo, "rev-parse", "HEAD")
+    out = apply(repo, edits=[row, {**SEEN["market"], "category": FOOD, "waiting": True}], dry_run=False)
+    assert not out["ok"] and [r["row"] for r in out["refused"]] == ["edit 1"]
+    assert "changed since it was listed" in out["refused"][0]["text"] and git(repo, "rev-parse", "HEAD") == head
+    again = apply(repo, edits=[{**row, "category": HOME}], dry_run=False)  # The same choice: it is done already.
+    assert again["ok"] and not again["written"] and again["rows"][0]["status"] == "done"
+    assert apply(repo, edits=[{**row, "waiting": False}], dry_run=False)["committed"]  # A change of mind.
+    assert FOOD in legs(by_import(repo, "shop"))
+
+
+def test_a_plan_opens_a_transfer_account_and_no_other_bank_account(repo):
+    way = "Assets:Transfers:Own-Accounts"
+    out = apply(repo, categories=[{"account": way}], edits=[{**SEEN["shop"], "category": way}], dry_run=False)
+    assert out["committed"] and out["sentences"][0] == (
+        "Make a new account for transfers: Own Accounts (a transfer, not spending).")
+    assert legs(by_import(repo, "shop"))[way] == Decimal("38.99")
+    for account in ("Assets:Bank:Other", "Assets:Transfers:Uncategorized", "Liabilities:Card"):
+        out = apply(repo, categories=[{"account": account}])
+        assert "is not a new category" in out["refused"][0]["text"], account
+
+
+def withdrawals(root: Path, count: int = 3) -> list[dict]:
+    append(root / "biz/ledger/2025.beancount", "".join(f"""
+2025-12-0{n} ! "ATM {n}" "Cash withdrawal"
+  import-id: "atm/{n}"
+  {BANK}  -40.00 USD
+  Expenses:Uncategorized  40.00 USD
+""" for n in range(1, count + 1)))
+    commit_all(root, "withdrawals")
+    return [{"import_id": f"atm/{n}", "was": {"date": f"2025-12-0{n}", "amount": "-40.00"}, "waiting": True}
+            for n in range(1, count + 1)]
+
+
+def test_a_plan_settles_many_withdrawals_in_one_commit(repo):
+    wallet, spent, lost = withdrawals(repo)
+    rows = [{**wallet, "settle": "wallet"}, {**spent, "settle": "spent", "category": FOOD},
+            {**lost, "settle": "untracked"}]
+    out = apply(repo, edits=rows, dry_run=False)
+    assert out["committed"] and "This makes the new account Untracked." in out["sentences"][2]
+    where = [next(iter(set(legs(by_import(repo, f"atm/{n}"))) - {BANK})) for n in (1, 2, 3)]
+    assert where == ["Assets:Cash", FOOD, "Expenses:Cash:Untracked"]
+    assert [by_import(repo, f"atm/{n}").meta[core.CASH_SETTLED] for n in (1, 2, 3)] == ["wallet", "spent", "untracked"]
+    assert git(repo, "rev-list", "--count", "HEAD").strip() == "3"
+    assert not apply(repo, edits=rows, dry_run=False)["written"]
+
+
+@pytest.mark.parametrize("name, row, why", [
+    ("atm/1", {"settle": "spent"}, "must be an Expenses account"),
+    ("atm/1", {"settle": "wallet", "category": FOOD}, "is not a cash account"),
+    ("atm/1", {"settle": "untracked", "category": "Expenses:Uncategorized"}, "must be an Expenses account"),
+    ("atm/1", {"settle": "spent", "splits": [{"category": FOOD, "amount": "40"}]}, "splits or settle, not both"),
+    ("refund", {"settle": "wallet"}, "is not a withdrawal"),
+])
+def test_a_plan_refuses_a_bad_settlement(repo, name, row, why):
+    [atm] = withdrawals(repo, 1)
+    out = apply(repo, edits=[{**(atm if name == "atm/1" else SEEN[name]), **row}], dry_run=False)
+    assert not out["ok"] and why in out["refused"][0]["text"]
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_the_sentences_have_the_names_that_the_pages_give(repo):
+    token = edit_ops.GIVEN_NAMES.set({FOOD: "Food at home"})
+    try:
+        out = apply(repo, categories=[{"account": "Expenses:Pets"}], edits=[{**SEEN["shop"], "category": FOOD}])
+    finally:
+        edit_ops.GIVEN_NAMES.reset(token)
+    assert out["sentences"][1].endswith("goes to Food at home.")
+    assert apply(repo, edits=[{**SEEN["shop"], "category": FOOD}])["sentences"][0].endswith("goes to Groceries.")

@@ -69,6 +69,8 @@ const STYLE = `
 .bb { color: ${INK}; font-size: 15px; line-height: 1.5; }
 .bb h2, .bb h3, .bb p, .bb ul, .bb dl, .bb dd { margin: 0; }
 .bb-full { height: 100%; }
+.bb-column { display: flex; flex-direction: column; height: 100%; }
+.bb-column > .bb-full { flex: 1; min-height: 0; }
 .bb-stack { display: flex; flex-direction: column; gap: 16px; }
 .bb-muted { color: ${MUTED}; }
 .bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
@@ -138,6 +140,15 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
   align-items: center; gap: 12px; padding: 8px 16px; max-width: calc(100vw - 24px); box-sizing: border-box;
   border: 2px solid ${NEUTRAL}; border-radius: 10px; background: ${SURFACE}; color: ${INK}; }
 .bb-dialog .bb-toast { position: static; transform: none; margin: 0 16px 16px; }
+.bb-footer { position: fixed; left: var(--aside-width, 0); right: 0; bottom: 0; z-index: 2; display: flex;
+  flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 24px; background: ${SURFACE};
+  border-top: 2px solid ${NEUTRAL}; }
+.bb-stack:has(> .bb-footer) { padding-bottom: 80px; }
+html:has(.bb-footer) .bb-toast { bottom: 96px; }
+html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px; }
+.bb-line { border-top: 1px solid ${BORDER}; padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+.bb-group { background: ${SOFT}; }
+.bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
 .headerline h3 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 `;
 

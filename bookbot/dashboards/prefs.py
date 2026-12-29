@@ -46,6 +46,7 @@ MAX_BYTES = 256 * 1024  # As UTF-8, with the header: a bigger text is no file of
 COLORS = ("blue", "orange", "green", "red", "teal", "yellow", "purple", "pink", "brown", "gray")
 OTHER_ID, OTHER_NAME = "everything-else", "Everything else"  # The group of each category that no group names.
 HOME = "overview"
+UNTRACKED_NAME = "Cash, not tracked"  # The category of cash that nobody remembers, when the file gives it no name.
 ID = custom.SLUG
 TIME = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 # Refused in a name: HTML, a color value, CSS. A name is text, and no text of this file is ever markup or a style.
@@ -432,9 +433,11 @@ def of_ledger(ledger: Ledger) -> Loaded:
 
 
 def home_page(prefs: Prefs, pages: list[custom.CustomPage]) -> tuple[str, str]:
-    """(id, name) of the first page: view.home when it is a page of the book, else Overview."""
+    """(id, name) of the first page: view.home when it is a page of the book, else Overview. A page that has another
+    name now is found by its old id too."""
     known = {p[0]: p[1] for p in custom.STARTER} | {p.id: p.name for p in pages}
-    return (prefs.view.home, known[prefs.view.home]) if prefs.view.home in known else (HOME, known[HOME])
+    home = custom.RENAMED.get(prefs.view.home, prefs.view.home)
+    return (home, known[home]) if home in known else (HOME, known[HOME])
 
 
 def plain_name(account: str) -> str:
@@ -448,11 +451,17 @@ def full_name(account: str) -> str:
     return " > ".join(plain_name(part) for part in account.split(":"))
 
 
+def given_names(prefs: Prefs) -> dict[str, str]:
+    """account -> its name, for each account that the preferences name, and for the category of untracked cash."""
+    given = {prefs.cash.untracked: UNTRACKED_NAME}
+    given |= {a.account: a.name for a in prefs.accounts if a.name}
+    return given | {c.account: c.name for c in prefs.categories if c.name}
+
+
 def display_names(accounts: list[str], prefs: Prefs) -> dict[str, str]:
-    """account -> the name to show: the one of the preferences, else its last part in plain words. Two accounts that
-    would show the same name get the part above it: "Fuel (Car)"."""
-    given = {a.account: a.name for a in prefs.accounts if a.name}
-    given |= {c.account: c.name for c in prefs.categories if c.name}
+    """account -> the name to show: the one of the preferences (given_names), else its last part in plain words. Two
+    accounts that would show the same name get the part above it: "Fuel (Car)"."""
+    given = given_names(prefs)
     names = {a: given.get(a) or plain_name(a) for a in accounts}
     seen = Counter(names.values())
     return {a: n if a in given or seen[n] == 1 or a.count(":") < 2 else f"{n} ({plain_name(a.rsplit(':', 1)[0])})"

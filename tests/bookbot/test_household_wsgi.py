@@ -1810,7 +1810,8 @@ def test_the_root_and_the_book_lead_to_the_first_page_of_the_preferences(root, m
     assert place(web.get("/")) == place(web.get("/demo-household-invented-data/")) == home + "overview"
     path = root / BOOK / prefs.FILE_NAME
     text = path.read_text(encoding="utf-8")
-    for given, page in (("cash-and-cards", "cash-and-cards"), ("no-such-page", "overview")):
+    for given, page in (("to-sort", "to-sort"), ("cash-and-cards", "accounts"), ("review", "to-sort"),
+                        ("no-such-page", "overview")):
         path.write_text(text.replace("home: overview", f"home: {given}"), encoding="utf-8", newline="\n")
         assert place(web.get("/")) == home + page
     assert web.get(place(web.get("/"))).status_code == 200
@@ -2172,6 +2173,58 @@ def test_a_refresh_does_not_read_rules_with_an_alias(web, root):
     assert got["state"] == "failed" and household_actions.RULES_SHORT_FORMS in json.dumps(got)
 
 
+MAPPING_BOMBS = {"an account": doubled("steps:\n  everyday-card:\n    accounts: {label: *a24}"),
+                 "the categories": doubled("steps:\n  everyday-card:\n    categories: {Food: *a24}"),
+                 "all steps": doubled("steps: *a24"), "ten times": bomb("steps: *a19")}
+
+
+@pytest.mark.parametrize("name", MAPPING_BOMBS)
+def test_mappings_with_an_alias_stop_no_page(web, root, name):
+    """Each tab asks for the banks, and a check of a step reads its mappings file. Its aliases are never followed."""
+    from bookbot.connectors import simplefin
+
+    path = root / BOOK / "rules/mappings.yaml"
+    path.write_text(MAPPING_BOMBS[name], encoding="utf-8", newline="\n")
+    commit_all(root)
+    headers = web.headers()
+    before = files(root, ".git", ".ingest")
+    said = household_actions.MAPPINGS_SHORT_FORMS
+    assert refused(quick(lambda: web.get("/_bookbot/banks")), 422, "check-failed")["error"] == said
+    got = refused(quick(lambda: web.post("jobs/refresh", {"step": "everyday-card"}, **headers)), 422, "check-failed")
+    assert got["error"] == said
+    token = base64.b64encode(b"https://bridge.simplefin.org/simplefin/claim/abc").decode()
+    with simplefin.using_http(lambda request: pytest.fail("a request")):
+        got = refused(quick(lambda: web.post("simplefin/claim", {"token": token}, **headers)), 422, "check-failed")
+    assert got["error"] == said and files(root, ".git", ".ingest") == before
+
+
+def test_a_step_of_a_refresh_reads_no_mappings_that_got_an_alias_after_the_preview(root, capsys):
+    """The process of the step looks at the file again: it can change after the server looked."""
+    pipeline = household_actions.bank_pipeline(root)
+    argv = [household_actions.step_digest(pipeline, pipeline.steps[0]), "--root", str(root), "--step", "everyday-card"]
+    (root / BOOK / "rules/mappings.yaml").write_text(MAPPING_BOMBS["an account"], encoding="utf-8", newline="\n")
+    assert quick(lambda: household_actions.run_bank_step(argv)) == 1 and "short forms" in capsys.readouterr().out
+
+
+def test_mappings_that_are_no_yaml_or_out_of_the_folder(web, root, tmp_path):
+    path = root / BOOK / "rules/mappings.yaml"
+    path.write_text("steps:\n  everyday-card:\n    accounts: {A & B: \"Liabilities:CreditCard\"}\n", encoding="utf-8",
+                    newline="\n")  # An "&" in a text is no anchor.
+    assert [b["id"] for b in web.own("banks")["banks"]] == ["everyday-card"]
+    for broken in ("steps: [", "steps: " + "[" * 5000):
+        path.write_text(broken, encoding="utf-8", newline="\n")
+        assert refused(web.get("/_bookbot/banks"), 422, "check-failed")["error"] == household_actions.MAPPINGS_UNREAD
+    path.unlink()
+    assert [b["id"] for b in web.own("banks")["banks"]] == ["everyday-card"]  # No file: the options as they are.
+    (tmp_path / "other.yaml").write_text(MAPPING_BOMBS["all steps"], encoding="utf-8", newline="\n")
+    sources = root / "sources.yaml"
+    text = sources.read_text(encoding="utf-8")
+    sources.write_text(text.replace(f"{BOOK}/rules/mappings.yaml", "../other.yaml"), encoding="utf-8", newline="\n")
+    assert "../other.yaml" in sources.read_text(encoding="utf-8")
+    got = refused(quick(lambda: web.post("jobs/refresh", {"step": "everyday-card"})), 422, "check-failed")
+    assert got["error"] == "The list of your banks and files could not be read."  # That file was not even opened.
+
+
 PAGE_BOMBS = {"an id": doubled("pages:\n  - {id: *a24, name: Travel, panels: [{kind: kpi_total, title: Trips, "
                                "accounts: [Expenses]}]}"),
               "a tag": doubled("pages:\n  - {id: travel, name: Travel, panels: [{kind: kpi_total, title: Trips, "
@@ -2287,6 +2340,21 @@ def test_undo_of_the_pages_takes_the_commit_that_it_is_for(web, root):
     refused(web.post("preview", {"action": "changes.undo", "input": {"expect": "no hash"}}), 403, "not-allowed")
     web.do("changes.undo", expect=done["commit"])
     assert page.read_text(encoding="utf-8").endswith("// mine\n")
+
+
+def test_the_history_says_which_change_these_pages_made(web, root):
+    add(root, '\n2026-12-16 * "By hand" ""\n  Expenses:Gifts  1.00 USD\n  Assets:Cash\n',
+        "Add the imports of the refresh")
+    done = web.do("cash.add", counted="25", date="2026-12-17")
+    newest, before, *_ = web.own("history")["changes"]
+    assert newest["here"] and newest["commit"].startswith(done["commit"]) and done["commit"]
+    assert (newest["what"], newest["detail"]) == ("Recorded cash", "set the wallet to the counted amount")
+    assert (before["here"], before["what"], before["detail"]) == (False, "Added new lines from a bank or a file", "")
+    assert not Browser(root).own("history")["changes"][0]["here"]  # Another server did not make it.
+    words = household_actions.change_detail
+    said = "changed 2 entries and added 1 rule"
+    assert words(f"bookbot plan.apply: {said}") == words(f'Revert "bookbot plan.apply: {said}"') == said
+    assert words("bookbot tx.add: an entry of 2026-12-16") == words("plan.apply: x") == ""
 
 
 def test_a_plan_that_is_refused_says_why_and_not_that_a_check_failed(web, root):

@@ -38,6 +38,34 @@ export function panel({ title, kind = "view", width = "100%", height = "auto", l
   return { title, kind: "react", width, height, spec: Panel, ...rest };
 }
 
+// The same panel, but only when nothing stands against it. guard(props) says, for the same props as load, what to show
+// in its place (over) and what to say under it (under), or null for each. Until guard knows, the panel does not show:
+// a number that may be wrong is not there for a moment either.
+export function unless(inside, guard) {
+  const { spec: Inside } = inside;
+  function Panel(props) {
+    const { value, error, done } = useLoaded(props.ledger, (ledger, settings) => guard({ ...props, ledger, settings }));
+    if (done && !error && !value.over) {
+      return (
+        <div className="bb bb-column">
+          <Inside {...props} />
+          {value.under ? <Note>{value.under}</Note> : null}
+        </div>
+      );
+    }
+    return (
+      <div className="bb bb-full">
+        {error ? <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>
+          : done ? value.over : <p className="bb-muted">One moment…</p>}
+        <DialogHost ledger={props.ledger} />
+      </div>
+    );
+  }
+  Panel.load = Inside.load;
+  Panel.shows = Inside.shows;
+  return { ...inside, spec: Panel };
+}
+
 function Content({ kind, value, title }) {
   if (kind === "chart") {
     return (

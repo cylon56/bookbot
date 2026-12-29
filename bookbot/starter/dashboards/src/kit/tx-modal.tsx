@@ -13,11 +13,11 @@ import {
 } from "./store";
 import { Expert, openView, renameView, say, turnView, useUnsaved, viewDone, closeAll } from "./dialog";
 import { accountUrl, dashboardUrl, entryUrl } from "./link";
-import { leaf, money, plural } from "./format";
+import { money, plural } from "./format";
 import { dateName } from "./dates";
-import { groupColor, onColor } from "./theme";
-import { centsText, fillRow, leftOf, rowCents, splitParts, splitProblem, toCents } from "./money";
+import { centsText, splitParts, splitProblem, toCents } from "./money";
 import { Empty, Note, Table, table } from "./panel";
+import { CashQuestion, Picker, SplitEditor } from "./category-picker";
 
 // ---- A list of transactions ----
 
@@ -123,7 +123,8 @@ function TxView({ ledger, rows, index }) {
   const [got, setGot] = React.useState({ detail: null, found: store.settings || DEFAULTS, error: "", form: 0 });
   const typed = React.useRef(false); // The form has a change or a preview.
   // It asks again after each change of the books, for example Undo in the message below. What bookbot said before stays
-  // when it does not answer now. The form starts again only when the entry is another one and nothing is typed in it.
+  // when it does not answer now. When it answers that this entry is not there any more, the form goes: it would be
+  // about another state of the books. The form starts again only when the entry is another one and nothing is typed.
   React.useEffect(() => {
     let wanted = true;
     const { asked: before } = got;
@@ -134,7 +135,8 @@ function TxView({ ledger, rows, index }) {
       try {
         return { found, detail: await ask(rows[index], before), asked: true, error: "" };
       } catch (e) {
-        return { ...old, error: before && e.code === "gone" ? "" : e.message };
+        const quiet = before && e.code === "gone";
+        return { ...old, asked: quiet, error: quiet ? "" : e.message };
       }
     })().then((next) => {
       if (!wanted) return;
@@ -270,9 +272,10 @@ const sameParts = (a, b) => {
 };
 
 // The input of plan.apply for what the person chose. detail: the entry as it was shown; each edit says so (`was`), and
-// bookbot refuses it when the entry is another one now. parts: the parts of a split, or null.
+// bookbot refuses it when the entry is another one now. parts: the parts of a split, or null. settle: what became of
+// the cash of a withdrawal, or "": bookbot opens the wallet, or the category of cash that nobody remembers.
 export function planOf(detail, { name = "", category = "", parts = null, always = false, onlyHere = false,
-    made = [] }) {
+    settle = "", made = [] }) {
   const id = detail.import_id ? { import_id: detail.import_id } : { tx_id: detail.tx_id };
   const others = otherParts(detail);
   const now = others.map((p) => ({ category: p.account, cents: Math.abs(toCents(p.amount) || 0) }));
@@ -282,6 +285,7 @@ export function planOf(detail, { name = "", category = "", parts = null, always 
   if (wanted.length && (detail.waiting || !sameParts(now, wanted))) {
     if (wanted.length === 1 && others.length < 2) change.category = wanted[0].category;
     else change.splits = wanted.map((p) => ({ category: p.category, amount: centsText(p.cents) }));
+    if (settle && change.category && (settle !== "spent" || category.startsWith("Expenses:"))) change.settle = settle;
   }
   if (name.trim() && name.trim() !== detail.payee) change.payee = name.trim();
   const input = {};
@@ -298,14 +302,128 @@ export function planOf(detail, { name = "", category = "", parts = null, always 
 
 // The settings of new categories: their group, and their name when the account does not say it. null: nothing to save.
 export function groupsOf(found, made) {
-  const told = made.filter((c) => c.group !== "everything-else" || c.name !== found.name(c.account));
+  const saved = new Map(((found.prefs && found.prefs.categories) || []).map((c) => [c.account, c]));
+  const told = made.filter((c) => (c.group !== "everything-else" || c.name !== found.name(c.account))
+    && !(saved.get(c.account)?.group === c.group && saved.get(c.account).name === c.name));
   if (!told.length || !found.prefs) return null;
   const accounts = new Set(told.map((c) => c.account));
   return { categories: [...found.prefs.categories.filter((c) => !accounts.has(c.account)),
                         ...told.map(({ account, name, group }) => ({ account, name, group }))] };
 }
 
+// The step before a save that puts new categories in their groups, and what it does in plain words, for useSaving.
+export function groupStep(found, made) {
+  const groups = groupsOf(found, made);
+  if (!groups) return {};
+  const nameOf = (id) => (found.groups.find((g) => g.id === id) || {}).name || "Everything else";
+  return { first: { action: "prefs.save", input: groups },
+           said: made.map((c) => `“${c.name}” will be in the group “${nameOf(c.group)}”.`) };
+}
+
 const same = (a, b) => JSON.stringify([a.sentences, a.warnings]) === JSON.stringify([b.sentences, b.warnings]);
+
+// A save in its two steps, for every dialog that saves: look() asks bookbot what a change would do (stage), and save()
+// saves exactly what the person saw. When bookbot sees another change now, it shows that one, and the person decides
+// again. One request at a time. What goes wrong is said (error), and the fields of the dialog stay as they are.
+//   look({ action, input, first, said }): first is a step of its own that comes before ({ action, input }). said: more
+//   sentences to show. done(answer): after the save. refused(error): after a refusal.
+export function useSaving({ done, refused = null }) {
+  const [stage, setStage] = React.useState(null);
+  const [error, setError] = React.useState("");
+  const [working, setWorking] = React.useState(false);
+  const busy = React.useRef(false); // Set at once, before the page is drawn again: a double click is one request.
+  const once = async (work) => {
+    if (busy.current) return;
+    busy.current = true;
+    setWorking(true);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      if (e.preview) setStage((old) => ({ ...old, seen: e.preview }));
+      setError(e.message);
+      if (refused) refused(e);
+    }
+    busy.current = false;
+    setWorking(false);
+  };
+  const look = ({ action, input, first = null, said = [] }) => once(async () => {
+    if (first) await preview(first.action, first.input); // It says now, and not after half of the work, when it fails.
+    const seen = await preview(action, input);
+    setStage({ action, input, first, said, seen });
+  });
+  const save = () => once(async () => {
+    let { seen, first } = stage;
+    const again = async () => {
+      const next = await preview(stage.action, stage.input);
+      const equal = same(next, seen);
+      seen = next;
+      if (!equal) {
+        setStage({ ...stage, first, seen });
+        setError("The books changed after the preview. Look at the new one.");
+      }
+      return equal;
+    };
+    if (first) {
+      await saveNow(first.action, first.input);
+      first = null;
+      setStage({ ...stage, first });
+      if (!(await again())) return;
+    }
+    let answer;
+    try {
+      answer = await commit(seen.preview_id);
+    } catch (e) {
+      if (!e.renewed) throw e; // Else the session is a new one, and it does not know the preview.
+      if (!(await again())) return;
+      answer = await commit(seen.preview_id);
+    }
+    await done(answer);
+  });
+  const back = () => {
+    setStage(null);
+    setError("");
+  };
+  return { stage, error, working, look, save, back };
+}
+
+// The warning about an entry that looks the same (bookbot.edit.ops, _alike): the day, the name and the amount of it.
+const ALIKE = /^this looks like an entry that the books have already: (\d{4}-\d{2}-\d{2}) (.*), ([\d.]+) (\S+) \(/;
+
+function Warning({ text }) {
+  const [, day, name, amount, currency] = ALIKE.exec(text) || [];
+  if (!day) return <p className="bb-warn">{`Look at this: ${text}`}</p>;
+  const size = money(currency).size(toCents(amount));
+  return (
+    <div className="bb-warn">
+      <p><strong>You may already have this one</strong></p>
+      <p>{`${dateName(day)}: ${name}, ${size}. Save only when yours is another one.`}</p>
+    </div>
+  );
+}
+
+// What a save will do, in the sentences of bookbot, with Save and Go back.
+export function LookOver({ saving, title = "This will change", save = "Save", back = "Go back",
+    onBack = saving.back }) {
+  const store = useStore();
+  const { stage, error, working } = saving;
+  return (
+    <div className="bb-box">
+      <h3>{title}</h3>
+      <ul>{[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}>{s}</li>)}</ul>
+      {stage.seen.warnings.map((w, i) => <Warning key={i} text={w} />)}
+      <Problem text={error} />
+      <div className="bb-row">
+        {canSave(store) ? (
+          <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={saving.save}>
+            {save}
+          </button>
+        ) : null}
+        <button type="button" className="bb-button" onClick={onBack}>{back}</button>
+      </div>
+    </div>
+  );
+}
 
 // typed: a ref that says if the form has a change or a preview that is not saved. The entry can change under the form
 // (detail): then what is typed stays, and the plan is what the form says against the entry as it is now.
@@ -327,10 +445,13 @@ function Editor({ ledger, detail, found, typed }) {
   const [onlyHere, setOnlyHere] = React.useState(false);
   const [made, setMade] = React.useState([]);
   const [history, setHistory] = React.useState(null);
-  const [stage, setStage] = React.useState(null);
-  const [error, setError] = React.useState("");
-  const [working, setWorking] = React.useState(false);
-  const busy = React.useRef(false); // Set at once, before the page is drawn again: a double click is one request.
+  const saving = useSaving({ done: (saved) => {
+    if (parts && parts.length > 1) keepSplit(detail.bank_text || detail.payee, parts.map((p) => p.category));
+    say("Saved.", saved.commit);
+    viewDone();
+  } });
+  const [asking, setAsking] = React.useState(false); // "Spent on one thing", with no category yet.
+  const [notCash, setNotCash] = React.useState(!detail.withdrawal);
 
   const id = detail.import_id ? { import_id: detail.import_id } : { tx_id: detail.tx_id };
   React.useEffect(() => {
@@ -338,10 +459,14 @@ function Editor({ ledger, detail, found, typed }) {
   }, []);
 
   const parts = rows ? splitParts(rows, total) : null;
-  const input = planOf(detail, { name, category, parts, always, onlyHere, made });
+  // What the category says about the cash of a withdrawal. A line that nobody sorted yet says nothing.
+  const cash = notCash || rows ? ""
+    : category === found.cash.account ? "wallet" : category === found.cash.untracked ? "untracked"
+    : category || asking ? "spent" : "";
+  const input = planOf(detail, { name, category, parts, always, onlyHere, settle: cash, made });
   const touched = name !== first.name || category !== first.category || always
     || JSON.stringify(rows) !== JSON.stringify(first.rows);
-  typed.current = touched || !!stage;
+  typed.current = touched || !!saving.stage;
   useUnsaved(touched);
   if (!canSave(store) && !touched) return null;
 
@@ -357,81 +482,11 @@ function Editor({ ledger, detail, found, typed }) {
   const hint = top && !rows && top.account !== category
     ? { account: top.account, name: nameOf(top.account), reason: `${top.count} of ${plural(times, "time")}` } : null;
   const canRule = !rows && !!category && !!detail.bank_text && !category.startsWith("Assets:Cash");
-
-  // One request at a time. What goes wrong is said, and every field stays as it is.
-  const once = async (work) => {
-    if (busy.current) return;
-    busy.current = true;
-    setWorking(true);
-    setError("");
-    try {
-      await work();
-    } catch (e) {
-      if (e.preview) setStage((old) => ({ ...old, seen: e.preview }));
-      setError(e.message);
-    }
-    busy.current = false;
-    setWorking(false);
-  };
-
-  const look = () => once(async () => {
+  const look = () => {
     const wanted = made.filter((c) => (parts || [{ category }]).some((p) => p.category === c.account));
-    const groups = groupsOf(found, wanted);
-    if (groups) await preview("prefs.save", groups); // It says now, and not after half of the work, when it cannot be.
-    const seen = await preview("plan.apply", input);
-    const said = wanted.filter(() => groups).map((c) => `“${c.name}” will be in the group “${
-      (found.groups.find((g) => g.id === c.group) || {}).name || "Everything else"}”.`);
-    setStage({ input, seen, groups, said });
-  });
-
-  // Save what the person saw. When bookbot sees another change now, it shows that one, and the person decides again.
-  const save = () => once(async () => {
-    let { seen, groups } = stage;
-    const again = async () => {
-      const next = await preview("plan.apply", stage.input);
-      const equal = same(next, seen);
-      seen = next;
-      if (!equal) {
-        setStage({ ...stage, groups, seen });
-        setError("The books changed after the preview. Look at the new one.");
-      }
-      return equal;
-    };
-    if (groups) {
-      await saveNow("prefs.save", groups);
-      groups = null;
-      setStage({ ...stage, groups });
-      if (!(await again())) return;
-    }
-    let done;
-    try {
-      done = await commit(seen.preview_id);
-    } catch (e) {
-      if (!e.renewed) throw e; // Else the session is a new one, and it does not know the preview.
-      if (!(await again())) return;
-      done = await commit(seen.preview_id);
-    }
-    if (parts && parts.length > 1) keepSplit(detail.bank_text || detail.payee, parts.map((p) => p.category));
-    say("Saved.", done.commit);
-    viewDone();
-  });
-
-  if (stage) {
-    return (
-      <div className="bb-box">
-        <h3>This will change</h3>
-        <ul>{[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}>{s}</li>)}</ul>
-        {stage.seen.warnings.map((w, i) => <p key={i} className="bb-warn">{`Look at this: ${w}`}</p>)}
-        <Problem text={error} />
-        <div className="bb-row">
-          {canSave(store) ? (
-            <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={save}>Save</button>
-          ) : null}
-          <button type="button" className="bb-button" onClick={() => { setStage(null); setError(""); }}>Go back</button>
-        </div>
-      </div>
-    );
-  }
+    return saving.look({ action: "plan.apply", input, ...groupStep(found, wanted) });
+  };
+  if (saving.stage) return <LookOver saving={saving} />;
 
   const split = () => {
     const last = lastSplit(detail.bank_text || detail.payee)
@@ -439,6 +494,11 @@ function Editor({ ledger, detail, found, typed }) {
     const start = last.length > 1 ? last : [category, ""];
     setRows(start.map((c) => ({ category: c, text: "", touched: false })));
     setAlways(false);
+  };
+  const answer = (how) => {
+    setAsking(how === "spent");
+    setCategory(how === "wallet" ? found.cash.account : how === "untracked" ? found.cash.untracked
+      : cash === "spent" ? category : "");
   };
   const pick = { found, made, nameOf, income: toCents(detail.amount) > 0, refund,
       onMade: (c) => setMade([...made, c]) };
@@ -454,7 +514,11 @@ function Editor({ ledger, detail, found, typed }) {
                      stop={() => { setRows(null); }} />
       ) : (
         <React.Fragment>
-          <Picker label="Category" value={category} onChange={setCategory} hint={hint} {...pick} />
+          {notCash ? <Picker label="Category" value={category} onChange={setCategory} hint={hint} {...pick} /> : (
+            <CashQuestion value={cash} onChange={answer} notCash={() => setNotCash(true)}>
+              <Picker label="What was it for?" value={category} onChange={setCategory} hint={hint} {...pick} spending />
+            </CashQuestion>
+          )}
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={split}>Split bill</button>
           </div>
@@ -484,10 +548,10 @@ function Editor({ ledger, detail, found, typed }) {
           ) : null}
         </div>
       ) : null}
-      <Problem text={error} />
+      <Problem text={saving.error} />
       <div className="bb-row">
         {canSave(store) ? (
-          <button type="button" className="bb-button bb-main" disabled={!input || !!why} aria-disabled={working}
+          <button type="button" className="bb-button bb-main" disabled={!input || !!why} aria-disabled={saving.working}
                   onClick={look}>
             Look it over
           </button>
@@ -500,235 +564,4 @@ function Editor({ ledger, detail, found, typed }) {
   );
 }
 
-const Problem = ({ text }) => <div role="alert">{text ? <p className="bb-warn">{text}</p> : null}</div>;
-
-// ---- Split bill ----
-
-function SplitEditor({ rows, setRows, total, m, title, stop, pick }) {
-  const [current, setCurrent] = React.useState(0);
-  const cents = rowCents(rows, total);
-  const left = leftOf(rows, total);
-  const set = (i, values) => setRows(rows.map((r, k) => (k === i ? { ...r, ...values } : r)));
-  const add = () => setRows([...rows, { category: "", text: "", touched: false }]);
-  const drop = (i) => setRows(rows.filter((r, k) => k !== i));
-  return (
-    <fieldset className="bb-box">
-      <legend>{title}</legend>
-      {rows.map((r, i) => (
-        <div key={i} className="bb-box" onFocus={() => setCurrent(i)}>
-          <Picker label={`Part ${i + 1}`} value={r.category} onChange={(category) => set(i, { category })} {...pick} />
-          <div className="bb-row">
-            <label className="bb-label bb-grow">
-              <span>{`Amount of part ${i + 1}`}</span>
-              <input className="bb-field" inputMode="decimal" autoComplete="off"
-                     value={r.touched ? r.text : cents[i] ? centsText(cents[i]) : ""}
-                     aria-invalid={cents[i] === null}
-                     onChange={(e) => set(i, { text: e.target.value, touched: true })} />
-            </label>
-            {rows.length > 2 ? (
-              <button type="button" className="bb-button" aria-label={`Take part ${i + 1} away`}
-                  onClick={() => drop(i)}>
-                Take away
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ))}
-      <p aria-live="polite">
-        <strong>{left < 0 ? `${m.size(left)} too much` : `What's left: ${m.cents(left)}`}</strong>
-      </p>
-      <div className="bb-row">
-        <button type="button" className="bb-button" disabled={rows.length >= 20} onClick={add}>+ Add a part</button>
-        <button type="button" className="bb-button"
-            onClick={() => setRows(fillRow(rows, Math.min(current, rows.length - 1), total))}>
-          Fill remaining
-        </button>
-        <button type="button" className="bb-button" onClick={stop}>One category</button>
-      </div>
-    </fieldset>
-  );
-}
-
-// ---- The picker of a category ----
-
-const plain = (text) => String(text).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-
-// How many letters differ between two words, at most `most` + 1.
-function distance(a, b, most) {
-  if (Math.abs(a.length - b.length) > most) return most + 1;
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) {
-      next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    }
-    row = next;
-  }
-  return row[b.length];
-}
-
-// The category that has nearly this name, or null: "Grocery" and "groceries", "Dinning" and "Dining".
-export function nearName(name, categories) {
-  const word = (t) => plain(t).replace(/[^\p{L}\p{N}]/gu, "").replace(/ies$/, "y").replace(/s$/, "");
-  const wanted = word(name);
-  if (!wanted) return null;
-  const most = wanted.length > 7 ? 2 : wanted.length > 3 ? 1 : 0;
-  return categories.find((c) => distance(wanted, word(c.name), most) <= most) || null;
-}
-
-// The account of a new category: "Pet food" is Expenses:Pet-Food. "" when the name has no letter or digit for it.
-export function newAccount(name, income) {
-  const words = String(name).normalize("NFKD").replace(/\p{M}/gu, "").replace(/['’]/g,
-      "").split(/[^A-Za-z0-9]+/).filter(Boolean);
-  const last = words.map((w) => w[0].toUpperCase() + w.slice(1)).join("-");
-  return last ? `${income ? "Income" : "Expenses"}:${last}` : "";
-}
-
-function Picker({ label, value, onChange, hint = null, found, made, nameOf, income, refund, onMade }) {
-  const [open, setOpen] = React.useState(false);
-  const [text, setText] = React.useState("");
-  const [at, setAt] = React.useState(0);
-  const [adding, setAdding] = React.useState(false);
-  const button = React.useRef(null);
-  const id = React.useId();
-  const wanted = plain(text).split(/\s+/).filter(Boolean);
-  const fits = (c) => wanted.every((w) => plain(`${c.name} ${leaf(c.account)}`).includes(w));
-  const all = [...found.categories, ...made];
-  const sections = [
-    ...found.groups.map((g) => ({ title: g.name, color: groupColor(g.color),
-        options: all.filter((c) => c.group === g.id) })),
-    { title: "Not spending: cash and transfers", color: "", options: found.transfers },
-  ].map((s) => ({ ...s, options: s.options.filter(fits) })).filter((s) => s.options.length);
-  const options = sections.flatMap((s) => s.options);
-  const place = Math.min(at, options.length - 1);
-
-  React.useEffect(() => { // The arrow keys can leave the part of the list that shows.
-    const option = open && typeof document !== "undefined" ? document.getElementById(`${id}-${place}`) : null;
-    if (option && option.scrollIntoView) option.scrollIntoView({ block: "nearest" });
-  }, [open, place]);
-
-  const close = () => {
-    setOpen(false);
-    setAdding(false);
-    setText("");
-    setAt(0);
-    if (button.current) button.current.focus();
-  };
-  const choose = (account) => {
-    onChange(account);
-    close();
-  };
-  const keys = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (options.length) setAt((place + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (options[place]) choose(options[place].account);
-    }
-  };
-  const escape = (e) => {
-    if (e.key !== "Escape" || !open) return;
-    e.preventDefault(); // The list closes, and the dialog stays.
-    e.stopPropagation();
-    close();
-  };
-  let number = -1;
-  return (
-    <div className="bb-pick" onKeyDown={escape}>
-      <div className="bb-label">
-        <span id={`${id}-label`}>{label}</span>
-        <button type="button" className="bb-button" ref={button} aria-expanded={open}
-            onClick={() => (open ? close() : setOpen(true))}
-                aria-labelledby={`${id}-label ${id}-value`}>
-          <span id={`${id}-value`}>{value ? nameOf(value) : "Choose a category"}</span>
-        </button>
-      </div>
-      {hint && !open ? (
-        <div className="bb-row">
-          <button type="button" className="bb-button"
-              onClick={() => onChange(hint.account)}>{`Use ${hint.name}`}</button>
-          <span className="bb-muted">{hint.reason}</span>
-        </div>
-      ) : null}
-      {open && !adding ? (
-        <div className="bb-pick">
-          <input className="bb-field" autoFocus role="combobox" aria-expanded="true" aria-autocomplete="list"
-                 aria-controls={`${id}-list`} aria-activedescendant={options[place] ? `${id}-${place}` : undefined}
-                 aria-label="Search the categories" placeholder="Search" value={text} onKeyDown={keys}
-                 onChange={(e) => { setText(e.target.value); setAt(0); }} />
-          <div className="bb-options" role="listbox" id={`${id}-list`} aria-label="Categories">
-            {sections.map((s) => (
-              <div role="group" aria-label={s.title} key={s.title}>
-                <div className="bb-options-title">
-                  {s.color ? <span className="bb-swatch" style={onColor(s.color)} /> : null}{s.title}
-                </div>
-                {s.options.map((c) => {
-                  number += 1;
-                  const mine = number;
-                  return (
-                    <div key={c.account} id={`${id}-${mine}`} role="option" aria-selected={mine === place}
-                         className="bb-option" onClick={() => choose(c.account)}>
-                      {c.name}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-            {options.length ? null : <Empty>No category has this name.</Empty>}
-          </div>
-          <div className="bb-row">
-            <button type="button" className="bb-button" onClick={() => setAdding(true)}>+ New category</button>
-          </div>
-        </div>
-      ) : null}
-      {open && adding ? (
-        <NewCategory start={text} all={all} found={found} income={income} refund={refund} choose={choose}
-                     add={(c) => { onMade(c); choose(c.account); }} stop={close} />
-      ) : null}
-    </div>
-  );
-}
-
-function NewCategory({ start, all, found, income, refund, choose, add, stop }) {
-  const [name, setName] = React.useState(start);
-  const [group, setGroup] = React.useState("everything-else");
-  const [comesIn, setComesIn] = React.useState(income && !refund); // A refund goes to a category of spending.
-  const account = newAccount(name, comesIn);
-  const taken = all.find((c) => c.account === account);
-  const near = taken || nearName(name, all);
-  return (
-    <div className="bb-box">
-      <label className="bb-label">
-        <span>Name of the new category</span>
-        <input className="bb-field" autoFocus value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label className="bb-label">
-        <span>Group</span>
-        <select className="bb-field" value={group} onChange={(e) => setGroup(e.target.value)}>
-          {found.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select>
-      </label>
-      {income ? (
-        <label className="bb-check">
-          <input type="checkbox" checked={comesIn} onChange={(e) => setComesIn(e.target.checked)} />
-          <span>This is money that comes in</span>
-        </label>
-      ) : null}
-      {near ? (
-        <div className="bb-warn" role="status">
-          <p>{`You have “${near.name}” already.`}</p>
-          <button type="button" className="bb-button" onClick={() => choose(near.account)}>{`Use ${near.name}`}</button>
-        </div>
-      ) : null}
-      {name.trim() && !account ? <p className="bb-warn">Use some letters from A to Z or digits in the name.</p> : null}
-      <div className="bb-row">
-        <button type="button" className="bb-button bb-main" disabled={!account || !!taken}
-                onClick={() => add({ account, name: name.trim(), group })}>
-          Use this name
-        </button>
-        <button type="button" className="bb-button" onClick={stop}>Cancel</button>
-      </div>
-    </div>
-  );
-}
+export const Problem = ({ text }) => <div role="alert">{text ? <p className="bb-warn">{text}</p> : null}</div>;

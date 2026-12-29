@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from bookbot import platform
 from bookbot.pipeline import proc
 
@@ -154,3 +156,23 @@ def test_a_command_with_no_group_is_killed_with_its_children_on_windows():
     assert calls == []
     platform.kill_windows_tree(child, system="win32", run=lambda cmd, **kw: calls.append(cmd))
     assert calls == [platform.taskkill_command(4321)] and calls[0][1:] == ["/T", "/F", "/PID", "4321"]
+
+
+def test_git_goes_through_the_one_lookup_and_no_window_opens(tmp_path, monkeypatch):
+    started = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(cmd, **kw):
+        started.append((cmd, kw))
+        raise Stop
+
+    monkeypatch.setattr(proc.subprocess, "Popen", popen)
+    monkeypatch.setattr(proc.platform, "git_command", lambda *avoid: f"/found/git, not in {avoid[0].name}")
+    monkeypatch.setattr(proc.platform, "headless_kwargs", lambda **kw: {"creationflags": f"headless {kw}"})
+    for cmd, group in ((["git", "status"], False), (["other", "git"], True)):
+        with pytest.raises(Stop):
+            proc.sh(cmd, tmp_path, group=group)
+    assert [c for c, _ in started] == [[f"/found/git, not in {tmp_path.name}", "status"], ["other", "git"]]
+    assert [kw["creationflags"] for _, kw in started] == ["headless {'group': False}", "headless {'group': True}"]

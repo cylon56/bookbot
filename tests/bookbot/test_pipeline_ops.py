@@ -239,3 +239,26 @@ def test_the_plan_lists_a_step_fed_elsewhere_as_not_due_and_its_source_still_goe
     assert "note" in [s["source"] for s in out["stale"]]
     dry = ops.run("pipeline.execute", {"root": str(repo)})
     assert "mail" not in [d["step"] for d in dry["plan"]["due"]]
+
+
+def test_a_report_with_no_total_counts_its_list():
+    from bookbot.pipeline.ops import run_summary, waiting_total
+    from bookbot.pipeline.runner import Report
+
+    report = Report(ok=True, run="r", status="ok", steps=[{"id": "s", "status": "ok"}], needs_decision=[{}, {}])
+    assert waiting_total(report) == 2 and "2 waiting for a decision" in run_summary(report)
+    report.waiting_total = 73
+    assert waiting_total(report) == 73 and "73 waiting for a decision" in run_summary(report)
+
+
+def test_the_summary_of_a_run_tells_held_duplicates_from_the_lines_of_review_list():
+    from bookbot.pipeline.ops import run_summary
+    from bookbot.pipeline.runner import Report
+
+    report = Report(ok=True, run="r", status="ok", steps=[{"id": "s", "status": "ok", "counts": {"suspect": 73}}],
+                    waiting_total=73)
+    held = "73 possible duplicates waiting for a decision (not in the books yet)"
+    assert f"0 new lines added, {held}" in run_summary(report)
+    assert "review.list" not in run_summary(report)
+    report.waiting_total = 75
+    assert "2 waiting for a decision (review.list), 73 possible duplicates waiting" in run_summary(report)

@@ -38,9 +38,11 @@ from bookbot.connectors.post import (
     late_line_causes,
 )
 from bookbot.connectors.run import (
+    NOT_BOOKED,
     StepRun,
     book_of,
     dry_check,
+    held_back,
     load_step,
     newest_snapshot,
     raw_dir,
@@ -380,7 +382,9 @@ class ReplayOut(BaseModel):
     files: list[str] = Field(default_factory=list, description="the files that change (or would change)")
     preview: str = Field(default="", description="the start of the text that is added")
     alerts: list[str] = Field(default_factory=list)
-    needs_decision: list[dict] = Field(default_factory=list)
+    needs_decision: list[dict] = Field(default_factory=list, description="lines that wait for a decision (at most 50)")
+    waiting_total: int = Field(default=0, description="all the lines that wait for a decision, also those that the "
+                                                      "list has no room for")
     would_fail: bool = Field(default=False,
                              description="a dry run: the checks fail on a temporary copy with the new text")
     check_errors: list[str] = Field(default_factory=list, description="the checks that would fail")
@@ -423,11 +427,18 @@ def simplefin_replay(inp: ReplayIn) -> ReplayOut:
                if result.files else "nothing new")
     if result.would_fail:
         message = "dry run: nothing written. The checks would fail on the new entries, so a real run would be undone"
+    waits = int(result.report.get("waiting_total", 0))
+    held = held_back(result.report, waits)
+    if waits > held:
+        message += f". {waits - held} new line{'s wait' if waits - held > 1 else ' waits'} for a decision"
+    if held:
+        message += f". {held} possible duplicate{'s wait' if held > 1 else ' waits'} for a decision ({NOT_BOOKED})"
     return ReplayOut(ok=not result.would_fail, raw=result.snapshot,
-                     counts={k: v for k, v in result.report.items() if isinstance(v, int) and not isinstance(v, bool)},
+                     counts={k: v for k, v in result.report.items()
+                             if isinstance(v, int) and not isinstance(v, bool) and k != "waiting_total"},
                      files=result.files, preview=text[:2000], alerts=result.report["alerts"],
-                     needs_decision=result.report["needs_decision"][:50], would_fail=bool(result.would_fail),
-                     check_errors=result.check_errors, message=message)
+                     needs_decision=result.report["needs_decision"], waiting_total=waits,
+                     would_fail=bool(result.would_fail), check_errors=result.check_errors, message=message)
 
 
 class StatusIn(BaseModel):

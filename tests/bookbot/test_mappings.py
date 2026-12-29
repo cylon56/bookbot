@@ -487,3 +487,15 @@ def test_a_category_cannot_go_to_the_own_account_of_the_step(repo):
     with pytest.raises(OpError, match="bank or card account of the step card itself"):
         run("mapping.set", repo, step="card", accounts={"Wallet": "Assets:Cash"}, categories={"ATM": "Assets:Cash"})
     assert not (repo / MAPPINGS).exists()
+
+
+def test_ignored_accounts_in_any_order_are_a_valid_mapping(repo):
+    """The list was compared with its sorted form, so ids in another order were refused."""
+    out = run("mapping.set", repo, step="card", ignore_accounts=["Zeta", "Old Savings", "Alpha"], dry_run=False)
+    assert out["ok"] and out["written"], out["summary"]
+    assert parse((repo / MAPPINGS).read_text(encoding="utf-8"), "m").steps["card"].ignore_accounts == [
+        "Alpha", "Old Savings", "Zeta"]
+    assert run("mapping.set", repo, step="card", ignore_accounts=["Beta"], unignore_accounts=["Zeta"],
+               dry_run=False)["written"]
+    assert parse((repo / MAPPINGS).read_text(encoding="utf-8"), "m").steps["card"].ignore_accounts == [
+        "Alpha", "Beta", "Old Savings"]

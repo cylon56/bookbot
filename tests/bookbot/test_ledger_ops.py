@@ -875,7 +875,8 @@ def test_an_undo_that_raises_puts_everything_back(repo, monkeypatch):
     head = git(repo, "rev-parse", "HEAD")
 
     def boom(books):
-        assert history._reverting(repo) and not clean(repo)  # The revert is applied, not committed.
+        assert not clean(repo)  # The undo is in the files, not committed. git itself is not in a revert:
+        assert not history._reverting(repo) and git(repo, "diff", "--cached") == ""  # it ran in an index of its own.
         raise RuntimeError("check crashed")
 
     monkeypatch.setattr(history, "check_all_now", boom)
@@ -1037,10 +1038,10 @@ def test_a_commit_that_fails_puts_the_write_back(repo, monkeypatch):
 def test_a_commit_that_times_out_unstages_and_says_so(repo, monkeypatch):
     real = core.git
 
-    def slow(root, *args, timeout=120):
+    def slow(root, *args, timeout=120, data=None):
         if args[:1] == ("commit",):
             raise subprocess.TimeoutExpired(["git", "commit"], timeout)
-        return real(root, *args, timeout=timeout)
+        return real(root, *args, timeout=timeout, data=data)
 
     monkeypatch.setattr(core, "git", slow)
     path = repo / "biz/ledger/2025.beancount"
@@ -1205,3 +1206,83 @@ def test_the_skill_and_the_prompt_list_again_after_each_batch():
     skill = Path(catalog.__file__).parent / "starter/files/household/books-review.md"
     assert "call `review_list` again before the next batch" in " ".join(skill.read_text(encoding="utf-8").split())
     assert "call review_list again before the next batch" in " ".join(guide.review_waiting().split())
+
+
+# v0.7: names that stay, and the state of an interrupted write
+
+
+def test_a_rule_can_be_made_from_an_entry(repo):
+    with pytest.raises(OpError, match="not two of them"):
+        run("rules.add", repo, book="biz", payee="X", import_id="x1", account="Expenses:Hobbies")
+    out = run("rules.add", repo, book="biz", tx_id=waiting_id(repo, "NEW HOBBY SHOP"), account="Expenses:Hobbies")
+    assert out["ok"] and out["previews"][0].startswith('New rule payee-new-hobby-shop: payee exactly "NEW HOBBY SHOP"')
+
+
+def test_an_edit_that_is_stopped_before_its_commit_leaves_nothing_staged(repo, monkeypatch):
+    before, real = ledger_text(repo), core.git
+
+    def stopped(root, *args, **kw):
+        if args[0] == "commit":
+            raise KeyboardInterrupt
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(core, "git", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        run("tx.edit", repo, book="biz", import_id="x1", account="Expenses:Hobbies", commit=True, dry_run=False)
+    assert ledger_text(repo) == before and clean(repo)
+
+
+@pytest.mark.parametrize("key", ["import-id", "bank-payee", "cash-key", "edited-from", "rule", "raw-description"])
+def test_a_decision_never_takes_the_place_of_what_a_line_is(repo, key):
+    """books.yaml may name any key for a decision. One that tells where a line came from is refused."""
+    from bookbot import config
+
+    data = yaml.safe_load((repo / "books.yaml").read_text(encoding="utf-8"))
+    data["books"]["biz"]["provenance"] = {"decision_keys": [key]}
+    (repo / "books.yaml").write_text(yaml.safe_dump(data), encoding="utf-8", newline="\n")
+    config._load.cache_clear()
+    before = ledger_text(repo)
+    for name, more in (("review.decide", {"decisions": [{"import_id": "x1", "account": "Expenses:Hobbies"}]}),
+                       ("tx.edit", {"import_id": "x1", "account": "Expenses:Hobbies"})):
+        with pytest.raises(OpError, match="decision_keys.*Put another key first"):
+            run(name, repo, book="biz", dry_run=False, **more)
+    assert ledger_text(repo) == before
+
+
+def test_a_decision_key_that_holds_something_else_is_not_overwritten(repo):
+    """A key that bookbot does not know (the id of an older importer), found on the parsed entry. A day may change."""
+    from bookbot import config
+
+    data = yaml.safe_load((repo / "books.yaml").read_text(encoding="utf-8"))
+    data["books"]["biz"]["provenance"] = {"decision_keys": ["bank_ref"]}
+    (repo / "books.yaml").write_text(yaml.safe_dump(data), encoding="utf-8", newline="\n")
+    config._load.cache_clear()
+    path = repo / "biz/ledger/2025.beancount"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('import-id: "x1"\n', 'import-id: "x1"\n  bank_ref: "REF-1"\n'), encoding="utf-8",
+                    newline="\n")
+    decide = {"decisions": [{"import_id": "x1", "account": "Expenses:Hobbies"}]}
+    with pytest.raises(OpError, match="would replace its metadata `bank_ref`"):
+        run("review.decide", repo, book="biz", dry_run=False, **decide)
+    assert 'bank_ref: "REF-1"' in ledger_text(repo)
+    last = "REF-1"
+    for other in ("2025-10-12 shopping ticket 44", "2025-10-12T09:30", "2025-02-31", "2025-1-2", " 2025-01-02"):
+        path.write_text(ledger_text(repo).replace(f'"{last}"', f'"{other}"'), encoding="utf-8", newline="\n")
+        last = other
+        for name, more in (("review.decide", decide), ("tx.edit", {"import_id": "x1", "account": "Expenses:Hobbies"})):
+            with pytest.raises(OpError, match="would replace its metadata `bank_ref`"):
+                run(name, repo, book="biz", dry_run=False, **more)
+        assert f'bank_ref: "{other}"' in ledger_text(repo)
+    path.write_text(ledger_text(repo).replace(f'"{last}"', '"2025-01-02"'), encoding="utf-8", newline="\n")
+    assert run("review.decide", repo, book="biz", dry_run=False, **decide)["written"]
+    assert f'bank_ref: "{TODAY}"' in ledger_text(repo)
+
+
+def test_a_tx_id_of_two_entries_is_refused_by_each_edit(repo, monkeypatch):
+    monkeypatch.setattr(core.Ledger, "tx_id", lambda self, e: "0123456789abcdef")
+    before, one = ledger_text(repo), {"tx_id": "0123456789abcdef"}
+    for name, more in (("tx.edit", {**one, "narration": "X"}),
+                       ("review.decide", {"decisions": [{**one, "account": "Expenses:Hobbies"}]})):
+        with pytest.raises(OpError, match="entries of the book biz have the tx_id 0123456789abcdef"):
+            run(name, repo, book="biz", dry_run=False, **more)
+    assert ledger_text(repo) == before

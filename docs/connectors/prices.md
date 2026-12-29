@@ -60,6 +60,7 @@ depends on the market. Use a price plugin, or a `run:` step with `bean-price` an
 
 - Only https, and only `api.frankfurter.dev`. A URL with a user or a password, another port, a redirect to another
   host or to http are refused. A request waits at most 20 seconds; an answer over 2 MiB is refused.
+- Each request says `User-Agent: bookbot/<version>`, and nothing about you or your computer.
 - The options are checked whole: a currency is exactly 3 capital letters (`"USD\n"` is refused), `out` a plain
   `.beancount` path. Nothing in the options can change a URL or a path.
 - A rate must be a finite number above 0. Anything else is left out, with a `BAD PRICE` alert.

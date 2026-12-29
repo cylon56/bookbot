@@ -21,7 +21,7 @@ does not start if a tool has no kind.
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
 | read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `inbox_status`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE) |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE), `plan_apply` (APPLY), `cash_add` (CASH) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -36,11 +36,46 @@ categories; `tx_find` finds any entry and its `tx_id`; `review_decide` (a batch 
 narration, flag, account, or splits that add up exactly), `tx_add` (a cash entry), `accounts_add` (a new account),
 `rules_add` (a rule for one exact payee, no regex; its dry run shows each entry with that payee and the ones in another
 category) and `changes_undo` (revert the last commit, data files only; it undoes one change, and a second run reverts
-the revert) are confirm tools. Each refuses a locked year or
+the undo: "Put it back") are confirm tools. Each refuses a locked year or
 month and a stale `tx_id`, never changes the date or the bank or card posting of an entry, runs `check.all` after the
 write and puts every file back when it fails, and with `commit` commits only the files it wrote. `history_list` shows
 the last commits in plain words. Their dry run has a `summary` and `previews` (one plain line for each change): the
 question shows them.
+
+An imported line also has an `import_id`. It never changes, so `review_decide` and `tx_edit` take it in place of a
+`tx_id`. A `tx_id` changes with each edit. `was` (the `date` and the `amount` that you saw) makes sure that the entry
+is the one that you mean. `review_list` gives pages: send `next_offset` as `offset`. A new payee keeps the text of the
+bank in `bank_payee`, and `rules_add` uses that text. When the bank wrote different texts on the lines with one name,
+give the `import_id` of a line in place of the payee. `rules_add` with `accounts` makes a rule for some bank or card
+accounts only.
+`changes_undo` with `expect` (the commit that you want to undo) does nothing when the last change is another one. It
+never takes a change that is staged into its commit.
+
+`plan_apply` makes many changes in one write and one commit: `categories` (new ones), `edits` (a category, `splits`, a
+payee or a note, each by `import_id` or `tx_id`, and with `was`), `cash` (each with a `key` of your choice) and
+`rules`. All or nothing: when one row is refused, or a check or the commit fails, no file changes, and `refused` names
+the row and the reason. A row that is in the books already is reported as done, so you can send the same plan again. An
+entry that a row names by its `tx_id` keeps the old one in its metadata (`edited-from`) when the plan changes or moves
+it, and a rule that was made from it says so in the comment above it. An old `tx_id` only shows that a row is done. It
+never starts a new change: run `tx_find` again for that. A text of your own under `edited-from` or `cash-settled` is
+never replaced. When the plan would move a line that cannot keep its old `tx_id`, or put an equal line in its place, the
+row is refused before the plan writes: send that row in a plan of its own. A `key` of another cash entry is refused, and
+two equal payments in one plan give a warning. A real plan always makes its commit. The commit holds only the text that
+was checked. When another program makes a commit at the same time, the plan is not applied, and the commit of the other
+one stays. A text that somebody saves or stages in that time is never lost, and it is never in the commit. When a commit
+hook of the folder changes a file of the books or a settings file, the plan is not applied, because nothing checked
+that text. The books of the commit must pass the checks without your other changes: when an account that the plan needs
+is only in a file that is not committed, the plan is refused and names that file. The parts of a split are positive amounts with at most two digits after the point, in each currency. bookbot sets the sign, also for a
+refund. A plan has at most 15 rows here, because the person reads each one before typing APPLY. On the command line it
+has at most 200, and a real write there needs `--no-dry-run --confirm APPLY`.
+
+`cash_add` books cash in one of three ways. With `amount`, `payee` and a `category` (or `splits`): cash that was spent
+from `Assets:Cash`. With the `import_id` of a withdrawal at the bank and `settle`: `wallet` (the cash is in the
+wallet), `spent` (all of it went to one `category`) or `untracked` (nobody remembers: `Expenses:Cash:Untracked`). With
+`counted`: the cash that is in the wallet now, and one entry books the difference. It warns when an entry looks alike,
+and when a withdrawal, or a part of it, was booked as spending already, so that the same money would count twice. A
+withdrawal that you settle gets the metadata `cash-settled`, so the warning knows it, whatever the bank calls it. On the
+command line a real write needs `--no-dry-run --confirm CASH`.
 
 Custom dashboard pages (`docs/dashboards.md`): `dashboards_list` gives the starter pages and the custom pages of a
 book; `dashboards_save` saves a page (a closed spec: one of five panel kinds, accounts, a window; no code and no

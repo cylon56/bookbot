@@ -1031,3 +1031,111 @@ def test_known_ids_follow_a_remap_and_bad_forms_are_refused(repo):
         with pytest.raises(Exception, match="known_ids"):
             write_sources(repo, known_ids=[bad])
             load_step(repo, "bank")
+
+
+def test_seventy_three_lines_to_sort_are_all_counted(repo):
+    """The list of the report stops at 50 lines. The number of waiting lines does not."""
+    body = json.loads((SF / "v2_day1.json").read_text(encoding="utf-8"))
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    line = dict(card["transactions"][0])
+    card["transactions"] = [{**line, "id": f"NEW-{n}", "payee": "", "description": f"UNKNOWN SHOP {n}"}
+                            for n in range(73)]
+    body["accounts"] = [card]
+    path = snapshot(repo, "many", 7, text=json.dumps(body))
+    pipeline, step = load_step(repo, "bank")
+    run = run_step(repo, pipeline, step, 14, raw=path, now=at(7), dry_run=True)
+    assert (run.report["new"], run.report["waiting_total"], len(run.report["needs_decision"])) == (73, 73, 50)
+    assert "73 lines wait for your decision" in run.report["summary"]
+    for dry_run in (True, False):
+        out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank", "dry_run": dry_run})
+        assert out["ok"] and out["waiting_total"] == 73 and len(out["needs_decision"]) == 50
+        assert "73 new lines wait for a decision" in out["message"] and "waiting_total" not in out["counts"]
+    again = ops.run("simplefin.replay", {"root": str(repo), "step": "bank"})
+    assert again["waiting_total"] == 0 and again["message"] == "nothing new"
+
+
+def test_a_line_held_as_a_possible_duplicate_counts_too(repo):
+    replay(repo, "v2_day1", 7)
+    report = replay(repo, "v2_day1", 8, text=reconnected("v2_day1", line_ids=True).replace("ACT-CRD-0009",
+                                                                                          "ACT-CRD-0002")).report
+    assert report["suspect"] and report["waiting_total"] == len(report["needs_decision"])
+
+
+# The import-ids of v0.6.1. They are written here as they were then: a change of one imports the line again.
+
+
+def test_the_lines_of_the_last_version_come_in_with_no_new_line(repo):
+    path = repo / OUT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(EXPECTED_DAY1, encoding="utf-8", newline="\n")
+    before = path.read_bytes()
+    report = replay(repo, "v2_day1", 7).report
+    assert report.get("new", 0) == 0 and report["dupes"] == 8 and path.read_bytes() == before
+    line = next(r for r in ops.run("review.list", {"root": str(repo), "book": "home"})["items"]
+                if r["import_id"] == "simplefin:ACT-CRD-0002/TRN-C2")
+    ops.run("tx.edit", {"root": str(repo), "book": "home", "import_id": line["import_id"], "payee": "My cart",
+                        "account": "Expenses:Transit", "dry_run": False})
+    report = replay(repo, "v2_day1", 7).report  # A rename and a new category change no identity.
+    assert report.get("new", 0) == 0 and report["dupes"] == 8
+
+
+def test_the_lines_of_a_staged_step_all_wait(repo):
+    """A staged step gives each line the flag !, also one that a rule sorted: review.list has them all."""
+    sources = yaml.safe_load((repo / "sources.yaml").read_text(encoding="utf-8"))
+    sources["steps"][0]["profile"] = "staged"
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources), encoding="utf-8", newline="\n")
+    report = replay(repo, "v2_day1", 7).report
+    listed = ops.run("review.list", {"root": str(repo), "book": "home"})
+    ours = {r["import_id"] for r in listed["items"] if r["import_id"].startswith("simplefin:")}
+    assert report["new"] == report["waiting_total"] == listed["total"] == 8 and report["unmatched"] == 2
+    assert {d["id"] for d in report["needs_decision"]} == ours and len(ours) == 8  # Each one time.
+    assert "8 lines wait for your decision (flag !)" in report["summary"]
+    assert ["rule: groceries"] in [d["basis"] for d in report["needs_decision"]]
+
+
+def many_lines(prefix: str) -> str:
+    body = json.loads((SF / "v2_day1.json").read_text(encoding="utf-8"))
+    card = next(a for a in body["accounts"] if a["id"] == "ACT-CRD-0002")
+    line = dict(card["transactions"][0])
+    card["transactions"] = [{**line, "id": f"{prefix}-{n}", "payee": "", "description": f"UNKNOWN SHOP {n}"}
+                            for n in range(73)]
+    body["accounts"] = [card]
+    return json.dumps(body)
+
+
+def test_seventy_three_possible_duplicates_are_counted_and_the_list_stops_at_fifty(repo, monkeypatch):
+    replay(repo, "v2_day1", 7, text=many_lines("NEW"))
+    before = (repo / OUT).read_bytes()
+    report = replay(repo, "v2_day1", 8, text=many_lines("OTHER")).report
+    assert (report.get("new", 0), report["suspect"], report["waiting_total"]) == (0, 73, 73)
+    assert len(report["needs_decision"]) == 50 and (repo / OUT).read_bytes() == before
+    assert "73 possible duplicates wait for your decision (not in the books yet" in report["summary"]
+    assert "lines wait" not in report["summary"]  # Those are the ones of review.list.
+    raw = max((repo / ".ingest/raw/bank").glob("*.json")).read_text(encoding="utf-8")
+    assert all(f"OTHER-{n}" in raw for n in range(73))  # Each id, for an import-ignore.
+    out = ops.run("simplefin.replay", {"root": str(repo), "step": "bank"})
+    assert out["waiting_total"] == 73 and len(out["needs_decision"]) == 50
+    assert out["message"].startswith("nothing new. 73 possible duplicates wait for a decision")
+
+
+def test_the_list_of_a_connector_that_posts_itself_is_cut_too(repo, monkeypatch):
+    from bookbot.connectors.post import Result
+
+    monkeypatch.setattr(SimpleFIN, "post_batch", lambda *a, **k: Result(needs_decision=[{"id": n} for n in range(73)]),
+                        raising=False)
+    report = replay(repo, "v2_day1", 7).report
+    assert report["waiting_total"] == 73 and len(report["needs_decision"]) == 50
+    assert "73 lines wait for your decision" in report["summary"]
+
+
+@pytest.mark.parametrize("late", [[], [{"account": "Assets:Bank", "date": "2026-12-01", "count": 1}]])
+def test_a_result_with_its_old_fields_by_position_still_counts(repo, monkeypatch, late):
+    """A connector outside bookbot (post_batch) may give the six fields that a Result had before waiting_total."""
+    from bookbot.connectors.post import Result
+
+    old = Result({}, {}, {}, [], [{"id": n} for n in range(73)], late)
+    assert old.late_lines == late and old.waiting_total is None
+    monkeypatch.setattr(SimpleFIN, "post_batch", lambda *a, **k: old, raising=False)
+    report = replay(repo, "v2_day1", 7).report
+    assert report["waiting_total"] == 73 and len(report["needs_decision"]) == 50
+    assert report.get("late_lines", []) == late

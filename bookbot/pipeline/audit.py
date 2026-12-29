@@ -22,6 +22,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from bookbot import platform
 from bookbot.ops import OpError, op
 from bookbot.pipeline.ops import _load
 
@@ -58,7 +59,11 @@ class AuditOut(BaseModel):
 
 
 def _git(root: Path, *args: str) -> str:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120, check=False, encoding="utf-8", errors="replace")
+    try:
+        r = subprocess.run([platform.git_command(root), "-C", str(root), *args], capture_output=True, text=True,
+                           timeout=120, check=False, encoding="utf-8", errors="replace", **platform.headless_kwargs())
+    except OSError as e:
+        raise OpError(platform.git_not_started(e)) from None
     if r.returncode != 0:
         raise OpError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
     return r.stdout

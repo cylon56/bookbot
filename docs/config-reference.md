@@ -98,7 +98,7 @@ share = (rule + learned) / (rule + learned + decided + waiting).
 | `rule_key` | `str` | `rule` | The metadata key that names the rule that posted the entry. |
 | `decided_rules` | `list[str]` | `[]` | Rule values that mean "a person decided this line". |
 | `learned_rules` | `list[str]` | `[]` | Rule values that mean "posted from earlier decisions". |
-| `decision_keys` | `list[str]` | `[]` | Metadata keys that record a decision of a person (for example `decided`). |
+| `decision_keys` | `list[str]` | `[]` | Metadata keys that record a decision of a person (for example `decided`). `review.decide` and the other edits write the first one. It cannot be a key that says where a line came from (`import-id`, `bank-payee`, `cash-key`, `rule`, ...): such an edit is refused. |
 
 ### owner
 
@@ -270,10 +270,13 @@ The runner reads the last output line of a step, if it is a JSON object:
  "needs_decision": [{"kind": "category", "text": "2026-11-06 DR. LEE FAMILY CLINIC -80.00 USD"}]}
 ```
 
-- Each number is a count. It goes to the run log and the commit message.
+- Each number is a count (but `waiting_total`, below). It goes to the run log and the commit message.
 - `skipped: true`: the step did not do its work (for example, it has no credentials). The run goes on.
 - `alerts`: texts for a person. They go through `bookbot.security.redact`. A step must not print a secret.
 - `needs_decision`: objects for a person or an agent, for example `{kind, text}`. The run adds the step id.
+- `waiting_total` (0.7): the true number of things that wait for a person, when the step cuts its list. A
+  connector step lists at most 50 and gives the total here. With no `waiting_total`, the whole list counts, and the
+  result of the run keeps its first 50 items. The number does not go to the run log.
 - `late_lines` (a connector step, 0.5): the new lines dated before a `balance` entry of the book, as objects
   (`import_id`, `date`, `text`, `account`, `side`, `amount`, `currency`, `balance_account`, `balance_date`, `later`).
   When `check.all` fails on such a balance, the runner adds a `LIKELY CAUSE` alert to the step. See "A late line" in
@@ -287,6 +290,25 @@ bytes that it had before, also a file with your own changes. Only the run log st
 it is `failed` with the message `not saved: ...`, and no commit is in it. So the steps are due again, and the next run
 reads the same lines. The summary starts with `Nothing was saved:` and the reason in one sentence. A commit that
 git made just before its time was over (10 minutes) counts as made.
+
+**The commit of one write.** `plan.apply`, `cash.add`, `changes.undo`, `sources.add` and each other write with `commit`
+make their commit aside, in a temporary folder, and put it on your branch in one step (this needs git 2.27 or later).
+When that step cannot be done (another program holds the index of git, or a hook does not end), nothing is saved and
+nothing stays locked. The hooks `pre-commit`, `prepare-commit-msg` and `commit-msg` run in that folder: it has all files
+of the commit, and `.venv`, `venv` and `node_modules` of your folder. They do not see other files that are not in git,
+and a file that they write does not come into your folder, unless they add it to the commit. A hook may add a text file.
+The write is refused when a hook changes a file that the books load (whatever its name is), a settings file or a program
+in the commit. `post-commit` runs in your own folder, when the commit is on the branch.
+
+**The checks of one write.** The built-in checks (the book loads, the locks, the snapshot) also run on the files of the
+commit alone. So a write is refused when it needs a file that is not committed, such as an account that you opened in a
+file that git ignores, or when a filter of git (`.gitattributes`) changes what bookbot wrote. A filter that gives the
+same text back, and other line ends, are fine. Each command of `checks:` runs one time for a write with a commit: on the
+files of the commit, in a temporary folder with a git repo of its own. So it does not see a file that git ignores, and
+what it stages or writes there does not come into your folder. When it fails there, it runs again in a temporary copy of
+your folder, to find out why. When it passes in that copy, and it failed for the last commit too, the write is saved
+with a warning. A write with no commit runs the commands in your folder. A dry run starts no command and no hook, and
+it changes nothing in `.git`.
 
 A file that no step may write and that you (or another program) saved while a failed run worked goes back too, but its
 newer version is not lost: it is in `<state_dir>/kept/<run>/`, outside git, and an alert names it. Delete that copy when
@@ -312,13 +334,36 @@ file and does not say that everything is back.
 | `BOOKBOT_PRIVATE_WORDS=<file>` | The maintainer's pre-push hook (`scripts/hooks/pre-push`): the list of private words. Default: `~/.config/bookbot/private-words.txt`. |
 | `BEANCOUNT_DISABLE_LOAD_CACHE=1` | Beancount's own variable: no load cache. Use it for the first check after an upgrade (see the README). |
 
+## Git
+
+bookbot keeps the history of the books with Git. When Git is not installed, each command that needs it says so, with the
+one step to fix it, and `bookbot doctor` says it too. On Windows, a new Git is not on the `PATH` of a window that was
+open before. So bookbot also looks in `%ProgramFiles%\Git\cmd` and `%LOCALAPPDATA%\Programs\Git\cmd`. On each
+system it never runs a Git that is in the current folder or in a books folder, also when that folder is on the `PATH`.
+
 ## Command line conventions
 
-- `bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. A field `since_days` is the flag
-  `--since-days`. A `bool` field is `--x` or `--no-x`. A list field takes several values. A field of another type is
-  given with `--json` only. `--out FILE` also writes the result line to a file.
-- The output is one JSON line. Exit 0: ok. Exit 1: `"ok": false`. Exit 2: a refused input or a bad `books.yaml`.
-- An operation that writes is a dry run unless you give `--no-dry-run`.
+- `bookbot <operation> [--field value ...] [--json '{...}' | --json - | --json-file PATH] [--out FILE]`. A field
+  `since_days` is the flag `--since-days`. A `bool` field is `--x` or `--no-x`. A list field takes several values. A
+  field of another type is given with JSON only. `--out FILE` also writes the result line to a file.
+- Give the JSON input in one of three ways (0.7): `--json '{...}'`, `--json -` (from standard input) or `--json-file
+  PATH`. Two of them together are refused. A file and standard input are UTF-8, with or without a BOM.
+- On Windows, use a file. PowerShell 5.1 takes the quotes out of an argument, so `--json '{...}'` does not arrive as you
+  wrote it:
+
+  ```powershell
+  '{"payee": "Corner Market", "account": "Expenses:Groceries"}' | Set-Content -Encoding utf8 rule.json
+  bookbot rules.add --json-file rule.json
+  ```
+
+- The output is one JSON line. On a terminal, with no `--json`, no `--json-file` and no `--out`, it is a short text in
+  plain English instead (0.7). A program that reads the output through a pipe always gets the JSON line.
+- Exit 0: ok. Exit 1: `"ok": false`. Exit 2: a refused input or a bad `books.yaml`.
+- An operation that writes is a dry run unless you give `--no-dry-run`. `"dry_run": false` in the JSON input is not
+  enough.
+- `plan.apply` and `cash.add` (0.7) also need their word for a real write: `--no-dry-run --confirm APPLY` and
+  `--no-dry-run --confirm CASH`. The word is not a part of the JSON input. A dry run needs no word, and the other
+  operations take none on the command line.
 - `bookbot help` lists the operations. `bookbot help --json` gives them as data, with the JSON Schema of each input
   and output.
 - A list field takes its values after one flag: `--only a b`. A second `--only` replaces the first.

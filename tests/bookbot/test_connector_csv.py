@@ -875,3 +875,16 @@ def test_a_quoted_header_matches_header_starts_with():
     assert '"ID","Datetime"' in text
     batch = preset_batch("venmo", text)
     assert not batch.alerts and len(batch.txns) == 3
+
+
+def test_pipeline_execute_says_the_true_number_of_waiting_lines(repo):
+    """73 lines that no rule knows: the dry run, the run and its summary each say 73, and the lists stop at 50."""
+    rows = "".join(f"12/{1 + n % 6:02d}/2026,UNKNOWN SHOP {n},-1.00,\n" for n in range(73))
+    drop(repo, "card.csv", "Date,Description,Amount,Balance\n" + rows)
+    dry = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"]})
+    assert dry["previews"][0]["waits"] == 73 and "73 lines wait for your decision" in dry["summary"]
+    out = ops.run("pipeline.execute", {"root": str(repo), "only": ["card"], "dry_run": False})
+    assert out["ok"], out
+    assert out["waiting_total"] == 73 and len(out["needs_decision"]) == 50
+    assert "73 waiting for a decision (review.list)" in out["summary"]
+    assert ops.run("review.list", {"root": str(repo), "book": "home", "limit": 5})["total"] == 73

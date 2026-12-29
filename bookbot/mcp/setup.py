@@ -294,12 +294,15 @@ def token_state(root: Path) -> tuple[str, str]:
 
 
 def in_git(path: Path) -> bool:
-    """True when git tracks the file."""
+    """True when git tracks the file. False when git cannot be started: the setup needs no git."""
     import subprocess
 
+    from bookbot import platform as system
+
     try:
-        done = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", path.name],
-                              capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        done = subprocess.run([system.git_command(path.parent), "-C", str(path.parent), "ls-files",
+                               "--error-unmatch", path.name], capture_output=True, text=True, timeout=10, check=False,
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", **system.headless_kwargs())
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0

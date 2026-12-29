@@ -55,9 +55,13 @@ def sh(cmd: list[str], cwd: Path | str, timeout: float = 120, strip: bool = True
        env: dict | None = None, kill_wait: float = KILL_WAIT) -> tuple[int, str]:
     """Run a command in cwd. Return (exit code, output). The output has stderr only when the command failed.
     strip=False keeps leading spaces (a line of git status --porcelain can start with a space).
-    group=True runs it in its own process group and stops the whole group at the timeout or at an interrupt."""
+    group=True runs it in its own process group and stops the whole group at the timeout or at an interrupt.
+    A command "git" is found as every git call of bookbot (platform.git_command: GitNotFound when there is none), and on
+    Windows no console window opens (platform.headless_kwargs)."""
+    if cmd[0] == "git":
+        cmd = [platform.git_command(cwd), *cmd[1:]]
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            env=env, encoding="utf-8", errors="replace", **(platform.group_kwargs() if group else {}))
+                            env=env, encoding="utf-8", errors="replace", **platform.headless_kwargs(group=group))
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except BaseException as exc:  # The timeout, and also Ctrl-C: the signal of the terminal does not reach a new group.

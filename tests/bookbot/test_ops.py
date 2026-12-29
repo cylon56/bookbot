@@ -280,3 +280,23 @@ def test_cli_only_is_short_for_the_cli_surface():
         @ops.op("x.w", AddIn, AddOut, surfaces=("cli", "api"), ui="W", registry=reg)
         def w(inp):
             """W."""
+
+
+def test_the_surface_of_a_call_is_known_inside_the_operation_and_ends_with_it(reg):
+    seen = []
+
+    @ops.op("say.surface", AddIn, AddOut, ui="Say", registry=reg)
+    def say(inp):
+        """Say the surface."""
+        seen.append(ops.current_surface())
+        if inp.a < 0:
+            raise ops.OpError("no")
+        return AddOut(ok=True, total=0)
+
+    ops.call("say.surface", {"a": 1}, surface="api", registry=reg)
+    ops.call("say.surface", {"a": 1}, surface="ui", registry=reg)
+    ops.cli(["say.surface", "--a", "1"], reg)
+    ops.as_tool(reg["say.surface"], reg)(a=1)
+    with pytest.raises(ops.OpError):
+        ops.call("say.surface", {"a": -1}, registry=reg)
+    assert seen == ["api", "ui", "cli", "", "api"] and ops.current_surface() == ""

@@ -45,7 +45,7 @@ from beancount import loader
 from beancount.core import data
 from beancount.parser import parser
 
-from bookbot.bean import quote
+from bookbot.bean import is_uncategorized, quote
 from bookbot.config import Book
 from bookbot.connectors import Batch, ConnectorError, ImportedTxn, PostingOptions, amount_of, clean_text
 from bookbot.connectors.identity import LEGACY, for_account, legacy_id
@@ -59,6 +59,7 @@ IGNORE_TYPE = "import-ignore"
 REMAP_SUFFIX = "-remap"  # custom "<source>-remap" "<old account ref>" "<new account ref>"
 OBSERVED_TYPE = "observed-balance"
 FUTURE_DAYS = 60  # A line or a balance dated later than this after today is a wrong date, not a scheduled payment.
+NEEDS_MAX = 50  # The most items of needs_decision, of all kinds together. waiting_total counts every line.
 HEADER = ("; Imported by bookbot ({source}). Generated: new entries are added at the end.\n"
           "; A person may change an entry: its import-id keeps it from coming back. To keep a deleted line out, add\n"
           '; custom "import-ignore" "<import-id>" to the book.\n')
@@ -159,8 +160,11 @@ class Result:
     added: dict[Path, str] = field(default_factory=dict)  # path -> the text that was added (for a preview)
     counts: dict[str, int] = field(default_factory=dict)
     alerts: list[str] = field(default_factory=list)
-    needs_decision: list[dict] = field(default_factory=list)
+    needs_decision: list[dict] = field(default_factory=list)  # At most NEEDS_MAX of the lines that wait: a preview.
     late_lines: list[dict] = field(default_factory=list)  # See late_lines().
+    # All the lines that wait, also those that needs_decision leaves out. None: count the list. The last field: a
+    # connector outside bookbot may give the ones above by position.
+    waiting_total: int | None = None
 
 
 def _key(text: str) -> str:
@@ -560,12 +564,20 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     rotated = _rotations(fresh, idx, seen, batch.window_start, opts.rotation_days, remaps)
     entries: list[tuple[tuple, str, ImportedTxn | None]] = []  # None: a balance or observed entry.
     posted: list[tuple[ImportedTxn, str, str]] = []
+    waits = 0  # The lines that a person must decide, also those that needs_decision has no room for.
+
+    def wait(item: dict) -> None:
+        nonlocal waits
+        waits += 1
+        if len(res.needs_decision) < NEEDS_MAX:  # Each other line is in the saved snapshot, and in the next run.
+            res.needs_decision.append(item)
+
     # (account, currency) -> (date, amount): both legs of each new line.
     new_lines: dict[tuple[str, str], list[tuple[dt.date, Decimal]]] = defaultdict(list)
     for t, account in fresh:
         if t.import_id in rotated:
             counts["suspect"] += 1
-            res.needs_decision.append({
+            wait({
                 "id": t.import_id, "kind": "possible-duplicate", "basis": [rotated[t.import_id]],
                 "draft": f"{t.date} {account} {_amount(t.amount)} {t.currency} {clean_text(t.narration, 80)!r}: the "
                          f"same line as {rotated[t.import_id]}, whose id is gone. If it is a new line, post it by "
@@ -607,10 +619,10 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         counts["new"] += 1
         if rule is None and not hint:
             counts["unmatched"] += 1
-            if len(res.needs_decision) < 50:
-                res.needs_decision.append({"id": t.import_id, "kind": "categorize",
-                                           "basis": [f"app category: {category}"] if category else [],
-                                           "draft": text.rstrip("\n")})
+        if flag == "!" or is_uncategorized(other):  # As bean.is_waiting: also a line that a staged step sorted.
+            basis = ([f"app category: {category}"] if category else [f"rule: {rule.id}"] if rule else
+                     [f"mapping: {why}"] if hint else [])
+            wait({"id": t.import_id, "kind": "categorize", "basis": basis, "draft": text.rstrip("\n")})
     # Late lines: before the balance entries, which hold with the new lines.
     res.late_lines = late_lines(idx, posted)
     res.alerts += [late_line_alert(x) for x in res.late_lines]
@@ -702,6 +714,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         res.alerts.append(f"FUTURE DATE: {account}: {what} dated more than {FUTURE_DAYS} days after today "
                           f"{'was' if one else 'were'} not imported (the first: {min(lines + sums)}). Check the dates "
                           "in the file, and `date_format` of the step (day first or month first).")
+    res.waiting_total = waits
     res.counts = dict(counts)
     return res
 

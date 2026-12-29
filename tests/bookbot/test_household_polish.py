@@ -275,3 +275,12 @@ def test_not_mapped_rows_point_to_mapping_set_with_the_step_and_the_key():
     assert "nothing new" not in text and "nothing read: 3 rows of 1 account not mapped yet ('Joint Checking')" in text
     example = json.dumps({"step": "bank", "accounts": {"Joint Checking": "Assets:Bank:Checking"}})
     assert f"bookbot mapping.set --json '{example}'" in text and "sources.yaml" not in text
+
+
+def test_the_history_says_what_the_undo_button_does(repo):
+    path = repo / LEDGER / "2025.beancount"
+    path.write_text(path.read_text(encoding="utf-8") + "\n; a note\n", encoding="utf-8", newline="\n")
+    commit_all(repo, "a note")
+    assert ops.run("history.list", {"root": str(repo)})["undo_label"] == "Undo"
+    assert ops.run("changes.undo", {"root": str(repo), "dry_run": False})["label"] == "Undo"
+    assert ops.run("history.list", {"root": str(repo)})["undo_label"] == "Put it back"

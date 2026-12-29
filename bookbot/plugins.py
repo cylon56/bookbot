@@ -49,7 +49,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ValidationError
 
-from bookbot import ops
+from bookbot import ops, platform
 from bookbot.config import CONFIG_NAME, PluginEntry, find_root, load_books
 
 GROUP = "bookbot.plugins"
@@ -68,9 +68,9 @@ BUILTIN = {"csv": "bookbot.connectors.plugin:CSV", "evm": "bookbot.connectors.pl
 BUILTIN_OFF = frozenset({"evm", "prices"})
 # Namespaces of core and of the plugins of bookbot: no other plugin may take one. Core adds operations only in these
 # namespaces, so a new version of bookbot never takes the name of an operation of a plugin.
-RESERVED = frozenset({"accounts", "api", "audit", "books", "bookbot", "changes", "check", "connectors", "core",
+RESERVED = frozenset({"accounts", "api", "audit", "books", "bookbot", "cash", "changes", "check", "connectors", "core",
                       "dashboards", "entries", "export", "fava", "help", "history", "inbox", "init", "mapping",
-                      "mcp", "periods", "pipeline", "plugins", "report", "repo", "review", "rules", "schedule",
+                      "mcp", "periods", "pipeline", "plan", "plugins", "report", "repo", "review", "rules", "schedule",
                       "snapshot", "sources", "task", "tx", "view", *BUILTIN})
 ALL = ops.ALL_SURFACES
 
@@ -576,7 +576,8 @@ def import_effects(module: str, paths: list[str] | None = None, timeout: int = 6
     """Import a module in a new process and list what the import did: files written, network, programs. A manifest
     or an operation module should do none of it. {"events": [[kind, what], ...], "error": ""}"""
     done = subprocess.run([sys.executable, "-c", _PROBE, module, json.dumps(paths or [])], capture_output=True,
-                          text=True, timeout=timeout, check=False, encoding="utf-8", errors="replace")
+                          text=True, timeout=timeout, check=False, encoding="utf-8", errors="replace",
+                          **platform.headless_kwargs())
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

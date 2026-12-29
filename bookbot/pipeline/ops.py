@@ -210,7 +210,7 @@ class StepPreview(BaseModel):
     new: int = 0
     files: list[str] = Field(default_factory=list, description="the files that would change")
     new_lines: str = Field("", description="the start of the text that the real run would add")
-    waits: int = Field(0, description="new lines that would wait for a decision (flag !)")
+    waits: int = Field(0, description="all the lines that would wait for a decision")
     alerts: list[str] = Field(default_factory=list)
     would_fail: bool | None = Field(None, description="true: the checks fail on a copy with the new lines")
     check_errors: list[str] = Field(default_factory=list)
@@ -223,7 +223,8 @@ class ExecuteOut(BaseModel):
     steps: dict[str, str] = Field(default_factory=dict, description="step id -> ok, failed or skipped")
     checks: list[dict] = Field(default_factory=list)
     alerts: list[str] = Field(default_factory=list)
-    needs_decision: list[dict] = Field(default_factory=list)
+    needs_decision: list[dict] = Field(default_factory=list, description="lines that wait for a decision (at most 50)")
+    waiting_total: int = Field(default=0, description="all the new lines that wait for a decision")
     commit: str = ""
     result_line: str = ""
     plan: PlanOut | None = None
@@ -263,8 +264,14 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     r = runner.run(folder, pipeline, runner.Options(trigger=inp.trigger, commit=inp.commit, only=inp.only or None,
                                                     everything=inp.everything), say=lines.append)
     return ExecuteOut(ok=r.ok, run=r.run, status=r.status, steps={s["id"]: s["status"] for s in r.steps},
-                      checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50], commit=r.commit,
-                      result_line=r.result_line, summary=run_summary(r))
+                      checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50],
+                      waiting_total=waiting_total(r), commit=r.commit, result_line=r.result_line,
+                      summary=run_summary(r))
+
+
+def waiting_total(r) -> int:
+    """The lines of a run that wait for a decision: the total of its steps, never less than its list."""
+    return max(int(getattr(r, "waiting_total", 0) or 0), len(r.needs_decision))
 
 
 def run_summary(r) -> str:
@@ -282,8 +289,13 @@ def run_summary(r) -> str:
     failed = [s["id"] for s in r.steps if s.get("status") == "failed"]
     text = (f"Ran {len(r.steps)} step{'s' if len(r.steps) != 1 else ''} ({r.status}): "
             f"{new} new line{'s' if new != 1 else ''} added")
-    waiting = len(r.needs_decision)
-    text += f", {waiting} waiting for a decision (review.list)" if waiting else ", none waiting for a decision"
+    waiting = waiting_total(r)
+    held = min(waiting, sum(int(s.get("counts", {}).get("suspect", 0) or 0) for s in r.steps))
+    if waiting > held:
+        text += f", {waiting - held} waiting for a decision (review.list)"
+    if held:
+        text += f", {held} possible duplicate{'s' if held > 1 else ''} waiting for a decision (not in the books yet)"
+    text += "" if waiting else ", none waiting for a decision"
     if failed:
         text += f". Failed: {', '.join(failed)}"
     bad = [c.get("check", c.get("name", "?")) for c in r.checks if not c.get("ok", True)]
@@ -315,7 +327,7 @@ def _preview(folder: Path, pipeline: Pipeline, due: DueStep) -> StepPreview | st
     r = out.report
     return StepPreview(step=step.id, connector=step.connector, summary=r["summary"], new=r.get("new", 0),
                        files=out.files if r.get("new") else [], new_lines=r.get("new_lines", ""),
-                       waits=len(r.get("needs_decision") or []), alerts=r.get("alerts", [])[:20],
+                       waits=r.get("waiting_total", 0), alerts=r.get("alerts", [])[:20],
                        would_fail=out.would_fail, check_errors=out.check_errors)
 
 

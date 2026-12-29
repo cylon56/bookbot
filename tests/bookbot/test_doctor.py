@@ -437,7 +437,7 @@ def test_the_git_rows_of_a_real_repo_are_in_the_report(books, monkeypatch):
 
 
 def test_with_no_git_there_are_no_git_rows_but_the_first(books, monkeypatch):
-    monkeypatch.setattr(doctor, "git_row", lambda: doctor.Row("git", "fail", "git is not installed"))
+    monkeypatch.setattr(doctor, "git_row", lambda **_: doctor.Row("git", "fail", "git is not installed"))
     assert not {"git repo", "git identity", "signing"} & set(by_check(doctor.run(books[0])))
 
 
@@ -588,3 +588,26 @@ def test_doctor_never_suggests_a_command_that_deletes_work(books):
     assert "git checkout" not in fix and fix.index("git diff -- books") < fix.index("copy the books folder")
     source = Path(doctor.__file__).read_text(encoding="utf-8")
     assert "git checkout" not in source and "git reset" not in source and "git restore" not in source
+
+
+def test_a_git_that_is_missing_is_not_a_folder_with_no_repo(tmp_path):
+    git, _ = git_answers(show_toplevel=(-1, "GitNotFound"), user_name=(-1, "GitNotFound"))
+    row = doctor.repo_row(tmp_path, git)
+    assert row.status == "warn" and "Git is not installed or not found" in row.detail
+    assert "is not a git repo" not in row.detail and "git init" not in row.fix
+    assert "Git is not installed or not found" in doctor.identity_row(None, git).detail
+    git, _ = git_answers(show_toplevel=(-1, "TimeoutExpired"))
+    assert "Git is not installed" not in doctor.repo_row(tmp_path, git).detail
+
+
+def test_doctor_finds_git_where_its_windows_installer_puts_it(tmp_path, monkeypatch):
+    from bookbot import platform
+
+    place = tmp_path / "Programs/Git/cmd"
+    place.mkdir(parents=True)
+    (place / "git.exe").write_bytes(b"")
+    found = platform.find_git(system="win32", environ={"PATH": "", "LOCALAPPDATA": str(tmp_path)})
+    monkeypatch.setattr(platform, "find_git", lambda *a, **k: found)
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=10: (0, f"git version 2 from {cmd[0]}"))
+    row = doctor.git_row(platform="win32")
+    assert row.status == "ok" and str(place / "git.exe") in row.detail

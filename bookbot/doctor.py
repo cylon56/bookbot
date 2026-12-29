@@ -33,17 +33,18 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import bookbot
+from bookbot import platform as system
 from bookbot.config import BookSet
 
 REPO_URL = "https://github.com/cylon56/bookbot"
 MIN_PYTHON = (3, 11, 5)
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
-WINGET_GIT = "winget install --id Git.Git -e --source winget"
+WINGET_GIT = system.WINGET_GIT
 INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
            '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
 
@@ -56,10 +57,14 @@ class Row:
     fix: str = ""
 
 
-def _run(cmd: list[str], timeout: float = 10) -> tuple[int, str]:
+def _run(cmd: list[str], timeout: float = 10, avoid: Sequence[Path] = ()) -> tuple[int, str]:
+    """(exit code, output) of a program. (-1, the kind of the error) when it cannot be started or does not end. A
+    command "git" is found as every git call of bookbot; avoid: the books folder, where it is never looked for."""
     try:
+        if cmd[0] == "git":
+            cmd = [system.git_command(*avoid, *(cmd[2:3] if cmd[1:2] == ["-C"] else [])), *cmd[1:]]
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", **system.headless_kwargs())
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, type(e).__name__
     return done.returncode, (done.stdout or done.stderr or "").strip()
@@ -92,8 +97,10 @@ def uv_row(which: Callable[[str], str | None] = shutil.which, platform: str = sy
     return Row("uv", "ok" if code == 0 else "warn", out if code == 0 else f"{found} does not run: {out}")
 
 
-def git_row(which: Callable[[str], str | None] = shutil.which, platform: str = sys.platform) -> Row:
-    found = which("git")
+def git_row(which: Callable[[str], str | None] | None = None, platform: str = sys.platform,
+            avoid: Sequence[Path] = ()) -> Row:
+    """Is git there, and does it run? avoid: the books folder. A git in it is not run, not even to ask its version."""
+    found = which("git") if which is not None else system.find_git(*avoid, system=platform)
     if not found:
         return Row("git", "fail", "git is not installed. bookbot keeps each version of the books with git.",
                    f"In PowerShell: {WINGET_GIT}. Then open a new PowerShell window." if platform == "win32" else
@@ -112,9 +119,17 @@ def _git(root: Path | None, *args: str) -> tuple[int, str]:
     return _run(["git", *(["-C", str(root)] if root is not None else []), *args])
 
 
+def _no_git(code: int, out: str) -> bool:
+    """The answer of _run for a git that could not be started."""
+    return code == -1 and out != subprocess.TimeoutExpired.__name__
+
+
 def repo_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Is the books folder the top of a git repo? Without one the books have no history, and nothing can be undone."""
     code, out = git(root, "rev-parse", "--show-toplevel")
+    if _no_git(code, out):  # Not "not a git repo": the folder may be one.
+        return Row("git repo", "warn", "Git is not installed or not found, so bookbot cannot tell whether the books "
+                   "folder is a git repo: no history and no undo until then", f"{system.git_missing()}.")
     if code == 0 and out and Path(out).resolve() == Path(root).resolve():
         return Row("git repo", "ok", "the books folder is a git repo: it keeps each version of the books")
     if code != 0 and "dubious ownership" in out:
@@ -131,6 +146,9 @@ def repo_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
 def identity_row(root: Path | None, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Are the name and the email of git set? It says whether, never what they are."""
     found = {key: git(root, "config", "--get", key) for key in ("user.name", "user.email")}
+    if any(_no_git(code, value) for code, value in found.values()):
+        return Row("git identity", "warn", "Git is not installed or not found, so bookbot cannot tell whether it has a "
+                   "name and an email for your commits", f"{system.git_missing()}.")
     missing = [key for key, (code, value) in found.items() if code != 0 or not value.strip()]
     if not missing:
         return Row("git identity", "ok", "git has a name and an email for your commits")
@@ -144,6 +162,9 @@ def signing_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Does git sign the commits of the books? Then the signing can ask for a passphrase, and a server that a client
     started has no window to show the question in."""
     code, out = git(root, "config", "--type=bool", "--get", "commit.gpgsign")
+    if _no_git(code, out):
+        return Row("signing", "warn", "Git is not installed or not found, so bookbot cannot tell whether commits are "
+                   "signed", f"{system.git_missing()}.")
     if code != 0 or out.strip() != "true":
         return Row("signing", "ok", "commits are not signed, so no passphrase is needed to save")
     return Row("signing", "warn", "commits are signed, and the signing can ask for a passphrase where nobody sees it: "
@@ -177,11 +198,11 @@ def path_row(environ=os.environ, platform: str = sys.platform) -> Row:
     return Row("path", "ok", f"bookbot runs from {here.parent if here.parent != Path('.') else 'the PATH'}")
 
 
-def newest_tag(url: str = REPO_URL, timeout: float = 5) -> str:
+def newest_tag(url: str = REPO_URL, timeout: float = 5, avoid: Sequence[Path] = ()) -> str:
     """The newest vX.Y.Z tag of the repo, or "" when it cannot tell (offline, no git)."""
     from packaging.version import InvalidVersion, Version
 
-    code, out = _run(["git", "ls-remote", "--tags", "--refs", url], timeout=timeout)
+    code, out = _run(["git", "ls-remote", "--tags", "--refs", url], timeout=timeout, avoid=avoid)
     if code != 0:
         return ""
     tags = []
@@ -193,7 +214,7 @@ def newest_tag(url: str = REPO_URL, timeout: float = 5) -> str:
     return str(max(tags)) if tags else ""
 
 
-def version_row(online: bool = False, latest: Callable[[], str] = newest_tag) -> Row:
+def version_row(online: bool = False, latest: Callable[..., str] = newest_tag, avoid: Sequence[Path] = ()) -> Row:
     """The version of bookbot. With online, against the newest vX.Y.Z tag of the repo."""
     from packaging.version import Version
 
@@ -201,7 +222,7 @@ def version_row(online: bool = False, latest: Callable[[], str] = newest_tag) ->
     if not online:
         return Row("version", "info", f"bookbot {here} (the newest release was not checked: `bookbot doctor --online` "
                    "checks it)")
-    tag = latest()
+    tag = latest(avoid=avoid) if avoid else latest()
     if not tag:
         return Row("version", "info", f"bookbot {here} (could not check the newest release: no network, or no "
                    "release tag)")
@@ -677,10 +698,22 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
     return rows
 
 
+def books_folder(root: Path | None) -> Path | None:
+    """The books folder that doctor looks at, also when its books.yaml cannot be read. None: there is none."""
+    from bookbot.config import ConfigError, find_root
+
+    try:
+        return find_root(root)
+    except (OSError, ConfigError):
+        return root
+
+
 def run(root: Path | str | None = None, online: bool = False) -> dict:
     root = Path(root).expanduser() if root else None
-    git = git_row()
-    rows = [python_row(), uv_row(), git, path_row(), version_row(online)]
+    place = books_folder(root)  # Before the first git: a git in the books is never run.
+    avoid = [place] if place is not None else []
+    git = git_row(avoid=avoid)
+    rows = [python_row(), uv_row(), git, path_row(), version_row(online, avoid=avoid)]
     book_rows, books = books_rows(root)
     folder = Path(books.root) if books is not None else None
     if git.status == "ok":

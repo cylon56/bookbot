@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from importlib import metadata
 
 from bookbot import __version__, update
-from bookbot.dashboards import prefs
+from bookbot.dashboards import custom, prefs
+from bookbot.edit import core
 from bookbot.fava.household_actions import Household
 
 PACKAGE = "bookbot-ledger"
@@ -40,6 +41,7 @@ class Facts:
     pages: str = ""  # What the start did with the starter pages, when the person should know.
     settings: str = ""  # The warning of the preferences.
     version: str = ""
+    sort: str = ""  # The address of the page To sort, while lines wait there.
 
 
 def installed_version() -> str:
@@ -72,8 +74,15 @@ PAGES_WORDS = {
 }
 
 
-def gather(house: Household, read_only: bool) -> Facts:
-    """What the page says. Each part on its own: one that fails does not take the page away."""
+def day_words(day: str) -> str:
+    """ "2026-12-29" as "Dec 29, 2026"."""
+    year, month, number = day.split("-")
+    return f"{custom.MONTH_NAMES[int(month) - 1]} {int(number)}, {year}"
+
+
+def gather(house: Household, read_only: bool, slug: Callable[[], str] | None = None) -> Facts:
+    """What the page says. Each part on its own: one that fails does not take the page away. slug: the address of the
+    book in Fava."""
     facts = Facts(read_only, version=version_words())
 
     def part(read: Callable[[], None], failed: Callable[[], None]) -> None:
@@ -93,7 +102,7 @@ def gather(house: Household, read_only: bool) -> Facts:
         got = house.history(1)
         facts.can_undo = got["can_undo"]
         rows = got["changes"]
-        facts.last = (f"The last change: {rows[0]['what']} ({rows[0]['date']})." if rows else
+        facts.last = (f"The last change: {rows[0]['what']} ({day_words(rows[0]['date'])})." if rows else
                       "There is no change to undo yet.")
 
     def no_last() -> None:
@@ -102,7 +111,12 @@ def gather(house: Household, read_only: bool) -> Facts:
     def settings() -> None:
         facts.settings = prefs.of_ledger(house.ledger()).warning
 
+    def sort() -> None:
+        if slug is not None and any(core.waiting(e) for e in house.ledger().transactions()):
+            facts.sort = f"/{slug()}/extension/FavaDashboards/?dashboard=to-sort"
+
     part(health, no_health)
+    part(sort, lambda: None)
     part(last, no_last)
     def news() -> None:
         found = update.info(house.state)
@@ -126,6 +140,7 @@ main { max-width: 42rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin: 0 0 .4rem; }
 section { border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 1rem 0; }
 p, ul { margin: .4rem 0; } .soft { color: var(--soft); } a { color: var(--act); }
+a { display: inline-flex; align-items: center; min-height: 44px; }
 button { font: inherit; padding: .55rem 1rem; min-height: 44px; border-radius: 8px; border: 2px solid var(--act);
   background: transparent; color: var(--act); cursor: pointer; margin: .4rem .5rem 0 0; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
@@ -202,6 +217,8 @@ def page(facts: Facts, nonce: str) -> str:
         return (f'<button type="button" data-action="{name}" data-box="{box}">{html.escape(text)}</button>'
                 f'<div id="{box}" role="status" aria-live="polite"></div>')
 
+    health = _paragraphs(facts.health) + (
+        f'<p><a href="{html.escape(facts.sort)}">Sort them on the page To sort</a></p>' if facts.sort else "")
     undo = _paragraphs([facts.last])
     if act and facts.can_undo:
         undo += action("changes.undo", "undo-box", "Undo the last change")
@@ -218,7 +235,7 @@ def page(facts: Facts, nonce: str) -> str:
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Help with your books</title>'
         f'<style nonce="{nonce}">{STYLE}</style></head><body><main><h1>Help with your books</h1>{note}'
-        f'<section aria-labelledby="h-health"><h2 id="h-health">How your books are</h2>{_paragraphs(facts.health)}'
+        f'<section aria-labelledby="h-health"><h2 id="h-health">How your books are</h2>{health}'
         f'</section><section aria-labelledby="h-undo"><h2 id="h-undo">The last change</h2>{undo}</section>'
         f'<section aria-labelledby="h-pages"><h2 id="h-pages">The pages</h2>{pages}</section>'
         f'<section aria-labelledby="h-version"><h2 id="h-version">The version</h2>{_paragraphs([facts.version])}'

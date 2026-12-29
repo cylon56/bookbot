@@ -93,6 +93,7 @@ UPLOADS_HEAD = {"app": "bookbot", "list": "uploads", "version": 1}  # In that li
 UPLOAD_NAME = re.compile(rf"[0-9a-f]{{32}}\.(?:{'|'.join(UPLOAD_TYPES)})")
 BANKS = ("simplefin", "csv", "ofx", "qif")  # The connectors that the browser may use: bookbot's own, for a bank.
 STEP_RUN = "bookbot.connectors.run"  # The command of a step (runner.connector_command).
+SAVE = "household-save"  # The note of the change that is saved now, in the same place (household_jobs.noted_save).
 WORK = "household-job"  # The folder of the refresh that runs, in the state folder (household_jobs.work_folder).
 MADE_ENV = "BOOKBOT_STEP_FILES"  # For the process of a step: the file for the list of what it writes (_Refresh).
 # The settings of the pipeline that a refresh of the browser does not use: globs of a person, and commands.
@@ -100,6 +101,7 @@ NOT_USED: dict[str, Any] = {"writes": [], "preflight": [], "checks": [], "pre_co
 JOBS_KEPT = 50
 UPDATE_GATE_OPEN = False  # An install from the browser waits for a check on a real Windows PC.
 SIMPLEFIN_SECRET = "keychain:bookbot-simplefin"  # The reference of the docs, when no step names one.
+OTHER_BOOK = "Another book uses this bank connection, so it cannot change here."
 
 # code -> (HTTP status, the sentence when there is no better one).
 CODES = {
@@ -261,6 +263,8 @@ SUBJECTS = tuple((re.compile(pattern), words) for pattern, words in (
     (r"^bookbot simplefin\.connect", "Connected a bank"),
     (r"^bookbot sources\.add", "Added a bank or a card"),
     (r"^bookbot (?:mapping|sources)\.", "Changed how a bank or card is read"),
+    # The first commit of the books, in the words of README.md and of the guides.
+    (r"^(?:bookbot init\b.*|bookbot demo|The demo books|Start the books)$", "Initial setup"),
     (r"^Add the imports of the refresh", "Added new lines from a bank or a file"),
 ))
 
@@ -692,6 +696,14 @@ def plain_rules(paths: Iterable[Path]) -> None:
             raise Refusal("not-allowed", RULES_SHORT_FORMS) from None
         except (OSError, ValueError, RecursionError, yaml.YAMLError):
             raise Refusal("check-failed", RULES_UNREAD) from None
+
+
+def used_elsewhere(pipeline: Pipeline | None, ours: Iterable[Step], reference: str = SIMPLEFIN_SECRET) -> bool:
+    """True when a SimpleFIN connection of another book keeps its access under this reference. ours: the steps of the
+    book of this server."""
+    mine = {s.id for s in ours}
+    return any(s.id not in mine and (s.secret or SIMPLEFIN_SECRET) == reference
+               for s in (pipeline.steps if pipeline is not None else []) if s.connector == "simplefin")
 
 
 class Dry(NamedTuple):
@@ -1668,8 +1680,9 @@ class Household:
                         takes.get(a) and home not in takes[a] for a in accounts if a):
                     refuse("not-allowed", OTHER_MONEY)
 
-    def _call(self, name: str, registry: dict[str, ops.Op], data: dict, *, dry_run: bool) -> dict:
-        """Run the operation with the values that only the server sets."""
+    def _call(self, name: str, registry: dict[str, ops.Op], data: dict, *, dry_run: bool, opens: str = "") -> dict:
+        """Run the operation with the values that only the server sets. opens: the new account of a new bank, that is
+        opened in the same commit."""
         self._household_only(name, data)
         if name == "simplefin.connect" and data.get("step"):
             self._bank(data["step"])  # Refusal for a connection of another book.
@@ -1678,7 +1691,9 @@ class Household:
         if ruled and foreign_connector(self.root):
             refuse("not-allowed", OTHER_CONNECTORS)
         if ruled or name == "sources.add":  # The first look at a new bank file sorts its lines with the rules.
-            plain_rules(self._rule_files())
+            # The last one: what a new bank gets when books.yaml names no file that it can use (add_source._rules_file).
+            standard = self.root / self.book.ledger_dir / "rules" / "categorize.yaml"
+            plain_rules([*self._rule_files(), *([standard] if name == "sources.add" else [])])
         if name == "pages.undo" and "expect" in data:  # changes.undo takes it, and the pages are taken back by it too.
             self._newest_is(data["expect"])
             data = {k: v for k, v in data.items() if k != "expect"}
@@ -1688,11 +1703,16 @@ class Household:
             shown, settings = shown_names(self._names(ledger)), prefs.of_ledger(ledger).prefs
             # Not of a category that this plan makes: its name is saved in a step before, between two previews.
             known = {*ledger.opens, settings.cash.untracked}
-            given = {account: shown(account) for account in prefs.given_names(settings) if account in known}
-        fixed = {"root": str(self.root), "book": self.book.id, "commit": True, "trigger": "button", "dry_run": dry_run}
+            given = {account: shown(account) for account in known}
+        fixed = {"root": str(self.root), "book": self.book.id, "commit": True, "trigger": "button",
+                 "dry_run": dry_run}
         full = {**data, **{k: v for k, v in fixed.items() if k in spec.input.model_fields}}
         token = edit_ops.GIVEN_NAMES.set(given)
         try:
+            if opens:
+                from bookbot.fava import connections
+
+                return connections.open_bank(self, data, dry_run)
             return ops.call(name, full, surface="api", confirm="" if dry_run else spec.confirm, registry=registry)
         except ops.OpError as e:
             raise explain(str(e)) from None
@@ -1746,7 +1766,7 @@ class Household:
         with self._reset_noted(action), self._placed(session, action, data) as place:
             name, registry = self._resolve(action)
             head = gitfiles.head(self.root)
-            out = self._call(name, registry, place.data, dry_run=True)
+            out = self._call(name, registry, place.data, dry_run=True, **place.how)
             if not out.get("ok", True):
                 raise self._failed(out)
         sentences = self._sentences(name, out, data)  # Before the id: what cannot be shown in full gets none.
@@ -1817,6 +1837,8 @@ class Household:
 
     def commit(self, session: Session, preview_id: str) -> dict:
         """Write what a preview showed, when nothing changed since."""
+        from bookbot.fava.household_jobs import noted_save
+
         action = self._look(session, preview_id, False).action
         place: Any
         if not self.gate.acquire(blocking=False):
@@ -1829,12 +1851,13 @@ class Household:
                 same = self._young(found) and name == found.name and gitfiles.head(self.root) == found.head
                 with self._placed(session, found.action, data) if same else contextlib.nullcontext() as place:
                     if same:
-                        out = self._call(name, registry, place.data, dry_run=True)
+                        out = self._call(name, registry, place.data, dry_run=True, **place.how)
                         same = digest_of(out) == found.digest
                     if same:
                         said = self._sentences(name, out, data)  # The ones of the preview: the dry run is the same.
                         more = {"before": out["before"]} if name == "pages.reset" else {}  # Only over that file.
-                        out = self._call(name, registry, {**place.data, **more}, dry_run=False)
+                        with noted_save(self):
+                            out = self._call(name, registry, {**place.data, **more}, dry_run=False, **place.how)
                         self.writes += 1
                         place.keep = bool(out.get("committed"))
                 if same:
@@ -2025,10 +2048,8 @@ class Household:
             refuse("not-allowed", "There is more than one bank connection. Say which one the token is for.", 400)
         if not reference.startswith("keychain:"):
             refuse("not-allowed", "This connection does not keep its access in the keyring of the computer.")
-        mine = {s.id for s in ours}
-        if any(s.id not in mine and (s.secret or SIMPLEFIN_SECRET) == reference
-               for s in (pipeline.steps if pipeline is not None else []) if s.connector == "simplefin"):
-            refuse("not-allowed", "Another book uses this bank connection, so it cannot change here.")
+        if used_elsewhere(pipeline, ours, reference):
+            refuse("not-allowed", OTHER_BOOK)
         try:
             check_url(decode_setup_token(token), hosts, "claim URL")  # Before the one use of the token.
             good = True
@@ -2045,7 +2066,7 @@ class Household:
             self.gate.release()
         if why:
             refuse("not-allowed", *CLAIM_FAILED[why])
-        return {"ok": True, "sentences": ["The bank connection works. Its access is in the keyring of this computer."]}
+        return {"ok": True, "sentences": ["The bank connection works. Its access is saved securely on this computer."]}
 
     @staticmethod
     def _claim(token: str, hosts: list[str], reference: str) -> str:

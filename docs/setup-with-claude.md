@@ -255,6 +255,9 @@ Let the person press what they like: everything can be taken back. Show them, in
 4. **Data & Connections**: the demo has a card statement that waits. **Check now** shows what would come in, and
    **Confirm** adds it. Nothing comes in before that.
 
+The pages work with the keyboard alone, with a screen reader and at a large zoom. When the text is too small for the
+person, show them the zoom of their browser (Ctrl and +, on a Mac Command and +): the pages fit themselves to it.
+
 Two more ways to look: `~/.local/bin/bookbot view --root ~/bookbot-demo` writes one page of the books with no server,
 which nothing can change. `~/.local/bin/bookbot fava --root ~/bookbot-demo` starts plain Fava with its accounting pages,
 for a person who knows accounting.
@@ -931,6 +934,8 @@ The guardrails, plainly:
 |---|---|---|
 | `command not found: bookbot` (or uv, fava); PowerShell: "is not recognized" | The PATH of this shell does not have `~/.local/bin`. | Use the full path. For new windows: `uv tool update-shell` (ask first), then open a new window. |
 | `~/.local/bin/uv: no such file or directory` | uv is in another place (Homebrew, winget). | Use the path that step 1 printed. |
+| A page says "bookbot does not answer any more" | The server is not there: the computer slept or stopped, or the server ended. | Open the books again (`~/.local/bin/bookbot open --root ~/books`), and load the page again. A change that was being saved at that moment is there completely or not at all. |
+| A page is empty or looks broken | The pages, the settings or the books have a problem. | Open `http://127.0.0.1:5077/_bookbot/help`: it says what is wrong, undoes the last change, and puts the standard pages back. |
 | `no books.yaml in ... or above it` | The command ran in another folder. | `cd <folder> && ...` in the same command, or `--root <folder>`. |
 | `xcode-select: note: No developer tools were found` | git needs Apple's tools. | Step 1. |
 | `couldn't find remote ref refs/tags/v...` | That version does not exist. | Use the version of the release notes. |

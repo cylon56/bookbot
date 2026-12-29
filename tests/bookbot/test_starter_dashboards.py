@@ -250,7 +250,7 @@ def test_every_page_of_a_book_with_no_transaction_is_calm(tmp_path, household):
         "Overview / Spending this month by category": f"No spending in {month}.",
         "Overview / Largest expenses this month": f"No spending in {month}.",
         "Money flow / Where the money came from, and where it went": first, "Transactions / All transactions": first,
-        "More charts / Assets, liabilities and net worth by month": "No balances yet.",
+        "More charts / What you own, what you owe and net worth by month": "No balances yet.",
         "More charts / Accounts now and 12 months ago": "No accounts with a balance yet.",
         "More charts / Spending at a glance": first,
         "More charts / Spending by category, last 12 months": "No spending yet.",

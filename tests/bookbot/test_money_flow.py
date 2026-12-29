@@ -560,6 +560,91 @@ def test_the_rules_of_the_picture(pages):
         assert all(link["value"] > 0 for link in one["links"])
 
 
+LOOKS = """
+const kinds = ["blue", "orange", "gray"];
+const groups = kinds.map((color, i) => ({ id: `g${i}`, name: `Group ${i}`, color }));
+const group = (a) => groups[a.startsWith("Expenses:A") ? 0 : a.startsWith("Expenses:B") ? 1 : 2];
+const settings = { taxes: true, groups, group, name: (a) => (a === "Expenses:C" ? "x".repeat(60) : kit.plainName(a)) };
+const rows = [["Income:Salary", -100000], ["Income:Uncategorized", -2000, true], ["Expenses:A1", 30000],
+              ["Expenses:A2", 1000], ["Expenses:B", 5000], ["Expenses:C", 400], ["Expenses:Uncategorized", 90, true]]
+  .map(([account, cents, waiting = false]) => ({ account, cents, waiting, count: 1 }));
+const shown = flow.picture(rows, settings);
+const m = kit.money("USD");
+const look = (half) => {
+  const { series: [s] } = flow.sankeyChart(shown, m, () => {}, half);
+  const words = s.data.map((d) => s.label.formatter({ name: d.name }));
+  return { ...s, label: { ...s.label, formatter: null }, words };
+};
+answer({ whole: look(false), half: look(true), themes: kit.THEMES, band: kit.BAND });
+"""
+
+
+@pytest.mark.node
+def test_the_picture_has_room_for_names_and_bands_that_are_seen(pages):
+    got = pages.run(LOOKS)
+    whole, half = got["whole"], got["half"]
+    place = {n["name"]: n for n in whole["data"]}
+    # The names of what came in are beside their nodes, and away from the bands: there is room for them on the left.
+    for name in ("account Income:Salary", "waiting in"):
+        assert place[name]["label"]["position"] == "left" and place[name]["label"]["width"] <= whole["left"] - 8
+    assert place["all"]["label"]["position"] == "top" and whole["top"] >= 30
+    # A group with parts is in the third column. What has none is in the last one, so no band goes over its name.
+    assert "depth" not in place["group g0"] and place["account Expenses:B"]["depth"] == place["left"]["depth"] == 3
+    assert any(re.fullmatch(r"x+…  \$4\.00", w) for w in whole["words"])
+    assert "Unsorted money in  $20.00" in whole["words"]
+    # A band has the color of where it leads to (of its source, on the way to all the money).
+    color = {n["name"]: n["itemStyle"]["color"] for n in whole["data"]}
+    for link in whole["links"]:
+        end = link["source"] if link["target"] == "all" else link["target"]
+        assert link["lineStyle"]["color"] == color[end]
+    # On a phone: where the money went, in two columns, with each amount.
+    assert {n["name"] for n in half["data"]} == {"all", "group g0", "account Expenses:B", "account Expenses:C",
+                                                 "waiting out", "left"}
+    assert all(link["source"] == "all" for link in half["links"]) and half["left"] + half["right"] <= 210
+    assert sum(link["value"] for link in half["links"]) == 102000
+
+    def light(color: str) -> list[float]:
+        return [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+
+    def luminance(rgb: list[float]) -> float:
+        r, g, b = (v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    for name, theme in got["themes"].items():  # Each color of a band against the page, in both color modes.
+        ground = light(theme["SURFACE"])
+        for color in (*theme["GROUPS"].values(), theme["GOOD"], theme["BAD"], theme["ATTENTION"], theme["NEUTRAL"]):
+            seen = [got["band"] * a + (1 - got["band"]) * b for a, b in zip(light(color), ground, strict=True)]
+            high, low = sorted((luminance(seen), luminance(ground)), reverse=True)
+            assert (high + 0.05) / (low + 0.05) >= 3, (name, color)
+
+
+WORDS = """
+const seen = ["Goes away: 2026-12-26 Transfer [a; b] / x [Vacation 50.00 USD; Checking -50.00 USD]",
+  "Goes away: 2026-12-26 ! Shop [Uncategorized 8.00 USD; Credit card -8.00 USD]",
+  "Comes back: 2026-12-01 Bill [Groceries 1.25 USD; Dining 2.25 USD; Checking -3.50 USD]",
+  "Goes away: 2026-12-26 Odd [Fund 1.00 HOOL; Checking -3.50 USD]",
+  "Goes away: the category Pets, open from 2026-01-01",
+  "Goes away: 2026-12-26 Fine [Fund 1.005 USD; Checking -1.005 USD]", "Move $5.00 [x]"].map(kit.entryWords);
+answer({ seen, names: input.accounts.map(kit.plainName) });
+"""
+
+
+@pytest.mark.node
+def test_an_entry_in_an_undo_is_said_as_a_person_says_it(pages):
+    accounts = ["Liabilities:CreditCard", "Liabilities:CreditCard-2", "Expenses:Home-Supplies", "Assets:PayPal",
+                "Liabilities:CarLoans", "Assets:Bank:US-Checking", "Expenses:401k", "Expenses:Card",
+                "Assets:SavingsAccount"]
+    got = pages.run(WORDS, accounts=accounts)
+    said = ["".join(x.values()) if x else None for x in got["seen"]]
+    assert said == ["Goes away: Transfer [a; b] / x, Dec 26, 2026: $50.00 from Checking to Vacation.",
+                    "Goes away: Shop, Dec 26, 2026: $8.00 from Credit card to Not sorted yet. It waits for you.",
+                    "Comes back: Bill, Dec 1, 2026: $3.50 from Checking to Groceries $1.25, Dining $2.25.",
+                    None, None, None, None]  # What cannot be said this way shows as it is.
+    assert got["names"] == [prefs.plain_name(a) for a in accounts] == [
+        "Credit card", "Credit card 2", "Home supplies", "PayPal", "Car loans", "US checking", "401k", "Card",
+        "Savings account"]
+
+
 PAGE = """
 const ledger = await ledgerNow(input.time);
 const where = panelOf("Money flow", "Where the money came from, and where it went");
@@ -605,6 +690,10 @@ def test_the_page_opens_the_transactions_of_a_node_and_the_back_button_works(pag
     assert [c.split(" ›")[0] for c in got["cards"]] == ["Came in", "Went out", "Beyond money in", "Not sorted yet"]
     assert "Taxes included" in got["cards"][1] and "period=2026-12" in got["address"]
     assert any(label.startswith("Not sorted yet  $") for label in got["labels"])
+    # The amount is always there, and no name of the demo is cut: the picture has a shorter one of its own for the lines
+    # of money that came in. A name of a person that is too long gets shorter (test_the_picture_has_room_for_names).
+    assert all(re.search(r"  \$[\d,]+\.\d\d$", label) and len(label) <= 28 for label in got["labels"])
+    assert "Unsorted money in  $120.00" in got["labels"] and not any("…" in label for label in got["labels"])
     assert got["health"][0] == "Health, Dec 2026" and "1 transaction, together -$9.85." in got["health"][1]
     title, said = got["food"]
     assert title == "Food, Dec 2026" and re.search(r"\d+ transactions, together -\$[\d,]+\.\d\d\.", said)

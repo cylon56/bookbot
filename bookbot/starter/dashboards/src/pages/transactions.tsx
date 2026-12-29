@@ -39,7 +39,7 @@ export function filtered(rows, f, name = (a) => a) {
 const FILTERS = ["q", "category", "paid", "store", "from", "to", "side", "show", "order"];
 
 // A field whose text goes to the address when the person stops typing for a moment.
-function Typed({ label, value, set, ...rest }) {
+function Typed({ label, value, set, wide = false, ...rest }) {
   const [text, setText] = React.useState(value);
   const sent = React.useRef(value);
   React.useEffect(() => {
@@ -55,7 +55,7 @@ function Typed({ label, value, set, ...rest }) {
     return () => clearTimeout(timer);
   }, [text]);
   return (
-    <label className="bb-label bb-grow">
+    <label className={wide ? "bb-label bb-grow bb-wide" : "bb-label bb-grow"}>
       <span>{label}</span>
       <input className="bb-field" value={text} onChange={(e) => setText(e.target.value)} {...rest} />
     </label>
@@ -93,7 +93,7 @@ function List({ ledger, settings }) {
   return (
     <div className="bb-stack">
       <div className="bb-row" role="search">
-        <Typed label="Search" value={f.q} type="search" placeholder="A name, a note or an amount"
+        <Typed label="Search" value={f.q} type="search" placeholder="A name, a note or an amount" wide
                set={(q) => setAddress({ q }, { replace: true })} />
         <Typed label="Store" value={f.store} list="bb-stores"
             set={(store) => setAddress({ store }, { replace: true })} />

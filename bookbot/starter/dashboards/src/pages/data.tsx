@@ -73,8 +73,7 @@ function answerForAnEmptyBook() {
   const send = globalThis.fetch;
   if (typeof send !== "function" || send.answersForAnEmptyBook) return; // Once for each page of the browser.
   const fetchOrEmpty = async (input, init) => {
-    const response = await send(input, init);
-    if (response.ok) return response;
+    const response = await send(input, init); // Of the household server this one is no error for the browser (200).
     try {
       const url = new URL(typeof input === "string" ? input : input.url || input, window.location.href);
       if (!url.pathname.endsWith("/extension/FavaDashboards/v2_ledger")) return response;

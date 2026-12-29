@@ -202,7 +202,8 @@ def rogue(folder: Path) -> Path:
 
 @pytest.mark.parametrize("system", ["win32", "linux", "darwin"])
 def test_no_system_looks_in_the_current_folder_or_anywhere_in_the_books(repo, tmp_path, monkeypatch, system):
-    here, sep = rogue(tmp_path / "here"), ";" if system == "win32" else ":"
+    # The folders are of the computer that runs the test: on Windows each has a ":" of its own (C:).
+    here, sep = rogue(tmp_path / "here"), ";" if system == "win32" else os.pathsep
     monkeypatch.chdir(here)
     rogue(repo)
     entries = ("", ".", sep, f"{tmp_path / 'none'}{sep}", os.path.join("..", "here"), str(here), str(repo),

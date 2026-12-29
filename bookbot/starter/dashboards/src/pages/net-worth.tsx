@@ -1,5 +1,5 @@
-// The charts of net worth, a part of the page More charts: assets, liabilities and net worth by month, and each account
-// now and 12 months ago.
+// The charts of net worth, a part of the page More charts: what the household owns and owes and its net worth by month,
+// and each account now and 12 months ago.
 import React from "react";
 import {
   BAD, Card, Cards, GOOD, INK, MUTED, NEUTRAL, Note, addMonths, emptyChart, emptyTable, money, monthChart, monthName,
@@ -39,7 +39,7 @@ const cards = panel({
 });
 
 const chart = panel({
-  title: "Assets, liabilities and net worth by month",
+  title: "What you own, what you owe and net worth by month",
   kind: "chart",
   height: "400px",
   load: async ({ ledger }) => {
@@ -49,8 +49,8 @@ const chart = panel({
     return monthChart({
       months: nw.months, labels: nw.months.map(monthShort), axis: m.axis, tooltip: m.short,
       series: [
-        { name: "Assets", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
-        { name: "Liabilities", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
+        { name: "What you own", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
+        { name: "What you owe", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
         { name: "Net worth", type: "line", data: nw.net, smooth: true, symbol: "circle", symbolSize: 5, lineStyle: { width: 3, color: NEUTRAL }, itemStyle: { color: NEUTRAL } },
       ],
     });
@@ -66,21 +66,30 @@ const accounts = panel({
     const then = addMonths(now, -12);
     const [a, b] = await Promise.all([accountBalances(ledger), accountBalances(ledger, then)]);
     const before = new Map(b.map((x) => [x.account, x.value]));
-    const rows = a.map((x) => ({ account: x.account, now: x.value, then: before.get(x.account) || 0, missing: x.missing.join(", ") }))
-      .filter((r) => Math.abs(r.now) >= 0.005 || Math.abs(r.then) >= 0.005 || r.missing);
+    const rows = a.map((x) => ({ account: x.account, now: x.value, then: before.get(x.account) ?? null,
+      missing: x.missing.join(", ") }))
+      .filter((r) => Math.abs(r.now) >= 0.005 || Math.abs(r.then || 0) >= 0.005 || r.missing);
     for (const x of b) {
       if (!a.some((y) => y.account === x.account) && Math.abs(x.value) >= 0.005) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
     }
     if (!rows.length) return emptyTable("No accounts with a balance yet.");
     rows.sort((x, y) => Math.abs(y.now) - Math.abs(x.now));
     const signed = (v) => (Math.abs(v) < 0.005 ? "–" : m.full(v));
+    // An account with no entry that long ago has no amount then, so there is no change to tell either.
+    const known = rows.some((r) => r.then !== null);
+    const some = rows.some((r) => r.missing);
     return table([
       { field: "account", headerName: "Account", minWidth: 200, valueFormatter: (v) => settings.name(v) },
-      { field: "now", headerName: monthName(now), align: "right", valueFormatter: signed },
-      { field: "then", headerName: monthName(then), align: "right", valueFormatter: signed },
-      { field: "change", headerName: "Change", align: "right", valueGetter: (v, r) => r.now - r.then,
-        valueFormatter: (v) => (Math.abs(v) < 0.005 ? "–" : m.signed(v)), color: (r, v) => signColor(v) },
-      { field: "missing", headerName: "Not counted", valueFormatter: (v) => v || "", color: () => MUTED },
+      { field: "now", headerName: monthName(now), align: "right", valueFormatter: signed, phone: "amount" },
+      { field: "then", headerName: monthName(then), align: "right",
+        valueFormatter: (v) => (v === null ? "No entries yet" : signed(v)),
+        color: (r, v) => (v === null ? MUTED : "") },
+      ...(known ? [{ field: "change", headerName: "Change", align: "right",
+        valueGetter: (v, r) => (r.then === null ? null : r.now - r.then),
+        valueFormatter: (v) => (v === null ? "New since then" : Math.abs(v) < 0.005 ? "–" : m.signed(v)),
+        color: (r, v) => signColor(v) }] : []),
+      ...(some ? [{ field: "missing", headerName: "Not counted", valueFormatter: (v) => v || "",
+        color: () => MUTED }] : []),
     ], rows, { open: (r) => () => openAccount(r.account, settings.name(r.account)) });
   },
 });

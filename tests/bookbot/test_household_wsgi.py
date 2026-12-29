@@ -797,6 +797,16 @@ def test_a_long_line_goes_on_in_the_next_one():
     assert said == ['"A -> B" 3.00 USD goes to Home supplies']
 
 
+@pytest.mark.parametrize("subject, words", [
+    ("bookbot init", "Initial setup"), ("bookbot init --demo", "Initial setup"), ("bookbot demo", "Initial setup"),
+    ("The demo books", "Initial setup"), ("Start the books", "Initial setup"),
+    ("Start the books again", "Changed outside these pages: Start the books again"),
+    ("bookbot initials", "Changed outside these pages: bookbot initials")])
+def test_the_first_commit_has_plain_words(subject, words):
+    """The commits that README.md and the guides tell a person to make first. Any other text shows as it is."""
+    assert household_actions.change_words(subject) == words
+
+
 def test_two_accounts_with_one_name_are_told_apart(web, root):
     for account in ("Expenses:Car:Fuel", "Expenses:Boat:Fuel"):
         said = web.preview("accounts.add", account=account, open_date="2026-03-04", note="for the trips")["sentences"]
@@ -1852,6 +1862,29 @@ def test_a_title_that_is_an_address_of_fava_still_opens(root, mode, title, slug)
     assert place(web.get(first)) == "/demo-household-invented-data/extension/FavaDashboards/?dashboard=overview"
 
 
+@pytest.mark.parametrize("mode", ["household", "read-only"])
+def test_a_book_with_no_transaction_is_no_error_for_the_browser(tmp_path, monkeypatch, mode):
+    """fava-dashboards says 500 for the dates of such a book, and a browser writes each 500 in its console. The answer
+    stays as it is with the status 200, and each other error stays an error."""
+    root = tmp_path / "empty"
+    assert init(root, household=True, year=2026)["ok"]
+    web = Browser(root, mode)
+    where = "/" + web.get("/").headers["Location"].split("/")[1] + "/extension/FavaDashboards/v2_ledger"
+    answer = web.get(where)
+    assert answer.status_code == 200
+    assert answer.get_json() == {"success": False, "error": household_wsgi.NO_TRANSACTIONS}
+    assert answer.headers["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in answer.headers[
+        "Content-Security-Policy"]
+    assert web.client.post(where, base_url=f"http://127.0.0.1:{web.port}", headers=web.local).status_code == 403
+    main = root / "books/personal/main.beancount"
+    text = main.read_text(encoding="utf-8")
+    assert 'option "operating_currency" "USD"' in text
+    main.write_text(text.replace('option "operating_currency" "USD"', ""), encoding="utf-8", newline="\n")
+    os.utime(main, (time.time() + 5,) * 2)  # Fava looks at the time of the file.
+    broken = web.get(where)
+    assert broken.status_code == 500 and "operating currency" in broken.get_json()["error"]
+
+
 def test_a_book_with_no_dashboards_opens_fava(web, root):
     (root / BOOK / "dashboards.tsx").unlink()
     assert place(web.get("/")) == "/demo-household-invented-data/income_statement/"
@@ -1872,6 +1905,9 @@ def test_the_help_page_has_the_health_the_undo_and_the_standard_pages(web):
     text = help_text(web)
     assert "Your books are fine: all checks pass." in text and "5 lines wait for you" in text
     assert 'data-action="pages.reset"' in text and "cannot be undone here" in text  # The first commit.
+    assert re.search(r"The last change: .* \([A-Z][a-z]{2} \d{1,2}, \d{4}\)\.", text)
+    slug = web.get("/").headers["Location"].split("/")[1]
+    assert f'<a href="/{slug}/extension/FavaDashboards/?dashboard=to-sort">Sort them on the page To sort</a>' in text
     web.do("review.decide", **decision(first_line(web)))
     text = help_text(web)
     assert 'data-action="changes.undo"' in text and "The last change: Sorted 1 line" in text
@@ -2207,6 +2243,26 @@ def test_a_new_bank_file_does_not_read_rules_with_an_alias(web, root, name, when
     got = refused(quick(lambda: web.post(when, body, **headers)), 403, "not-allowed")
     assert got["error"] == household_actions.RULES_SHORT_FORMS and not web.app.house.gate.locked()
     assert git(root, "rev-parse", "HEAD") == head and files(root, ".git", ".ingest") == before
+
+
+@pytest.mark.parametrize("name", ["my rules.yaml", "odd!.yaml"])
+def test_a_new_bank_file_does_not_read_the_standard_rules_with_an_alias(root, name):
+    """books.yaml names a file that a new bank cannot use, so the bank gets the standard one: that one is looked at."""
+    path, standard = root / "books.yaml", root / BOOK / "rules/categorize.yaml"
+    old = path.read_text(encoding="utf-8")
+    text = old.replace(f"- {BOOK}/rules/categorize.yaml\n", f'- "{BOOK}/rules/{name}"\n')
+    assert text != old
+    path.write_text(text, encoding="utf-8", newline="\n")
+    (root / BOOK / "rules" / name).write_bytes(standard.read_bytes())
+    commit_all(root)
+    config._load.cache_clear()  # A process reads books.yaml one time.
+    web = Browser(root)
+    given = new_bank(web)
+    assert web.preview("sources.add", **given)["sentences"]
+    standard.write_text(RULE_BOMBS["an id"], encoding="utf-8", newline="\n")
+    commit_all(root)
+    got = refused(quick(lambda: web.post("preview", {"action": "sources.add", "input": given})), 403, "not-allowed")
+    assert got["error"] == household_actions.RULES_SHORT_FORMS
 
 
 def test_a_refresh_does_not_read_rules_with_an_alias(web, root):

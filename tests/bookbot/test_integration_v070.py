@@ -4,6 +4,7 @@ Undo takes a save back and puts it back, the names of the preferences file agree
 import http.client
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -314,7 +315,7 @@ await q.press("Use Groceries");
 const box = q.nodes().find((n) => n.type === "label" && textOf(n).startsWith("Always sort this store"));
 out.off = q.nodes([], box).find((n) => n.type === "input").props.checked;
 await q.check("Always sort this store");
-out.where = [q.has("On any card"), q.has("Only on this card (CreditCard)")];
+out.where = [q.has("On any card"), q.has("Only on this card (Credit card)")];
 await q.check("Only on this card");
 await q.press("Look it over");
 out.preview = q.nodes().filter((n) => n.type === "li").map(textOf);
@@ -438,7 +439,7 @@ def test_the_pages_show_the_numbers_and_no_button_when_nothing_can_be_saved(page
     assert got["rows"] == 2 and got["fields"] == 0
     assert set(got["buttons"]) & {"Look it over", "Split bill", "Save", "Undo"} == set()
     assert {"Close", "Previous", "Next"} <= set(got["buttons"])
-    assert "Paid withCreditCard" in got["facts"] and "What the bank wroteCORNER SHOP" in got["facts"]
+    assert "Paid withCredit card" in got["facts"] and "What the bank wroteCORNER SHOP" in got["facts"]
     # The simple view is a setting that only bookbot tells. In it, no link leads to an accounting page.
     assert got["simple"] is (mode == "read-only") and bool(got["links"]) is (mode != "read-only")
     assert "Spending includes taxes." in got["look"] and "accounting menu is" in got["look"]
@@ -767,7 +768,9 @@ answer(out);
     assert "On " in got["accounts"] and "you had $812.50. Right?" in got["accounts"] and "you owed $0.00" in got[
         "accounts"]
     assert got["names"] == ["img src x onerror 1 Visa b"]
-    assert "Its lines" not in got["look"] and "its lines go to Assets > Bank > Checking" in got["look"]
+    assert "Its lines" not in got["look"] and '"Everyday Checking": its lines go to the account Checking in your' in (
+        got["look"])
+    assert " > " not in got["look"] and "saved securely on this computer" in got["look"]  # No place in the accounts.
     assert "3 new lines, on " in got["preview"] and "3 will wait for you" in got["preview"]
     assert "Last good check: today." in got["done"] and got["refreshes"] == ["step", "preview_id,step"]
     assert home.bank.fetches == 1
@@ -808,7 +811,8 @@ answer({ text: banks.text(), strip: strip.text(), links: strip.nodes().filter((n
 """, home.server.base, server=True)
     assert "blocked this program" in got["text"] and "Last good check: today." in got["text"]
     assert "The last check of My banks did not work." in got["strip"] and "Banks checked" not in got["strip"]
-    assert got["links"] == [f"/{home.server.app.slug()}/extension/FavaDashboards/?dashboard=data_connections"]
+    assert got["links"] == [f"/{home.server.app.slug()}/extension/FavaDashboards/?dashboard=data_connections",
+                            "/_bookbot/help"]
 
 
 def add_second_bank(home) -> None:
@@ -893,11 +897,15 @@ out.before = sent("upload").length;
 await choose(fileOf("Statement of 4111111111111111.csv", input.csv));
 await until(add, () => add.has("This file has 1 line"));
 await add.type("The name of the bank or card", "Corner Card");
-await add.type("Not in the list? Open a new one", "Liabilities:CreditCard");
-out.open = add.dialog();
-await add.press(/^Open “Credit card 2”/);
+const kind = () => add.nodes().filter((n) => n.type === "label" && textOf(n).startsWith("What kind of account"))
+  .flatMap((n) => add.nodes([], n)).find((n) => n.type === "select").props.value;
+out.kind = kind(); // The form of this file is the one of a card.
+await add.type("What kind of account is it?", "have");
+out.have = [add.has("Which account do you already have?"), add.one("Look it over").props.disabled];
+await add.type("What kind of account is it?", "Liabilities:CreditCard");
 await add.press("Look it over");
 out.look = add.dialog();
+out.saved = sent("commit").length;
 await add.press("Save");
 await until(banks, () => banks.has("Confirm: add 1 line"));
 await banks.press("Confirm: add 1 line");
@@ -908,8 +916,65 @@ answer(out);
     assert ["PDF" in x for x in got["refused"]] == [True, False, False, False, False]
     assert all("CSV, OFX, QFX or QIF, then drop that file here" in x for x in got["refused"][:4]) and got["before"] == 0
     assert 'A new bank or card: "Corner Card"' in got["look"] and got["names"] == 0
-    assert "TOY SHOP" in (home.root / f"books/personal/imports/corner-card-{home.jobs.TODAY.year}.beancount").read_text(
+    assert got["kind"] == "Liabilities:CreditCard" and got["have"] == [True, True]
+    assert "bookbot opens a new account for it, a credit card" in got["look"] and got["saved"] == 0
+    added = (home.root / f"books/personal/imports/corner-card-{home.jobs.TODAY.year}.beancount").read_text(
         encoding="utf-8")
+    assert "TOY SHOP" in added and "Liabilities:CreditCard-2 " in added  # The card of before stays apart.
+    subjects = household.git(home.root, "log", "--format=%s").splitlines()
+    assert [s.split(":")[0].split(" ")[-1] for s in reversed(subjects)][1:2] == ["sources.add"]  # One save, one commit.
+    assert not any("accounts.add" in s or "prefs.save" in s for s in subjects)
+    names = yaml.safe_load((home.root / BOOK / prefs.FILE_NAME).read_text(encoding="utf-8"))["accounts"]
+    assert {"account": "Liabilities:CreditCard-2", "name": "Corner Card"} in names
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("case", ["fail", "stale"])
+def test_a_new_bank_file_is_saved_as_a_whole_and_drops_nothing_of_another_tab(pages, home, case):
+    """fail: a commit hook refuses the save. Then no account, no name, no bank and no file is left of it. stale: between
+    the preview and Save, another tab gave Checking a name. That name stays, and the person looks again."""
+    if case == "fail":
+        home.jobs.refuse_commits(home.root, "bookbot sources.add")
+    before, head = home.jobs.files(home.root, ".git", ".ingest"), household.git(home.root, "rev-parse", "HEAD")
+    holiday = home.jobs.HOLIDAY
+    got = pages.run(BANKS + """
+const fileOf = (name, text) => ({ name, size: text.length, n: 0, toString() { return this.n++ ? text : "0"; } });
+const add = await panel("Add a bank or a card");
+const banks = await panel("Your banks and files");
+await add.press("Add a bank file");
+add.nodes().find((n) => n.type === "input" && n.props.type === "file").props.onChange({ target: {
+  files: [fileOf("download.csv", input.csv)] } });
+await until(add, () => add.has("This file has 1 line"));
+await add.type("The name of the bank or card", "Corner Card");
+await add.press("Look it over");
+const out = { look: add.dialog() };
+if (input.case === "stale") await kit.saveNow("prefs.save", { accounts: [input.holiday] });
+await add.press("Save");
+await until(add, () => /nothing was (saved|changed)/.test(add.dialog()));
+out.said = add.dialog();
+if (input.case === "stale") {
+  await add.press("Save");
+  await until(banks, () => banks.has("Confirm: add 1 line"));
+}
+out.sent = sent("preview").map((a) => a.body.action);
+answer(out);
+""", home.server.base, server=True, csv=home.jobs.card_csv(home.jobs.TODAY).decode(), case=case, holiday=holiday)
+    assert "bookbot opens a new account for it, a credit card" in got["look"]
+    names = yaml.safe_load((home.root / BOOK / prefs.FILE_NAME).read_text(encoding="utf-8")).get("accounts") or []
+    accounts = (home.root / BOOK / "accounts.beancount").read_text(encoding="utf-8")
+    if case == "fail":
+        assert household.git(home.root, "rev-parse", "HEAD") == head and names == []
+        assert "CreditCard-2" not in accounts and not (home.root / "inbox/corner-card").exists()
+        assert "corner-card" not in (home.root / "sources.yaml").read_text(encoding="utf-8")
+        assert home.jobs.files(home.root, ".git", ".ingest") == before
+    else:
+        assert "The books changed after the preview, so nothing was saved." in got["said"]
+        assert names == [holiday, {"account": "Liabilities:CreditCard-2", "name": "Corner Card"}]
+        assert "open Liabilities:CreditCard-2 USD" in accounts
+        subjects = household.git(home.root, "log", "--format=%s", "-2").splitlines()
+        assert [s.split(":")[0] for s in subjects] == ["bookbot sources.add", "bookbot prefs.save"]
+    assert "accounts.add" not in got["sent"]
+    assert household.git(home.root, "status", "--porcelain") == ""
 
 
 @pytest.mark.node
@@ -1073,6 +1138,31 @@ def test_the_windows_job_runs_each_new_file():
     steps = [s["run"] for s in jobs["test-windows"]["steps"] if "pytest" in s.get("run", "")]
     listed = re.findall(r"tests/bookbot/(\w+)\.py", steps[0])
     assert len(steps) == 2 and set(NEW_ON_WINDOWS) <= set(listed) and len(listed) == len(set(listed))
+
+
+def test_the_browser_suite_runs_by_its_script_only():
+    """A plain run of the tests finds none of it, so it needs no browser and shows no skip. CI starts the script, with
+    a failure when a tool is missing, and keeps the pictures. Each tool is a file with a known hash."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BOOKBOT_BROWSER")}
+    for what in ("tests/browser", "tests/browser/test_pages.py"):  # A file that is named says how to run it.
+        got = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-rs", "-p", "no:cacheprovider",
+                              what], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", check=False)
+        assert got.returncode == (4 if what.endswith(".py") else 5), got.stdout
+        assert "::test" not in got.stdout and "skipped" not in got.stdout.lower()
+        assert ("scripts/browser_check.py" in got.stdout) is what.endswith(".py")
+    jobs = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8"))["jobs"]
+    for name in ("test", "test-macos"):
+        steps = jobs[name]["steps"]
+        [n] = [n for n, s in enumerate(steps) if "scripts/browser_check.py" in s.get("run", "")]
+        assert "--screenshots-dir" in steps[n]["run"] and "pytest" not in steps[n]["run"]
+        assert "continue-on-error" not in steps[n] and "--no-install" not in steps[n]["run"]
+        assert steps[n + 1]["uses"].startswith("actions/upload-artifact@")
+        assert steps[n + 1]["with"]["if-no-files-found"] == "error"
+    needs = (ROOT / "scripts/browser-requirements.txt").read_text(encoding="utf-8")
+    pins = re.findall(r"^([a-z][\w-]*)==(\S+) \\\n((?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+)", needs, re.M)
+    assert {"playwright", "axe-playwright-python"} <= {name for name, _, _ in pins}
+    assert len(pins) == len([line for line in needs.splitlines() if line and line[0] not in " #"])
 
 
 @pytest.mark.parametrize("name", ["test_money_flow.py", "test_split_math.py"])

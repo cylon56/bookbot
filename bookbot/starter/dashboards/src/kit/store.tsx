@@ -13,6 +13,7 @@ import { base } from "./link";
 import { plainName } from "./format";
 
 const ROOT = "/_bookbot/";
+export const HELP = `${ROOT}help`; // The page that bookbot makes itself (household_help.py).
 const CSRF_HEADER = "X-Bookbot-CSRF"; // bookbot.fava.household_wsgi
 
 let state = { mode: "none", epoch: 0, settings: null, job: null };

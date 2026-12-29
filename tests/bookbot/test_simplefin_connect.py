@@ -185,6 +185,10 @@ def test_one_commit_has_the_step_the_accounts_the_balances_and_the_names(world):
     assert out["ok"] and out["written"] and out["committed"], out
     assert int(git(root, "rev-list", "--count", "HEAD")) == int(before) + 1 and git(root, "status", "--porcelain") == ""
     assert out["sentences"] == dry["sentences"] and "Our money" in out["sentences"][0]
+    # The pages name an account as a person does. The preview of a command has its place in the books too.
+    assert "its lines go to the account Checking in your books." in dry["sentences"][0]
+    assert "its lines go to Assets > Bank > Checking" in dry["previews"][0] and not any(
+        " > " in s for s in dry["sentences"])
     first = dt.date.today() - dt.timedelta(days=connect.WINDOW)
     changed = set(git(root, "show", "--name-only", "--format=", "HEAD").split())
     assert changed == {"sources.yaml", "books/personal/rules/mappings.yaml", "books/personal/dashboard-prefs.yaml",

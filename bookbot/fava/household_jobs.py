@@ -13,8 +13,9 @@ accounts, what waits. The second one, with the id of that preview, adds exactly 
 - A job says little: fixed sentences of bookbot, names that the person gave, and counts. A text of the bank comes out
   in one place only, the list of the accounts of a new connection, and there it is data to show.
 - `checks.json` in the state folder keeps when each bank was checked last, and how that went. It is not in git.
-- `recover` runs at the start of the server. When the one before it was stopped in the middle of a refresh, it takes
-  back the files that the refresh wrote and nobody has changed since.
+- `recover` runs at the start of the server. When the one before it was stopped in the middle of a refresh or a save, it
+  takes back the files that were written and that nobody has changed since. So the books are as before, or the change
+  is there with its commit.
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ from bookbot.connectors.simplefin import SimpleFIN, trouble
 from bookbot.dashboards import custom, prefs
 from bookbot.edit import core
 from bookbot.fava.household_actions import (
+    OTHER_BOOK,
     REFRESH,
+    SAVE,
     WORK,
     Dry,
     Job,
@@ -43,6 +46,7 @@ from bookbot.fava.household_actions import (
     Refusal,
     Session,
     refuse,
+    used_elsewhere,
 )
 from bookbot.generated import ignored_folder, replace_file
 from bookbot.pipeline import gitfiles, runlock, status
@@ -68,7 +72,7 @@ NO_ANSWER = {
                "connect again.",
     "lapsed": "Your subscription at SimpleFIN ended. Renew it there, then check again.",
     "no answer": "SimpleFIN did not answer as it should. Try again later.",
-    "no access": "The keyring of this computer has no access for this bank. Connect it with a new token of SimpleFIN.",
+    "no access": "This computer has no access for this bank. Connect it with a new token of SimpleFIN.",
     "odd answer": "The answer of SimpleFIN was not one that bookbot can keep. Try again later.",
 }
 
@@ -412,12 +416,14 @@ def accounts(house: Household, session: Session, step_id: str, again: bool) -> d
     if house.running() or house.gate.locked():
         refuse("busy")
     busy_elsewhere(house)
-    _, steps = house._banks()
+    pipeline, steps = house._banks()
     mine = [s for s in steps if s.connector == "simplefin" and step_id in ("", s.id)]
     if step_id and not mine:
         refuse("not-allowed", "There is no such bank connection.")
     if len(mine) > 1:
         refuse("not-allowed", "There is more than one bank connection. Say which one.", 400)
+    if not mine and used_elsewhere(pipeline, steps, connect.SECRET):  # Its access shows the accounts of that book.
+        refuse("not-allowed", OTHER_BOOK)
     return house._start(session, "accounts", lambda job: _accounts_job(house, mine[0].id if mine else "", again, job))
 
 
@@ -518,8 +524,8 @@ def _morning(house: Household, today: dt.date) -> dict[str, Any]:
 # A job that was stopped in the middle
 
 
-def _work_place(house: Household) -> Path:
-    return house.root / names_of(house.root).lock_dir / WORK
+def _work_place(house: Household, name: str = WORK) -> Path:
+    return house.root / names_of(house.root).lock_dir / name
 
 
 @contextlib.contextmanager
@@ -542,44 +548,110 @@ def _drop(folder: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def noted_save(house: Household) -> Iterator[None]:
+    """While a change is saved: a note in the state folder of the last commit, and of each file before it is written.
+    A process that is killed between a file and its commit leaves the note, and the next server takes the files back."""
+    folder = _work_place(house, SAVE)
+    ignored_folder(folder.parent)
+    _drop(folder)
+    folder.mkdir(mode=0o700)
+    made: dict[str, list[str]] = {}
+
+    def note(path: Path, data: bytes | None) -> None:
+        made.setdefault(str(path.resolve()), []).append(custom.digest(data))
+        replace_file(folder / "made.json", json.dumps(made))
+
+    replace_file(folder / "start.json", json.dumps({"head": gitfiles.head(house.root)}))
+    token = gitfiles.WRITING.set(note)
+    try:
+        yield
+    finally:
+        gitfiles.WRITING.reset(token)
+        _drop(folder)
+
+
 def recover(house: Household) -> list[str]:
-    """Take back what a refresh wrote before its server was stopped: each file that still has the text of the refresh,
+    """Take back what a refresh or a save wrote before its server was stopped: each file that still has the text of it,
     as long as no commit was made since. The names of the files that went back."""
     from bookbot.fava.connections import forget_placed
+    from bookbot.ops import OpError
 
-    folder = _work_place(house)
+    back: list[str] = []
+    for name, take_back in ((WORK, _take_back), (SAVE, _take_save_back)):
+        folder = _work_place(house, name)
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        # LedgerBusy: another program works with the books. OpError: git cannot read them now. The next start does it.
+        with contextlib.suppress(LedgerBusy, OSError, OpError), ledger_lock(house.root, purpose="the household pages"):
+            back += take_back(house, folder)
+            _drop(folder)
+    # After the files went back: a new bank of a save that was stopped is not in sources.yaml any more, so the folder of
+    # its dropped file belongs to nobody.
     with contextlib.suppress(LedgerBusy, OSError, Refusal), ledger_lock(house.root, purpose="the household pages"):
         forget_placed(house)
-    if folder.is_symlink() or not folder.is_dir():
-        return []
-    try:
-        with ledger_lock(house.root, purpose="the household pages"):
-            back = _take_back(house, folder)
-            _drop(folder)
-            return back
-    except (LedgerBusy, OSError):  # Another program works with the books. The next start does it.
-        return []
+    return back
 
 
-def _take_back(house: Household, folder: Path) -> list[str]:
-    root, back = house.root, []
+def _notes(root: Path, folder: Path) -> tuple[str, dict[str, Any]]:
+    """(the commit before the write, path -> what was noted of the file). ("", {}) for a damaged note."""
     try:
         head = json.loads((folder / "start.json").read_text(encoding="utf-8"))["head"]
         made = json.loads((folder / "made.json").read_text(encoding="utf-8"))
-        files = {core.rel_path(root, p): d for p, d in made.items()}
+        return head, {core.rel_path(root, p): d for p, d in made.items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return []
+        return "", {}
+
+
+def _parts_of(place: Path) -> list[Path]:
+    """The temporary files of a write of this file that did not come to its end."""
+    return [p for p in place.parent.glob(f".{place.name}.*.tmp") if not p.is_symlink()
+            and re.fullmatch(rf"\.{re.escape(place.name)}\.[A-Za-z0-9_]+\.tmp", p.name)]
+
+
+def _restore(root: Path, path: str) -> None:
+    """The file as the last commit has it, in the folder and in the index."""
+    core.git(root, "reset", "-q", "--", *gitfiles.literal([path]))
+    if not gitfiles._from_head(root, path):
+        (root / path).unlink(missing_ok=True)
+
+
+def _take_back(house: Household, folder: Path) -> list[str]:
+    root = house.root
+    back: list[str] = []
+    head, files = _notes(root, folder)
     for path in (p for p in files if house._may_save(p)):
         place = root / path
-        for part in place.parent.glob(f".{place.name}.*.tmp"):  # Of a write that did not come to its end.
-            if re.fullmatch(rf"\.{re.escape(place.name)}\.[A-Za-z0-9_]+\.tmp", part.name) and not part.is_symlink():
-                part.unlink(missing_ok=True)
+        for part in _parts_of(place):
+            part.unlink(missing_ok=True)
         content = custom._pages_bytes(place)
         if gitfiles.head(root) != head or content is None or custom.digest(content) != files[path]:
             continue
-        core.git(root, "reset", "-q", "--", *gitfiles.literal([path]))
-        if not gitfiles._from_head(root, path):
-            place.unlink(missing_ok=True)
+        _restore(root, path)
+        back.append(path)
+    return back
+
+
+def _take_save_back(house: Household, folder: Path) -> list[str]:
+    """The same for a save. A file that it took away, or whose old one is gone and the new one is not there yet, comes
+    back. A file with any other text is the work of somebody else, and it stays: also a temporary one."""
+    root = house.root
+    back: list[str] = []
+    head, files = _notes(root, folder)
+    if not files or gitfiles.head(root) != head:
+        return back
+    for path, known in files.items():
+        place = root / path
+        inside = not Path(path).is_absolute() and ".git" not in Path(path).parts and not place.is_symlink()
+        if not isinstance(known, list) or not inside:
+            continue
+        for part in _parts_of(place):
+            if custom.digest(part.read_bytes()) in known:
+                part.unlink(missing_ok=True)
+        content = gitfiles.content(place)
+        if content is not None and custom.digest(content) not in known or not gitfiles.unlike(root, head, [path]):
+            continue
+        _restore(root, path)
         back.append(path)
     return back
 

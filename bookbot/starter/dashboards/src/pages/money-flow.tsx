@@ -7,9 +7,10 @@
 import React from "react";
 import { EChartsPanel } from "fava-dashboards";
 import {
-  ATTENTION, AXIS, BAD, Card, Cards, Empty, FLOW, GOOD, INK, MUTED, NEUTRAL, Note, SURFACE, cachedQuery, groupColor,
+  ATTENTION, AXIS, BAD, BAND, Card, Cards, Empty, FLOW, GOOD, INK, MUTED, NEUTRAL, Note, SURFACE, cachedQuery,
+  groupColor,
   money, monthName, monthOf, monthsFrom, openList, panel, plural, setAddress, signColor, str, toCents, useAddress,
-  useLoaded,
+  useLoaded, useNarrow,
 } from "@kit";
 import {
   EXPENSES, INCOME, NOTHING_YET, WAITING_FLAG, filterWords, isTax, isUncategorized, newestEntry, openPostings,
@@ -85,8 +86,8 @@ export function picture(rows, settings) {
 
   const sources = [
     ...income.sort(bySize).map((c) => ({ ...c, color: GOOD })),
-    ...(waitingIn > 0 ? [{ id: "waiting in", waiting: true, name: "Not sorted yet: money in", cents: waitingIn,
-        color: ATTENTION }] : []),
+    ...(waitingIn > 0 ? [{ id: "waiting in", waiting: true, name: "Not sorted yet: money in",
+        brief: "Unsorted money in", cents: waitingIn, color: ATTENTION }] : []),
     ...more("refunds", "Refunds", refunds, NEUTRAL),
   ];
   const targets = [
@@ -135,10 +136,31 @@ export function sankeyOf(shown) {
 
 // The options of the chart. The names are drawn on a canvas, and the tooltip is an element that holds them as text: no
 // name is ever read as html. (ECharts reads the braces of a label as a style of its own, so they go away.)
-export function sankeyChart(shown, m, open) {
-  const { nodes, links } = sankeyOf(shown);
+//
+// A band has the color of what it leads to. The names of what came in are on the left of their nodes, and the one of
+// all the money is above it: none of them is on a band. The name of a group is on its own band, with an edge in the
+// color of the page. half: only where the money went, in two columns, for a window that is too narrow for four.
+export function sankeyChart(shown, m, open, half = false) {
+  const whole = sankeyOf(shown);
+  const targets = new Set(shown.targets.map((t) => t.id));
+  const links = half ? whole.links.filter((x) => targets.has(x.target)) : whole.links;
+  const nodes = half ? whole.nodes.filter((n) => n.id === HUB || targets.has(n.id)) : whole.nodes;
+  const sources = new Set(shown.sources.map((s) => s.id));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const words = (id) => `${byId.get(id).name}  ${m.cents(byId.get(id).cents)}`;
+  // A label has room for about 28 letters. A long name gets shorter, and never the amount. The tooltip has all of it.
+  const short = (id) => {
+    const amount = m.cents(byId.get(id).cents);
+    const letters = [...(byId.get(id).brief || byId.get(id).name)];
+    const room = Math.max(8, 26 - amount.length);
+    const name = letters.length > room ? `${letters.slice(0, room - 1).join("").trim()}…` : letters.join("");
+    return `${name}  ${amount}`;
+  };
+  // With a third column for the groups, what has no parts goes on to the last one: no band then crosses a name.
+  const last = shown.targets.some((t) => t.members && t.members.length > 1) && !half ? { depth: 3 } : {};
+  const ends = (n) => (targets.has(n.id) && !(n.members && n.members.length > 1) ? last : {});
+  const place = (n) => (n.id === HUB ? (half ? { show: false } : { position: "top" })
+    : sources.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 });
   const tip = (text) => {
     const el = document.createElement("span");
     el.textContent = text;
@@ -153,15 +175,14 @@ export function sankeyChart(shown, m, open) {
     },
     series: [{
       type: "sankey", animation: false, layoutIterations: 0, nodeAlign: "left", draggable: false,
-      left: 8, right: 230, top: 8, bottom: 8, nodeGap: 14, nodeWidth: 16,
-      data: nodes.map((n) => ({ name: n.id, itemStyle: { color: n.color, borderColor: SURFACE },
-                                label: { width: shown.targets.includes(n) && !(n.members || []).length ? 215
-                                    : 230 } })),
-      links,
-      lineStyle: { color: FLOW, opacity: 1, curveness: 0.5 },
+      left: half ? 4 : 238, right: half ? 200 : 238, top: half ? 8 : 36, bottom: 12, nodeGap: 20, nodeWidth: 16,
+      data: nodes.map((n) => ({ name: n.id, itemStyle: { color: n.color, borderColor: SURFACE }, label: place(n),
+                                ...ends(n) })),
+      links: links.map((x) => ({ ...x, lineStyle: { color: byId.get(x.target === HUB ? x.source : x.target).color } })),
+      lineStyle: { opacity: BAND, curveness: 0.5 },
       emphasis: { focus: "none", lineStyle: { color: FLOW, opacity: 1 } }, // The names on it stay readable.
-      label: { ...AXIS, color: INK, overflow: "truncate", width: 215,
-          formatter: ({ name }) => words(name).replace(/[{}|]/g, " ") },
+      label: { ...AXIS, color: INK, overflow: "truncate", textBorderColor: SURFACE, textBorderWidth: 3,
+          formatter: ({ name }) => short(name).replace(/[{}|]/g, " ") },
     }],
     onClick: ({ dataType, data }) => {
       // A link leads to the narrower of its two ends: the category, else the group or the source.
@@ -284,15 +305,49 @@ function Flow({ ledger, settings }) {
   );
 }
 
+const FOUR = 1000; // The width of a window that has room for the four columns with their names.
+
+// The picture in a narrow window: what came in as rows, and a picture of where it went that fits the width.
+function HalfPicture({ shown, period, m, open, chart, size }) {
+  return (
+    <div className="bb-stack">
+      <h3>Where it came from</h3>
+      <table className="bb-table">
+        <thead><tr><th scope="col">What</th><th scope="col" className="bb-num">Amount</th></tr></thead>
+        <tbody>
+          {shown.sources.map((s) => (
+            <tr key={s.id}>
+              <th scope="row">
+                <button type="button" className="bb-open" data-opener={`flow ${s.id}`} onClick={() => open(s)}>
+                  {s.name}
+                </button>
+              </th>
+              <td className="bb-num">{m.cents(s.cents)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <h3>Where it went</h3>
+      <div role="img" style={size}
+           aria-label={`Where the money went, ${period.name}. "Show as a list" has the same numbers.`}>
+        <EChartsPanel spec={chart} />
+      </div>
+      <Note>“Show as a list” has each category too.</Note>
+    </div>
+  );
+}
+
 function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledger }) {
   const { cards, refunds, back } = shown;
+  const half = useNarrow(FOUR);
   const { nodes } = sankeyOf(shown);
-  const right = nodes.length - shown.sources.length;
-  const size = { height: Math.max(360, 40 * Math.max(right, shown.sources.length)), minWidth: 760 };
-  const chart = React.useMemo(() => sankeyChart(shown, m, open), [flow, settings]);
+  const right = half ? shown.targets.length : nodes.length - shown.sources.length - 1;
+  const size = half ? { height: Math.max(320, 48 * right) }
+    : { height: Math.max(400, 44 * Math.max(right, shown.sources.length)), minWidth: 900 };
+  const chart = React.useMemo(() => sankeyChart(shown, m, open, half), [flow, settings, half]);
   const waits = shown.waits + flow.unpricedWaits;
   const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) =>
-    (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting));
+    (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting), { sort: true });
   return (
     <React.Fragment>
       <Cards>
@@ -324,8 +379,10 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
               onClick={() => setAsList(!asList)}>Show as a list</button>
         </div>
       ) : null}
-      {!shown.total ? null : asList ? <FlowList shown={shown} m={m} open={open} /> : (
-        <div className="bb-scroll">
+      {!shown.total ? null : asList ? <FlowList shown={shown} m={m} open={open} /> : half ? (
+        <HalfPicture shown={shown} period={period} m={m} open={open} chart={chart} size={size} />
+      ) : (
+        <div className="bb-scroll" tabIndex={0} role="group" aria-label="The picture, in a box of its own">
           <div role="img" style={size}
                aria-label={`Where the money came from and where it went, ${period.name}. "Show as a list" has the same `
                  + "numbers."}>

@@ -67,6 +67,14 @@ background. Each save here is a preview in plain sentences, then one click. Noth
    the above, with Undo on the newest one. "Is everything OK?" says so in words.
 10. Close the browser. Open the books again with `bookbot open`: they are as you left them.
 
+To show that no mouse is needed: load Overview again and press Tab until "+ Add cash" has a line around it, then Enter.
+Type the amount, Tab, the store, Tab, Space, a part of the category, Enter. Tab to "Look it over", Enter, and Tab to
+**Save**. Escape leaves a dialog at any time, and it asks first when something is not saved.
+
+The browser check of the bookbot repo does these steps by itself, on this same demo, and saves a picture of each page
+and dialog: `uv run python scripts/browser_check.py --screenshots-dir pictures`. Use such pictures for a guide or a
+report, never one of real books.
+
 To go on with Claude below, take back nothing: the lines that you sorted here do not wait any more, so Claude shows
 fewer. For the numbers as they are written below, make a new demo in another folder.
 
@@ -153,7 +161,8 @@ Native Windows is provisional. Tick each box on a real PC, in PowerShell, and no
 - [ ] `bookbot shortcut --claude`, then with `--no-dry-run`: two `.cmd` files on the Desktop.
 - [ ] Double-click "My Books": the pages open in the browser, and no window stays open but the browser.
 - [ ] Double-click "My Books (Claude)": Claude Code opens in the books folder and asks its usual questions.
-- [ ] The browser part of this page (part 2), all ten steps.
+- [ ] The browser part of this page (part 2), all ten steps, and then "+ Add cash" with the keyboard alone.
+- [ ] The pages at 200% zoom (Ctrl and +): nothing scrolls sideways but a wide table or chart in its own box.
 - [ ] `bookbot shortcut --sign-in --no-dry-run`, sign out and in: no window opens, and "My Books" opens at once.
 - [ ] Turn on the automatic checks, let the computer sleep over the time, and wake it: the check runs one time.
 - [ ] `bookbot update` says which version there is. With `--no-dry-run` it installs it, and the books open again.

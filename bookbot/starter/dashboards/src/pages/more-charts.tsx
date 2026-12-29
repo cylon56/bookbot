@@ -41,18 +41,20 @@ function Chooser() {
       signs.forEach((name) => window.removeEventListener(name, stop));
     };
   }, [chart]);
+  const go = (id) => {
+    if (id === chart) startOf(part)?.scrollIntoView({ block: "start" }); // The address stays as it is.
+    else setAddress({ chart: id });
+  };
   return (
-    <div className="bb-row" role="group" aria-label="Go to the charts of">
+    <div className="bb-row" role="group" aria-label="Jump to the charts of">
+      <span>All the charts are on this page, one below the other. Jump to:</span>
       {PARTS.map((p) => (
-        <button key={p.id} type="button" className="bb-button" aria-pressed={p.id === chart}
-                onClick={() => setAddress({ chart: p.id })}>
-          {p.name}
-        </button>
+        <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>{p.name}</button>
       ))}
     </div>
   );
 }
 
-const chooser = panel({ title: "Which charts", load: async () => <Chooser /> });
+const chooser = panel({ title: "Find a chart", load: async () => <Chooser /> });
 
 export default { name: "More charts", panels: [chooser, ...PARTS.flatMap((p) => p.panels)] };

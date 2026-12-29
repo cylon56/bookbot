@@ -63,8 +63,9 @@ The pages in the browser:
   come in, and "Confirm" adds it. SimpleFIN is asked one time for both. When one bank fails, the others still come in.
 - **Connect a bank with SimpleFIN in the browser**: the token, the accounts, their names and their starting balances, in
   one save. The token is needed once, also when a later step fails.
-- **Add a bank file** (CSV, OFX, QFX, QBO, QIF) by dropping it on the page. A PDF and an Excel file are refused, with
-  what to download in their place.
+- **Add a bank file** (CSV, OFX, QFX, QBO, QIF) by dropping it on the page. For a new bank or card, say what kind of
+  account it is: bookbot shows all of it first, and then saves the account, its name and the bank in one commit, or
+  nothing. A PDF and an Excel file are refused, with what to download in their place.
 - **Automatic checks**, off by default: once a day in the morning, or when the computer wakes. They only add new lines
   and sort them with your rules, never change a line that is there, and never try again after a failure.
 - **Settings**: names, groups and order, recent changes with Undo, "Is everything OK?", and whether there is a new
@@ -73,7 +74,12 @@ The pages in the browser:
   spending: one setting for every page, and each total says which way it counts. `init --household` writes one.
 - The simple view hides the accounting menu of Fava. "Show accounting menu (experts)" on Overview brings it back.
 - Text has at least 15px, what you press at least 44px, and the colors meet WCAG 2.2 AA in the light and the dark
-  mode.
+  mode. All of it works with the keyboard alone, and on a phone and at 200% zoom nothing scrolls sideways but a wide
+  table or chart in its own box. A real browser checks this for each page and each dialog (see "For contributors").
+- On a phone each row of a table is a name with its details below it and the amount beside it, the names of a chart go
+  on as many lines as they need, and Money flow shows where the money went in a picture that fits. The buttons of a
+  dialog stay at its foot, however long the form is.
+- When a save fails, **Save** can be pressed again: the dialog keeps what you chose.
 - `http://127.0.0.1:5077/_bookbot/help` opens also when the pages, the settings or the books are broken. It undoes the
   last change and puts the standard pages back.
 
@@ -112,8 +118,18 @@ Fixed:
 - With no Git, bookbot says that Git is missing, and how to get it, not that the folder is no git repo. On Windows it
   also finds Git where its installer puts it, and a background run opens no console window.
 
+- A household server that was killed in the middle of a save (a power cut) left a changed file with no commit, and then
+  every later save was refused. The next start takes that file back, as it did for a refresh already.
+- A stop at the moment when bookbot gives a file back to an editor that saved it too could lose the text of the editor.
+- After a power cut in the middle of "Add a bank file", the copy of the file stayed in `inbox/` until the second start.
+- A status file of the refresh that cannot be read made the page Data & Connections and the strip fail.
+
 Security:
 
+- The journal and the account pages of Fava write names and notes as they are. So a store whose name is HTML could run
+  a script on the page, and on the household server that script could press Save. The household and the read-only server
+  escape each text there now, and a page of Fava runs only the script files of the server. Plain `bookbot fava` shows
+  Fava as it is: use `bookbot open`, or `bookbot fava --read-only`, for books with lines of a bank.
 - The household pages: only 127.0.0.1, the exact address, a session of this server, a value that another site cannot
   read, a fixed list of actions, and a save of exactly what the preview showed. No page reaches a lock, a snapshot, a
   task, a plugin or `books.yaml`. SECURITY.md says what this protects, and what it does not.
@@ -122,7 +138,24 @@ Security:
 - No name of a store, a category, an account or a bank is ever markup or a style in the pages. The server reads
   `sources.yaml`, the rules, the mappings and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file
   cannot stand for a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the
-  file, and show no custom page.
+  file, and show no custom page. A new bank file also looks at the standard rules file when `books.yaml` names one that
+  it cannot use.
+- A book does not start a SimpleFIN connection with the access that another book of the repo uses.
+
+For contributors:
+
+- `uv run python scripts/browser_check.py` runs `tests/browser/` in a real Chromium, with axe: the jobs of a household
+  from the bookmark to the restart, each page and dialog on six books in two sizes, light and dark, at 100% and 200%
+  zoom, the amounts to the cent, attacks, and stops in the middle of a save. On a phone it looks that each amount of a
+  table and each name of a chart is whole, and in each dialog that its main button is in view. It gets its tools by
+  their hashes into an environment of its own (`scripts/browser-requirements.txt`): bookbot has no new dependency, and a
+  plain `pytest` neither runs nor skips these tests. `--screenshots-dir DIR` saves a picture of each page and dialog of
+  the demo. `--smoke` runs a few tests of each kind in a minute or two.
+- CI runs all of it on Linux and macOS and keeps the pictures. **CI does not run the browser suite on Windows.** The
+  job there has a limit of 30 minutes, and it uses them for the Windows parts: the pages over HTTP, the security, the
+  launcher, the update and the scheduler, in four processes, and then a real household from the setup to an update and
+  back. The pages themselves are the same files on each system. On a Windows computer, `scripts/browser_check.py` runs
+  by hand.
 
 ## 0.6.1 (2026-12-17)
 

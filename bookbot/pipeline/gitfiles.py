@@ -267,6 +267,11 @@ def content(path: Path) -> bytes | None:
         return None
 
 
+# Who hears of each file that install is about to write, with its new bytes. The household server keeps a note of them
+# (household_jobs.noted_save), so that the next start can take back a save that was stopped in the middle.
+WRITING: ContextVar[Callable[[Path, bytes | None], None] | None] = ContextVar("bookbot_writing", default=None)
+
+
 def install(path: Path, data: bytes | None, known: bytes | None, mode: int | None = None) -> bool:
     """Give a file these bytes (None: take it away) in one step, and only while it still has the bytes `known` (None:
     there is no file). False: somebody else saved it, and it is as they left it. OSError when it cannot be written.
@@ -286,6 +291,9 @@ def install(path: Path, data: bytes | None, known: bytes | None, mode: int | Non
                  path.stat().st_mode & 0o7777)
     except FileNotFoundError:  # Somebody took it away.
         return False
+    note = WRITING.get()
+    if note is not None:
+        note(path, data)
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.parent / f".{path.name}.{os.urandom(6).hex()}.tmp"
     moved = mine = kept = False
@@ -325,6 +333,9 @@ def install(path: Path, data: bytes | None, known: bytes | None, mode: int | Non
             if kept:  # A text of somebody else that is in no other file.
                 raise OSError(f"another program holds {path}, so a text that was saved there at the same time could "
                               f"not go back. It is in {new}: look at it") from e
+            raise
+        except BaseException:  # A stop (Ctrl-C): the same text stays, and the stop goes on.
+            kept = os.path.lexists(new) and content(new) not in (data, known)
             raise
         finally:
             if not kept and os.path.lexists(new):

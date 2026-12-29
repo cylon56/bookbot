@@ -8,6 +8,7 @@
 - `placed`: sources.add works on a file in `inbox/<folder>/`. A dropped file is in the staging folder, so it goes there
   for the time of the dry run and is taken away again. A save that worked leaves it there.
 - `bank_file`: a PDF or an Excel file under the name of a bank file goes away at once. It never comes to `inbox/`.
+- `open_bank`: a new bank file with a new account: the account, its name and the bank in one commit, or nothing.
 - `add_upload`: a new file for a bank that is there already goes into the folder of its step.
 
 The name of a folder, a file and a step is made here, of the name that the person gave the bank and of the id of the
@@ -21,19 +22,31 @@ import contextlib
 import datetime as dt
 import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bookbot.config import load_books
 from bookbot.connectors import ConnectorError, check_options, connect, inbox, peek
 from bookbot.connectors.simplefin import Budget
-from bookbot.dashboards import prefs
+from bookbot.dashboards import custom, prefs
 from bookbot.edit import core
 from bookbot.fava import household_jobs
-from bookbot.fava.household_actions import OTHER_BANKS, Refusal, Session, foreign_connector, refuse
+from bookbot.fava.household_actions import (
+    OTHER_BANKS,
+    Refusal,
+    Session,
+    foreign_connector,
+    refuse,
+    used_elsewhere,
+)
 from bookbot.ops import OpError
-from bookbot.pipeline import add_source, autocheck, status
+from bookbot.pipeline import add_source, autocheck, gitfiles, status
+from bookbot.pipeline.sources import SOURCES_NAME
+from bookbot.write import overlay
 from bookbot.write.lock import LedgerBusy, ledger_lock
 
 if TYPE_CHECKING:
@@ -41,7 +54,11 @@ if TYPE_CHECKING:
 
 CONNECTOR = {"csv": "csv", "ofx": "ofx", "qfx": "ofx", "qbo": "ofx", "qif": "qif"}  # The type of an upload.
 BANK_KINDS = ("csv", "ofx", "qif")  # What connectors.peek calls a file that a connector reads.
-BANK_FILE_KEYS = frozenset({"upload_id", "name", "account", "preset", "account_key", "since"})
+BANK_FILE_KEYS = frozenset({"upload_id", "name", "account", "preset", "account_key", "since", "new_account"})
+# The accounts that the page opens for a new bank file, and what they are in the words of a person.
+NEW_ACCOUNT = re.compile(r"(Assets:Bank:Checking|Assets:Bank:Savings|Liabilities:CreditCard)(?:-[1-9][0-9]{0,2})?")
+NEW_KINDS = {"Assets:Bank:Checking": "a checking account", "Assets:Bank:Savings": "a savings account",
+             "Liabilities:CreditCard": "a credit card"}
 # A file that bookbot does not read, by its type -> what to do.
 INSTEAD = "Go back to your bank and download the same days as CSV, OFX, QFX or QIF, then drop that file here."
 NOT_READ = {
@@ -192,10 +209,12 @@ def _away(file: Path | None, made: list[Path]) -> None:
 
 
 class Placed:
-    """The input of sources.add, while the dropped file is in its folder. keep: a save worked, so it stays there."""
+    """The input of sources.add, while the dropped file is in its folder. keep: a save worked, so it stays there.
+    how: {"opens": the new account that the save opens for it}, or nothing (Household._call)."""
 
-    def __init__(self, data: dict) -> None:
+    def __init__(self, data: dict, opens: str = "") -> None:
         self.data, self.keep = data, False
+        self.how = {"opens": opens} if opens else {}
 
 
 @contextlib.contextmanager
@@ -210,11 +229,12 @@ def placed(house: Household, session: Session, given: dict) -> Iterator[Placed]:
     source = _staged(house, session, given["upload_id"])
     try:
         with ledger_lock(house.root, purpose="the household pages"):
-            step_id = _free_step(house, given["name"])
+            step_id, opens = _free_step(house, given["name"]), _to_open(house, given)
             file, made = _put(house.root, step_id, source)
             more = {k: given[k] for k in ("preset", "account_key", "since") if given.get(k)}
-            out = Placed({"step": step_id, "folder": step_id, "name": given["name"], "account": given["account"],
-                          "connector": CONNECTOR[source.suffix[1:]], **more})
+            out = Placed({"step": step_id, "folder": step_id, "name": given["name"],
+                          "account": opens or given["account"], "connector": CONNECTOR[source.suffix[1:]], **more},
+                         opens)
             try:
                 yield out
             finally:
@@ -224,6 +244,73 @@ def placed(house: Household, session: Session, given: dict) -> Iterator[Placed]:
                     _away(file, made)
     except LedgerBusy:
         raise Refusal("busy") from None
+
+
+def _to_open(house: Household, given: dict) -> str:
+    """The account that is opened for this file (new_account): the one that the page names, else the first one of that
+    kind that the books do not have. "" when the lines go to an account that is there."""
+    if not given.get("new_account"):
+        return ""
+    account, there = given["account"], house.ledger().opens
+    if not NEW_ACCOUNT.fullmatch(account):
+        refuse("not-allowed", "The page sent something that bookbot does not accept, so nothing was changed.", 400)
+    kind = re.sub(r"-\d+$", "", account)
+    names = (account, kind, *(f"{kind}-{n}" for n in range(2, len(there) + 3)))
+    return next(a for a in names if a not in there)
+
+
+def open_bank(house: Household, data: dict, dry_run: bool) -> dict:
+    """sources.add for a bank whose account is new. The account, its name on the pages and the bank are one change: one
+    commit has all of it, or no file changes. data: the input of sources.add."""
+    inp = add_source.SourceAddIn.model_validate(
+        {**data, "book": house.book.id, "root": str(house.root), "dry_run": dry_run})
+    return core.run_plan(inp, "sources.add", lambda ledger: _open_bank_plan(house, ledger, inp), commit=True)
+
+
+def _open_bank_plan(house: Household, ledger: core.Ledger, inp: add_source.SourceAddIn) -> core.Plan:
+    from bookbot.edit import ops as edit_ops
+
+    edit_ops._loads(ledger)
+    file, opened, _ = edit_ops._new_account(ledger, inp.account, "", "", "")
+    warnings: list[str] = []
+    changes = {file: edit_ops._with_account(core.read_exact(file), opened),
+               **connect._with_names(ledger, {inp.account: inp.name.strip()}, warnings)}
+    with _copy_with(house, changes) as copy:  # sources.add takes only an account that is open.
+        bank = add_source.make_plan(load_books(copy), inp, preview=inp.dry_run)
+    sources = house.root / SOURCES_NAME
+    changes[sources] = bank.new.decode("utf-8")
+
+    def validate() -> list[str]:
+        same = gitfiles.content(sources) == bank.old
+        return [] if same else [f"{SOURCES_NAME} changed while bookbot read it"]
+
+    return core.Plan(
+        changes=changes, head=f"open {inp.account} and add one import step for it",
+        done=f"opened {inp.account} and added the step {bank.step}", previews=bank.previews,
+        message=f"{bank.message} This opens that account.",
+        extra={"step": bank.step, "folder": f"{add_source.INBOX}/{bank.folder.name}", "new_lines": bank.new_lines},
+        warnings=[*bank.warnings, *warnings], validate=validate)
+
+
+@contextlib.contextmanager
+def _copy_with(house: Household, changes: dict[Path, str]) -> Iterator[Path]:
+    """A copy of the books in a temporary folder, with these changes (path -> the new text). The books stay as they are.
+    The copy has no history but one commit of its own."""
+    skip = {*overlay.SKIP_DIRS, house.state.name, ".ingest"}
+    with tempfile.TemporaryDirectory(prefix="bookbot-new-bank-", ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp).resolve() / "books"
+        root.mkdir()
+        for entry in _entries(house.root):  # With no link in the copy: a write there never comes to a real file.
+            if entry.name not in skip:
+                overlay._copy(entry, root / entry.name, frozenset({os.path.realpath(house.root)}))
+        for path, text in changes.items():
+            (root / core.rel_path(house.root, path)).write_bytes(text.encode("utf-8"))
+        own = ("-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c",
+               "user.name=bookbot", "-c", "user.email=bookbot@localhost")
+        for args in (("init", "-q"), ("add", "--", SOURCES_NAME), (*own, "commit", "-q", "-m", "a copy")):
+            if core.git(root, *args).returncode:
+                refuse("check-failed", "bookbot could not try this with a new account. Nothing was changed.")
+        yield root
 
 
 def _used(house: Household, session: Session, upload_id: str) -> None:
@@ -279,21 +366,33 @@ def add_upload(house: Household, session: Session, step_id: str, upload_id: str)
     _used(house, session, upload_id)
 
 
+def _side(count: str, sums: str) -> str:
+    """One side of a first import: "2 lines, $31.39", or "nothing"."""
+    if count == "0":
+        return "nothing"
+    found = [re.fullmatch(r"([0-9.]+) (\S+)", part) for part in sums.split(", ")]
+    amounts = ", ".join(custom.money(Decimal(m.group(1)), m.group(2)) for m in found if m)
+    return f"{count} {'line' if count == '1' else 'lines'}, {amounts if all(found) else sums}"
+
+
 def new_bank_words(given: dict, out: dict, shown) -> list[str]:
     """What sources.add does, in plain sentences. (Its own lines are for a person who knows sources.yaml.)"""
     lines = [str(p) for p in out.get("previews") or []]
     since = next((m.group(1) for p in lines if (m := re.search(r", from (\d{4}-\d{2}-\d{2}) on, book ", p))), "")
-    said = [f'A new bank or card: "{str(given.get("name", "")).strip()}". Its lines go to '
-            f"{shown(str(given.get('account', '')))}{f', from {since} on' if since else ''}."]
+    account = str(given.get("account", ""))
+    kind = NEW_KINDS.get(re.sub(r"-\d+$", "", account)) if given.get("new_account") else None
+    said = [f'A new bank or card: "{str(given.get("name", "")).strip()}". '
+            + (f"bookbot opens a new account for it, {kind}, and its lines go there" if kind else
+               f"Its lines go to {shown(account)}")
+            + (f", from {connect._day_words(dt.date.fromisoformat(since))} on." if since else ".")]
     new = int(out.get("new_lines") or 0)
     said.append(f"The file has {new} new {'line' if new == 1 else 'lines'}. They come in with the next step, after a "
                 "preview.")
     first = next((p for p in lines if p.startswith("A first import would add")), "")
     money = re.search(r": (\d+) money out, (.+?); (\d+) money in, (.+?)(?:\. Alerts: .*)?$", first)
     if money:
-        said.append(f"Money out: {money.group(1)} {'line' if money.group(1) == '1' else 'lines'}, {money.group(2)}. "
-                    f"Money in: {money.group(3)} {'line' if money.group(3) == '1' else 'lines'}, {money.group(4)}. If "
-                    "that is the wrong way round, do not save it.")
+        said.append(f"Money out: {_side(money.group(1), money.group(2))}. Money in: "
+                    f"{_side(money.group(3), money.group(4))}. If that is the wrong way round, do not save it.")
     return said + ["bookbot reads new files of this bank from its folder, or from this page."]
 
 
@@ -303,7 +402,8 @@ def new_bank_warnings(out: dict) -> list[str]:
         said.append("Another bank or file feeds this account already. The same days from two places give each line two "
                     "times." if "two sources of the same days" in text else
                     "bookbot is not sure how this file writes money out. Look at the numbers above." if
-                    "differ on the sign" in text else "Some files of this bank could not be read.")
+                    "differ on the sign" in text else text if text.startswith("Your settings file could not be") else
+                    "Some files of this bank could not be read.")
     return list(dict.fromkeys(said))
 
 
@@ -371,7 +471,8 @@ def view(house: Household) -> dict[str, Any]:
     names = house._names(ledger)
     return {"ok": True, "today": today.isoformat(), "banks": rows, "wrong_place": wrong, "waits": sum(
                 1 for e in ledger.transactions() if core.waiting(e)),
-            "can_connect": pipeline is not None and not any(r["kind"] == "connection" for r in rows),
+            "can_connect": pipeline is not None and not any(r["kind"] == "connection" for r in rows)
+            and not used_elsewhere(pipeline, steps, connect.SECRET),
             "accounts": [{"account": a, "name": names.get(a) or prefs.plain_name(a)}
                          for a in house._own_accounts(ledger)],
             "automatic": {"on": settings.morning_check, "time": settings.time,

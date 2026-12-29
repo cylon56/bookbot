@@ -1,7 +1,7 @@
-// The strip at the top of each tab: + Add cash, when the banks were checked, and the last change with Undo or "Put it
-// back". In read-only mode it says when the banks were checked, and has no button.
+// The strip at the top of each tab: + Add cash, when the banks were checked, the way to the help page, and the last
+// change with Undo or "Put it back". In read-only mode it says when the banks were checked, and has no button.
 import React from "react";
-import { bankChecks, canSave, lastChanges, saveNow, session, useStore } from "./store";
+import { HELP, bankChecks, canSave, lastChanges, saveNow, session, useStore } from "./store";
 import { openView, say, viewDone } from "./dialog";
 import { dateName, dayDiff, daysSince } from "./dates";
 import { dashboardUrl } from "./link";
@@ -102,6 +102,7 @@ function Strip({ ledger, mode, banks, last }) {
       {can ? <button type="button" className="bb-button bb-main" onClick={openCash}>+ Add cash</button> : null}
       <span className="bb-grow">{banks}</span>
       {can ? <a className="bb-button" href={dashboardUrl(ledger, "Data & Connections")}>Your banks</a> : null}
+      {can ? <a className="bb-button" href={HELP}>Help</a> : null}
       {can && last ? <LastChange key={last.commit} last={last} /> : null}
     </div>
   );

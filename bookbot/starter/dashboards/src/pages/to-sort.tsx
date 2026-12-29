@@ -8,7 +8,8 @@
 // fava-dashboards runs this file again. The browser asks before it loads the page again (leaving).
 import React from "react";
 import {
-  ATTENTION, Card, Cards, CashQuestion, Empty, GOOD, LookOver, MUTED, Note, Picker, SplitEditor, TxTable, allWaiting,
+  ATTENTION, BankText, Card, Cards, CashQuestion, Empty, GOOD, LookOver, MUTED, Note, Picker, SplitEditor, TxTable,
+  allWaiting,
   canSave, centsText, dateName, groupStep, keepSplit, lastSplit, leaf, money, openTx, openView, panel, plural, saved,
   say, session, splitParts, splitProblem, sumCents, toCents, useLoaded, useSaving, useStore, viewDone,
 } from "@kit";
@@ -234,7 +235,7 @@ const kindOf = (account) => (account.startsWith(`${LIABILITIES}:`) ? "card"
   : account.startsWith(`${ASSETS}:`) && !/^Assets:(Transfers:|Cash(:|$))/.test(account) ? "bank" : "");
 
 // The two ways that a payment stays in the household, for lines of one kind of account (bank or card): each with the
-// accounts that can be the other one.
+// accounts that can be the other one. Money that comes in at a bank pays no card.
 function movesOf(lines, found) {
   const own = new Set(lines.map((e) => e.account));
   const kinds = new Set([...own].map(kindOf));
@@ -242,9 +243,10 @@ function movesOf(lines, found) {
   if (kinds.size !== 1 || !kind) return [];
   const options = (wanted) => found.accounts.filter((a) => a.kind === wanted && !own.has(a.account)
     && !found.hidden(a.account)).sort((a, b) => found.order(a.account) - found.order(b.account));
+  const pays = kind === "card" || lines.some((e) => !(toCents(e.amount) > 0));
   return [
-    { move: "card", text: "Payment to my card", options: options(kind === "card" ? "bank" : "card"),
-      ask: kind === "card" ? "Which account paid it?" : "Which card did it pay?" },
+    ...(pays ? [{ move: "card", text: "Payment to my card", options: options(kind === "card" ? "bank" : "card"),
+      ask: kind === "card" ? "Which account paid it?" : "Which card did it pay?" }] : []),
     { move: "own", text: "Between my own accounts", options: options(kind), ask: "Which account is the other one?" },
   ];
 }
@@ -307,9 +309,10 @@ function Controls({ lines, says, m, label }) {
     const start = last.length > 1 ? last : [(choice && choice.category) || "", ""];
     set({ rows: start.map((category) => ({ category, text: "", touched: false })), percent });
   };
-  const moves = movesOf(lines, found);
-  const way = choice && choice.move ? moves.find((x) => x.move === choice.move) : null;
-  const cash = lines.every((e) => e.withdrawal) && !(choice && choice.notCash);
+  const ways = movesOf(lines, found);
+  const way = choice && choice.move ? ways.find((x) => x.move === choice.move) : null;
+  const cash = lines.every((e) => e.withdrawal) && !(choice && (choice.notCash || choice.rows || choice.move));
+  const moves = cash ? [] : ways; // The question about the cash has its own answers. "This was not cash" shows all.
   const picker = (props) => <Picker label="Category" value={(choice && choice.category) || ""} hint={hint}
                                     empty={some ? "Several choices" : "Choose a category"} {...pick} {...props} />;
   const shares = { cents: (c) => `${c / 100}%`, size: (c) => `${Math.abs(c) / 100}%` };
@@ -340,7 +343,9 @@ function Controls({ lines, says, m, label }) {
     <div className="bb-pick" role="group" aria-label={label}>
       {fields}
       <div className="bb-row">
-        {choice && choice.rows ? null : <button type="button" className="bb-button" onClick={split}>Split</button>}
+        {cash || (choice && choice.rows) ? null : (
+          <button type="button" className="bb-button" onClick={split}>Split</button>
+        )}
         <button type="button" className="bb-button" onClick={() => set({ skip: true })}>Skip</button>
         {moves.map((x) => (
           <button key={x.move} type="button" className="bb-button" aria-pressed={way === x}
@@ -377,7 +382,9 @@ function Line({ lines, index, m, says, alone }) {
     <div className={alone ? "bb-stack" : "bb-line"}>
       <div className="bb-row">
         <button type="button" className="bb-open bb-grow" data-opener={`line ${e.key}`} onClick={open}>
-          {`${dateName(e.date)}${alone ? "" : `, ${nameIn(e)}`}${e.payee && e.narration ? `, ${e.narration}` : ""}`}
+          {dateName(e.date)}
+          {alone ? null : <React.Fragment>, <BankText>{nameIn(e)}</BankText></React.Fragment>}
+          {e.payee && e.narration ? <React.Fragment>, <BankText>{e.narration}</BankText></React.Fragment> : null}
         </button>
         <span>{amountIn(e, m)}</span>
         {isReady(e, kept.choices.get(e.key)) ? <span className="bb-pill">Ready</span> : null}
@@ -409,7 +416,7 @@ function Group({ group, m }) {
   return (
     <section className="bb-box bb-group" aria-label={name}>
       <div className="bb-row">
-        <h3 className="bb-grow">{name}</h3>
+        <h3 className="bb-grow"><BankText>{name}</BankText></h3>
         <span>{`${plural(lines.length, "line")}, ${m.cents(group.cents)}`}</span>
       </div>
       {suggestion ? <p className="bb-muted">{suggestion}</p> : null}
@@ -448,7 +455,9 @@ function Sure({ groups, nameOf, cash }) {
       </p>
       <ul className="bb-list">
         {sure.slice(0, PAGE).map((g) => (
-          <li key={g.id}>{`${g.name}: ${nameOf(g.says.account)} (${plural(g.lines.length, "line")})`}</li>
+          <li key={g.id}>
+            <BankText>{g.name}</BankText>{`: ${nameOf(g.says.account)} (${plural(g.lines.length, "line")})`}
+          </li>
         ))}
         {sure.length > PAGE ? <li>{`And ${plural(sure.length - PAGE, "more store")}.`}</li> : null}
       </ul>
@@ -469,7 +478,9 @@ function Skipped({ lines, m }) {
       <ul className="bb-list">
         {lines.slice(0, most).map((e) => (
           <li key={e.key} className="bb-row">
-            <span className="bb-grow">{`${nameIn(e)}, ${dateName(e.date)}, ${amountIn(e, m)}`}</span>
+            <span className="bb-grow">
+              <BankText>{nameIn(e)}</BankText>{`, ${dateName(e.date)}, ${amountIn(e, m)}`}
+            </span>
             <button type="button" className="bb-button" onClick={() => choose([e], null)}>Bring back</button>
           </li>
         ))}
@@ -615,13 +626,19 @@ function Batch({ ledger }) {
           {`One save takes ${MOST} at most. These are the first ${taken.length}, and the other ${rest} stay ready.`}
         </p>
       ) : null}
-      {input && saving.stage ? <LookOver saving={saving} onBack={viewDone} /> : null}
+      {input && saving.stage ? (
+        <LookOver saving={saving} onBack={viewDone} names={taken.flatMap((e) => [e.payee, e.narration, e.bank_text])} />
+      ) : null}
       {input && !saving.stage && !saving.error ? <Empty>One moment…</Empty> : null}
       {input && !saving.stage && saving.error ? (
         <div className="bb-warn" role="alert">
           <p>{bad.length ? "bookbot cannot save all of these, so it saved nothing:" : saving.error}</p>
-          <ul>{bad.map((r) => <li key={r.line.key}>{`${nameIn(r.line)}, ${dateName(r.line.date)}: ${r.why}`}</li>)}</ul>
-          <div className="bb-row">
+          <ul>
+            {bad.map((r) => (
+              <li key={r.line.key}><BankText>{nameIn(r.line)}</BankText>{`, ${dateName(r.line.date)}: ${r.why}`}</li>
+            ))}
+          </ul>
+          <div className="bb-row bb-actions">
             {bad.length ? (
               <button type="button" className="bb-button bb-main" onClick={leave}>Leave these out</button>
             ) : <button type="button" className="bb-button bb-main" onClick={look}>Try again</button>}

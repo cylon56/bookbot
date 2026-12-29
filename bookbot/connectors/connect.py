@@ -435,6 +435,8 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
     changes: dict[Path, str] = {}
     texts: dict[Path, str] = {}  # The files that get more than one new part.
     said: list[str] = []
+    exact: list[str] = []
+    now_called = prefs.display_names(sorted(ledger.opens), prefs.of_ledger(ledger).prefs)
     used = used_accounts(ledger)
     targets: dict[str, str] = {}  # ref -> account of the books.
     names: dict[str, str] = {}  # account of the books -> the name that the person gave.
@@ -471,8 +473,10 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
         if a.name.strip():
             names[account] = a.name.strip()
         shown = f'"{a.name.strip()}"' if a.name.strip() else prefs.plain_name(account)
-        words = [f"{shown}: its lines go to {prefs.full_name(account)}" + (", a new account." if account in opened
-                                                                         else ".")]
+        fresh = account in opened
+        full = f"{shown}: its lines go to {prefs.full_name(account)}" + (", a new account." if fresh else ".")
+        words = [f"{shown}: " + ("a new account in your books." if fresh else
+                                f"its lines go to the account {now_called[account]} in your books.")]
         if a.balance.strip():
             if account in used:
                 raise OpError(f"{account} has entries already, so it needs no starting balance. Nothing was written")
@@ -487,6 +491,8 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
         elif account not in used:
             words.append("It gets no starting balance.")
         said.append(" ".join(words))
+        exact.append(" ".join([full, *words[1:]]))
+    pages = len(said)  # The lines above name an account as a person does. A preview line has its place in the books.
     out = [r for r in found if r not in targets]
     if out:
         said.append(f"{len(out)} {'account' if len(out) == 1 else 'accounts'} of the bank will stay out of your books.")
@@ -497,8 +503,8 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
         old = (root / SOURCES_NAME).read_bytes()
         step_text = add_source.edited(add_source.read_form(old), step, source)
         changes[root / SOURCES_NAME] = step_text.decode("utf-8")
-        said.append("bookbot may ask SimpleFIN for new lines, at most 6 times a day. The access stays in the keyring "
-                    "of this computer.")
+        said.append("bookbot may ask SimpleFIN for new lines, at most 6 times a day. The access is saved securely on "
+                    "this computer, never in your books.")
         warnings.append("Undo does not take a new connection back.")
     ignored = [*entry.ignore_accounts, *(r for r in out if r not in entry.ignore_accounts)]
     kept = {**entry.accounts, **{ref: mappings.AccountTarget(account=account) for ref, account in targets.items()}}
@@ -522,7 +528,7 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
 
     many = f"{len(targets)} {'account' if len(targets) == 1 else 'accounts'}"
     return Plan(changes=changes, head=f"connect {many} of a bank", done=f"connected {many} of a bank",
-                previews=list(said), warnings=warnings, validate=validate,
+                previews=[*exact, *said[pages:]], warnings=warnings, validate=validate,
                 message=f"bookbot simplefin.connect: {many} (step {step_id})\n",
                 extra={"sentences": said, "step": step_id})
 

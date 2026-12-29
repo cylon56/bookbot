@@ -224,7 +224,7 @@ const how = panel({
   load: async () => (
     <Note>
       Each check first shows what would come in. Nothing is in your books before you confirm. The access to your bank is
-      in the keyring of this computer, never in your books.
+      saved securely on this computer, never in your books.
     </Note>
   ),
 });

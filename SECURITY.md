@@ -209,6 +209,11 @@ together:
   memory of the server: it ends with it, or after 12 hours with no request.
 - **No frame and no CORS.** Each answer has `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other page can
   put a Save button under a click. A policy that Fava sets itself stays. No answer has a CORS header.
+- **A text of the books is text, on the pages of Fava too.** The journal and the account pages of Fava 1.31 write names
+  and notes as they are, so a store whose name is HTML would be a part of the page, and its script could press Save. On
+  this server each template of Fava escapes its texts. And a page of Fava has a policy: no script that is written in the
+  page or in an attribute runs, only the script files of this server. (`eval` is allowed: fava-dashboards compiles the
+  pages in the browser.) Plain `bookbot fava` starts Fava as it is, without these two. It cannot save through bookbot.
 - **A document is no page.** A document of the books that can hold a script (HTML, SVG, XML) is a download, with a
   policy that takes its rights away (`sandbox`). Only PDF, plain text, CSV and pictures (PNG, JPEG, GIF, WebP) open in
   the browser.
@@ -219,7 +224,8 @@ together:
 - **The two actions that write `sources.yaml` add one step from a fixed form, and only that.** They write no command, no
   connector of code and no path of the request. The person gives a name; the id of the step, its folder in `inbox/` and
   the name of the file there are made by the server. A page adds no bank file while `sources.yaml` names a connector
-  that is not of bookbot.
+  that is not of bookbot, or while a rules file that it would use has a short form of YAML (`&`, `*`). A new connection
+  is not made in the browser when another book of the repo keeps its access under the same name.
 - **One book, in one currency.** The server changes the book that it serves, and no other book of the repo. Undo takes
   back the last change only when it is of that book alone. An entry with another currency, a cost or a price does not
   change here, and no new one is made. That holds for an undo too: it looks at each entry that it takes away or brings
@@ -241,6 +247,10 @@ together:
 - **Checks, one commit, undo.** A write runs `check.all`. When it fails, or git refuses the commit, each file goes back.
   A write that works is one git commit, and the pages can undo it. A file that somebody else saves in the meantime is
   not lost: it stays, or its copy is in `kept/` of the state folder.
+- **A stop in the middle leaves no half.** A server that is told to stop ends the save first. For a server that is
+  killed (a power cut), there is a note in the state folder of each file that it was about to write. The next start of
+  the household server takes those files back to the last commit. A file that has another text by then, and any file
+  after another commit, stays as it is.
 - **Errors and logs say little.** An error is a code and a fixed sentence: no path, no bank text, no traceback. The log
   has the time, the route and the status. It has no address of a page, no query, no amount and no name.
 - **Files and secrets.** An uploaded bank file goes to `.ingest/uploads/` (not in git, mode 600) under a name that the
@@ -259,6 +269,10 @@ together:
   fails never needs the token again. Text of the bank (the names of the accounts) comes out in one place, the list to
   choose from, and there it is text, never markup. None of it becomes a key, a path or an option of a file: the mappings
   name an account by a digest of its id, and a new account of the books has a name of a fixed list.
+- **A new bank file with a new account** is previewed on a copy of the books in a private temporary folder, which goes
+  away at once. The books get the account, its name on the pages and the bank after Save, in one commit or not at all,
+  and only when nothing changed since the preview. The page can open an account of three kinds this way (checking,
+  savings, credit card), with a name of a fixed list.
 - **A check asks the bank one time.** The preview of a check sends the one request, saves the raw answer, and shows
   counts. Confirm posts that same answer in a process that gets no secret and sends no request. A check has the run lock
   of the pipeline, so it never runs beside a refresh in a terminal. A server that was stopped in the middle takes back,
@@ -274,6 +288,15 @@ together:
   page Settings shows no path, no name and no output of a command.
 - **Read-only is strict.** With `--read-only`, `/_bookbot/` answers GET only, gives no session and starts no job. No
   request changes a file, and the server writes no log file, also when it has no terminal.
+
+**How it is checked.** `scripts/browser_check.py` tries these attacks against the real server with a real Chromium, in
+CI on Linux and macOS (not on Windows: see below): each request to Fava that is not a GET, a wrong `Host`, `Origin` or
+CSRF value, a used preview, a page of another origin that reads, writes or frames the books, and a store whose name is
+code on each page and in the dialogs. It also stops a save in the middle. The tools of the check are never a part of
+bookbot. The Windows job of CI runs no browser: its 30 minutes go to the tests of the server, the wall, the launcher,
+the scheduler and the update on Windows itself, and to a real household there from the setup to an update and back. So
+each check of the server above also runs on Windows, over HTTP, but what a browser does with the pages is tested on
+Linux and macOS only.
 
 **What the wall does not do.**
 

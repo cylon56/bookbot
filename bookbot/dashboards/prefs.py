@@ -441,9 +441,15 @@ def home_page(prefs: Prefs, pages: list[custom.CustomPage]) -> tuple[str, str]:
     return (home, known[home]) if home in known else (HOME, known[HOME])
 
 
+# Two words that people write as one in the name of an account: "CreditCard", "CarLoans". Only before one of these
+# words: "PayPal" and "McDonald" stay one word.
+JOINED = re.compile(r"(?<=[a-z])(?=(?:Card|Loan|Account|Savings|Checking|Fund|Insurance|Payment)s?$)")
+
+
 def plain_name(account: str) -> str:
-    """The last part of an account in plain words: "Expenses:Home-Supplies" is "Home supplies"."""
-    first, *rest = account.rsplit(":", 1)[-1].split("-")
+    """The last part of an account in plain words: "Expenses:Home-Supplies" is "Home supplies", and
+    "Liabilities:CreditCard" is "Credit card"."""
+    first, *rest = [w for part in account.rsplit(":", 1)[-1].split("-") for w in JOINED.split(part)]
     return " ".join([first, *(w if w.isupper() or not w.isalpha() else w.lower() for w in rest if w)])
 
 

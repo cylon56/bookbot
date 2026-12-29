@@ -225,9 +225,9 @@ function Changes({ got }) {
       {can && got.can_undo && newest ? <UndoNewest key={newest.commit} change={newest} />
         : can && newest ? <p className="bb-muted">The newest change cannot be taken back here.</p> : null}
       <Table {...table([
-        { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v) },
-        { field: "what", headerName: "What changed", valueFormatter: (v, r) => `${v}${r.detail ? ` (${r.detail})`
-          : ""}` },
+        { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v), phone: "plain" },
+        { field: "what", headerName: "What changed", phone: "name",
+          valueFormatter: (v, r) => `${v}${r.detail ? ` (${r.detail})` : ""}` },
       ], got.changes, { message: "No change yet." })} />
     </div>
   );
@@ -311,7 +311,9 @@ function Updates({ news, daily }) {
             <input type="checkbox" checked={daily} disabled={busy} onChange={(e) => turn(e.target.checked)} />
             <span>Look for a new version once a day</span>
           </label>
-          <p className="bb-muted">bookbot asks GitHub which versions there are. It sends nothing about you.</p>
+          <p className="bb-muted">
+            bookbot looks for new versions on its official release page. It sends nothing about you.
+          </p>
         </React.Fragment>
       ) : null}
     </div>

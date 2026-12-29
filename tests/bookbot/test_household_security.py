@@ -3,6 +3,7 @@ bookbot needs the exact origin, the session and its CSRF value; the read-only mo
 answer holds a secret, a path or bank text. The helpers are those of test_household_wsgi.py."""
 
 import base64
+import html
 import http.client
 import importlib.util
 import io
@@ -243,6 +244,56 @@ def test_a_document_with_a_script_is_a_download_with_no_rights(root, papers, mod
     assert answer.headers["Content-Disposition"].startswith("attachment;")
     assert web.get(f"/{SLUG}/document/?filename=nope.html").status_code == 404
     assert "sandbox" not in web.get(f"/{SLUG}/journal/").headers.getlist("Content-Security-Policy")
+
+
+EVIL = "<img src=x onerror=alert(1)><script>alert(2)</script>"
+
+
+@pytest.mark.parametrize("mode", household_wsgi.MODES)
+def test_a_name_that_is_html_is_text_on_each_page_of_fava(root, mode):
+    """The journal of Fava turns the escape of its texts off, so the name of a store would run on the page that can
+    save. The part with the journal is an answer of the API too: Fava puts it in the page that is open."""
+    from fava.application import create_app
+
+    year = root / helpers.YEAR
+    old = year.read_text(encoding="utf-8")
+    year.write_text(old + f'''
+2026-12-15 * "{EVIL}" "{EVIL} & co" #tag ^link
+  note-of-it: "{EVIL}"
+  Expenses:Gifts  1.00 USD
+    note-of-it: "{EVIL}"
+  Assets:Cash
+2026-12-15 note Assets:Cash "{EVIL}"
+2026-12-15 custom "{EVIL}" "{EVIL}" 3.00 USD Assets:Cash
+2026-12-15 query "{EVIL}" "SELECT 1"
+''', encoding="utf-8", newline="\n")
+    helpers.commit_all(root)
+    web = Browser(root, mode)
+    pages = ("journal/", "account/Assets:Cash/", "income_statement/", "statistics/", "query/", "events/", "options/",
+             "errors/", "api/journal_page?page=1&order=desc", "api/account_report?a=Assets:Cash")
+    found = 0
+    for page in pages:
+        answer = web.get(f"/{SLUG}/{page}")
+        text = answer.get_data(as_text=True)
+        assert answer.status_code == 200, page
+        kind = answer.content_type.split(";")[0]
+        policies = answer.headers.getlist("Content-Security-Policy")
+        assert (household_wsgi.FAVA_POLICY in policies) is (kind == "text/html"), page
+        if kind == "text/html":  # In a text of a script that is JSON, "<" is \\u003c.
+            assert "<img src=x" not in text and "<script>alert" not in text, page
+        else:
+            assert "<img src=x" not in json.dumps(json.loads(text)["data"]).replace("&lt;", ""), page
+        found += "&lt;img src=x onerror=alert(1)&gt;" in text
+    assert found >= 2  # So the test sees the names.
+    # The journal of ordinary entries is the one of Fava, but for "&" that is written as HTML wants it.
+    year.write_text(old, encoding="utf-8", newline="\n")
+    helpers.commit_all(root)
+    web = Browser(root, mode)
+    path = "api/journal_page?page=1&order=desc"
+    theirs = create_app([str(web.app.house.book.main_path)]).test_client().get(f"/{SLUG}/{path}", headers=web.local)
+    ours = json.loads(web.get(f"/{SLUG}/{path}").get_data())["data"]["journal"]
+    assert "Rye Bakery" in ours and html.unescape(ours) == html.unescape(
+        theirs.get_json()["data"]["journal"])
 
 
 @pytest.mark.parametrize("kinds, passive", [

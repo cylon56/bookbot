@@ -3,7 +3,7 @@
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
 // While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
 // next line tells that: the version, and a hash of all that follows it.
-// bookbot-dashboards 0.6.1 sha256:8fa831b68a8161d71cb7238141dba34e8f24785c6cb9491e196ba6adc2b9319e
+// bookbot-dashboards 0.6.1 sha256:694a4dee9b04eccf423737e4b88c715efacd3f7dcad61560db18bfd1fb80b4bf
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 
@@ -80,18 +80,23 @@ function signColor(value, { goodWhen = "up" } = {}) {
 }
 var inColor = (color) => color ? { color } : void 0;
 var onColor = (background) => ({ background });
+var BAND = 0.8;
 var AXIS = { color: MUTED, fontSize: 15 };
 var SPLIT_LINE = { lineStyle: { color: BORDER } };
 var STYLE_ID = "bookbot-style";
 var STYLE = `
 .bb { color: ${INK}; font-size: 15px; line-height: 1.5; }
 .bb h2, .bb h3, .bb p, .bb ul, .bb dl, .bb dd { margin: 0; }
+.bb ol, .bb ul { padding-left: 24px; }
+.bb ol { list-style: decimal; margin: 0; } /* Fava shows a list with no number and no dot: steps then have no order. */
+.bb ul { list-style: disc; }
+.bb ul.bb-list { list-style: none; padding: 0; }
 .bb-full { height: 100%; }
 .bb-column { display: flex; flex-direction: column; height: 100%; }
 .bb-column > .bb-full { flex: 1; min-height: 0; }
 .bb-stack { display: flex; flex-direction: column; gap: 16px; }
 .bb-muted { color: ${MUTED}; }
-.bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
+.bb .bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
 .bb-cards { display: flex; flex-wrap: wrap; gap: 12px; }
 .bb-card { flex: 1; min-width: 190px; min-height: 44px; padding: 12px 16px; border: 1px solid ${BORDER};
   border-radius: 8px; background: ${SOFT}; color: ${INK}; font: inherit; text-align: left;
@@ -110,13 +115,24 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
   color: ${MUTED}; cursor: default; }
 .bb-open { font: inherit; font-size: 15px; min-height: 44px; min-width: 44px; padding: 4px 0; border: 0;
   background: none; color: ${NEUTRAL}; text-decoration: underline; text-align: left; cursor: pointer; }
-.bb :focus-visible, .bb:focus-visible { outline: 3px solid ${NEUTRAL}; outline-offset: 2px; }
+/* Fava makes a button gray for as long as it has the focus: after a press it would look as if it were still pressed. */
+.bb button:focus:not(:hover, :active) { box-shadow: none; filter: none; }
+/* A field for a date has parts, and with the focus in one of them the field itself is not :focus-visible. */
+.bb :focus-visible, .bb:focus-visible, .bb .bb-field:focus-within {
+  outline: 3px solid ${NEUTRAL}; outline-offset: 2px; }
 .bb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bb-row > .bb-grow { flex: 1; min-width: 160px; }
-.bb-pill { display: inline-block; font-size: 15px; padding: 2px 10px; border-radius: 12px; background: ${NEUTRAL};
-  color: ${ON_NEUTRAL}; }
+.bb-row > .bb-grow.bb-wide { flex-grow: 2; min-width: min(300px, 100%); } /* Its example is a long one. */
+/* Beside the field, and not beside its name. */
+.bb-row > .bb-label ~ .bb-button, .bb-row > .bb-label ~ .bb-check { align-self: flex-end; }
+.bb div:not([class]) > p + .bb-row { margin-top: 8px; }
+/* What a line is, and nothing to press: with no filled background, so that it looks like no button. */
+.bb-pill { display: inline-block; font-size: 15px; padding: 1px 10px; border-radius: 12px;
+  border: 1px dashed ${ATTENTION}; color: ${ATTENTION}; }
 .bb-field { font: inherit; font-size: 16px; min-height: 44px; padding: 8px 10px; border: 1px solid ${FIELD};
   border-radius: 8px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; max-width: 100%; margin: 0; }
+.bb-money { display: flex; align-items: center; gap: 8px; color: ${INK}; font-size: 16px; }
+.bb-money .bb-field { flex: 1; min-width: 0; }
 .bb-label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: ${MUTED}; }
 .bb-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .bb-check input { width: 22px; height: 22px; margin: 0; flex: none; }
@@ -131,28 +147,60 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
 .bb-table tbody th.bb-inner { padding-left: 34px; }
 .bb-table .bb-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bb-table tr.bb-total th, .bb-table tr.bb-total td { font-weight: 600; }
+.bb-table .bb-under { display: block; color: ${MUTED}; padding-bottom: 6px; }
+.bb-table.bb-phone td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.bb-table.bb-phone thead .bb-num { white-space: normal; }
 .bb-table tr.bb-press { cursor: pointer; }
 .bb-table tr.bb-press:hover { background: ${SOFT}; }
-.bb-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; overflow: auto;
+/* A chart: the names of its colors as text above it, on as many lines as they need, and the drawing in what is left. */
+.bb-chart { display: flex; flex-direction: column; height: 100%; }
+.bb-chart > [role="img"] { flex: 1; min-height: 0; }
+.bb .bb-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 20px; list-style: none; margin: 0;
+  padding: 0 0 8px; color: ${MUTED}; }
+.bb-legend .bb-swatch { margin-right: 6px; }
+/* A dialog has a head that stays, a part that scrolls, and the buttons of the form at its foot, always in view. */
+.bb-dialog { width: min(720px, calc(100vw - 24px)); max-height: 90vh; max-height: 90dvh; padding: 0; overflow: hidden;
   border: 1px solid ${FIELD}; border-radius: 12px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; }
+.bb-dialog[open] { display: flex; flex-direction: column; }
+.bb-dialog > * { flex-shrink: 0; }
 .bb-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-.bb-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; position: sticky; top: 0;
-  background: ${SURFACE}; border-bottom: 1px solid ${BORDER}; z-index: 1; }
+.bb-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  background: ${SURFACE}; border-bottom: 1px solid ${BORDER}; }
 .bb-dialog-head h2 { flex: 1; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; color: ${INK}; }
 .bb-dialog-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
-.bb-amount { font-size: 28px; font-weight: 600; }
-.bb-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
+.bb-dialog-body > * { flex-shrink: 0; }
+.bb-dialog-body.bb-ask { padding-bottom: 0; }
+.bb-dialog-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scroll-padding: 12px 0; }
+.bb-dialog-scroll:has(.bb-actions) { padding-bottom: 0; scroll-padding-bottom: 84px; }
+/* The box of a form is no box here: so its buttons can stay at the foot, whatever the part above them holds. */
+.bb-dialog-scroll > :has(> .bb-actions) { display: contents; }
+.bb-dialog .bb-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -16px; padding: 12px 16px;
+  background: ${SURFACE}; border-top: 1px solid ${FIELD}; }
+/* A form that goes on below its buttons: it fades out there, and the row of the buttons says so. */
+.bb-dialog .bb-actions.bb-more::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px;
+  background: linear-gradient(to top, ${SURFACE}, ${SURFACE}00); pointer-events: none; }
+.bb-cue { margin-left: auto; color: ${MUTED}; visibility: hidden; }
+.bb-more .bb-cue { visibility: visible; }
+.bb-amount { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.bb-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 6px 16px; }
+.bb fieldset { min-width: 0; }
 .bb-facts dt { color: ${MUTED}; }
-.bb-list { list-style: none; padding: 0; }
 .bb-list li { margin: 0; }
 .bb-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.bb-options { max-height: 300px; overflow-y: auto; border: 1px solid ${FIELD}; border-radius: 8px; }
+.bb-options { max-height: 260px; overflow-y: auto; border: 1px solid ${FIELD}; border-radius: 8px; }
 .bb-options-title { padding: 8px 12px 2px; color: ${MUTED}; font-weight: 600; font-size: 15px; }
 .bb-option { min-height: 44px; padding: 10px 12px; box-sizing: border-box; cursor: pointer; }
 .bb-option[aria-selected="true"] { background: ${NEUTRAL}; color: ${ON_NEUTRAL}; }
 .bb-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; }
 .bb-box { border: 1px solid ${FIELD}; border-radius: 8px; padding: 12px; display: flex; flex-direction: column;
   gap: 12px; }
+/* While the list is open it has the place of the buttons below it. */
+.bb-dialog .bb-picker:has([aria-expanded="true"]) + .bb-row { display: none; }
+.bb-part { flex-direction: row; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; align-items: flex-start; }
+.bb fieldset.bb-box { gap: 10px; }
+.bb-part > * { flex: 1 1 220px; min-width: 0; }
+.bb-part > .bb-pick:has([aria-expanded="true"]) { flex-basis: 100%; }
+.bb-jump::after { content: "\\a0\\2193" / ""; }
 .bb-warn { border-left: 4px solid ${ATTENTION}; padding: 4px 12px; }
 .bb-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex;
   align-items: center; gap: 12px; padding: 8px 16px; max-width: calc(100vw - 24px); box-sizing: border-box;
@@ -167,10 +215,27 @@ html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px
 .bb-line { border-top: 1px solid ${BORDER}; padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
 .bb-group { background: ${SOFT}; }
 .bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+/* fava-dashboards makes the row of panels wider than its place when the window is narrow: the page scrolls sideways. */
+@media (max-width: 767px) {
+  #favaDashboardsApp > div > .MuiStack-root { margin: 0 -16px -16px; }
+}
+/* A narrow phone, or a window at a large zoom. */
+@media (max-width: 340px) {
+  .bb-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .bb-facts dd { margin-bottom: 8px; }
+  .bb-dialog-body { padding: 8px; }
+  .bb-dialog .bb-actions { margin: 0 -8px; padding: 8px; }
+  .bb-box { padding: 8px; }
+  .bb-card { min-width: 0; }
+  .bb-row > .bb-grow { flex-basis: 100%; min-width: 0; }
+  .bb-cue { display: none; }
+}
 .headerline h3 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 `;
 function installStyle(id = STYLE_ID, text2 = STYLE) {
   if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+  const root = document.documentElement;
+  if (root && !root.lang) root.lang = "en";
   const el = document.createElement("style");
   el.id = id;
   el.textContent = text2;
@@ -196,12 +261,20 @@ function numberFormat(ccy, digits, compact) {
   return cache.get(key);
 }
 var clean = (v) => v == null || !isFinite(v) || Math.abs(v) < 5e-3 ? 0 : v;
+function signOf(ccy) {
+  try {
+    return new Intl.NumberFormat(void 0, { style: "currency", currency: ccy }).formatToParts(0).find((p) => p.type === "currency").value;
+  } catch (e) {
+    return ccy;
+  }
+}
 function money(ccy) {
   const full = numberFormat(ccy, 2, false);
   const short = numberFormat(ccy, 0, false);
   const axis = numberFormat(ccy, 1, true);
   return {
     ccy,
+    sign: signOf(ccy),
     full: (v) => full(clean(v)),
     short: (v) => short(clean(v)),
     axis: (v) => axis(clean(v)),
@@ -212,8 +285,9 @@ function money(ccy) {
 }
 var pct = (v) => v == null || !isFinite(v) ? "" : `${Math.round(v * 100)}%`;
 var leaf = (account) => String(account).split(":").pop();
+var JOINED = /(?<=[a-z])(?=(?:Card|Loan|Account|Savings|Checking|Fund|Insurance|Payment)s?$)/;
 function plainName(account) {
-  const [first, ...rest] = leaf(account).split("-");
+  const [first, ...rest] = leaf(account).split("-").flatMap((part) => part.split(JOINED));
   const word = (w) => /^[A-Za-z]+$/.test(w) && w !== w.toUpperCase() ? w.toLowerCase() : w;
   return [first, ...rest.filter(Boolean).map(word)].join(" ");
 }
@@ -444,6 +518,7 @@ function followMovedPages() {
 // src/kit/store.tsx
 import React2 from "react";
 var ROOT = "/_bookbot/";
+var HELP = `${ROOT}help`;
 var CSRF_HEADER = "X-Bookbot-CSRF";
 var state = { mode: "none", epoch: 0, settings: null, job: null };
 var listeners2 = /* @__PURE__ */ new Set();
@@ -865,7 +940,6 @@ function Dialog({ views, toast, asking, ledger }) {
   }, []);
   React3.useEffect(() => {
     if (title.current) title.current.focus();
-    if (box.current) box.current.scrollTop = 0;
   }, [view.id]);
   const { Comp } = view;
   const cancel = (e) => {
@@ -880,11 +954,13 @@ function Dialog({ views, toast, asking, ledger }) {
   return <dialog ref={box} className="bb bb-dialog" aria-labelledby="bb-dialog-title" onCancel={cancel} onClose={closed}>
       <div className="bb-dialog-head">
         {views.length > 1 ? <button type="button" className="bb-button" onClick={goBack}>Back</button> : null}
-        <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>{view.title}</h2>
+        <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>
+          {Comp.bankTitle ? <span data-bank-text="1">{view.title}</span> : view.title}
+        </h2>
         <button type="button" className="bb-button" aria-label="Close" onClick={closeAll}>✕</button>
       </div>
       {asking ? <Asking act={asking.act} from={asking.from} /> : null}
-      <div className="bb-dialog-body" key={view.id}><Comp ledger={ledger} {...view.props} /></div>
+      <div className="bb-dialog-body bb-dialog-scroll" key={view.id}><Comp ledger={ledger} {...view.props} /></div>
       <div role="status">{toast ? <Toast toast={toast} /> : null}</div>
     </dialog>;
 }
@@ -902,7 +978,7 @@ function Asking({ act, from }) {
     change2({ asking: null });
     act();
   };
-  return <div className="bb-dialog-body" role="alert">
+  return <div className="bb-dialog-body bb-ask" role="alert">
       <div className="bb-box">
         <p>Your change is not saved yet.</p>
         <div className="bb-row">
@@ -1048,10 +1124,33 @@ function unless(inside, guard) {
   return { ...inside, spec: Panel };
 }
 function Content({ kind, value, title }) {
-  if (kind === "chart") {
-    return <div className="bb-full" role="img" aria-label={title}><EChartsPanel spec={value} /></div>;
-  }
+  if (kind === "chart") return <Chart value={value} title={title} />;
   return kind === "table" ? <Table {...value} /> : value;
+}
+function legendOf({ names: names2, series }) {
+  const list3 = names2 ? series.flatMap((s) => s.type === "pie" ? s.data : [s]) : [];
+  return list3.map((x) => ({ name: x.name, color: x.itemStyle.color }));
+}
+function Chart({ value, title }) {
+  const spec = React5.useMemo(() => Object.fromEntries(Object.entries(value).filter(([k]) => k !== "names")), [value]);
+  const names2 = legendOf(value);
+  return <div className="bb-chart">
+      {names2.length ? <ul className="bb-legend" aria-label="What each color is">
+          {names2.map((s) => <li key={s.name}><span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />{s.name}</li>)}
+        </ul> : null}
+      <div role="img" aria-label={title}><EChartsPanel spec={spec} /></div>
+    </div>;
+}
+var PHONE = 640;
+function useNarrow(width = PHONE) {
+  const media = React5.useMemo(() => typeof window === "undefined" || !window.matchMedia ? null : window.matchMedia(`(max-width: ${width}px)`), [width]);
+  const subscribe5 = React5.useCallback((listener) => {
+    if (!media || !media.addEventListener) return () => {
+    };
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [media]);
+  return React5.useSyncExternalStore(subscribe5, () => !!media && media.matches);
 }
 function Card({ label, value, note = null, color = INK, onOpen = null }) {
   const inside = <React5.Fragment>
@@ -1073,20 +1172,24 @@ function emptyChart(message = "No entries yet.") {
   } };
 }
 var Note = ({ children }) => <p className="bb-note">{children}</p>;
+var BankText = ({ children }) => <span data-bank-text="1">{children}</span>;
 var table = (columns, rows, { message = "No entries yet.", open = null } = {}) => ({ columns, rows: rows.map((r, i) => ({ ...r, id: i })), message, open });
 var emptyTable = (message = "No entries yet.") => table([], [], { message });
 function Table({ columns, rows, message, open, caption = "" }) {
+  const narrow = useNarrow();
   if (!rows.length) return <Empty>{message}</Empty>;
   const cls = (c) => c.align === "right" ? "bb-num" : void 0;
-  const wide = ({ minWidth }) => ({ minWidth });
+  const wide = ({ minWidth }) => narrow ? {} : { minWidth };
   const pressRow = (act) => (e) => {
     e?.currentTarget?.querySelector?.("[data-opener]")?.focus();
     act();
   };
-  const cell = (c, row, i) => {
-    const value = c.valueGetter ? c.valueGetter(row[c.field], row) : row[c.field];
-    const text2 = c.valueFormatter ? c.valueFormatter(value, row) : value;
-    const act = i === 0 && open ? open(row) : null;
+  const valueOf = (c, row) => c.valueGetter ? c.valueGetter(row[c.field], row) : row[c.field];
+  const textOf = (c, row) => c.valueFormatter ? c.valueFormatter(valueOf(c, row), row) : valueOf(c, row);
+  const cell = (c, row, button) => {
+    const value = valueOf(c, row);
+    const text2 = c.bank ? <BankText>{textOf(c, row)}</BankText> : textOf(c, row);
+    const act = button && open ? open(row) : null;
     const color = c.color ? c.color(row, value) : "";
     if (act) {
       return <button
@@ -1103,32 +1206,45 @@ function Table({ columns, rows, message, open, caption = "" }) {
     }
     return color ? <span style={inColor(color)}>{text2}</span> : text2;
   };
-  return <div className="bb-scroll">
-      <table className="bb-table">
+  const name = columns.find((c) => c.phone === "name") || columns[0];
+  const amount = columns.find((c) => c.phone === "amount") || columns.filter((c) => c.align === "right").pop();
+  const under = columns.filter((c) => c !== name && c !== amount);
+  const shown2 = !narrow ? columns : amount ? [name, amount] : [name];
+  const below = (row) => under.filter((c) => textOf(c, row)).map((c, i) => <React5.Fragment key={c.field}>
+      {i ? " \xB7 " : ""}{c.phone === "plain" ? "" : `${c.headerName}: `}{cell(c, row, false)}
+    </React5.Fragment>);
+  return (
+    // A table can be wider than its place. With no button in it, the box takes the focus, and the arrow keys move it.
+    <div className="bb-scroll" {...open ? {} : { tabIndex: 0, role: "group", "aria-label": caption || "Table" }}>
+      <table className={narrow ? "bb-table bb-phone" : "bb-table"}>
         {caption ? <caption className="bb-muted">{caption}</caption> : null}
         <thead>
-          <tr>{columns.map((c) => <th
-    key={c.field}
-    scope="col"
-    className={cls(c)}
-    style={wide(c)}
-  >{c.headerName}</th>)}</tr>
+          <tr>{shown2.map((c) => <th
+      key={c.field}
+      scope="col"
+      className={cls(c)}
+      style={wide(c)}
+    >{c.headerName}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row) => {
-    const act = open ? open(row) : null;
-    return <tr key={row.id} className={act ? "bb-press" : void 0} onClick={act ? pressRow(act) : void 0}>
-                {columns.map((c, i) => <td key={c.field} className={cls(c)}>{cell(c, row, i)}</td>)}
+      const act = open ? open(row) : null;
+      return <tr key={row.id} className={act ? "bb-press" : void 0} onClick={act ? pressRow(act) : void 0}>
+                {shown2.map((c, i) => <td key={c.field} className={cls(c)}>
+                    {cell(c, row, i === 0)}
+                    {narrow && i === 0 && under.length ? <span className="bb-under">{below(row)}</span> : null}
+                  </td>)}
               </tr>;
-  })}
+    })}
         </tbody>
       </table>
-    </div>;
+    </div>
+  );
 }
 function monthChart({ months, labels, series, axis, tooltip, legend = true, extra = {} }) {
   return {
-    grid: { left: 8, right: 16, top: legend ? 40 : 12, bottom: 8, containLabel: true },
-    legend: legend ? { type: "scroll", top: 0, textStyle: AXIS } : void 0,
+    grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
+    names: legend,
     tooltip: { trigger: "axis", valueFormatter: tooltip, textStyle: { fontSize: 15 } },
     xAxis: { type: "category", data: labels || months, axisLabel: AXIS, axisLine: { lineStyle: { color: BORDER } } },
     yAxis: { type: "value", axisLabel: { ...AXIS, formatter: axis }, splitLine: SPLIT_LINE },
@@ -1186,6 +1302,8 @@ function Picker({
   const [at, setAt] = React6.useState(0);
   const [adding, setAdding] = React6.useState(false);
   const button = React6.useRef(null);
+  const list3 = React6.useRef(null);
+  const before = React6.useRef(null);
   const id = React6.useId();
   const wanted = plain(text2).split(/\s+/).filter(Boolean);
   const fits = (c) => wanted.every((w) => plain(`${c.name} ${leaf(c.account)}`).includes(w));
@@ -1201,10 +1319,31 @@ function Picker({
   ].map((s) => ({ ...s, options: s.options.filter(fits) })).filter((s) => s.options.length);
   const options = sections.flatMap((s) => s.options);
   const place = Math.min(at, options.length - 1);
+  const shelf = React6.useRef(null);
+  React6.useEffect(() => {
+    const box = shelf.current;
+    if (!box || !box.querySelectorAll) return;
+    box.style.maxHeight = "";
+    const ends = [...box.querySelectorAll(".bb-option")].map((e) => e.offsetTop + e.offsetHeight - box.offsetTop).filter((y) => y <= box.clientHeight);
+    if (box.scrollHeight > box.clientHeight && ends.length) box.style.maxHeight = `${ends[ends.length - 1] + 1}px`;
+  }, [open, adding, text2]);
   React6.useEffect(() => {
     const option = open && typeof document !== "undefined" ? document.getElementById(`${id}-${place}`) : null;
     if (option && option.scrollIntoView) option.scrollIntoView({ block: "nearest" });
   }, [open, place]);
+  const scroller = () => button.current && button.current.closest ? button.current.closest(".bb-dialog-scroll") : null;
+  React6.useEffect(() => {
+    const box = scroller();
+    if (open) {
+      if (box && before.current === null) before.current = box.scrollTop;
+      const el = list3.current;
+      const low = box && el && el.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom - 84;
+      if (low) el.closest(".bb-picker").scrollIntoView({ block: "start" });
+    } else if (before.current !== null) {
+      if (box) box.scrollTop = before.current;
+      before.current = null;
+    }
+  }, [open, adding]);
   const close = () => {
     setOpen(false);
     setAdding(false);
@@ -1232,7 +1371,7 @@ function Picker({
     close();
   };
   let number = -1;
-  return <div className="bb-pick" onKeyDown={escape}>
+  return <div className="bb-pick bb-picker" onKeyDown={escape}>
       <div className="bb-label">
         <span id={`${id}-label`}>{label}</span>
         <button
@@ -1254,7 +1393,7 @@ function Picker({
   >{`Use ${hint.name}`}</button>
           <span className="bb-muted">{hint.reason}</span>
         </div> : null}
-      {open && !adding ? <div className="bb-pick">
+      {open && !adding ? <div className="bb-pick" ref={list3}>
           <input
     className="bb-field"
     autoFocus
@@ -1272,7 +1411,13 @@ function Picker({
       setAt(0);
     }}
   />
-          <div className="bb-options" role="listbox" id={`${id}-list`} aria-label="Categories">
+          <div
+    className="bb-options"
+    role="listbox"
+    id={`${id}-list`}
+    aria-label="Categories"
+    ref={shelf}
+  >
             {sections.map((s) => <div role="group" aria-label={s.title} key={s.title}>
                 <div className="bb-options-title">
                   {s.color ? <span className="bb-swatch" style={onColor(s.color)} /> : null}{s.title}
@@ -1296,9 +1441,11 @@ function Picker({
           </div>
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={() => setAdding(true)}>+ New category</button>
+            {options.length > 4 ? <span className="bb-muted">{`${options.length} categories: scroll the list, or search.`}</span> : null}
           </div>
         </div> : null}
-      {open && adding ? <NewCategory
+      {open && adding ? <div ref={list3}>
+          <NewCategory
     start={text2}
     all={all}
     found={found2}
@@ -1310,7 +1457,8 @@ function Picker({
       choose2(c.account);
     }}
     stop={close}
-  /> : null}
+  />
+        </div> : null}
     </div>;
 }
 function NewCategory({ start, all, found: found2, income, refund, choose: choose2, add: add3, stop }) {
@@ -1353,27 +1501,43 @@ function NewCategory({ start, all, found: found2, income, refund, choose: choose
       </div>
     </div>;
 }
+var Amount = ({ sign = "", value, set, wrong, example = void 0 }) => <span className="bb-money">
+    {sign ? <span aria-hidden="true">{sign}</span> : null}
+    <input
+  className="bb-field"
+  inputMode="decimal"
+  autoComplete="off"
+  placeholder={example}
+  value={value}
+  aria-invalid={wrong}
+  onChange={(e) => set(e.target.value)}
+/>
+  </span>;
 function SplitEditor({ rows, setRows, total, m, title, stop, pick, what = "Amount" }) {
   const [current, setCurrent] = React6.useState(0);
+  const top = React6.useRef(null);
+  React6.useEffect(() => {
+    const el = top.current;
+    const fresh = rows.every((r) => !r.touched);
+    if (fresh && el && el.closest && el.closest(".bb-dialog-scroll")) el.scrollIntoView({ block: "start" });
+  }, []);
   const cents = rowCents(rows, total);
   const left = leftOf(rows, total);
   const set = (i, values) => setRows(rows.map((r, k) => k === i ? { ...r, ...values } : r));
   const add3 = () => setRows([...rows, { category: "", text: "", touched: false }]);
   const drop = (i) => setRows(rows.filter((r, k) => k !== i));
-  return <fieldset className="bb-box">
+  return <fieldset className="bb-box" ref={top}>
       <legend>{title}</legend>
-      {rows.map((r, i) => <div key={i} className="bb-box" onFocus={() => setCurrent(i)}>
+      {rows.map((r, i) => <div key={i} className="bb-box bb-part" onFocus={() => setCurrent(i)}>
           <Picker label={`Part ${i + 1}`} value={r.category} onChange={(category2) => set(i, { category: category2 })} {...pick} />
           <div className="bb-row">
             <label className="bb-label bb-grow">
               <span>{`${what} of part ${i + 1}`}</span>
-              <input
-    className="bb-field"
-    inputMode="decimal"
-    autoComplete="off"
+              <Amount
+    sign={m.sign}
     value={r.touched ? r.text : cents[i] ? centsText(cents[i]) : ""}
-    aria-invalid={cents[i] === null}
-    onChange={(e) => set(i, { text: e.target.value, touched: true })}
+    wrong={cents[i] === null}
+    set={(text2) => set(i, { text: text2, touched: true })}
   />
             </label>
             {rows.length > 2 ? <button
@@ -1410,11 +1574,9 @@ function CashQuestion({ value, onChange, notCash, children = null }) {
         {ANSWERS.map(([id, text2]) => <button key={id} type="button" className="bb-button" aria-pressed={value === id} onClick={() => onChange(id)}>
             {text2}
           </button>)}
-      </div>
-      {value === "spent" ? children : null}
-      <div className="bb-row">
         <button type="button" className="bb-button" onClick={notCash}>This was not cash</button>
       </div>
+      {value === "spent" ? children : null}
     </fieldset>;
 }
 
@@ -1426,6 +1588,7 @@ var openTx = (rows, index) => openView(rows[index].name, TxView, { rows, index }
 var amountOf = (t) => t.part ?? t.amount;
 function ListView({ ledger, load, more }) {
   const { value: rows, error } = useLoaded(ledger, load);
+  const can = canSave(useStore());
   if (error) return <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>;
   if (!rows) return <Empty>One moment…</Empty>;
   const m = money(ledger.ccy);
@@ -1434,12 +1597,16 @@ function ListView({ ledger, load, more }) {
       {more.note ? <p>{more.note}</p> : null}
       <p>{rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.` : "No transactions here."}</p>
       {rows.length ? <TxTable ledger={ledger} rows={rows} /> : null}
-      <div className="bb-row">
-        {more.address ? <a className="bb-button" href={dashboardUrl(ledger, "Transactions", more.address)} onClick={closeAll}>
+      <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
+      {more.sort && rows.length ? <div className="bb-row bb-actions">
+          <a className="bb-button bb-main" href={dashboardUrl(ledger, "To sort")} onClick={closeAll}>
+            {can ? "Sort them on To sort" : "See them on To sort"}
+          </a>
+        </div> : more.address ? <div className="bb-row bb-actions">
+          <a className="bb-button" href={dashboardUrl(ledger, "Transactions", more.address)} onClick={closeAll}>
             See them on the page Transactions
-          </a> : null}
-        <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
-      </div>
+          </a>
+        </div> : null}
     </React7.Fragment>;
 }
 var placeWords = (t, name) => t.waiting ? "Not sorted yet" : t.categories.map(name).join(", ");
@@ -1448,9 +1615,15 @@ function TxTable({ ledger, rows }) {
   const found2 = useStore().settings || DEFAULTS;
   const m = money(ledger.ccy);
   const spec = table([
-    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName },
-    { field: "name", headerName: "Name", minWidth: 140 },
-    { field: "categories", headerName: "Category", minWidth: 140, valueGetter: (v, t) => placeWords(t, found2.name) },
+    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName, phone: "plain" },
+    { field: "name", headerName: "Name", minWidth: 140, phone: "name", bank: true },
+    {
+      field: "categories",
+      headerName: "Category",
+      minWidth: 140,
+      valueGetter: (v, t) => placeWords(t, found2.name),
+      phone: "plain"
+    },
     {
       field: "amount",
       headerName: "Amount",
@@ -1545,6 +1718,21 @@ function TxView({ ledger, rows, index }) {
     viewDone();
     saved();
   };
+  const ways = <React7.Fragment>
+      {rows.length > 1 ? <React7.Fragment>
+          <button
+    type="button"
+    className="bb-button"
+    disabled={index === 0}
+    onClick={turn(index - 1)}
+  >Previous</button>
+          <button type="button" className="bb-button" disabled={index === rows.length - 1} onClick={turn(index + 1)}>
+            Next
+          </button>
+          <span className="bb-muted">{`${index + 1} of ${rows.length}`}</span>
+        </React7.Fragment> : null}
+      <Expert href={t.entry ? entryUrl(t.entry) : ""}>Open in the journal (accounting view)</Expert>
+    </React7.Fragment>;
   return <React7.Fragment>
       <Facts ledger={ledger} t={t} detail={detail} />
       {error ? <div className="bb-warn" role="alert">
@@ -1555,24 +1743,10 @@ function TxView({ ledger, rows, index }) {
           <p><strong>This one can&rsquo;t be changed here</strong></p>
           <p>{detail.problem}</p>
         </div> : null}
-      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found2} typed={typed} /> : null}
-      <div className="bb-row">
-        {rows.length > 1 ? <React7.Fragment>
-            <button
-    type="button"
-    className="bb-button"
-    disabled={index === 0}
-    onClick={turn(index - 1)}
-  >Previous</button>
-            <button type="button" className="bb-button" disabled={index === rows.length - 1} onClick={turn(index + 1)}>
-              Next
-            </button>
-            <span className="bb-muted">{`${index + 1} of ${rows.length}`}</span>
-          </React7.Fragment> : null}
-        <Expert href={t.entry ? entryUrl(t.entry) : ""}>Open in the journal (accounting view)</Expert>
-      </div>
+      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found2} typed={typed} ways={ways} /> : <div className="bb-row">{ways}</div>}
     </React7.Fragment>;
 }
+TxView.bankTitle = true;
 var saysOf = ({ tx_id, file, line, ...detail }) => JSON.stringify(detail);
 var nameIn = (detail) => detail.payee || detail.narration || "No name";
 var otherParts = (detail) => {
@@ -1598,10 +1772,13 @@ function Facts({ ledger, t, detail }) {
       <p className="bb-amount">{m.signed(detail.amount)}</p>
       <dl className="bb-facts">
         <dt>Date</dt><dd>{dateName(detail.date)}</dd>
-        <dt>Name</dt><dd>{nameIn(detail)}</dd>
-        {detail.payee && detail.narration ? <React7.Fragment><dt>Note</dt><dd>{detail.narration}</dd></React7.Fragment> : null}
+        <dt>Name</dt><dd><BankText>{nameIn(detail)}</BankText></dd>
+        {detail.payee && detail.narration ? <React7.Fragment><dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd></React7.Fragment> : null}
         <dt>{income ? "Paid into" : "Paid with"}</dt><dd>{side ? side.name : "Not known"}</dd>
-        <dt>What the bank wrote</dt><dd>{detail.bank_text || "Nothing: this one did not come from a bank"}</dd>
+        <dt>What the bank wrote</dt>
+        <dd>
+          {detail.bank_text ? <BankText>{detail.bank_text}</BankText> : "Not from a bank"}
+        </dd>
         <dt>{parts.length > 1 ? "Parts" : "Category"}</dt>
         <dd>
           {parts.length === 1 ? show(parts[0]) : <ul className="bb-list">
@@ -1694,6 +1871,7 @@ function useSaving({ done, refused = null }) {
   const [error, setError] = React7.useState("");
   const [working, setWorking] = React7.useState(false);
   const busy = React7.useRef(false);
+  const spent = React7.useRef(false);
   const once2 = async (work) => {
     if (busy.current) return;
     busy.current = true;
@@ -1712,12 +1890,14 @@ function useSaving({ done, refused = null }) {
   const look = ({ action, input, first = null, said: said2 = [] }) => once2(async () => {
     if (first) await preview(first.action, first.input);
     const seen = await preview(action, input);
+    spent.current = false;
     setStage({ action, input, first, said: said2, seen });
   });
   const save = () => once2(async () => {
     let { seen, first } = stage;
     const again = async () => {
       const next = await preview(stage.action, stage.input);
+      spent.current = false;
       const equal = same(next, seen);
       seen = next;
       if (!equal) {
@@ -1731,14 +1911,22 @@ function useSaving({ done, refused = null }) {
       first = null;
       setStage({ ...stage, first });
       if (!await again()) return;
-    }
+    } else if (spent.current && !await again()) return;
+    const send = async () => {
+      try {
+        return await commit(seen.preview_id);
+      } catch (e) {
+        spent.current = !e.preview && e.code !== "busy";
+        throw e;
+      }
+    };
     let answer;
     try {
-      answer = await commit(seen.preview_id);
+      answer = await send();
     } catch (e) {
       if (!e.renewed) throw e;
       if (!await again()) return;
-      answer = await commit(seen.preview_id);
+      answer = await send();
     }
     await done(answer);
   });
@@ -1755,24 +1943,62 @@ function Warning({ text: text2 }) {
   const size = money(currency).size(toCents(amount));
   return <div className="bb-warn">
       <p><strong>You may already have this one</strong></p>
-      <p>{`${dateName(day)}: ${name}, ${size}. Save only when yours is another one.`}</p>
+      <p>
+        {`${dateName(day)}: `}<BankText>{name}</BankText>{`, ${size}. Save only when yours is another one.`}
+      </p>
     </div>;
+}
+var ENTRY = new RegExp("^(Goes away|Comes back|This will change back|To this|The details of this will change back): (\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$", "s");
+var LEG = /^(.+) (-?\d+(?:\.\d{1,2})?) (\S+)$/;
+function entryWords(text2) {
+  const [, what, day, waits, name, legs] = ENTRY.exec(text2) || [];
+  if (!what) return null;
+  const rows = legs.split("; ").map((leg) => LEG.exec(leg)).map((x) => x && {
+    cents: toCents(x[2]),
+    ccy: x[3],
+    name: isUnsorted(x[1].split(" ")[0]) ? "Not sorted yet" : x[1]
+  });
+  if (rows.some((r) => !r || !r.cents || r.ccy !== rows[0].ccy)) return null;
+  const m = money(rows[0].ccy);
+  const [from, to] = [rows.filter((r) => r.cents < 0), rows.filter((r) => r.cents > 0)];
+  const all = (side) => side.map((r) => `${r.name} ${m.size(r.cents)}`).join(", ");
+  const total = (side) => m.size(side.reduce((s, r) => s + r.cents, 0));
+  const moved = !from.length || !to.length ? "" : from.length === 1 ? `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : `${all(to)}`}` : to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  if (!moved) return null;
+  return { before: `${what}: `, name, after: `, ${dateName(day)}: ${moved}.${waits ? " It waits for you." : ""}` };
+}
+function Sentence({ text: text2, names: names2 }) {
+  const words = entryWords(text2);
+  if (words) return <React7.Fragment>{words.before}<BankText>{words.name}</BankText>{words.after}</React7.Fragment>;
+  const name = names2.filter((n) => n && text2.includes(n)).sort((a, b) => b.length - a.length)[0];
+  if (!name) return text2;
+  const at = text2.indexOf(name);
+  return <React7.Fragment>
+      {text2.slice(0, at)}<BankText>{name}</BankText><Sentence text={text2.slice(at + name.length)} names={names2} />
+    </React7.Fragment>;
 }
 function LookOver({
   saving,
   title = "This will change",
   save = "Save",
   back: back2 = "Go back",
-  onBack = saving.back
+  onBack = saving.back,
+  names: names2 = []
 }) {
   const store = useStore();
   const { stage, error, working } = saving;
+  const top = React7.useRef(null);
+  React7.useEffect(() => {
+    if (top.current && top.current.scrollIntoView) top.current.scrollIntoView({ block: "nearest" });
+  }, []);
   return <div className="bb-box">
-      <h3>{title}</h3>
-      <ul>{[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}>{s}</li>)}</ul>
+      <h3 ref={top}>{title}</h3>
+      <ul>
+        {[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}><Sentence text={s} names={names2} /></li>)}
+      </ul>
       {stage.seen.warnings.map((w, i) => <Warning key={i} text={w} />)}
       <Problem text={error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         {canSave(store) ? <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={saving.save}>
             {save}
           </button> : null}
@@ -1780,7 +2006,7 @@ function LookOver({
       </div>
     </div>;
 }
-function Editor({ ledger, detail, found: found2, typed }) {
+function Editor({ ledger, detail, found: found2, typed, ways }) {
   const store = useStore();
   const others2 = otherParts(detail);
   const total = Math.abs(toCents(detail.amount) || 0);
@@ -1817,7 +2043,7 @@ function Editor({ ledger, detail, found: found2, typed }) {
   const touched = name !== first.name || category2 !== first.category || always || JSON.stringify(rows) !== JSON.stringify(first.rows);
   typed.current = touched || !!saving.stage;
   useUnsaved(touched);
-  if (!canSave(store) && !touched) return null;
+  if (!canSave(store) && !touched) return <div className="bb-row">{ways}</div>;
   const names2 = new Map(made.map((c) => [c.account, c.name]));
   const nameOf2 = (account) => names2.get(account) || found2.name(account);
   const m = money(detail.currency || ledger.ccy);
@@ -1832,7 +2058,7 @@ function Editor({ ledger, detail, found: found2, typed }) {
     const wanted = made.filter((c) => (parts || [{ category: category2 }]).some((p) => p.category === c.account));
     return saving.look({ action: "plan.apply", input, ...groupStep(found2, wanted) });
   };
-  if (saving.stage) return <LookOver saving={saving} />;
+  if (saving.stage) return <LookOver saving={saving} names={[detail.payee, detail.narration, detail.bank_text]} />;
   const split = () => {
     const last = lastSplit(detail.bank_text || detail.payee).filter((a) => [...found2.categories, ...found2.transfers].some((c) => c.account === a));
     const start = last.length > 1 ? last : [category2, ""];
@@ -1872,6 +2098,7 @@ function Editor({ ledger, detail, found: found2, typed }) {
             </CashQuestion>}
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={split}>Split bill</button>
+            {touched ? null : ways}
           </div>
         </React7.Fragment>}
       {canRule ? <div>
@@ -1880,7 +2107,9 @@ function Editor({ ledger, detail, found: found2, typed }) {
             <span>Always sort this store</span>
           </label>
           {always ? <div role="group" aria-label="Which card">
-              <p className="bb-muted">{`New lines that say \u201C${detail.bank_text}\u201D will go to ${nameOf2(category2)}.`}</p>
+              <p className="bb-muted">
+                New lines that say “<BankText>{detail.bank_text}</BankText>{`\u201D will go to ${nameOf2(category2)}.`}
+              </p>
               <label className="bb-check">
                 <input type="radio" name="bb-where" checked={!onlyHere} onChange={() => setOnlyHere(false)} />
                 <span>On any card</span>
@@ -1893,7 +2122,8 @@ function Editor({ ledger, detail, found: found2, typed }) {
             </div> : null}
         </div> : null}
       <Problem text={saving.error} />
-      <div className="bb-row">
+      {rows && !touched ? <div className="bb-row">{ways}</div> : null}
+      <div className="bb-row bb-actions">
         {canSave(store) ? <button
     type="button"
     className="bb-button bb-main"
@@ -1911,7 +2141,7 @@ var Problem = ({ text: text2 }) => <div role="alert">{text2 ? <p className="bb-w
 
 // src/kit/cash-modal.tsx
 import React8 from "react";
-var openCash = () => openView("Add cash", AddCash);
+var openCash = () => openView("Add cash you spent", AddCash);
 var openWallet = () => openView("Cash in your wallet", CountWallet);
 var newKey = () => `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 function cashPlan({ cents, where, category: category2, parts, when, key, made, wallet: wallet2 }) {
@@ -1924,9 +2154,9 @@ function cashPlan({ cents, where, category: category2, parts, when, key, made, w
 }
 function Submit({ saving, ready, look }) {
   const store = useStore();
-  return <div>
+  return <React8.Fragment>
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         {canSave(store) ? <button
     type="button"
     className="bb-button bb-main"
@@ -1937,7 +2167,7 @@ function Submit({ saving, ready, look }) {
             Look it over
           </button> : <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>}
       </div>
-    </div>;
+    </React8.Fragment>;
 }
 function AddCash({ ledger }) {
   const found2 = useStore().settings;
@@ -1998,17 +2228,10 @@ function AddCash({ ledger }) {
     }), ...groupStep(found2, used) });
   };
   return <div className="bb-box">
+      <p>Record cash you spent from your wallet or pocket.</p>
       <label className="bb-label">
         <span>How much</span>
-        <input
-    className="bb-field"
-    inputMode="decimal"
-    autoComplete="off"
-    placeholder="12.50"
-    value={amount}
-    aria-invalid={!!amount && !cents}
-    onChange={(e) => setAmount(e.target.value)}
-  />
+        <Amount sign={m.sign} example="12.50" value={amount} wrong={!!amount && !cents} set={setAmount} />
       </label>
       <label className="bb-label">
         <span>Where</span>
@@ -2039,11 +2262,11 @@ function AddCash({ ledger }) {
         <span>When</span>
         <input className="bb-field" type="date" value={when} onChange={(e) => setWhen(e.target.value)} />
       </label>
-      {why ? <p className="bb-muted">{why}</p> : null}
+      {why ? <p className="bb-muted" role="status">{why}</p> : null}
       <Submit saving={saving} ready={!!ready} look={look} />
     </div>;
 }
-function CountWallet() {
+function CountWallet({ ledger }) {
   const found2 = useStore().settings;
   const [amount, setAmount] = React8.useState("");
   const saving = useSaving({ done: (saved2) => {
@@ -2064,14 +2287,12 @@ function CountWallet() {
   return <div className="bb-box">
       <label className="bb-label">
         <span>How much do you have now?</span>
-        <input
-    className="bb-field"
-    inputMode="decimal"
-    autoComplete="off"
-    placeholder="25.00"
+        <Amount
+    sign={money(ledger.ccy).sign}
+    example="25.00"
     value={amount}
-    aria-invalid={!!amount && cents === null}
-    onChange={(e) => setAmount(e.target.value)}
+    wrong={!!amount && cents === null}
+    set={setAmount}
   />
       </label>
       <p className="bb-muted">
@@ -2169,6 +2390,7 @@ function rowOf(offer) {
     kind: offer.kind,
     account: offer.account,
     name: firstName(offer.name),
+    given: cents !== null,
     amount: cents === null ? "" : `${less !== own && cents ? "-" : ""}${centsText(cents)}`
   };
 }
@@ -2219,7 +2441,7 @@ function Connect({ ledger, step, start }) {
   return <div className="bb-box">
       <Problem text={error} />
       <p>If you gave your token already, it is not needed again. You go on from here.</p>
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button type="button" className="bb-button bb-main" onClick={() => ask3()}>Try again</button>
         <button type="button" className="bb-button" onClick={() => setStage("token")}>I have a new token</button>
       </div>
@@ -2273,7 +2495,7 @@ function Token({ step, done }) {
   />
       </label>
       <Problem text={error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button
     type="button"
     className="bb-button bb-main"
@@ -2287,10 +2509,28 @@ function Token({ step, done }) {
       </div>
     </div>;
 }
+function useMoreBelow(row) {
+  const [more, setMore] = React10.useState(false);
+  React10.useEffect(() => {
+    const box = row.current && row.current.closest ? row.current.closest(".bb-dialog-scroll") : null;
+    if (!box || typeof window === "undefined") return void 0;
+    const look = () => setMore(box.scrollHeight - box.scrollTop - box.clientHeight > 8);
+    look();
+    box.addEventListener("scroll", look);
+    window.addEventListener("resize", look);
+    return () => {
+      box.removeEventListener("scroll", look);
+      window.removeEventListener("resize", look);
+    };
+  });
+  return more;
+}
 function Accounts({ ledger, step, offer, again }) {
   const found2 = useStore().settings;
   const [rows, setRows] = React10.useState(() => offer.accounts.map(rowOf));
   const [touched, setTouched] = React10.useState(false);
+  const foot = React10.useRef(null);
+  const more = useMoreBelow(foot);
   const saving = useSaving({ done: (saved2) => {
     say("Your bank is connected. bookbot looks at its first lines now.", saved2.commit && step ? saved2.commit : "");
     viewDone();
@@ -2302,10 +2542,14 @@ function Accounts({ ledger, step, offer, again }) {
         <p>
           {`${step ? "Your bank is connected. " : ""}It shows no account that is new. If you added one at SimpleFIN just now, ask again.`}
         </p>
-        <div className="bb-row"><button type="button" className="bb-button" onClick={again}>Ask again</button></div>
+        <div className="bb-row bb-actions">
+          <button type="button" className="bb-button" onClick={again}>Ask again</button>
+        </div>
       </div>;
   }
-  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  if (saving.stage) {
+    return <LookOver saving={saving} title="This is what bookbot saves" names={rows.map((r) => r.name.trim())} />;
+  }
   const m = money(ledger.ccy);
   const used = new Set(offer.choices.filter((c) => !c.empty).map((c) => c.account));
   const change3 = (ref, values) => {
@@ -2331,7 +2575,7 @@ function Accounts({ ledger, step, offer, again }) {
   />)}
       {why ? <p className="bb-muted" role="status">{why}</p> : null}
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className={more ? "bb-row bb-actions bb-more" : "bb-row bb-actions"} ref={foot}>
         <button
     type="button"
     className="bb-button bb-main"
@@ -2341,6 +2585,7 @@ function Accounts({ ledger, step, offer, again }) {
   >
           Look it over
         </button>
+        <span className="bb-cue" aria-hidden="true">Scroll down for more ↓</span>
       </div>
     </div>;
 }
@@ -2354,7 +2599,7 @@ function Account({ row, m, day, choices: choices2, used, change: change3 }) {
     disabled={!!row.problem}
     onChange={(e) => change3({ on: e.target.checked })}
   />
-      <span>{`${row.title}${row.bank ? `, ${row.bank}` : ""}`}</span>
+      <span><BankText>{`${row.title}${row.bank ? `, ${row.bank}` : ""}`}</BankText></span>
     </label>;
   if (row.problem) {
     return <div className="bb-box">
@@ -2393,14 +2638,14 @@ function Account({ row, m, day, choices: choices2, used, change: change3 }) {
             {cents === null ? `What ${owed ? "did you owe on it" : "was in it"} on ${dateName(day)}?` : `On ${dateName(day)} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
           </p>
           <label className="bb-label">
-            <span>{owed ? "What you owed" : "What you had"}</span>
-            <input
-    className="bb-field"
-    inputMode="decimal"
-    autoComplete="off"
+            <span>
+              {row.given ? `Starting balance from your bank (${dateName(day)}): change it if needed, or leave as is` : `Starting balance on ${dateName(day)}`}
+            </span>
+            <Amount
+    sign={m.sign}
     value={row.amount}
-    aria-invalid={!!row.amount.trim() && cents === null}
-    onChange={(e) => change3({ amount: e.target.value })}
+    wrong={!!row.amount.trim() && cents === null}
+    set={(amount) => change3({ amount })}
   />
           </label>
         </React10.Fragment>}
@@ -2485,13 +2730,20 @@ function AddFile({ banks: banks2, accounts: accounts2, step }) {
 }
 var NEW = "";
 var ofKind = (bank, kind) => bank.kind === "file" && (bank.connector || kind) === kind;
+var KINDS2 = [
+  ["Assets:Bank:Checking", "Checking account"],
+  ["Assets:Bank:Savings", "Savings account"],
+  ["Liabilities:CreditCard", "Credit card"]
+];
+var HAVE = "have";
+var kindOfFile = (presets) => presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p)) ? "Liabilities:CreditCard" : "";
 function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
   const { file, upload_id: uploadId } = got;
   const known = banks2.filter((b) => ofKind(b, file.kind));
   const [bank, setBank] = React11.useState(known.some((b) => b.id === step) ? step : NEW);
   const [name, setName] = React11.useState("");
+  const [kind, setKind] = React11.useState(kindOfFile(file.presets));
   const [account, setAccount] = React11.useState("");
-  const [more, setMore] = React11.useState([]);
   const [preset, setPreset] = React11.useState(file.presets[0] || "");
   const [key, setKey] = React11.useState(file.keys[0] || "");
   const saving = useSaving({ done: (saved2) => {
@@ -2500,30 +2752,35 @@ function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
     check(saved2.step);
   } });
   useUnsaved(!!name.trim());
-  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  if (saving.stage) {
+    return <LookOver saving={saving} title="This is what bookbot saves" names={[name.trim()]} />;
+  }
   const add3 = () => {
     viewDone();
     check(bank, { uploadId });
   };
-  const look = () => saving.look({ action: "sources.add", input: {
-    upload_id: uploadId,
-    name: name.trim(),
-    account,
-    ...preset ? { preset } : {},
-    ...key ? { account_key: key } : {}
-  } });
+  const look = () => {
+    const input = {
+      upload_id: uploadId,
+      name: name.trim(),
+      ...preset ? { preset } : {},
+      ...key ? { account_key: key } : {}
+    };
+    const where = kind === HAVE ? { account } : { account: kind, new_account: "yes" };
+    return saving.look({ action: "sources.add", input: { ...input, ...where } });
+  };
   const days = file.first_day ? `, ${dateName(file.first_day)} to ${dateName(file.last_day)}` : "";
-  const list3 = [...accounts2, ...more];
+  const ready = name.trim() && kind && (kind !== HAVE || account);
   return <div className="bb-box">
       <p>{`This file has ${plural(file.lines, "line")}${days}.`}</p>
       {known.length ? <label className="bb-label">
-          <span>Which bank or card is it of?</span>
+          <span>Which bank or card is this file from?</span>
           <select className="bb-field" value={bank} onChange={(e) => setBank(e.target.value)}>
             {known.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             <option value={NEW}>A new one</option>
           </select>
         </label> : null}
-      {bank !== NEW ? <div className="bb-row">
+      {bank !== NEW ? <div className="bb-row bb-actions">
           <button type="button" className="bb-button bb-main" onClick={add3}>Look at its lines</button>
         </div> : <React11.Fragment>
           <label className="bb-label">
@@ -2537,16 +2794,20 @@ function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
   />
           </label>
           <label className="bb-label">
-            <span>The account in your books</span>
-            <select className="bb-field" value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">Choose one</option>
-              {list3.map((a) => <option key={a.account} value={a.account}>{a.name}</option>)}
+            <span>What kind of account is it?</span>
+            <select className="bb-field" value={kind} onChange={(e) => setKind(e.target.value)}>
+              {kind ? null : <option value="">Choose one</option>}
+              {KINDS2.map(([id, words]) => <option key={id} value={id}>{words}</option>)}
+              {accounts2.length ? <option value={HAVE}>An account that I already have in my books</option> : null}
             </select>
           </label>
-          <NewAccount taken={list3} made={(a) => {
-    setMore([...more, a]);
-    setAccount(a.account);
-  }} />
+          {kind === HAVE ? <label className="bb-label">
+              <span>Which account do you already have?</span>
+              <select className="bb-field" value={account} onChange={(e) => setAccount(e.target.value)}>
+                <option value="">Choose one</option>
+                {accounts2.map((a) => <option key={a.account} value={a.account}>{a.name}</option>)}
+              </select>
+            </label> : kind ? <p className="bb-muted">bookbot opens a new account for it in your books.</p> : null}
           {file.presets.length > 1 ? <label className="bb-label">
               <span>More than one kind of file looks like this. Which one is it?</span>
               <select className="bb-field" value={preset} onChange={(e) => setPreset(e.target.value)}>
@@ -2560,61 +2821,19 @@ function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
               </select>
             </label> : null}
           <Problem text={saving.error} />
-          <div className="bb-row">
-            <button
+        </React11.Fragment>}
+      {bank !== NEW ? null : <div className="bb-row bb-actions">
+          <button
     type="button"
     className="bb-button bb-main"
-    disabled={!name.trim() || !account}
+    disabled={!ready}
     aria-disabled={saving.working}
     onClick={look}
   >
-              Look it over
-            </button>
-          </div>
-        </React11.Fragment>}
+            Look it over
+          </button>
+        </div>}
     </div>;
-}
-var KINDS2 = [
-  ["Assets:Bank:Checking", "Checking account"],
-  ["Assets:Bank:Savings", "Savings account"],
-  ["Liabilities:CreditCard", "Credit card"]
-];
-function NewAccount({ taken, made }) {
-  const [kind, setKind] = React11.useState("");
-  const [error, setError] = React11.useState("");
-  const busy = React11.useRef(false);
-  const names2 = new Set(taken.map((a) => a.account));
-  const found2 = KINDS2.find(([account2]) => account2 === kind);
-  let n = 1;
-  while (kind && names2.has(n === 1 ? kind : `${kind}-${n}`)) n += 1;
-  const account = n === 1 ? kind : `${kind}-${n}`;
-  const title = found2 ? `${found2[1]}${n > 1 ? ` ${n}` : ""}` : "";
-  const open = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setError("");
-    try {
-      await saveNow("accounts.add", { account });
-      made({ account, name: title });
-      setKind("");
-    } catch (e) {
-      setError(e.message);
-    }
-    busy.current = false;
-  };
-  return <React11.Fragment>
-      <label className="bb-label">
-        <span>Not in the list? Open a new one</span>
-        <select className="bb-field" value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="">No, it is in the list</option>
-          {KINDS2.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>
-      {kind ? <div className="bb-row">
-          <button type="button" className="bb-button" onClick={open}>{`Open \u201C${title}\u201D in your books`}</button>
-        </div> : null}
-      <Problem text={error} />
-    </React11.Fragment>;
 }
 
 // src/kit/top-strip.tsx
@@ -2698,6 +2917,7 @@ function Strip({ ledger, mode, banks: banks2, last }) {
       {can ? <button type="button" className="bb-button bb-main" onClick={openCash}>+ Add cash</button> : null}
       <span className="bb-grow">{banks2}</span>
       {can ? <a className="bb-button" href={dashboardUrl(ledger, "Data & Connections")}>Your banks</a> : null}
+      {can ? <a className="bb-button" href={HELP}>Help</a> : null}
       {can && last ? <LastChange key={last.commit} last={last} /> : null}
     </div>;
 }
@@ -2756,7 +2976,6 @@ function answerForAnEmptyBook() {
   if (typeof send !== "function" || send.answersForAnEmptyBook) return;
   const fetchOrEmpty = async (input, init) => {
     const response = await send(input, init);
-    if (response.ok) return response;
     try {
       const url = new URL(typeof input === "string" ? input : input.url || input, window.location.href);
       if (!url.pathname.endsWith("/extension/FavaDashboards/v2_ledger")) return response;
@@ -3096,7 +3315,7 @@ var cards = panel({
       value={String(waiting2.length)}
       color={waiting2.length ? ATTENTION : GOOD}
       note={waiting2.length ? `${plural(waiting2.length, "line")} to sort` : "Nothing waits"}
-      onOpen={() => openList("Waits for you", waitingLines, { address: { show: "waiting" } })}
+      onOpen={() => openList("Waits for you", waitingLines, { sort: true })}
     />
         </Cards>
         {waiting2.length ? <p className="bb-note">
@@ -3178,8 +3397,8 @@ var byCategory = panel({
     if (!shown2.length) return emptyChart(`No spending in ${monthName(now)}.`);
     const name = (c) => settings2.name(`${EXPENSES}:${c}`);
     return {
-      grid: { left: 8, right: 24, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },
@@ -3229,13 +3448,21 @@ var largest = panel({
 function expenseTable(rows, m, settings2) {
   const list3 = rows.map((r) => r.tx);
   return table([
-    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName },
-    { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
+    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName, phone: "plain" },
+    {
+      field: "payee",
+      headerName: "Name",
+      minWidth: 120,
+      valueGetter: (v, r) => r.payee || r.narration,
+      phone: "name",
+      bank: true
+    },
     {
       field: "account",
       headerName: "Category",
       minWidth: 120,
       valueFormatter: (v) => settings2.name(v),
+      phone: "plain",
       color: (r, v) => isTax(v) ? MUTED : ""
     },
     { field: "amount", headerName: "Amount", align: "right", valueFormatter: (v) => m.full(v) }
@@ -3312,6 +3539,7 @@ function picture(rows, settings2) {
       id: "waiting in",
       waiting: true,
       name: "Not sorted yet: money in",
+      brief: "Unsorted money in",
       cents: waitingIn,
       color: ATTENTION
     }] : [],
@@ -3365,10 +3593,24 @@ function sankeyOf(shown2) {
   }
   return { nodes, links };
 }
-function sankeyChart(shown2, m, open) {
-  const { nodes, links } = sankeyOf(shown2);
+function sankeyChart(shown2, m, open, half = false) {
+  const whole = sankeyOf(shown2);
+  const targets = new Set(shown2.targets.map((t) => t.id));
+  const links = half ? whole.links.filter((x) => targets.has(x.target)) : whole.links;
+  const nodes = half ? whole.nodes.filter((n) => n.id === HUB || targets.has(n.id)) : whole.nodes;
+  const sources2 = new Set(shown2.sources.map((s) => s.id));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const words = (id) => `${byId.get(id).name}  ${m.cents(byId.get(id).cents)}`;
+  const short = (id) => {
+    const amount = m.cents(byId.get(id).cents);
+    const letters = [...byId.get(id).brief || byId.get(id).name];
+    const room = Math.max(8, 26 - amount.length);
+    const name = letters.length > room ? `${letters.slice(0, room - 1).join("").trim()}\u2026` : letters.join("");
+    return `${name}  ${amount}`;
+  };
+  const last = shown2.targets.some((t) => t.members && t.members.length > 1) && !half ? { depth: 3 } : {};
+  const ends = (n) => targets.has(n.id) && !(n.members && n.members.length > 1) ? last : {};
+  const place = (n) => n.id === HUB ? half ? { show: false } : { position: "top" } : sources2.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 };
   const tip = (text2) => {
     const el = document.createElement("span");
     el.textContent = text2;
@@ -3386,27 +3628,29 @@ function sankeyChart(shown2, m, open) {
       layoutIterations: 0,
       nodeAlign: "left",
       draggable: false,
-      left: 8,
-      right: 230,
-      top: 8,
-      bottom: 8,
-      nodeGap: 14,
+      left: half ? 4 : 238,
+      right: half ? 200 : 238,
+      top: half ? 8 : 36,
+      bottom: 12,
+      nodeGap: 20,
       nodeWidth: 16,
       data: nodes.map((n) => ({
         name: n.id,
         itemStyle: { color: n.color, borderColor: SURFACE },
-        label: { width: shown2.targets.includes(n) && !(n.members || []).length ? 215 : 230 }
+        label: place(n),
+        ...ends(n)
       })),
-      links,
-      lineStyle: { color: FLOW, opacity: 1, curveness: 0.5 },
+      links: links.map((x) => ({ ...x, lineStyle: { color: byId.get(x.target === HUB ? x.source : x.target).color } })),
+      lineStyle: { opacity: BAND, curveness: 0.5 },
       emphasis: { focus: "none", lineStyle: { color: FLOW, opacity: 1 } },
       // The names on it stay readable.
       label: {
         ...AXIS,
         color: INK,
         overflow: "truncate",
-        width: 215,
-        formatter: ({ name }) => words(name).replace(/[{}|]/g, " ")
+        textBorderColor: SURFACE,
+        textBorderWidth: 3,
+        formatter: ({ name }) => short(name).replace(/[{}|]/g, " ")
       }
     }],
     onClick: ({ dataType, data }) => {
@@ -3523,14 +3767,43 @@ function Flow({ ledger, settings: settings2 }) {
   />}
     </div>;
 }
+var FOUR = 1e3;
+function HalfPicture({ shown: shown2, period, m, open, chart: chart3, size }) {
+  return <div className="bb-stack">
+      <h3>Where it came from</h3>
+      <table className="bb-table">
+        <thead><tr><th scope="col">What</th><th scope="col" className="bb-num">Amount</th></tr></thead>
+        <tbody>
+          {shown2.sources.map((s) => <tr key={s.id}>
+              <th scope="row">
+                <button type="button" className="bb-open" data-opener={`flow ${s.id}`} onClick={() => open(s)}>
+                  {s.name}
+                </button>
+              </th>
+              <td className="bb-num">{m.cents(s.cents)}</td>
+            </tr>)}
+        </tbody>
+      </table>
+      <h3>Where it went</h3>
+      <div
+    role="img"
+    style={size}
+    aria-label={`Where the money went, ${period.name}. "Show as a list" has the same numbers.`}
+  >
+        <EChartsPanel2 spec={chart3} />
+      </div>
+      <Note>“Show as a list” has each category too.</Note>
+    </div>;
+}
 function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, open, asList, setAsList, ledger }) {
   const { cards: cards6, refunds, back: back2 } = shown2;
+  const half = useNarrow(FOUR);
   const { nodes } = sankeyOf(shown2);
-  const right = nodes.length - shown2.sources.length;
-  const size = { height: Math.max(360, 40 * Math.max(right, shown2.sources.length)), minWidth: 760 };
-  const chart3 = React13.useMemo(() => sankeyChart(shown2, m, open), [flow2, settings2]);
+  const right = half ? shown2.targets.length : nodes.length - shown2.sources.length - 1;
+  const size = half ? { height: Math.max(320, 48 * right) } : { height: Math.max(400, 44 * Math.max(right, shown2.sources.length)), minWidth: 900 };
+  const chart3 = React13.useMemo(() => sankeyChart(shown2, m, open, half), [flow2, settings2, half]);
   const waits = shown2.waits + flow2.unpricedWaits;
-  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting));
+  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting), { sort: true });
   return <React13.Fragment>
       <Cards>
         <Card
@@ -3578,7 +3851,7 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
     onClick={() => setAsList(!asList)}
   >Show as a list</button>
         </div> : null}
-      {!shown2.total ? null : asList ? <FlowList shown={shown2} m={m} open={open} /> : <div className="bb-scroll">
+      {!shown2.total ? null : asList ? <FlowList shown={shown2} m={m} open={open} /> : half ? <HalfPicture shown={shown2} period={period} m={m} open={open} chart={chart3} size={size} /> : <div className="bb-scroll" tabIndex={0} role="group" aria-label="The picture, in a box of its own">
           <div
     role="img"
     style={size}
@@ -3631,7 +3904,7 @@ function filtered(rows, f, name = (a) => a) {
   return f.order === "largest" ? found2.map((t, i) => [t, i]).sort((a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1]).map(([t]) => t) : found2;
 }
 var FILTERS = ["q", "category", "paid", "store", "from", "to", "side", "show", "order"];
-function Typed({ label, value, set, ...rest }) {
+function Typed({ label, value, set, wide = false, ...rest }) {
   const [text2, setText] = React14.useState(value);
   const sent = React14.useRef(value);
   React14.useEffect(() => {
@@ -3646,7 +3919,7 @@ function Typed({ label, value, set, ...rest }) {
     }, 300);
     return () => clearTimeout(timer);
   }, [text2]);
-  return <label className="bb-label bb-grow">
+  return <label className={wide ? "bb-label bb-grow bb-wide" : "bb-label bb-grow"}>
       <span>{label}</span>
       <input className="bb-field" value={text2} onChange={(e) => setText(e.target.value)} {...rest} />
     </label>;
@@ -3681,6 +3954,7 @@ function List({ ledger, settings: settings2 }) {
     value={f.q}
     type="search"
     placeholder="A name, a note or an amount"
+    wide
     set={(q) => setAddress({ q }, { replace: true })}
   />
         <Typed
@@ -3921,13 +4195,14 @@ function movesOf(lines, found2) {
   const [kind] = kinds;
   if (kinds.size !== 1 || !kind) return [];
   const options = (wanted) => found2.accounts.filter((a) => a.kind === wanted && !own.has(a.account) && !found2.hidden(a.account)).sort((a, b) => found2.order(a.account) - found2.order(b.account));
+  const pays = kind === "card" || lines.some((e) => !(toCents(e.amount) > 0));
   return [
-    {
+    ...pays ? [{
       move: "card",
       text: "Payment to my card",
       options: options(kind === "card" ? "bank" : "card"),
       ask: kind === "card" ? "Which account paid it?" : "Which card did it pay?"
-    },
+    }] : [],
     { move: "own", text: "Between my own accounts", options: options(kind), ask: "Which account is the other one?" }
   ];
 }
@@ -3984,9 +4259,10 @@ function Controls({ lines, says, m, label }) {
     const start = last.length > 1 ? last : [choice && choice.category || "", ""];
     set({ rows: start.map((category2) => ({ category: category2, text: "", touched: false })), percent });
   };
-  const moves = movesOf(lines, found2);
-  const way = choice && choice.move ? moves.find((x) => x.move === choice.move) : null;
-  const cash = lines.every((e) => e.withdrawal) && !(choice && choice.notCash);
+  const ways = movesOf(lines, found2);
+  const way = choice && choice.move ? ways.find((x) => x.move === choice.move) : null;
+  const cash = lines.every((e) => e.withdrawal) && !(choice && (choice.notCash || choice.rows || choice.move));
+  const moves = cash ? [] : ways;
   const picker = (props) => <Picker
     label="Category"
     value={choice && choice.category || ""}
@@ -4020,7 +4296,7 @@ function Controls({ lines, says, m, label }) {
   return <div className="bb-pick" role="group" aria-label={label}>
       {fields}
       <div className="bb-row">
-        {choice && choice.rows ? null : <button type="button" className="bb-button" onClick={split}>Split</button>}
+        {cash || choice && choice.rows ? null : <button type="button" className="bb-button" onClick={split}>Split</button>}
         <button type="button" className="bb-button" onClick={() => set({ skip: true })}>Skip</button>
         {moves.map((x) => <button
     key={x.move}
@@ -4070,7 +4346,9 @@ function Line({ lines, index, m, says, alone }) {
   return <div className={alone ? "bb-stack" : "bb-line"}>
       <div className="bb-row">
         <button type="button" className="bb-open bb-grow" data-opener={`line ${e.key}`} onClick={open}>
-          {`${dateName(e.date)}${alone ? "" : `, ${nameIn2(e)}`}${e.payee && e.narration ? `, ${e.narration}` : ""}`}
+          {dateName(e.date)}
+          {alone ? null : <React15.Fragment>, <BankText>{nameIn2(e)}</BankText></React15.Fragment>}
+          {e.payee && e.narration ? <React15.Fragment>, <BankText>{e.narration}</BankText></React15.Fragment> : null}
         </button>
         <span>{amountIn2(e, m)}</span>
         {isReady(e, kept.choices.get(e.key)) ? <span className="bb-pill">Ready</span> : null}
@@ -4094,7 +4372,7 @@ function Group({ group, m }) {
   const suggestion = says && says.mixed ? "This store sells many kinds of things, so there is no suggestion." : says && says.account && !can ? `Before: ${says.name}, ${says.count} of ${plural(says.times, "time")}.` : "";
   return <section className="bb-box bb-group" aria-label={name}>
       <div className="bb-row">
-        <h3 className="bb-grow">{name}</h3>
+        <h3 className="bb-grow"><BankText>{name}</BankText></h3>
         <span>{`${plural(lines.length, "line")}, ${m.cents(group.cents)}`}</span>
       </div>
       {suggestion ? <p className="bb-muted">{suggestion}</p> : null}
@@ -4123,7 +4401,9 @@ function Sure({ groups, nameOf: nameOf2, cash }) {
         {`bookbot knows ${plural(sure.length, "store")} here well: each time before, ${sure.length === 1 ? "its lines" : "their lines"} went to one category.`}
       </p>
       <ul className="bb-list">
-        {sure.slice(0, PAGE3).map((g) => <li key={g.id}>{`${g.name}: ${nameOf2(g.says.account)} (${plural(g.lines.length, "line")})`}</li>)}
+        {sure.slice(0, PAGE3).map((g) => <li key={g.id}>
+            <BankText>{g.name}</BankText>{`: ${nameOf2(g.says.account)} (${plural(g.lines.length, "line")})`}
+          </li>)}
         {sure.length > PAGE3 ? <li>{`And ${plural(sure.length - PAGE3, "more store")}.`}</li> : null}
       </ul>
       <div className="bb-row">
@@ -4139,7 +4419,9 @@ function Skipped({ lines, m }) {
       <p>{`Skipped for now: ${plural(lines.length, "line")}. They stay waiting.`}</p>
       <ul className="bb-list">
         {lines.slice(0, most).map((e) => <li key={e.key} className="bb-row">
-            <span className="bb-grow">{`${nameIn2(e)}, ${dateName(e.date)}, ${amountIn2(e, m)}`}</span>
+            <span className="bb-grow">
+              <BankText>{nameIn2(e)}</BankText>{`, ${dateName(e.date)}, ${amountIn2(e, m)}`}
+            </span>
             <button type="button" className="bb-button" onClick={() => choose([e], null)}>Bring back</button>
           </li>)}
       </ul>
@@ -4267,12 +4549,14 @@ function Batch({ ledger }) {
       {rest ? <p>
           {`One save takes ${MOST2} at most. These are the first ${taken.length}, and the other ${rest} stay ready.`}
         </p> : null}
-      {input && saving.stage ? <LookOver saving={saving} onBack={viewDone} /> : null}
+      {input && saving.stage ? <LookOver saving={saving} onBack={viewDone} names={taken.flatMap((e) => [e.payee, e.narration, e.bank_text])} /> : null}
       {input && !saving.stage && !saving.error ? <Empty>One moment…</Empty> : null}
       {input && !saving.stage && saving.error ? <div className="bb-warn" role="alert">
           <p>{bad.length ? "bookbot cannot save all of these, so it saved nothing:" : saving.error}</p>
-          <ul>{bad.map((r) => <li key={r.line.key}>{`${nameIn2(r.line)}, ${dateName(r.line.date)}: ${r.why}`}</li>)}</ul>
-          <div className="bb-row">
+          <ul>
+            {bad.map((r) => <li key={r.line.key}><BankText>{nameIn2(r.line)}</BankText>{`, ${dateName(r.line.date)}: ${r.why}`}</li>)}
+          </ul>
+          <div className="bb-row bb-actions">
             {bad.length ? <button type="button" className="bb-button bb-main" onClick={leave}>Leave these out</button> : <button type="button" className="bb-button bb-main" onClick={look}>Try again</button>}
             <button type="button" className="bb-button" onClick={viewDone}>Go back</button>
           </div>
@@ -4398,21 +4682,19 @@ function StartBalance({ ledger, row }) {
         <span>
           {purse ? "How much cash is in your wallet now?" : card ? "How much do you owe on it now?" : "How much is in it now?"}
         </span>
-        <input
-    className="bb-field"
-    inputMode="decimal"
-    autoComplete="off"
-    placeholder="1,250.00"
+        <Amount
+    sign={money(ledger.ccy).sign}
+    example="1,250.00"
     value={amount}
-    aria-invalid={!!amount && cents === null}
-    onChange={(e) => setAmount(e.target.value)}
+    wrong={!!amount && cents === null}
+    set={setAmount}
   />
       </label>
       <p className="bb-muted">
         {`${purse ? "Count your cash today. If you spent cash that is not in your books yet, add that first." : "Take the number that your bank shows today, with all of its lines in your books."} bookbot works out what ${name} had on ${dateName(row.first)}, the first day in your books.`}
       </p>
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button
     type="button"
     className="bb-button bb-main"
@@ -4562,7 +4844,7 @@ var cardTable = unless(panel({
   )
 }), startsNote);
 var trend = unless(panel({
-  title: "Cash and what you owe, last 12 months",
+  title: "Bank, cash and what you owe, last 12 months",
   kind: "chart",
   height: "340px",
   load: async ({ ledger, settings: settings2 }) => {
@@ -4572,9 +4854,10 @@ var trend = unless(panel({
     if (!cash.length && !owed.length) return emptyChart("No cash or card balances yet.");
     const cashSet = new Set(cash.map((a) => a.account));
     const cardSet = new Set(owed.map((a) => a.account));
-    const months = monthsFrom(addMonths(now, -11), now);
     const rows = await cachedQuery(ledger, `SELECT year, month, account, sum(number) AS n
       WHERE account ~ '^(${ASSETS}|${LIABILITIES}):' AND currency = ${str(ledger.ccy)} GROUP BY year, month, account`);
+    const first = rows.map((r) => ym(r.year, r.month)).sort()[0] || now;
+    const months = monthsFrom(addMonths(now, -11), now).filter((x) => x >= first);
     const changes2 = /* @__PURE__ */ new Map();
     for (const r of rows) {
       const side = cashSet.has(r.account) ? "cash" : cardSet.has(r.account) ? "owed" : null;
@@ -4601,7 +4884,7 @@ var trend = unless(panel({
       tooltip: m.short,
       series: [
         {
-          name: "Cash",
+          name: "Bank & cash",
           type: "line",
           smooth: true,
           symbol: "none",
@@ -4679,8 +4962,8 @@ var chart = panel({
     const t = monthTotals(rows, months, settings2.taxes);
     const rate = months.map((x) => t[x].income > 0 ? Math.round(1e3 * (t[x].income - t[x].expenses) / t[x].income) / 10 : null);
     return {
-      grid: { left: 8, right: 8, top: 40, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, textStyle: { fontSize: 15 } },
       xAxis: { type: "category", data: months.map(monthShort), axisLabel: AXIS },
       yAxis: [
@@ -4717,7 +5000,7 @@ var sources = panel({
   title: "Income by source, last 12 months",
   kind: "chart",
   width: "50%",
-  height: "590px",
+  height: "440px",
   load: async ({ ledger, settings: settings2 }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
@@ -4740,8 +5023,8 @@ var sources = panel({
     ];
     return {
       tooltip: { trigger: "item", valueFormatter: m.short, textStyle: { fontSize: 15 } },
-      legend: { type: "scroll", orient: "vertical", right: 0, top: "middle", textStyle: AXIS, width: "45%" },
-      series: [{ type: "pie", radius: ["45%", "75%"], center: ["28%", "50%"], label: { show: false }, data }]
+      names: true,
+      series: [{ type: "pie", radius: ["50%", "85%"], center: ["50%", "50%"], label: { show: false }, data }]
     };
   }
 });
@@ -4765,7 +5048,14 @@ var byMonth = panel({
         align: "right",
         valueFormatter: (v) => m.short(v)
       },
-      { field: "saved", headerName: "Saved after taxes", align: "right", valueFormatter: (v) => m.short(v), color },
+      {
+        field: "saved",
+        headerName: "Saved after taxes",
+        align: "right",
+        valueFormatter: (v) => m.short(v),
+        color,
+        phone: "amount"
+      },
       { field: "rate", headerName: "Rate", align: "right", valueFormatter: (v) => v == null ? "\u2013" : pct(v), color }
     ], months.map((x) => {
       const { income, expenses, spending } = t[x];
@@ -4810,7 +5100,7 @@ var cards4 = panel({
   }
 });
 var chart2 = panel({
-  title: "Assets, liabilities and net worth by month",
+  title: "What you own, what you owe and net worth by month",
   kind: "chart",
   height: "400px",
   load: async ({ ledger }) => {
@@ -4823,8 +5113,8 @@ var chart2 = panel({
       axis: m.axis,
       tooltip: m.short,
       series: [
-        { name: "Assets", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
-        { name: "Liabilities", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
+        { name: "What you own", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
+        { name: "What you owe", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
         { name: "Net worth", type: "line", data: nw.net, smooth: true, symbol: "circle", symbolSize: 5, lineStyle: { width: 3, color: NEUTRAL }, itemStyle: { color: NEUTRAL } }
       ]
     });
@@ -4839,26 +5129,44 @@ var accounts = panel({
     const then = addMonths(now, -12);
     const [a, b] = await Promise.all([accountBalances(ledger), accountBalances(ledger, then)]);
     const before = new Map(b.map((x) => [x.account, x.value]));
-    const rows = a.map((x) => ({ account: x.account, now: x.value, then: before.get(x.account) || 0, missing: x.missing.join(", ") })).filter((r) => Math.abs(r.now) >= 5e-3 || Math.abs(r.then) >= 5e-3 || r.missing);
+    const rows = a.map((x) => ({
+      account: x.account,
+      now: x.value,
+      then: before.get(x.account) ?? null,
+      missing: x.missing.join(", ")
+    })).filter((r) => Math.abs(r.now) >= 5e-3 || Math.abs(r.then || 0) >= 5e-3 || r.missing);
     for (const x of b) {
       if (!a.some((y) => y.account === x.account) && Math.abs(x.value) >= 5e-3) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
     }
     if (!rows.length) return emptyTable("No accounts with a balance yet.");
     rows.sort((x, y) => Math.abs(y.now) - Math.abs(x.now));
     const signed = (v) => Math.abs(v) < 5e-3 ? "\u2013" : m.full(v);
+    const known = rows.some((r) => r.then !== null);
+    const some = rows.some((r) => r.missing);
     return table([
       { field: "account", headerName: "Account", minWidth: 200, valueFormatter: (v) => settings2.name(v) },
-      { field: "now", headerName: monthName(now), align: "right", valueFormatter: signed },
-      { field: "then", headerName: monthName(then), align: "right", valueFormatter: signed },
+      { field: "now", headerName: monthName(now), align: "right", valueFormatter: signed, phone: "amount" },
       {
+        field: "then",
+        headerName: monthName(then),
+        align: "right",
+        valueFormatter: (v) => v === null ? "No entries yet" : signed(v),
+        color: (r, v) => v === null ? MUTED : ""
+      },
+      ...known ? [{
         field: "change",
         headerName: "Change",
         align: "right",
-        valueGetter: (v, r) => r.now - r.then,
-        valueFormatter: (v) => Math.abs(v) < 5e-3 ? "\u2013" : m.signed(v),
+        valueGetter: (v, r) => r.then === null ? null : r.now - r.then,
+        valueFormatter: (v) => v === null ? "New since then" : Math.abs(v) < 5e-3 ? "\u2013" : m.signed(v),
         color: (r, v) => signColor(v)
-      },
-      { field: "missing", headerName: "Not counted", valueFormatter: (v) => v || "", color: () => MUTED }
+      }] : [],
+      ...some ? [{
+        field: "missing",
+        headerName: "Not counted",
+        valueFormatter: (v) => v || "",
+        color: () => MUTED
+      }] : []
     ], rows, { open: (r) => () => openAccount(r.account, settings2.name(r.account)) });
   }
 });
@@ -4951,8 +5259,8 @@ var yearVsYear = panel({
     const shown2 = thisYear.slice(0, TOP_CATEGORIES).reverse();
     const span2 = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
     return {
-      grid: { left: 8, right: 24, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },
@@ -5004,11 +5312,11 @@ function Chooser() {
   const part = PARTS.find((p) => p.id === chart3);
   React17.useEffect(() => {
     if (!part) return void 0;
-    const go = () => {
+    const go2 = () => {
       const start = startOf(part);
       if (start) start.scrollIntoView({ block: "start" });
     };
-    const timers = [0, 300, 900, 1800].map((ms) => setTimeout(go, ms));
+    const timers = [0, 300, 900, 1800].map((ms) => setTimeout(go2, ms));
     const stop = () => timers.forEach(clearTimeout);
     const signs = ["wheel", "touchstart", "keydown", "mousedown"];
     signs.forEach((name) => window.addEventListener(name, stop, { once: true }));
@@ -5017,19 +5325,16 @@ function Chooser() {
       signs.forEach((name) => window.removeEventListener(name, stop));
     };
   }, [chart3]);
-  return <div className="bb-row" role="group" aria-label="Go to the charts of">
-      {PARTS.map((p) => <button
-    key={p.id}
-    type="button"
-    className="bb-button"
-    aria-pressed={p.id === chart3}
-    onClick={() => setAddress({ chart: p.id })}
-  >
-          {p.name}
-        </button>)}
+  const go = (id) => {
+    if (id === chart3) startOf(part)?.scrollIntoView({ block: "start" });
+    else setAddress({ chart: id });
+  };
+  return <div className="bb-row" role="group" aria-label="Jump to the charts of">
+      <span>All the charts are on this page, one below the other. Jump to:</span>
+      {PARTS.map((p) => <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>{p.name}</button>)}
     </div>;
 }
-var chooser = panel({ title: "Which charts", load: async () => <Chooser /> });
+var chooser = panel({ title: "Find a chart", load: async () => <Chooser /> });
 var more_charts_default = { name: "More charts", panels: [chooser, ...PARTS.flatMap((p) => p.panels)] };
 
 // src/pages/connections.tsx
@@ -5230,7 +5535,7 @@ var how = panel({
   title: "How this works",
   load: async () => <Note>
       Each check first shows what would come in. Nothing is in your books before you confirm. The access to your bank is
-      in the keyring of this computer, never in your books.
+      saved securely on this computer, never in your books.
     </Note>
 });
 var connections_default = {
@@ -5492,8 +5797,13 @@ function Changes({ got }) {
   return <div className="bb-stack">
       {can && got.can_undo && newest ? <UndoNewest key={newest.commit} change={newest} /> : can && newest ? <p className="bb-muted">The newest change cannot be taken back here.</p> : null}
       <Table {...table([
-    { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v) },
-    { field: "what", headerName: "What changed", valueFormatter: (v, r) => `${v}${r.detail ? ` (${r.detail})` : ""}` }
+    { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v), phone: "plain" },
+    {
+      field: "what",
+      headerName: "What changed",
+      phone: "name",
+      valueFormatter: (v, r) => `${v}${r.detail ? ` (${r.detail})` : ""}`
+    }
   ], got.changes, { message: "No change yet." })} />
     </div>;
 }
@@ -5558,7 +5868,9 @@ function Updates({ news, daily }) {
             <input type="checkbox" checked={daily} disabled={busy} onChange={(e) => turn(e.target.checked)} />
             <span>Look for a new version once a day</span>
           </label>
-          <p className="bb-muted">bookbot asks GitHub which versions there are. It sends nothing about you.</p>
+          <p className="bb-muted">
+            bookbot looks for new versions on its official release page. It sends nothing about you.
+          </p>
         </React19.Fragment> : null}
     </div>;
 }
@@ -5870,8 +6182,15 @@ function topExpenses(panel2) {
       const byEntry = new Map((await transactions(ledger)).map((t) => [t.entry, t]));
       const list3 = top.map((r) => byEntry.get(r.entry));
       return table([
-        { field: "date", headerName: "Date", minWidth: 110 },
-        { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
+        { field: "date", headerName: "Date", minWidth: 110, phone: "plain" },
+        {
+          field: "payee",
+          headerName: "Name",
+          minWidth: 120,
+          valueGetter: (v, r) => r.payee || r.narration,
+          phone: "name",
+          bank: true
+        },
         { field: "account", headerName: "Account", minWidth: 140 },
         {
           field: "value",

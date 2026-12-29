@@ -527,8 +527,8 @@ const cards = await at("Accounts", "Cash and cards today");
 out.way = cards.text();
 answer(out);
 """, serve(root).base, server=True, bank=BANK)
-    assert "The other side is there: CreditCard, Dec 12, 2026. It waits too" in got["pay"][0]
-    assert got["pay"][1] == ["Choose an account", "CreditCard"]
+    assert "The other side is there: Credit card, Dec 12, 2026. It waits too" in got["pay"][0]
+    assert got["pay"][1] == ["Choose an account", "Credit card"]
     assert got["thanks"][0] == ["Choose an account", "Checking", "Savings"]
     assert got["thanks"][1] == "2 ready — Look them over"  # Two accounts could have paid it: the person says which.
     assert "The other side is not there: Savings has no line of $50.00 near that day." in got["own"][0]
@@ -537,6 +537,36 @@ answer(out);
     assert legs(root, "pay/1") == {PAY: "300.00", BANK: "-300.00"} and balance(root, PAY) == 0
     assert legs(root, "own/1") == {"Assets:Transfers:Own-Accounts": "50.00", BANK: "-50.00"}
     assert "On its way$50" in got["way"]
+
+
+@pytest.mark.node
+def test_each_line_has_only_the_buttons_that_make_sense_for_it(pages, serve, root):
+    """Money that came in at a bank pays no card. The question about cash stands alone, with Skip, until the person says
+    that it was not cash. And the way from the list of the waiting lines leads to the page where they are sorted."""
+    write(root, entry("2026-12-10", "DEPOSIT", "-120.00", "Income:Uncategorized", BANK, "in/1")
+          + entry("2026-12-11", "CARD PAYMENT", "50.00", side=BANK, import_id="out/1")
+          + entry("2026-12-12", "ATM NORTH", "40.00", side=BANK, import_id="atm/1"))
+    got = pages.run(START + """
+const p = await toSort();
+const words = ["Split", "Skip", "Payment to my card", "Between my own accounts"];
+const buttons = (name) => { const node = part(p, name).node();
+  return p.nodes([], node).filter((n) => n.type === "button").map(textOf).filter((t) => words.includes(t)); };
+const out = { into: buttons("DEPOSIT"), pays: buttons("CARD PAYMENT"), cash: buttons("ATM NORTH") };
+await part(p, "ATM NORTH").press("This was not cash");
+out.notCash = buttons("ATM NORTH");
+await part(p, "ATM NORTH").press("Payment to my card");
+out.moved = buttons("ATM NORTH");
+const glance = await at("Overview", "At a glance");
+await glance.press(/^Waits for you/);
+await p.settle(); // The first panel of the page has the dialog.
+out.ways = p.nodes().filter((n) => n.type === "a" && /bb-main/.test(n.props.className))
+  .map((n) => [textOf(n), n.props.href.split("?")[1]]);
+answer(out);
+""", serve(root).base, server=True)
+    every = ["Split", "Skip", "Payment to my card", "Between my own accounts"]
+    assert got["into"] == ["Split", "Skip", "Between my own accounts"] and got["pays"] == every
+    assert got["cash"] == ["Skip"] and got["notCash"] == every and got["moved"] == every
+    assert got["ways"] == [["Sort them on To sort", "dashboard=to-sort"]]
 
 
 @pytest.mark.node
@@ -569,7 +599,7 @@ if (out.ways[0]) {
 answer(out);
 """, serve(root).base, server=True, bank=BANK)
     assert got["ways"] == [2, 2, 2, 0]  # Cash is at no bank, so it pays no card.
-    assert got["options"] == [["CreditCard"], ["CreditCard"], ["Checking", "Savings"]] and got["side"]
+    assert got["options"] == [["Credit card"], ["Credit card"], ["Checking", "Savings"]] and got["side"]
     assert legs(root, "old/2") == {PAY: "-25.00", old: "25.00"}
 
 
@@ -782,7 +812,8 @@ answer(out);
 """, serve(root).base, server=True)
     assert "Last change, not made on these pages: Added new lines from a bank or a file, " in got["other"]
     assert "This change was not made on these pages: Added new lines" in got["asks"]
-    assert "Goes away: 2026-12-16 FROM A FILE" in got["asks"] and got["left"] == ["", 0]
+    assert "Goes away: FROM A FILE, Dec 16, 2026: $8.00 from " in got["asks"] and " to Gifts." in got["asks"]
+    assert got["left"] == ["", 0]
     assert "Last change: Recorded cash (set the wallet to the counted amount)" in got["mine"]
     assert "Took back: Recorded cash" in got["undone"][0] and got["undone"][1:] == [2, ""]
     assert "Put back: Recorded cash" in got["again"]
@@ -900,7 +931,7 @@ def test_no_net_worth_shows_until_each_account_has_a_starting_balance(pages, ser
           + entry("2026-02-03", "RENT", "700.00", "Expenses:Housing", BANK))
     got = pages.run(START + """
 const places = [["Accounts", "Net worth"], ["More charts", "Net worth today"],
-                ["More charts", "Assets, liabilities and net worth by month"]];
+                ["More charts", "What you own, what you owe and net worth by month"]];
 const open = [];
 for (const [d, t] of places) open.push(await at(d, t));
 const filtered = await mount(panelOf(...places[0]), { ledger: await ledgerNow("2026-02-03"), variables: {} });
@@ -917,7 +948,7 @@ const start = async (name, label, amount) => {
 await start("Checking", "How much is in it now?", "1,300");
 for (const x of open) await x.settle();
 out.half = open.map((x) => x.text());
-await start("CreditCard", "How much do you owe on it now?", "40.00");
+await start("Credit card", "How much do you owe on it now?", "40.00");
 for (const x of open) await x.settle();
 out.after = open.map((x) => x.text());
 answer(out);
@@ -925,7 +956,7 @@ answer(out);
     for text in (*got["before"], got["filtered"], *got["half"]):
         assert text.startswith("Add your starting balances") and "$" not in text, text
     assert "2 accounts have no starting balance yet" in got["before"][0]
-    assert "Checking: 1000.00 USD" in got["Checking"] and "CreditCard: 0.00 USD" in got["CreditCard"]
+    assert "Checking: 1000.00 USD" in got["Checking"] and "Credit card: 0.00 USD" in got["Credit card"]
     assert "Net worth$1,260" in got["after"][0] and "Nothing is booked yet on: Savings." in got["after"][0]
     assert "Net worth$1,260" in got["after"][1] and "[a chart]" in got["after"][2]
     assert balance(empty, BANK) == 1300 and balance(empty, CARD) == -40

@@ -43,7 +43,9 @@ const targetNow = () => {
   return { element: from || element, key: from ? from.dataset.opener : "" };
 };
 
-// Open a view: { title, Comp, props }. In an open dialog it comes on top of the one that shows.
+// Open a view: { title, Comp, props }. In an open dialog it comes on top of the one that shows. Comp.bankTitle: its
+// title is a name that the bank wrote. The row of buttons of a view has the class bb-actions: it stays at the foot of
+// the dialog, whatever scrolls above it.
 export function openView(title, Comp, props = {}) {
   guarded(() => {
     count += 1;
@@ -166,7 +168,6 @@ function Dialog({ views, toast, asking, ledger }) {
   }, []);
   React.useEffect(() => {
     if (title.current) title.current.focus();
-    if (box.current) box.current.scrollTop = 0;
   }, [view.id]);
   const { Comp } = view;
   // Escape: the event is stopped, so that the dialog can ask first. Some browsers close it all the same after a second
@@ -184,11 +185,13 @@ function Dialog({ views, toast, asking, ledger }) {
     <dialog ref={box} className="bb bb-dialog" aria-labelledby="bb-dialog-title" onCancel={cancel} onClose={closed}>
       <div className="bb-dialog-head">
         {views.length > 1 ? <button type="button" className="bb-button" onClick={goBack}>Back</button> : null}
-        <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>{view.title}</h2>
+        <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>
+          {Comp.bankTitle ? <span data-bank-text="1">{view.title}</span> : view.title}
+        </h2>
         <button type="button" className="bb-button" aria-label="Close" onClick={closeAll}>✕</button>
       </div>
       {asking ? <Asking act={asking.act} from={asking.from} /> : null}
-      <div className="bb-dialog-body" key={view.id}><Comp ledger={ledger} {...view.props} /></div>
+      <div className="bb-dialog-body bb-dialog-scroll" key={view.id}><Comp ledger={ledger} {...view.props} /></div>
       <div role="status">{toast ? <Toast toast={toast} /> : null}</div>
     </dialog>
   );
@@ -209,7 +212,7 @@ function Asking({ act, from }) {
     act();
   };
   return (
-    <div className="bb-dialog-body" role="alert">
+    <div className="bb-dialog-body bb-ask" role="alert">
       <div className="bb-box">
         <p>Your change is not saved yet.</p>
         <div className="bb-row">

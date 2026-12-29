@@ -121,7 +121,7 @@ def test_the_whole_way_from_the_token_to_the_lines_with_one_request_for_each_loo
     assert [p["act"] for p in row["problems"]] == ["check"] and "never checked" in row["problems"][0]["text"]
     seen = home.look()  # The answer that the person just looked at: no other request.
     assert home.bank.fetches == 1 and seen["sentences"][0] == "3 new lines come in."
-    assert seen["parts"][0]["accounts"] == ["Checking", "CreditCard"] and seen["parts"][0]["waits"] == 3
+    assert seen["parts"][0]["accounts"] == ["Checking", "Credit card"] and seen["parts"][0]["waits"] == 3
     head = git(home.root, "rev-parse", "HEAD")
     got = home.confirm(seen)
     assert got["state"] == "done" and got["sentences"] == ["The refresh is done: 3 new lines.", "3 lines wait for you."]
@@ -278,6 +278,26 @@ def test_a_server_of_one_book_changes_no_connection_of_another_book(home, monkey
     got = refused(home.post("preview", data), 403, "not-allowed")
     assert got["error"] == "Another book uses this bank connection, so it cannot change here."
     assert (home.root / "books/biz/rules/mappings.yaml").read_text(encoding="utf-8") == bank_of.MAPPED
+
+
+def test_a_book_does_not_start_a_connection_with_the_access_of_another_book(home, monkeypatch):
+    """The access of a connection with no step yet is under one name in the keyring, and another book uses that name."""
+    home.ring[bank_of.connect.SECRET] = bank_of.ACCESS
+    bank_of.add_other_book(home.root, secret=bank_of.connect.SECRET)
+    asked = len(home.bank.asked)
+    home.web = server.two_browser(home.root, monkeypatch, "personal")
+    assert home.get("connections")["can_connect"] is False
+    got = refused(home.post("simplefin/accounts", {}), 403, "not-allowed")
+    assert got["error"] == "Another book uses this bank connection, so it cannot change here."
+    assert len(home.bank.asked) == asked
+    # A connection of the other book with an access of its own stands in nobody's way.
+    path = home.root / "sources.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert bank_of.connect.SECRET in text
+    path.write_text(text.replace(bank_of.connect.SECRET, "keychain:biz-simplefin"), encoding="utf-8", newline="\n")
+    git(home.root, "commit", "-qam", "an access of its own")
+    assert home.get("connections")["can_connect"] is True
+    assert home.accounts()["state"] == "done" and len(home.bank.asked) == asked + 1
 
 
 def test_the_server_of_its_own_book_adds_the_account(home, monkeypatch):
@@ -486,6 +506,105 @@ def test_what_somebody_saved_after_the_stop_is_not_taken_back(home):
     assert not folder.exists()
 
 
+STOPPED_SAVE = """
+import json, os, sys, time
+from bookbot.fava.household_actions import Household, Session
+from bookbot.pipeline import gitfiles
+house, when, action, data = Household(sys.argv[1]), sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
+session = Session("s", "c", time.monotonic())
+seen = house.preview(session, action, data)
+real, count = gitfiles.install, []
+def install(path, *args, **kw):
+    if when == "before":  # The new text is in a temporary file beside the old one.
+        note = gitfiles.WRITING.get()
+        gitfiles.WRITING.set(lambda *a: [note(*a), setattr(gitfiles.platform, "replace", end),
+                                         setattr(os, "link", end)])
+    done = real(path, *args, **kw)
+    count.append(path)
+    if when == "file" and len(count) == 1:
+        os._exit(9)
+    return done
+def end(*args, **kw):
+    os._exit(9)
+gitfiles.install = install
+if when == "commit":
+    gitfiles.OwnCommit.committing = end
+house.commit(session, seen["preview_id"])
+"""
+A_PLAN = {"categories": [{"account": "Expenses:Pet-Food"}],
+          "cash": [{"key": "k1", "amount": "5.00", "payee": "Corner Shop", "date": TODAY.isoformat(),
+                    "category": "Expenses:Pet-Food"}],
+          "rules": [{"payee": "Corner Shop", "category": "Expenses:Pet-Food"}]}
+
+
+def stop_a_save(home, when, action="plan.apply", data=None) -> tuple[dict, str]:
+    """A process that ends in the middle of a save, as in a power cut. (the files, the last commit) before it."""
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    got = subprocess.run([sys.executable, "-c", STOPPED_SAVE, str(home.root), when, action, json.dumps(
+        A_PLAN if data is None else data)], check=False, capture_output=True, timeout=120)
+    assert got.returncode == 9, got.stderr.decode()
+    assert git(home.root, "rev-parse", "HEAD") == head and (home.root / ".ingest" / household_actions.SAVE).is_dir()
+    return before, head
+
+
+@pytest.mark.parametrize("when", ["before", "file", "commit"])
+def test_a_save_that_is_killed_leaves_no_half_and_can_be_made_again(home, when):
+    """A plan of three files: right before the first one is written, after one of them, and before the commit is there.
+    With the files left as they were, every later save would be refused: they would not be the ones of the history."""
+    before, head = stop_a_save(home, when)
+    assert git(home.root, "status", "--porcelain")  # Also "before": the temporary file.
+    back = household_jobs.recover(home.web.app.house)
+    assert len(back) == {"before": 0, "file": 1, "commit": 3}[when]
+    assert git(home.root, "status", "--porcelain") == "" and git(home.root, "rev-parse", "HEAD") == head
+    assert files(home.root, ".git", ".ingest") == before and household_jobs.recover(home.web.app.house) == []
+    assert not (home.root / ".ingest" / household_actions.SAVE).exists()
+    assert home.web.do("plan.apply", **A_PLAN)["commit"]
+    assert git(home.root, "rev-parse", "HEAD^") == head
+    assert not (home.root / ".ingest" / household_actions.SAVE).exists()
+
+
+def test_an_undo_that_is_killed_leaves_no_half(home):
+    made = home.web.do("plan.apply", **A_PLAN)["commit"]
+    before, _ = stop_a_save(home, "commit", "changes.undo", {"expect": made})
+    assert git(home.root, "status", "--porcelain")
+    assert len(household_jobs.recover(home.web.app.house)) == 3
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "status", "--porcelain") == ""
+
+
+def test_after_a_killed_save_the_work_of_somebody_else_stays(home):
+    """A person changed one of the files before the next start: that text stays. A commit made since then stays too."""
+    before, _ = stop_a_save(home, "commit")
+    [cash] = [n for n, data in files(home.root, ".git", ".ingest").items() if b"Corner Shop" in data and "years" in n]
+    path = home.root / cash
+    path.write_bytes(path.read_bytes() + b"; mine\n")
+    mine = path.read_bytes()
+    back = household_jobs.recover(home.web.app.house)
+    assert len(back) == 2 and cash not in back and path.read_bytes() == mine
+    (path.write_bytes(before[cash]) if cash in before else path.unlink())
+    assert git(home.root, "status", "--porcelain") == ""
+    stop_a_save(home, "commit")
+    git(home.root, "add", "-A")
+    git(home.root, "commit", "-q", "-m", "the person saved all of it")
+    now = files(home.root, ".git", ".ingest")
+    assert household_jobs.recover(home.web.app.house) == [] and files(home.root, ".git", ".ingest") == now
+
+
+def test_a_note_of_a_save_names_no_file_outside_the_books(home, tmp_path):
+    other, inside = tmp_path / "other.txt", home.root / ".git/description"
+    other.write_text("x", encoding="utf-8", newline="\n")
+    text = inside.read_bytes()
+    folder = home.root / ".ingest" / household_actions.SAVE
+    for made in ({str(other): [household_jobs.custom.digest(b"x")], str(inside): [household_jobs.custom.digest(text)]},
+                 {"books.yaml": 5}, [], None):
+        folder.mkdir(parents=True)
+        (folder / "start.json").write_text(json.dumps({"head": git(home.root, "rev-parse", "HEAD").strip()}),
+                                           encoding="utf-8", newline="\n")
+        (folder / "made.json").write_text(json.dumps(made), encoding="utf-8", newline="\n")
+        assert household_jobs.recover(home.web.app.house) == [] and not folder.exists()
+    assert other.read_text(encoding="utf-8") == "x" and inside.read_bytes() == text
+    assert git(home.root, "status", "--porcelain") == ""
+
+
 def test_a_copy_of_a_dropped_file_that_a_stop_left_in_the_inbox_goes_away(home):
     up = home.upload(card_csv(TODAY)).get_json()
     [staged] = (home.root / ".ingest/uploads").glob("*.csv")
@@ -497,6 +616,33 @@ def test_a_copy_of_a_dropped_file_that_a_stop_left_in_the_inbox_goes_away(home):
     other.write_text("mine", encoding="utf-8", newline="\n")
     household_jobs.recover(home.web.app.house)
     assert not folder.exists() and other.exists() and staged.exists() and up["upload_id"] in staged.name
+
+
+@pytest.mark.parametrize("new", [{}, {"new_account": "yes"}])
+def test_a_new_bank_whose_save_is_killed_leaves_no_file_after_one_start(home, new):
+    """The file of the new bank is in its folder, and sources.yaml names it, when the power goes. The first start takes
+    back both: with the folder left there, the page would warn of a file of no bank, and the name would be taken. A new
+    account and its name are in the same save, so they go back too."""
+    up = home.upload(card_csv(TODAY)).get_json()
+    [staged] = (home.root / ".ingest/uploads").glob("*.csv")
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    given = {"upload_id": up["upload_id"], "name": "Corner Card", "account": "Liabilities:CreditCard",
+             "preset": "chase-card", **new}
+    made = 'time.monotonic())\n'
+    code = "from pathlib import Path\n" + STOPPED_SAVE.replace(
+        made, made + 'session.uploads[data["upload_id"]] = Path(sys.argv[5])\n', 1)
+    got = subprocess.run([sys.executable, "-c", code, str(home.root), "commit", "sources.add", json.dumps(given),
+                          str(staged)], check=False, capture_output=True, timeout=120)
+    assert got.returncode == 9, got.stderr.decode()
+    assert "corner-card" in (home.root / "sources.yaml").read_text(encoding="utf-8")
+    assert list((home.root / "inbox/corner-card").iterdir()) and git(home.root, "status", "--porcelain")
+    house = home.web.app.house
+    more = ["books/personal/accounts.beancount", PREFS] if new else []
+    assert sorted(household_jobs.recover(house)) == [*more, "sources.yaml"]
+    assert not (home.root / "inbox/corner-card").exists() and files(home.root, ".git", ".ingest") == before
+    assert git(home.root, "status", "--porcelain") == "" and git(home.root, "rev-parse", "HEAD") == head
+    assert connections.view(house)["wrong_place"] == 0
+    assert connections._free_step(house, "Corner Card") == "corner-card" and staged.exists()
 
 
 # A file that was dropped
@@ -514,8 +660,9 @@ def test_a_dropped_file_makes_a_bank_and_its_lines_come_in_after_a_preview(home)
     up, seen = add_file(home)
     assert up["file"] == {"kind": "csv", "lines": 1, "first_day": TODAY.isoformat(), "last_day": TODAY.isoformat(),
                           "presets": ["chase-card"], "keys": [], "problem": ""}
-    assert seen["sentences"][0].startswith('A new bank or card: "Söhne Card". Its lines go to CreditCard, from ')
-    assert "Money out: 1 line, 9.99 USD" in seen["sentences"][2]
+    assert re.fullmatch('A new bank or card: "Söhne Card"[.] Its lines go to Credit card, from [A-Z][a-z]{2} 1, '
+                        r"\d{4} on\.", seen["sentences"][0])
+    assert "Money out: 1 line, $9.99. Money in: nothing. " in seen["sentences"][2]
     assert files(home.root, ".git", ".ingest") == before  # The dry run took the file out of inbox/ again.
     done = home.post("commit", {"preview_id": seen["preview_id"]}).get_json()
     assert done["ok"] and done["step"] == "sohne-card"
@@ -527,6 +674,146 @@ def test_a_dropped_file_makes_a_bank_and_its_lines_come_in_after_a_preview(home)
     assert not list((home.root / ".ingest/uploads").glob("*.csv"))
     assert [p["act"] for p in home.row("sohne-card")["problems"]] == ["check", "check"]
     assert home.check("sohne-card")["sentences"][0] == "The refresh is done: 1 new line."
+
+
+CARD_2 = "Liabilities:CreditCard-2"
+PREFS = "books/personal/dashboard-prefs.yaml"
+HOLIDAY = {"account": "Assets:Bank:Checking", "name": "Holiday funds", "hidden": True}
+
+
+def names_in(root) -> list[dict]:
+    return yaml.safe_load((root / PREFS).read_text(encoding="utf-8")).get("accounts") or []
+
+
+def refuse_commits(root, words: str) -> Path:
+    """A commit hook of the books folder that refuses each commit with these words in its message."""
+    hook = root / ".git/hooks/commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\nif grep -q "{words}" "$1"; then exit 1; fi\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    return hook
+
+
+def test_a_new_bank_with_a_new_account_is_shown_first_and_saved_in_one_commit(home):
+    """The preview is of the books with that account in them, and it changes nothing. Save makes one commit: it has the
+    account, its name on the pages and the bank."""
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    _, seen = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    assert seen["sentences"][0].startswith('A new bank or card: "Travel card". bookbot opens a new account for it, a '
+                                           "credit card, and its lines go there, from ")
+    assert "The file has 1 new line." in seen["sentences"][1] and "Money out: 1 line, $9.99." in seen["sentences"][2]
+    assert seen["warnings"] == ["Undo does not take a new bank back."]
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "rev-parse", "HEAD") == head
+    done = home.post("commit", {"preview_id": seen["preview_id"]}).get_json()
+    assert done["ok"] and done["step"] == "travel-card" and done["sentences"] == seen["sentences"]
+    assert git(home.root, "rev-parse", "HEAD^") == head and git(home.root, "status", "--porcelain") == ""
+    assert git(home.root, "log", "-1", "--format=%s") == "bookbot sources.add: step travel-card\n"
+    changed = git(home.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert sorted(changed) == ["books/personal/accounts.beancount", PREFS, "sources.yaml"]
+    assert {"account": CARD_2, "name": "Travel card"} in names_in(home.root)
+    assert home.get("history")["changes"][0]["what"] == "Added a bank or a card"
+    assert home.get("history")["can_undo"] is False  # As the preview said.
+    refused(home.post("preview", {"action": "changes.undo", "input": {}}), 403, "not-allowed")
+    assert home.check("travel-card")["sentences"][0] == "The refresh is done: 1 new line."
+    assert CARD_2 in (home.root / f"books/personal/imports/travel-card-{TODAY.year}.beancount").read_text(
+        encoding="utf-8")
+
+
+def test_a_new_bank_with_a_new_account_is_saved_as_a_whole_or_not_at_all(home):
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    up, seen = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    hook = refuse_commits(home.root, "bookbot sources.add")
+    got = refused(home.post("commit", {"preview_id": seen["preview_id"]}), 422, "check-failed")
+    assert "nothing was" in got["error"]
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "rev-parse", "HEAD") == head
+    assert git(home.root, "status", "--porcelain") == "" and not (home.root / "inbox/travel-card").exists()
+    assert not (home.root / ".ingest" / household_actions.SAVE).exists()
+    hook.unlink()  # The dropped file is still there for the next try.
+    given = {"upload_id": up["upload_id"], "name": "Travel card", "account": CARD_2, "preset": "chase-card",
+             "new_account": "yes"}
+    again = home.post("preview", {"action": "sources.add", "input": given}).get_json()
+    assert again["sentences"] == seen["sentences"]
+    assert home.post("commit", {"preview_id": again["preview_id"]}).get_json()["ok"]
+    assert git(home.root, "rev-parse", "HEAD^") == head
+
+
+@pytest.mark.parametrize("file", ["sources.yaml", PREFS, "books/personal/accounts.beancount"])
+def test_a_new_bank_with_a_new_account_takes_no_change_of_somebody_else_with_it(home, file):
+    """One of its three files has a change that is not in the history. The preview says so already."""
+    path = home.root / file
+    path.write_bytes(path.read_bytes() + (b"; mine\n" if file.endswith(".beancount") else b"# mine\n"))
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    _, got = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    assert got["ok"] is False and "not saved in its history yet" in got["error"]
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "rev-parse", "HEAD") == head
+
+
+def test_a_name_that_another_tab_saved_stays_when_a_new_bank_is_saved(home):
+    _, seen = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    home.web.do("prefs.save", accounts=[HOLIDAY])
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    got = refused(home.post("commit", {"preview_id": seen["preview_id"]}), 409, "changed-since-preview")
+    assert "The books changed after the preview, so nothing was saved." in got["error"]
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "rev-parse", "HEAD") == head
+    assert got["preview"]["sentences"] == seen["sentences"]
+    assert home.post("commit", {"preview_id": got["preview"]["preview_id"]}).get_json()["ok"]
+    assert names_in(home.root) == [HOLIDAY, {"account": CARD_2, "name": "Travel card"}]
+
+
+def test_two_new_banks_of_one_kind_never_share_an_account(home):
+    """Another tab opened the account of the preview for something else: the new bank gets the next one."""
+    _, seen = add_file(home, "Travel card", account="Liabilities:CreditCard", new_account="yes")
+    home.web.do("accounts.add", account=CARD_2)
+    got = refused(home.post("commit", {"preview_id": seen["preview_id"]}), 409, "changed-since-preview")
+    assert home.post("commit", {"preview_id": got["preview"]["preview_id"]}).get_json()["ok"]
+    assert names_in(home.root) == [{"account": "Liabilities:CreditCard-3", "name": "Travel card"}]
+    [step] = yaml.safe_load((home.root / "sources.yaml").read_text(encoding="utf-8"))["steps"]
+    assert step["options"]["accounts"] == {"travel-card": {"account": "Liabilities:CreditCard-3"}}
+
+
+def test_a_new_bank_with_a_new_account_changes_nothing_of_another_book(home, monkeypatch):
+    home.ring[bank_of.connect.SECRET] = bank_of.ACCESS
+    bank_of.add_other_book(home.root)
+    home.web = server.two_browser(home.root, monkeypatch, "personal")
+    before = files(home.root / "books/biz")
+    _, seen = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    assert home.post("commit", {"preview_id": seen["preview_id"]}).get_json()["ok"]
+    changed = git(home.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert sorted(changed) == ["books/personal/accounts.beancount", PREFS, "sources.yaml"]
+    assert files(home.root / "books/biz") == before and "biz-bank" in (home.root / "sources.yaml").read_text(
+        encoding="utf-8")
+
+
+@pytest.mark.parametrize("file, said", [
+    ("sources.yaml", "The list of your banks and files could not be read."),
+    ("books/personal/rules/categorize.yaml", "uses the short forms & and * of YAML")])
+def test_a_new_bank_with_a_new_account_reads_no_short_forms_of_yaml(home, file, said):
+    path = home.root / file
+    path.write_bytes(path.read_bytes() + b"x-odd: &a [1]\nx-more: *a\n")
+    git(home.root, "commit", "-qam", "short forms")
+    before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
+    _, got = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    assert got["ok"] is False and said in got["error"]
+    assert files(home.root, ".git", ".ingest") == before and git(home.root, "rev-parse", "HEAD") == head
+
+
+def test_a_new_bank_does_not_write_over_settings_that_cannot_be_read(home):
+    path = home.root / PREFS
+    path.write_text("version: 1\nview: [this is not\n", encoding="utf-8", newline="\n")
+    git(home.root, "commit", "-qam", "damaged")
+    damaged = path.read_bytes()
+    _, seen = add_file(home, "Travel card", account=CARD_2, new_account="yes")
+    assert "Your settings file could not be read, so the names of the accounts are not saved." in seen["warnings"]
+    assert home.post("commit", {"preview_id": seen["preview_id"]}).get_json()["ok"]
+    assert path.read_bytes() == damaged and home.row("travel-card")
+
+
+@pytest.mark.parametrize("account", ["Expenses:Gifts", "Assets:Cash", "Liabilities:CreditCard:Other", "Assets:Bank:X",
+                                     "Liabilities:CreditCard-2\n", "../x"])
+def test_a_new_bank_file_opens_an_account_of_a_known_kind_only(home, account):
+    before = files(home.root, ".git", ".ingest")
+    _, got = add_file(home, account=account, new_account="yes")
+    assert got["ok"] is False and got["code"] == "not-allowed" and files(home.root, ".git", ".ingest") == before
 
 
 def test_the_next_file_of_a_bank_goes_to_its_folder(home):
@@ -733,6 +1020,16 @@ def test_a_damaged_status_file_stops_no_page(home, text):
     home.connect()
     home.check()
     (home.root / ".ingest/status.json").write_text(text, encoding="utf-8", newline="\n")
+    assert [b["id"] for b in home.get("connections")["banks"]] == ["bank"]
+    assert [b["id"] for b in home.get("banks")["banks"]] == ["bank"]
+
+
+def test_a_status_file_that_cannot_be_read_stops_no_page(home):
+    home.connect()
+    home.check()
+    path = home.root / ".ingest/status.json"
+    path.unlink(missing_ok=True)
+    path.mkdir()  # On each system, reading it is an error of the system and not of the text.
     assert [b["id"] for b in home.get("connections")["banks"]] == ["bank"]
     assert [b["id"] for b in home.get("banks")["banks"]] == ["bank"]
 

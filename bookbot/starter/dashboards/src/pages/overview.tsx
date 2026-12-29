@@ -61,7 +61,7 @@ const cards = panel({
                                            { address: { from: period.from, to: period.to } })} />
           <Card label="Waits for you" value={String(waiting.length)} color={waiting.length ? ATTENTION : GOOD}
                 note={waiting.length ? `${plural(waiting.length, "line")} to sort` : "Nothing waits"}
-                onOpen={() => openList("Waits for you", waitingLines, { address: { show: "waiting" } })} />
+                onOpen={() => openList("Waits for you", waitingLines, { sort: true })} />
         </Cards>
         {waiting.length ? (
           <p className="bb-note">
@@ -135,8 +135,8 @@ const byCategory = panel({
     if (!shown.length) return emptyChart(`No spending in ${monthName(now)}.`);
     const name = (c) => settings.name(`${EXPENSES}:${c}`);
     return {
-      grid: { left: 8, right: 24, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short,
           textStyle: { fontSize: 15 } },
       xAxis: { type: "value", axisLabel: { ...AXIS, formatter: m.axis, hideOverlap: true }, splitLine: SPLIT_LINE },
@@ -173,9 +173,10 @@ const largest = panel({
 export function expenseTable(rows, m, settings) {
   const list = rows.map((r) => r.tx);
   return table([
-    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName },
-    { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
-    { field: "account", headerName: "Category", minWidth: 120, valueFormatter: (v) => settings.name(v),
+    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName, phone: "plain" },
+    { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration, phone: "name",
+      bank: true },
+    { field: "account", headerName: "Category", minWidth: 120, valueFormatter: (v) => settings.name(v), phone: "plain",
       color: (r, v) => (isTax(v) ? MUTED : "") },
     { field: "amount", headerName: "Amount", align: "right", valueFormatter: (v) => m.full(v) },
   ], rows, { open: (r) => () => openTx(list, r.id) });

@@ -165,7 +165,7 @@ def read_state(pipeline: Pipeline, root: Path) -> dict:
     path = state_dir(pipeline, root) / "status.json"
     try:
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except (ValueError, RecursionError):  # Damaged, or lists in lists without an end.
+    except (OSError, ValueError, RecursionError):  # Not to be read, damaged, or lists in lists without an end.
         return {}
     return state if isinstance(state, dict) else {}
 

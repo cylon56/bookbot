@@ -16,7 +16,7 @@ import { accountUrl, dashboardUrl, entryUrl } from "./link";
 import { money, plural } from "./format";
 import { dateName } from "./dates";
 import { centsText, splitParts, splitProblem, toCents } from "./money";
-import { Empty, Note, Table, table } from "./panel";
+import { BankText, Empty, Note, Table, table } from "./panel";
 import { CashQuestion, Picker, SplitEditor } from "./category-picker";
 
 // ---- A list of transactions ----
@@ -24,8 +24,8 @@ import { CashQuestion, Picker, SplitEditor } from "./category-picker";
 const PAGE = 100; // The rows of a list at first, and with each "Show more".
 
 // load(ledger) gives the rows: transactions of data.tsx, with `part` when only a part of them counts here.
-// more: { account, address, note }: the account for the accounting view, the values of the same list on the page
-// Transactions, and a sentence above it.
+// more: { account, address, sort, note }: the account for the accounting view, the values of the same list on the page
+// Transactions, if these are lines to sort (then the way leads to that page), and a sentence above it.
 export const openList = (title, load, more = {}) => openView(title, ListView, { load, more });
 
 // Open one transaction of a list. Previous and Next go through the list.
@@ -35,6 +35,7 @@ const amountOf = (t) => (t.part ?? t.amount);
 
 function ListView({ ledger, load, more }) {
   const { value: rows, error } = useLoaded(ledger, load);
+  const can = canSave(useStore());
   if (error) return <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>;
   if (!rows) return <Empty>One moment…</Empty>;
   const m = money(ledger.ccy);
@@ -45,14 +46,20 @@ function ListView({ ledger, load, more }) {
       <p>{rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.`
           : "No transactions here."}</p>
       {rows.length ? <TxTable ledger={ledger} rows={rows} /> : null}
-      <div className="bb-row">
-        {more.address ? (
+      <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
+      {more.sort && rows.length ? (
+        <div className="bb-row bb-actions">
+          <a className="bb-button bb-main" href={dashboardUrl(ledger, "To sort")} onClick={closeAll}>
+            {can ? "Sort them on To sort" : "See them on To sort"}
+          </a>
+        </div>
+      ) : more.address ? (
+        <div className="bb-row bb-actions">
           <a className="bb-button" href={dashboardUrl(ledger, "Transactions", more.address)} onClick={closeAll}>
             See them on the page Transactions
           </a>
-        ) : null}
-        <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
-      </div>
+        </div>
+      ) : null}
     </React.Fragment>
   );
 }
@@ -66,9 +73,10 @@ export function TxTable({ ledger, rows }) {
   const found = useStore().settings || DEFAULTS;
   const m = money(ledger.ccy);
   const spec = table([
-    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName },
-    { field: "name", headerName: "Name", minWidth: 140 },
-    { field: "categories", headerName: "Category", minWidth: 140, valueGetter: (v, t) => placeWords(t, found.name) },
+    { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName, phone: "plain" },
+    { field: "name", headerName: "Name", minWidth: 140, phone: "name", bank: true },
+    { field: "categories", headerName: "Category", minWidth: 140, valueGetter: (v, t) => placeWords(t, found.name),
+      phone: "plain" },
     { field: "amount", headerName: "Amount", align: "right", valueGetter: (v, t) => amountOf(t),
       valueFormatter: (v, t) => (t.kind === "moved" && t.part == null ? `${m.size(v)} moved` : m.cents(v)) },
   ], rows.slice(0, most), { open: (t) => () => openTx(rows, t.id) });
@@ -159,6 +167,21 @@ function TxView({ ledger, rows, index }) {
     viewDone();
     saved();
   };
+  const ways = (
+    <React.Fragment>
+      {rows.length > 1 ? (
+        <React.Fragment>
+          <button type="button" className="bb-button" disabled={index === 0}
+              onClick={turn(index - 1)}>Previous</button>
+          <button type="button" className="bb-button" disabled={index === rows.length - 1} onClick={turn(index + 1)}>
+            Next
+          </button>
+          <span className="bb-muted">{`${index + 1} of ${rows.length}`}</span>
+        </React.Fragment>
+      ) : null}
+      <Expert href={t.entry ? entryUrl(t.entry) : ""}>Open in the journal (accounting view)</Expert>
+    </React.Fragment>
+  );
   return (
     <React.Fragment>
       <Facts ledger={ledger} t={t} detail={detail} />
@@ -174,24 +197,13 @@ function TxView({ ledger, rows, index }) {
           <p>{detail.problem}</p>
         </div>
       ) : null}
-      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found} typed={typed} />
-          : null}
-      <div className="bb-row">
-        {rows.length > 1 ? (
-          <React.Fragment>
-            <button type="button" className="bb-button" disabled={index === 0}
-                onClick={turn(index - 1)}>Previous</button>
-            <button type="button" className="bb-button" disabled={index === rows.length - 1} onClick={turn(index + 1)}>
-              Next
-            </button>
-            <span className="bb-muted">{`${index + 1} of ${rows.length}`}</span>
-          </React.Fragment>
-        ) : null}
-        <Expert href={t.entry ? entryUrl(t.entry) : ""}>Open in the journal (accounting view)</Expert>
-      </div>
+      {asked && !detail.problem ? (
+        <Editor key={form} ledger={ledger} detail={detail} found={found} typed={typed} ways={ways} />
+      ) : <div className="bb-row">{ways}</div>}
     </React.Fragment>
   );
 }
+TxView.bankTitle = true;
 
 // What an entry says, without its place in the files: another entry above it can move that.
 const saysOf = ({ tx_id, file, line, ...detail }) => JSON.stringify(detail);
@@ -219,11 +231,15 @@ function Facts({ ledger, t, detail }) {
       <p className="bb-amount">{m.signed(detail.amount)}</p>
       <dl className="bb-facts">
         <dt>Date</dt><dd>{dateName(detail.date)}</dd>
-        <dt>Name</dt><dd>{nameIn(detail)}</dd>
-        {detail.payee && detail.narration ? <React.Fragment><dt>Note</dt><dd>{detail.narration}</dd></React.Fragment>
-            : null}
+        <dt>Name</dt><dd><BankText>{nameIn(detail)}</BankText></dd>
+        {detail.payee && detail.narration ? (
+          <React.Fragment><dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd></React.Fragment>
+        ) : null}
         <dt>{income ? "Paid into" : "Paid with"}</dt><dd>{side ? side.name : "Not known"}</dd>
-        <dt>What the bank wrote</dt><dd>{detail.bank_text || "Nothing: this one did not come from a bank"}</dd>
+        <dt>What the bank wrote</dt>
+        <dd>
+          {detail.bank_text ? <BankText>{detail.bank_text}</BankText> : "Not from a bank"}
+        </dd>
         <dt>{parts.length > 1 ? "Parts" : "Category"}</dt>
         <dd>
           {parts.length === 1 ? show(parts[0]) : (
@@ -325,13 +341,14 @@ const same = (a, b) => JSON.stringify([a.sentences, a.warnings]) === JSON.string
 // A save in its two steps, for every dialog that saves: look() asks bookbot what a change would do (stage), and save()
 // saves exactly what the person saw. When bookbot sees another change now, it shows that one, and the person decides
 // again. One request at a time. What goes wrong is said (error), and the fields of the dialog stay as they are.
-//   look({ action, input, first, said }): first is a step of its own that comes before ({ action, input }). said: more
-//   sentences to show. done(answer): after the save. refused(error): after a refusal.
+//   look({ action, input, first, said }): first is a step of its own that comes before ({ action, input }).
+//   said: more sentences to show. done(answer): after the save. refused(error): after a refusal.
 export function useSaving({ done, refused = null }) {
   const [stage, setStage] = React.useState(null);
   const [error, setError] = React.useState("");
   const [working, setWorking] = React.useState(false);
   const busy = React.useRef(false); // Set at once, before the page is drawn again: a double click is one request.
+  const spent = React.useRef(false); // The preview was used by a save that failed: the next one needs another preview.
   const once = async (work) => {
     if (busy.current) return;
     busy.current = true;
@@ -350,12 +367,14 @@ export function useSaving({ done, refused = null }) {
   const look = ({ action, input, first = null, said = [] }) => once(async () => {
     if (first) await preview(first.action, first.input); // It says now, and not after half of the work, when it fails.
     const seen = await preview(action, input);
+    spent.current = false;
     setStage({ action, input, first, said, seen });
   });
   const save = () => once(async () => {
     let { seen, first } = stage;
     const again = async () => {
       const next = await preview(stage.action, stage.input);
+      spent.current = false;
       const equal = same(next, seen);
       seen = next;
       if (!equal) {
@@ -366,17 +385,25 @@ export function useSaving({ done, refused = null }) {
     };
     if (first) {
       await saveNow(first.action, first.input);
-      first = null;
+      first = null; // It is done, and not done again when the next step fails.
       setStage({ ...stage, first });
       if (!(await again())) return;
-    }
+    } else if (spent.current && !(await again())) return;
+    const send = async () => {
+      try {
+        return await commit(seen.preview_id);
+      } catch (e) {
+        spent.current = !e.preview && e.code !== "busy";
+        throw e;
+      }
+    };
     let answer;
     try {
-      answer = await commit(seen.preview_id);
+      answer = await send();
     } catch (e) {
       if (!e.renewed) throw e; // Else the session is a new one, and it does not know the preview.
       if (!(await again())) return;
-      answer = await commit(seen.preview_id);
+      answer = await send();
     }
     await done(answer);
   });
@@ -397,23 +424,70 @@ function Warning({ text }) {
   return (
     <div className="bb-warn">
       <p><strong>You may already have this one</strong></p>
-      <p>{`${dateName(day)}: ${name}, ${size}. Save only when yours is another one.`}</p>
+      <p>
+        {`${dateName(day)}: `}<BankText>{name}</BankText>{`, ${size}. Save only when yours is another one.`}
+      </p>
     </div>
   );
 }
 
-// What a save will do, in the sentences of bookbot, with Save and Go back.
+// An entry in a sentence about an undo, as bookbot writes it: "Goes away: 2026-12-26 Corner Shop [Gifts 8.00 USD; Cash
+// -8.00 USD]". Here it is what a person would say: "Goes away: Corner Shop, Dec 26, 2026: $8.00 from Cash to Gifts."
+const ENTRY = new RegExp("^(Goes away|Comes back|This will change back|To this|The details of this will change back): "
+  + "(\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$", "s");
+const LEG = /^(.+) (-?\d+(?:\.\d{1,2})?) (\S+)$/;
+
+// The three parts of that sentence: { before, name, after }. null for any other sentence, and for an entry with an
+// amount that this cannot say (another currency on one side, a part of a cent): it shows as it is.
+export function entryWords(text) {
+  const [, what, day, waits, name, legs] = ENTRY.exec(text) || [];
+  if (!what) return null;
+  const rows = legs.split("; ").map((leg) => LEG.exec(leg)).map((x) => x && { cents: toCents(x[2]), ccy: x[3],
+      name: isUnsorted(x[1].split(" ")[0]) ? "Not sorted yet" : x[1] });
+  if (rows.some((r) => !r || !r.cents || r.ccy !== rows[0].ccy)) return null;
+  const m = money(rows[0].ccy);
+  const [from, to] = [rows.filter((r) => r.cents < 0), rows.filter((r) => r.cents > 0)];
+  const all = (side) => side.map((r) => `${r.name} ${m.size(r.cents)}`).join(", ");
+  const total = (side) => m.size(side.reduce((s, r) => s + r.cents, 0));
+  const moved = !from.length || !to.length ? "" : from.length === 1
+    ? `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : `${all(to)}`}`
+    : to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  if (!moved) return null;
+  return { before: `${what}: `, name, after: `, ${dateName(day)}: ${moved}.${waits ? " It waits for you." : ""}` };
+}
+
+// A sentence of bookbot, with each text of the bank in it marked as one. names: the texts that can be in it.
+function Sentence({ text, names }) {
+  const words = entryWords(text);
+  if (words) return <React.Fragment>{words.before}<BankText>{words.name}</BankText>{words.after}</React.Fragment>;
+  const name = names.filter((n) => n && text.includes(n)).sort((a, b) => b.length - a.length)[0];
+  if (!name) return text;
+  const at = text.indexOf(name);
+  return (
+    <React.Fragment>
+      {text.slice(0, at)}<BankText>{name}</BankText><Sentence text={text.slice(at + name.length)} names={names} />
+    </React.Fragment>
+  );
+}
+
+// What a save will do, in the sentences of bookbot, with Save and Go back. names: the texts of the bank in them.
 export function LookOver({ saving, title = "This will change", save = "Save", back = "Go back",
-    onBack = saving.back }) {
+    onBack = saving.back, names = [] }) {
   const store = useStore();
   const { stage, error, working } = saving;
+  const top = React.useRef(null);
+  React.useEffect(() => { // The form that was here can be a long one: what it became is in view.
+    if (top.current && top.current.scrollIntoView) top.current.scrollIntoView({ block: "nearest" });
+  }, []);
   return (
     <div className="bb-box">
-      <h3>{title}</h3>
-      <ul>{[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}>{s}</li>)}</ul>
+      <h3 ref={top}>{title}</h3>
+      <ul>
+        {[...stage.seen.sentences, ...stage.said].map((s, i) => <li key={i}><Sentence text={s} names={names} /></li>)}
+      </ul>
       {stage.seen.warnings.map((w, i) => <Warning key={i} text={w} />)}
       <Problem text={error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         {canSave(store) ? (
           <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={saving.save}>
             {save}
@@ -426,8 +500,9 @@ export function LookOver({ saving, title = "This will change", save = "Save", ba
 }
 
 // typed: a ref that says if the form has a change or a preview that is not saved. The entry can change under the form
-// (detail): then what is typed stays, and the plan is what the form says against the entry as it is now.
-function Editor({ ledger, detail, found, typed }) {
+// (detail): then what is typed stays, and the plan is what the form says against the entry as it is now. ways: the
+// buttons to the other entries of the list, while nothing is changed here.
+function Editor({ ledger, detail, found, typed, ways }) {
   const store = useStore();
   const others = otherParts(detail);
   const total = Math.abs(toCents(detail.amount) || 0);
@@ -468,7 +543,7 @@ function Editor({ ledger, detail, found, typed }) {
     || JSON.stringify(rows) !== JSON.stringify(first.rows);
   typed.current = touched || !!saving.stage;
   useUnsaved(touched);
-  if (!canSave(store) && !touched) return null;
+  if (!canSave(store) && !touched) return <div className="bb-row">{ways}</div>;
 
   const names = new Map(made.map((c) => [c.account, c.name]));
   const nameOf = (account) => names.get(account) || found.name(account);
@@ -486,7 +561,7 @@ function Editor({ ledger, detail, found, typed }) {
     const wanted = made.filter((c) => (parts || [{ category }]).some((p) => p.category === c.account));
     return saving.look({ action: "plan.apply", input, ...groupStep(found, wanted) });
   };
-  if (saving.stage) return <LookOver saving={saving} />;
+  if (saving.stage) return <LookOver saving={saving} names={[detail.payee, detail.narration, detail.bank_text]} />;
 
   const split = () => {
     const last = lastSplit(detail.bank_text || detail.payee)
@@ -521,6 +596,7 @@ function Editor({ ledger, detail, found, typed }) {
           )}
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={split}>Split bill</button>
+            {touched ? null : ways}
           </div>
         </React.Fragment>
       )}
@@ -532,7 +608,9 @@ function Editor({ ledger, detail, found, typed }) {
           </label>
           {always ? (
             <div role="group" aria-label="Which card">
-              <p className="bb-muted">{`New lines that say “${detail.bank_text}” will go to ${nameOf(category)}.`}</p>
+              <p className="bb-muted">
+                New lines that say “<BankText>{detail.bank_text}</BankText>{`” will go to ${nameOf(category)}.`}
+              </p>
               <label className="bb-check">
                 <input type="radio" name="bb-where" checked={!onlyHere} onChange={() => setOnlyHere(false)} />
                 <span>On any card</span>
@@ -549,7 +627,8 @@ function Editor({ ledger, detail, found, typed }) {
         </div>
       ) : null}
       <Problem text={saving.error} />
-      <div className="bb-row">
+      {rows && !touched ? <div className="bb-row">{ways}</div> : null}
+      <div className="bb-row bb-actions">
         {canSave(store) ? (
           <button type="button" className="bb-button bb-main" disabled={!input || !!why} aria-disabled={saving.working}
                   onClick={look}>

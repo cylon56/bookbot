@@ -52,8 +52,8 @@ const chart = panel({
     const t = monthTotals(rows, months, settings.taxes);
     const rate = months.map((x) => (t[x].income > 0 ? Math.round((1000 * (t[x].income - t[x].expenses)) / t[x].income) / 10 : null));
     return {
-      grid: { left: 8, right: 8, top: 40, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, textStyle: { fontSize: 15 } },
       xAxis: { type: "category", data: months.map(monthShort), axisLabel: AXIS },
       yAxis: [
@@ -76,7 +76,7 @@ const sources = panel({
   title: "Income by source, last 12 months",
   kind: "chart",
   width: "50%",
-  height: "590px",
+  height: "440px",
   load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
@@ -94,8 +94,8 @@ const sources = panel({
       ...(rest > 0 ? [{ name: "Other", value: rest, itemStyle: { color: MUTED } }] : [])];
     return {
       tooltip: { trigger: "item", valueFormatter: m.short, textStyle: { fontSize: 15 } },
-      legend: { type: "scroll", orient: "vertical", right: 0, top: "middle", textStyle: AXIS, width: "45%" },
-      series: [{ type: "pie", radius: ["45%", "75%"], center: ["28%", "50%"], label: { show: false }, data }],
+      names: true,
+      series: [{ type: "pie", radius: ["50%", "85%"], center: ["50%", "50%"], label: { show: false }, data }],
     };
   },
 });
@@ -116,7 +116,8 @@ const byMonth = panel({
       { field: "income", headerName: "Income", align: "right", valueFormatter: (v) => m.short(v) },
       { field: "spending", headerName: `Expenses (${taxWords(settings.taxes).toLowerCase()})`, align: "right",
           valueFormatter: (v) => m.short(v) },
-      { field: "saved", headerName: "Saved after taxes", align: "right", valueFormatter: (v) => m.short(v), color },
+      { field: "saved", headerName: "Saved after taxes", align: "right", valueFormatter: (v) => m.short(v), color,
+        phone: "amount" },
       { field: "rate", headerName: "Rate", align: "right", valueFormatter: (v) => (v == null ? "–" : pct(v)), color },
     ], months.map((x) => {
       const { income, expenses, spending } = t[x];

@@ -52,6 +52,8 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
   const [at, setAt] = React.useState(0);
   const [adding, setAdding] = React.useState(false);
   const button = React.useRef(null);
+  const list = React.useRef(null);
+  const before = React.useRef(null); // Where the dialog was scrolled to when the list opened.
   const id = React.useId();
   const wanted = plain(text).split(/\s+/).filter(Boolean);
   const fits = (c) => wanted.every((w) => plain(`${c.name} ${leaf(c.account)}`).includes(w));
@@ -65,10 +67,37 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
   const options = sections.flatMap((s) => s.options);
   const place = Math.min(at, options.length - 1);
 
+  const shelf = React.useRef(null);
+  React.useEffect(() => { // The part of the list that shows ends with a whole name, and not in the middle of one.
+    const box = shelf.current;
+    if (!box || !box.querySelectorAll) return;
+    box.style.maxHeight = "";
+    const ends = [...box.querySelectorAll(".bb-option")].map((e) => e.offsetTop + e.offsetHeight - box.offsetTop)
+      .filter((y) => y <= box.clientHeight);
+    if (box.scrollHeight > box.clientHeight && ends.length) box.style.maxHeight = `${ends[ends.length - 1] + 1}px`;
+  }, [open, adding, text]);
+
   React.useEffect(() => { // The arrow keys can leave the part of the list that shows.
     const option = open && typeof document !== "undefined" ? document.getElementById(`${id}-${place}`) : null;
     if (option && option.scrollIntoView) option.scrollIntoView({ block: "nearest" });
   }, [open, place]);
+
+  // The open list can be taller than what is left of the dialog: then the picker goes to the top of it, and all of the
+  // list is in view. After it closes, what the person saw before is there again.
+  const scroller = () => (button.current && button.current.closest
+    ? button.current.closest(".bb-dialog-scroll") : null);
+  React.useEffect(() => {
+    const box = scroller();
+    if (open) {
+      if (box && before.current === null) before.current = box.scrollTop;
+      const el = list.current;
+      const low = box && el && el.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom - 84; // The foot.
+      if (low) el.closest(".bb-picker").scrollIntoView({ block: "start" });
+    } else if (before.current !== null) {
+      if (box) box.scrollTop = before.current;
+      before.current = null;
+    }
+  }, [open, adding]);
 
   const close = () => {
     setOpen(false);
@@ -98,7 +127,7 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
   };
   let number = -1;
   return (
-    <div className="bb-pick" onKeyDown={escape}>
+    <div className="bb-pick bb-picker" onKeyDown={escape}>
       <div className="bb-label">
         <span id={`${id}-label`}>{label}</span>
         <button type="button" className="bb-button" ref={button} aria-expanded={open}
@@ -115,12 +144,13 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
         </div>
       ) : null}
       {open && !adding ? (
-        <div className="bb-pick">
+        <div className="bb-pick" ref={list}>
           <input className="bb-field" autoFocus role="combobox" aria-expanded="true" aria-autocomplete="list"
                  aria-controls={`${id}-list`} aria-activedescendant={options[place] ? `${id}-${place}` : undefined}
                  aria-label="Search the categories" placeholder="Search" value={text} onKeyDown={keys}
                  onChange={(e) => { setText(e.target.value); setAt(0); }} />
-          <div className="bb-options" role="listbox" id={`${id}-list`} aria-label="Categories">
+          <div className="bb-options" role="listbox" id={`${id}-list`} aria-label="Categories"
+               ref={shelf}>
             {sections.map((s) => (
               <div role="group" aria-label={s.title} key={s.title}>
                 <div className="bb-options-title">
@@ -142,12 +172,17 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
           </div>
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={() => setAdding(true)}>+ New category</button>
+            {options.length > 4 ? (
+              <span className="bb-muted">{`${options.length} categories: scroll the list, or search.`}</span>
+            ) : null}
           </div>
         </div>
       ) : null}
       {open && adding ? (
-        <NewCategory start={text} all={all} found={found} income={income} refund={refund} choose={choose}
-                     add={(c) => { onMade(c); choose(c.account); }} stop={close} />
+        <div ref={list}>
+          <NewCategory start={text} all={all} found={found} income={income} refund={refund} choose={choose}
+                       add={(c) => { onMade(c); choose(c.account); }} stop={close} />
+        </div>
       ) : null}
     </div>
   );
@@ -198,27 +233,40 @@ function NewCategory({ start, all, found, income, refund, choose, add, stop }) {
 
 // ---- Split bill ----
 
+// A field for an amount, inside its label, with the sign of the currency before it.
+export const Amount = ({ sign = "", value, set, wrong, example = undefined }) => (
+  <span className="bb-money">
+    {sign ? <span aria-hidden="true">{sign}</span> : null}
+    <input className="bb-field" inputMode="decimal" autoComplete="off" placeholder={example} value={value}
+           aria-invalid={wrong} onChange={(e) => set(e.target.value)} />
+  </span>
+);
+
 // what: the word for the size of a part. The parts of many lines at once are percents (to-sort.tsx).
 export function SplitEditor({ rows, setRows, total, m, title, stop, pick, what = "Amount" }) {
   const [current, setCurrent] = React.useState(0);
+  const top = React.useRef(null);
+  React.useEffect(() => { // The parts are what the person works on now: in a dialog they come into view as a whole.
+    const el = top.current;
+    const fresh = rows.every((r) => !r.touched); // Not a split of before, that shows with the rest of the entry.
+    if (fresh && el && el.closest && el.closest(".bb-dialog-scroll")) el.scrollIntoView({ block: "start" });
+  }, []);
   const cents = rowCents(rows, total);
   const left = leftOf(rows, total);
   const set = (i, values) => setRows(rows.map((r, k) => (k === i ? { ...r, ...values } : r)));
   const add = () => setRows([...rows, { category: "", text: "", touched: false }]);
   const drop = (i) => setRows(rows.filter((r, k) => k !== i));
   return (
-    <fieldset className="bb-box">
+    <fieldset className="bb-box" ref={top}>
       <legend>{title}</legend>
       {rows.map((r, i) => (
-        <div key={i} className="bb-box" onFocus={() => setCurrent(i)}>
+        <div key={i} className="bb-box bb-part" onFocus={() => setCurrent(i)}>
           <Picker label={`Part ${i + 1}`} value={r.category} onChange={(category) => set(i, { category })} {...pick} />
           <div className="bb-row">
             <label className="bb-label bb-grow">
               <span>{`${what} of part ${i + 1}`}</span>
-              <input className="bb-field" inputMode="decimal" autoComplete="off"
-                     value={r.touched ? r.text : cents[i] ? centsText(cents[i]) : ""}
-                     aria-invalid={cents[i] === null}
-                     onChange={(e) => set(i, { text: e.target.value, touched: true })} />
+              <Amount sign={m.sign} value={r.touched ? r.text : cents[i] ? centsText(cents[i]) : ""}
+                      wrong={cents[i] === null} set={(text) => set(i, { text, touched: true })} />
             </label>
             {rows.length > 2 ? (
               <button type="button" className="bb-button" aria-label={`Take part ${i + 1} away`}
@@ -260,11 +308,9 @@ export function CashQuestion({ value, onChange, notCash, children = null }) {
             {text}
           </button>
         ))}
-      </div>
-      {value === "spent" ? children : null}
-      <div className="bb-row">
         <button type="button" className="bb-button" onClick={notCash}>This was not cash</button>
       </div>
+      {value === "spent" ? children : null}
     </fieldset>
   );
 }

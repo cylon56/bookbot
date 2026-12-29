@@ -470,7 +470,7 @@ def find_git(*avoid: Path | str, system: str | None = None, environ: Mapping[str
         folders = [Path(p.strip().strip('"')) for p in env.get("PATH", "").split(";") if p.strip().strip('"')]
         folders += [Path(env[name.upper()], *parts) for name, parts in WINDOWS_GIT if env.get(name.upper())]
     else:
-        folders = [Path(p) for p in environ.get("PATH", os.defpath).split(":") if p]
+        folders = [Path(p) for p in environ.get("PATH", os.defpath).split(os.pathsep) if p]
     here = _plain_path(Path("."))
     never = [_plain_path(p) for a in avoid for p in (Path(a), *_books_above(Path(os.path.abspath(a))))]
 
@@ -492,10 +492,10 @@ def find_git(*avoid: Path | str, system: str | None = None, environ: Mapping[str
         if not folder.is_absolute() or _plain_path(folder) == here:
             continue
         with contextlib.suppress(OSError):
-            if (system or sys.platform) == "win32":
-                found = str(folder / "git.exe") if (folder / "git.exe").is_file() else None
-            else:
-                found = shutil.which("git", path=str(folder))
+            # Not shutil.which: on Windows it looks in the current folder too.
+            windows = (system or sys.platform) == "win32"
+            program = folder / ("git.exe" if windows else "git")
+            found = str(program) if program.is_file() and (windows or os.access(program, os.X_OK)) else None
             if found and not refused(folder) and not refused(Path(found)) and not in_here(Path(found)):
                 return found
     return None

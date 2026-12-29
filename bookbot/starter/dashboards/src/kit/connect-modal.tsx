@@ -7,6 +7,8 @@ import { openView, say, useUnsaved, viewDone } from "./dialog";
 import { dateName } from "./dates";
 import { money, plural } from "./format";
 import { centsText, parseCents } from "./money";
+import { Amount } from "./category-picker";
+import { BankText } from "./panel";
 import { LookOver, Problem, useSaving } from "./tx-modal";
 
 const KINDS = [["checking", "Checking account"], ["savings", "Savings account"], ["card", "Credit card"],
@@ -24,12 +26,14 @@ export const firstName = (text) => String(text).replace(/[^\p{L}\p{N} .,'&()+/-]
   .slice(0, 60);
 
 // The answer of bookbot (an offer) as a row of the form. The amount of a card is what is owed, so it has no minus.
+// given: the amount comes from what the bank says today, less its lines since the first day.
 export function rowOf(offer) {
   const cents = offer.balance === "" ? null : parseCents(offer.balance.replace("-", ""));
   const less = offer.balance.startsWith("-");
   const own = owes(offer.kind);
   return { ref: offer.ref, bank: offer.bank, title: offer.name, on: offer.wanted && !offer.problem,
            problem: offer.problem, kind: offer.kind, account: offer.account, name: firstName(offer.name),
+           given: cents !== null,
            amount: cents === null ? "" : `${less !== own && cents ? "-" : ""}${centsText(cents)}` };
 }
 
@@ -80,7 +84,7 @@ function Connect({ ledger, step, start }) {
     <div className="bb-box">
       <Problem text={error} />
       <p>If you gave your token already, it is not needed again. You go on from here.</p>
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button type="button" className="bb-button bb-main" onClick={() => ask()}>Try again</button>
         <button type="button" className="bb-button" onClick={() => setStage("token")}>I have a new token</button>
       </div>
@@ -131,7 +135,7 @@ function Token({ step, done }) {
                onChange={(e) => setToken(e.target.value)} />
       </label>
       <Problem text={error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button type="button" className="bb-button bb-main" disabled={!token.trim()} aria-disabled={working}
                 onClick={send}>
           {working ? "One moment…" : "Connect"}
@@ -142,10 +146,30 @@ function Token({ step, done }) {
   );
 }
 
+// True while the form goes on below the row of its buttons (a ref), where nobody sees it.
+function useMoreBelow(row) {
+  const [more, setMore] = React.useState(false);
+  React.useEffect(() => { // After each change of the form: it can be longer or shorter now.
+    const box = row.current && row.current.closest ? row.current.closest(".bb-dialog-scroll") : null;
+    if (!box || typeof window === "undefined") return undefined;
+    const look = () => setMore(box.scrollHeight - box.scrollTop - box.clientHeight > 8);
+    look();
+    box.addEventListener("scroll", look);
+    window.addEventListener("resize", look);
+    return () => {
+      box.removeEventListener("scroll", look);
+      window.removeEventListener("resize", look);
+    };
+  });
+  return more;
+}
+
 function Accounts({ ledger, step, offer, again }) {
   const found = useStore().settings;
   const [rows, setRows] = React.useState(() => offer.accounts.map(rowOf));
   const [touched, setTouched] = React.useState(false);
+  const foot = React.useRef(null);
+  const more = useMoreBelow(foot);
   const saving = useSaving({ done: (saved) => {
     say("Your bank is connected. bookbot looks at its first lines now.", saved.commit && step ? saved.commit : "");
     viewDone();
@@ -159,11 +183,15 @@ function Accounts({ ledger, step, offer, again }) {
           {`${step ? "Your bank is connected. " : ""}It shows no account that is new. If you added one at SimpleFIN `
             + "just now, ask again."}
         </p>
-        <div className="bb-row"><button type="button" className="bb-button" onClick={again}>Ask again</button></div>
+        <div className="bb-row bb-actions">
+          <button type="button" className="bb-button" onClick={again}>Ask again</button>
+        </div>
       </div>
     );
   }
-  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  if (saving.stage) {
+    return <LookOver saving={saving} title="This is what bookbot saves" names={rows.map((r) => r.name.trim())} />;
+  }
   const m = money(ledger.ccy);
   const used = new Set(offer.choices.filter((c) => !c.empty).map((c) => c.account));
   const change = (ref, values) => {
@@ -185,11 +213,12 @@ function Accounts({ ledger, step, offer, again }) {
       ))}
       {why ? <p className="bb-muted" role="status">{why}</p> : null}
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className={more ? "bb-row bb-actions bb-more" : "bb-row bb-actions"} ref={foot}>
         <button type="button" className="bb-button bb-main" disabled={!!why} aria-disabled={saving.working}
                 onClick={look}>
           Look it over
         </button>
+        <span className="bb-cue" aria-hidden="true">Scroll down for more ↓</span>
       </div>
     </div>
   );
@@ -202,7 +231,7 @@ function Account({ row, m, day, choices, used, change }) {
     <label className="bb-check">
       <input type="checkbox" checked={row.on} disabled={!!row.problem}
              onChange={(e) => change({ on: e.target.checked })} />
-      <span>{`${row.title}${row.bank ? `, ${row.bank}` : ""}`}</span>
+      <span><BankText>{`${row.title}${row.bank ? `, ${row.bank}` : ""}`}</BankText></span>
     </label>
   );
   if (row.problem) {
@@ -244,10 +273,12 @@ function Account({ row, m, day, choices, used, change }) {
               : `On ${dateName(day)} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
           </p>
           <label className="bb-label">
-            <span>{owed ? "What you owed" : "What you had"}</span>
-            <input className="bb-field" inputMode="decimal" autoComplete="off" value={row.amount}
-                   aria-invalid={!!row.amount.trim() && cents === null}
-                   onChange={(e) => change({ amount: e.target.value })} />
+            <span>
+              {row.given ? `Starting balance from your bank (${dateName(day)}): change it if needed, or leave as is`
+                : `Starting balance on ${dateName(day)}`}
+            </span>
+            <Amount sign={m.sign} value={row.amount} wrong={!!row.amount.trim() && cents === null}
+                    set={(amount) => change({ amount })} />
           </label>
         </React.Fragment>
       )}

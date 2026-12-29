@@ -6,10 +6,10 @@ import { openView, say, useUnsaved, viewDone } from "./dialog";
 import { dateName, today } from "./dates";
 import { money } from "./format";
 import { centsText, parseCents, splitParts, splitProblem } from "./money";
-import { Picker, SplitEditor } from "./category-picker";
+import { Amount, Picker, SplitEditor } from "./category-picker";
 import { groupStep, keepSplit, lastSplit, LookOver, Problem, useSaving } from "./tx-modal";
 
-export const openCash = () => openView("Add cash", AddCash);
+export const openCash = () => openView("Add cash you spent", AddCash);
 export const openWallet = () => openView("Cash in your wallet", CountWallet);
 
 // A name of this one payment: the same request, sent again after a bad connection, adds nothing the second time.
@@ -31,9 +31,9 @@ export function cashPlan({ cents, where, category, parts, when, key, made, walle
 function Submit({ saving, ready, look }) {
   const store = useStore();
   return (
-    <div>
+    <React.Fragment>
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         {canSave(store) ? (
           <button type="button" className="bb-button bb-main" disabled={!ready} aria-disabled={saving.working}
                   onClick={look}>
@@ -43,7 +43,7 @@ function Submit({ saving, ready, look }) {
           <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>
         )}
       </div>
-    </div>
+    </React.Fragment>
   );
 }
 
@@ -96,10 +96,10 @@ function AddCash({ ledger }) {
   };
   return (
     <div className="bb-box">
+      <p>Record cash you spent from your wallet or pocket.</p>
       <label className="bb-label">
         <span>How much</span>
-        <input className="bb-field" inputMode="decimal" autoComplete="off" placeholder="12.50" value={amount}
-               aria-invalid={!!amount && !cents} onChange={(e) => setAmount(e.target.value)} />
+        <Amount sign={m.sign} example="12.50" value={amount} wrong={!!amount && !cents} set={setAmount} />
       </label>
       <label className="bb-label">
         <span>Where</span>
@@ -121,14 +121,14 @@ function AddCash({ ledger }) {
         <span>When</span>
         <input className="bb-field" type="date" value={when} onChange={(e) => setWhen(e.target.value)} />
       </label>
-      {why ? <p className="bb-muted">{why}</p> : null}
+      {why ? <p className="bb-muted" role="status">{why}</p> : null}
       <Submit saving={saving} ready={!!ready} look={look} />
     </div>
   );
 }
 
 // The wallet as it was counted: bookbot books the difference as cash that nobody remembers. No older entry changes.
-function CountWallet() {
+function CountWallet({ ledger }) {
   const found = useStore().settings;
   const [amount, setAmount] = React.useState("");
   const saving = useSaving({ done: (saved) => {
@@ -146,8 +146,8 @@ function CountWallet() {
     <div className="bb-box">
       <label className="bb-label">
         <span>How much do you have now?</span>
-        <input className="bb-field" inputMode="decimal" autoComplete="off" placeholder="25.00" value={amount}
-               aria-invalid={!!amount && cents === null} onChange={(e) => setAmount(e.target.value)} />
+        <Amount sign={money(ledger.ccy).sign} example="25.00" value={amount} wrong={!!amount && cents === null}
+                set={setAmount} />
       </label>
       <p className="bb-muted">
         {`Count the cash in your wallet, today, ${dateName(today())}. The difference to your books goes to `

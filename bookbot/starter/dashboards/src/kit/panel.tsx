@@ -2,7 +2,7 @@
 // chart. Each text of the books is text of React here: nothing makes markup or a style of it.
 import React from "react";
 import { EChartsPanel } from "fava-dashboards";
-import { AXIS, BORDER, INK, MUTED, SPLIT_LINE, inColor, installStyle } from "./theme";
+import { AXIS, BORDER, INK, MUTED, SPLIT_LINE, inColor, installStyle, onColor } from "./theme";
 import { DEFAULTS, useLoaded } from "./store";
 import { DialogHost } from "./dialog";
 import { applySimpleView, useSimple } from "./simple-view";
@@ -67,12 +67,46 @@ export function unless(inside, guard) {
 }
 
 function Content({ kind, value, title }) {
-  if (kind === "chart") {
-    return (
-      <div className="bb-full" role="img" aria-label={title}><EChartsPanel spec={value} /></div>
-    );
-  }
+  if (kind === "chart") return <Chart value={value} title={title} />;
   return kind === "table" ? <Table {...value} /> : value;
+}
+
+// The names and the colors of a chart that asks for them (`names: true`, no option of ECharts). They are text of the
+// page and not of the canvas: so they go on as many lines as the width needs, they meet neither an axis nor a ring, and
+// no name is cut.
+export function legendOf({ names, series }) {
+  const list = names ? series.flatMap((s) => (s.type === "pie" ? s.data : [s])) : [];
+  return list.map((x) => ({ name: x.name, color: x.itemStyle.color }));
+}
+
+function Chart({ value, title }) {
+  const spec = React.useMemo(() => Object.fromEntries(Object.entries(value).filter(([k]) => k !== "names")), [value]);
+  const names = legendOf(value);
+  return (
+    <div className="bb-chart">
+      {names.length ? (
+        <ul className="bb-legend" aria-label="What each color is">
+          {names.map((s) => (
+            <li key={s.name}><span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />{s.name}</li>
+          ))}
+        </ul>
+      ) : null}
+      <div role="img" aria-label={title}><EChartsPanel spec={spec} /></div>
+    </div>
+  );
+}
+
+// True while the window is at most this wide: a phone, or a large zoom.
+export const PHONE = 640;
+export function useNarrow(width = PHONE) {
+  const media = React.useMemo(() => (typeof window === "undefined" || !window.matchMedia ? null
+    : window.matchMedia(`(max-width: ${width}px)`)), [width]);
+  const subscribe = React.useCallback((listener) => {
+    if (!media || !media.addEventListener) return () => {};
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [media]);
+  return React.useSyncExternalStore(subscribe, () => !!media && media.matches);
 }
 
 // ---- Cards ----
@@ -105,28 +139,40 @@ export const Note = ({ children }) => <p className="bb-note">{children}</p>;
 
 // ---- Tables ----
 
+// A text that the bank wrote: a store, a note. The mark is for the browser suite: it looks for accounting words in what
+// bookbot says, and not in the names of stores. It is on the text alone: never on a button, a group or a field.
+export const BankText = ({ children }) => <span data-bank-text="1">{children}</span>;
+
 // The content of a table panel: { columns, rows, message }. A column is { field, headerName, align, minWidth,
-// valueGetter(value, row), valueFormatter(value, row), color(row, value), open(row) }. open gives the function that a
-// press on the row runs: its first column is a button then, for the keyboard. Each row gets its place in the list as
-// its id: two postings of one transaction (a split receipt) are two rows.
+// valueGetter(value, row), valueFormatter(value, row), color(row, value), bank, phone }. bank: its text is one that the
+// bank wrote. open gives the function that a press on the row runs: its first column is a button then, for the
+// keyboard. Each row gets its place in the list as its id: two postings of one transaction (a split receipt) are two
+// rows.
+//
+// On a phone a row has two cells: the name on the left with the other values below it, and the amount on the right.
+// phone: "name" (else the first column), "amount" (else the last one on the right), or "plain" for a value that needs
+// no name of its column (a day, a category).
 export const table = (columns, rows, { message = "No entries yet.", open = null } = {}) =>
   ({ columns, rows: rows.map((r, i) => ({ ...r, id: i })), message, open });
 
 export const emptyTable = (message = "No entries yet.") => table([], [], { message });
 
 export function Table({ columns, rows, message, open, caption = "" }) {
+  const narrow = useNarrow();
   if (!rows.length) return <Empty>{message}</Empty>;
   const cls = (c) => (c.align === "right" ? "bb-num" : undefined);
-  const wide = ({ minWidth }) => ({ minWidth });
+  const wide = ({ minWidth }) => (narrow ? {} : { minWidth });
   // A press beside the button of a row: the button gets the focus first, so the dialog gives it back to this row.
   const pressRow = (act) => (e) => {
     e?.currentTarget?.querySelector?.("[data-opener]")?.focus();
     act();
   };
-  const cell = (c, row, i) => {
-    const value = c.valueGetter ? c.valueGetter(row[c.field], row) : row[c.field];
-    const text = c.valueFormatter ? c.valueFormatter(value, row) : value;
-    const act = i === 0 && open ? open(row) : null;
+  const valueOf = (c, row) => (c.valueGetter ? c.valueGetter(row[c.field], row) : row[c.field]);
+  const textOf = (c, row) => (c.valueFormatter ? c.valueFormatter(valueOf(c, row), row) : valueOf(c, row));
+  const cell = (c, row, button) => {
+    const value = valueOf(c, row);
+    const text = c.bank ? <BankText>{textOf(c, row)}</BankText> : textOf(c, row);
+    const act = button && open ? open(row) : null;
     const color = c.color ? c.color(row, value) : "";
     if (act) {
       return (
@@ -138,12 +184,22 @@ export function Table({ columns, rows, message, open, caption = "" }) {
     }
     return color ? <span style={inColor(color)}>{text}</span> : text;
   };
+  const name = columns.find((c) => c.phone === "name") || columns[0];
+  const amount = columns.find((c) => c.phone === "amount") || columns.filter((c) => c.align === "right").pop();
+  const under = columns.filter((c) => c !== name && c !== amount);
+  const shown = !narrow ? columns : amount ? [name, amount] : [name];
+  const below = (row) => under.filter((c) => textOf(c, row)).map((c, i) => (
+    <React.Fragment key={c.field}>
+      {i ? " · " : ""}{c.phone === "plain" ? "" : `${c.headerName}: `}{cell(c, row, false)}
+    </React.Fragment>
+  ));
   return (
-    <div className="bb-scroll">
-      <table className="bb-table">
+    // A table can be wider than its place. With no button in it, the box takes the focus, and the arrow keys move it.
+    <div className="bb-scroll" {...(open ? {} : { tabIndex: 0, role: "group", "aria-label": caption || "Table" })}>
+      <table className={narrow ? "bb-table bb-phone" : "bb-table"}>
         {caption ? <caption className="bb-muted">{caption}</caption> : null}
         <thead>
-          <tr>{columns.map((c) => <th key={c.field} scope="col" className={cls(c)}
+          <tr>{shown.map((c) => <th key={c.field} scope="col" className={cls(c)}
               style={wide(c)}>{c.headerName}</th>)}</tr>
         </thead>
         <tbody>
@@ -151,7 +207,12 @@ export function Table({ columns, rows, message, open, caption = "" }) {
             const act = open ? open(row) : null;
             return (
               <tr key={row.id} className={act ? "bb-press" : undefined} onClick={act ? pressRow(act) : undefined}>
-                {columns.map((c, i) => <td key={c.field} className={cls(c)}>{cell(c, row, i)}</td>)}
+                {shown.map((c, i) => (
+                  <td key={c.field} className={cls(c)}>
+                    {cell(c, row, i === 0)}
+                    {narrow && i === 0 && under.length ? <span className="bb-under">{below(row)}</span> : null}
+                  </td>
+                ))}
               </tr>
             );
           })}
@@ -166,8 +227,8 @@ export function Table({ columns, rows, message, open, caption = "" }) {
 // The common parts of a chart with a category axis of months (x) and amounts (y).
 export function monthChart({ months, labels, series, axis, tooltip, legend = true, extra = {} }) {
   return {
-    grid: { left: 8, right: 16, top: legend ? 40 : 12, bottom: 8, containLabel: true },
-    legend: legend ? { type: "scroll", top: 0, textStyle: AXIS } : undefined,
+    grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
+    names: legend,
     tooltip: { trigger: "axis", valueFormatter: tooltip, textStyle: { fontSize: 15 } },
     xAxis: { type: "category", data: labels || months, axisLabel: AXIS, axisLine: { lineStyle: { color: BORDER } } },
     yAxis: { type: "value", axisLabel: { ...AXIS, formatter: axis }, splitLine: SPLIT_LINE },

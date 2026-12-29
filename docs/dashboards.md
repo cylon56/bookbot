@@ -127,11 +127,11 @@ automation: {morning_check: false, time: "07:00", update_check: false}
 | Page | What it shows |
 |---|---|
 | Overview | This month: what came in, what went out, what is left, and how many lines wait for you. Each month of the last 12, spending this month by category against a usual month, and the largest expenses. |
-| Money flow | Where the money of a month or a year came from, and where it went, as one picture. "Show as a list" gives the same numbers as a table. |
+| Money flow | Where the money of a month or a year came from, and where it went, as one picture. "Show as a list" gives the same numbers as a table. A narrow window shows what came in as rows, and a picture of where it went. |
 | Transactions | All transactions, with a search and filters: category, account, store, days, money in or out, waiting, and split bills. The newest or the largest first. The filters are in the address, so a bookmark and the Back button work. |
 | To sort | The lines that wait for a decision, by store: a transaction with the flag `!`, or a line on an `Uncategorized` account. You sort many of them and save one time. |
 | Accounts | Your bank accounts and cash, and your cards and loans, with your names and in your order (`accounts` in the settings), and the date of the last entry of each. The cash in your wallet, your net worth, and cash and what you owe by month. These lists have the accounts that hold only the operating currency. |
-| More charts | Net worth: assets, liabilities and net worth by month, and each account now and 12 months ago. Spending: by category and month, this year against the same months of last year, and the largest expenses. Income and expenses: by month, with the savings rate, and income by source. |
+| More charts | Net worth: what you own, what you owe and your net worth by month, and each account now and 12 months ago. Spending: by category and month, this year against the same months of last year, and the largest expenses. Income and expenses: by month, with the savings rate, and income by source. |
 
 A press on a card, a bar, a part of the picture or a row opens a dialog in the page, with the transactions behind the
 number. A press on one of them shows it: the day, the name, the amount, what paid it, what the bank wrote, and the
@@ -184,7 +184,9 @@ most lines comes first. For a whole store, or for each line of it:
 - **Payment to my card** and **Between my own accounts.** Money that stays with you is no spending. Choose the other
   account. The page looks there for the same amount the other way, at most 10 days apart, and says when it is not there.
   Both sides meet in a transfer account (`Assets:Transfers:...`). A new one is opened when you have none for this.
+  "Payment to my card" is not there for money that came in at a bank: such a line pays no card.
 - **Cash from the bank.** The page asks what happened to it: "In my wallet", "Spent on one thing" or "I don't remember".
+  "This was not cash" brings the category, Split and the two buttons above for such a line.
 
 "Accept these suggestions" fills in the stores that bookbot knows well: at least 3 earlier lines, all in one category,
 and not one of `mixed_stores`. It saves nothing.
@@ -197,9 +199,9 @@ so, and keeps your other choices.
 
 ### Cash and accounts
 
-- **+ Add cash** asks how much, where, what for and when. You can split it. When the books have an entry with the same
-  amount, at most 3 days apart, the page shows it, and you decide. When a withdrawal of the last 31 days was booked as
-  spending already, the page says that the same money would count twice.
+- **+ Add cash** is for cash that you spent. It asks how much, where, what for and when. You can split it. When the
+  books have an entry with the same amount, at most 3 days apart, the page shows it, and you decide. When a withdrawal
+  of the last 31 days was booked as spending already, the page says that the same money would count twice.
 - **Cash in your wallet** is what your books say. With **Fix** you count your cash. bookbot books the difference as
   "Cash, not tracked", in one new entry.
 - **Net worth** needs a starting balance for each account that has an entry. Until then, the pages show "Add your
@@ -210,6 +212,7 @@ so, and keeps your other choices.
 
 ### The strip at the top
 
+- **Help** opens the page `/_bookbot/help`: how your books are, the last change, and the way back to the standard pages.
 - **Banks checked** says how old the last good check is. A bank that was not checked with the others has its name there.
 - **Last change** is the newest commit of your books, and Undo takes back that one. One that you made on these pages
   goes back with one press. For any other one, such as an import, bookbot first shows what goes back.
@@ -228,6 +231,28 @@ so, and keeps your other choices.
 - A posting with no price in the operating currency is not in the picture, and a sentence says how many there are.
 - The amounts are whole cents. The cards, the picture, the list and a query of the same days agree to the cent. (With a
   second currency, each category is rounded to the cent, and the totals are the sum of what you see.)
+
+### For every person and every screen
+
+- **The keyboard is enough.** Tab goes to each field and button, with a line around the one that has the focus. In the
+  list of categories, type a part of the name, choose with the arrow keys, and press Enter. Escape closes the list
+  first and then the dialog, and the focus goes back to where it was. A change that is not saved is never dropped
+  without a question.
+- **A screen reader** gets the name of each field, button and dialog, and hears the messages after a save. The picture
+  of Money flow has the same numbers in "Show as a list".
+- **On a phone, or at 200% zoom,** nothing scrolls sideways but a wide table or chart, in its own box. On a phone a row
+  of a table is a name, its details below it, and the amount beside it: no amount is out of sight. The names of the
+  colors of a chart are text above it, on as many lines as they need.
+- **The buttons of a dialog** are at its foot, always in view. Only the form above them scrolls.
+- Text has at least 15px, and what you press at least 44px. Texts have a contrast of at least 4.5:1, light and dark.
+- When a save fails (the books are busy, a hook of git refuses it, a check fails), the dialog says so and keeps what you
+  chose. Press **Save** again, or go back. When the computer stops in the middle of a save, the next start puts the
+  books back as they were before it.
+
+`scripts/browser_check.py` of the bookbot repo checks all of this in Chromium, with axe, on six books: the demo, an
+empty one, one with 700 lines that wait, one with a closed year, and two with no settings or damaged ones. An automatic
+check finds many problems and not all of them. CI runs it on Linux and macOS, and not on Windows. Tell us when a page
+does not work for you.
 
 ### The simple view
 
@@ -253,8 +278,10 @@ no line, an account at the bank that is not in your books. For SimpleFIN it says
   balance of today and the lines of the last six weeks. When a step fails, go on from there: the token is not needed
   again. When SimpleFIN refuses the access later, "Connect it again" at that bank takes a new token for it.
 - **Add a bank file.** Drop a CSV, OFX, QFX, QBO or QIF file, or choose one. For a bank that is there, bookbot looks at
-  its lines. For a new one, say its name and its account first. A PDF or an Excel file is refused, with what to download
-  in its place. A file that you do not use is removed within a day.
+  its lines. For a new one, say its name and what kind of account it is: bookbot opens a new account with that name. (Or
+  choose an account that you have.) The preview shows it all before anything is saved. The account, its name and the
+  bank are one change: when the save fails, nothing of it is in your books. A PDF or an Excel file is refused, with what
+  to download in its place. A file that you do not use is removed within a day.
 - **Automatic checks** are off until you turn them on. Then bookbot checks your banks once a day at the time that you
   choose, or as soon as the computer is awake after it, while your books are open in the background
   (`bookbot shortcut --sign-in`, `docs/init.md`). It adds new lines at the end of the import files and sorts them with
@@ -290,7 +317,8 @@ Undo does not take back a new bank: it is in `sources.yaml`, which no undo chang
 - A new book with no transaction yet: each page says so in a calm sentence ("No transactions yet. Import your first
   statement to see your numbers here."). fava-dashboards itself (2.1.0: its `v2_ledger` endpoint) answers such a book
   with an error, "no transactions found". It loads `dashboards.tsx` before it asks, so the starter pages put a book
-  that begins and ends today in place of that one answer. Every other error still shows. `bookbot fava` sees an empty
+  that begins and ends today in place of that one answer. The household server gives that one answer with the status
+  200, so the console of the browser stays clean. Every other error still shows. `bookbot fava` sees an empty
   book too: it opens the main page of Fava and says "No transactions yet — import your first statement to see your
   dashboards."
 - A table has one row for each posting. A receipt that is split over two categories is two rows, each with its own

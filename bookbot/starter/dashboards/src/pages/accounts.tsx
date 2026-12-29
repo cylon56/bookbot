@@ -3,7 +3,8 @@
 // with shares, funds or points are on the page More charts.
 import React from "react";
 import {
-  ATTENTION, BAD, Card, Cards, Empty, GOOD, INK, LookOver, MUTED, NEUTRAL, Note, Problem, addMonths, cachedQuery,
+  ATTENTION, Amount, BAD, Card, Cards, Empty, GOOD, INK, LookOver, MUTED, NEUTRAL, Note, Problem, addMonths,
+  cachedQuery,
   canSave, centsText, dateName, dayDiff, emptyChart, emptyTable, money, monthChart, monthShort, monthsFrom, openView,
   openWallet, panel, parseCents, plural, say, str, table, unless, useSaving, useStore, useUnsaved, viewDone, ym,
 } from "@kit";
@@ -90,8 +91,8 @@ function StartBalance({ ledger, row }) {
           {purse ? "How much cash is in your wallet now?" : card ? "How much do you owe on it now?"
             : "How much is in it now?"}
         </span>
-        <input className="bb-field" inputMode="decimal" autoComplete="off" placeholder="1,250.00" value={amount}
-               aria-invalid={!!amount && cents === null} onChange={(e) => setAmount(e.target.value)} />
+        <Amount sign={money(ledger.ccy).sign} example="1,250.00" value={amount} wrong={!!amount && cents === null}
+                set={setAmount} />
       </label>
       <p className="bb-muted">
         {`${purse ? "Count your cash today. If you spent cash that is not in your books yet, add that first."
@@ -99,7 +100,7 @@ function StartBalance({ ledger, row }) {
           + `${name} had on ${dateName(row.first)}, the first day in your books.`}
       </p>
       <Problem text={saving.error} />
-      <div className="bb-row">
+      <div className="bb-row bb-actions">
         <button type="button" className="bb-button bb-main" disabled={cents === null} aria-disabled={saving.working}
                 onClick={look}>
           Look it over
@@ -233,7 +234,7 @@ const cardTable = unless(panel({
 }), startsNote);
 
 const trend = unless(panel({
-  title: "Cash and what you owe, last 12 months",
+  title: "Bank, cash and what you owe, last 12 months",
   kind: "chart",
   height: "340px",
   load: async ({ ledger, settings }) => {
@@ -243,10 +244,12 @@ const trend = unless(panel({
     if (!cash.length && !owed.length) return emptyChart("No cash or card balances yet.");
     const cashSet = new Set(cash.map((a) => a.account));
     const cardSet = new Set(owed.map((a) => a.account));
-    const months = monthsFrom(addMonths(now, -11), now);
     // The change of each account in each month, in the operating currency, added up to a balance at each month end.
     const rows = await cachedQuery(ledger, `SELECT year, month, account, sum(number) AS n
       WHERE account ~ '^(${ASSETS}|${LIABILITIES}):' AND currency = ${str(ledger.ccy)} GROUP BY year, month, account`);
+    // From the first month of these books on: before it there is nothing to show, and not a balance of 0.
+    const first = rows.map((r) => ym(r.year, r.month)).sort()[0] || now;
+    const months = monthsFrom(addMonths(now, -11), now).filter((x) => x >= first);
     const changes = new Map();
     for (const r of rows) {
       const side = cashSet.has(r.account) ? "cash" : cardSet.has(r.account) ? "owed" : null;
@@ -266,7 +269,7 @@ const trend = unless(panel({
     return monthChart({
       months, labels: months.map(monthShort), axis: m.axis, tooltip: m.short,
       series: [
-        { name: "Cash", type: "line", smooth: true, symbol: "none", data: series.cash,
+        { name: "Bank & cash", type: "line", smooth: true, symbol: "none", data: series.cash,
           lineStyle: { width: 3, color: GOOD }, itemStyle: { color: GOOD }, areaStyle: { color: GOOD, opacity: 0.08 } },
         { name: "Owed", type: "line", smooth: true, symbol: "none", data: series.owed,
           lineStyle: { width: 3, color: BAD }, itemStyle: { color: BAD } },

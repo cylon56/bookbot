@@ -2,7 +2,7 @@
 // which bank and account it is of, and bookbot shows what it saves. The name of the file stays on this page: bookbot
 // gets only its kind. A PDF or an Excel file is refused here, with what to download instead.
 import React from "react";
-import { check, saveNow, uploadFile } from "./store";
+import { check, uploadFile } from "./store";
 import { openView, say, useUnsaved, viewDone } from "./dialog";
 import { dateName } from "./dates";
 import { plural } from "./format";
@@ -88,13 +88,22 @@ function AddFile({ banks, accounts, step }) {
 const NEW = "";
 const ofKind = (bank, kind) => bank.kind === "file" && (bank.connector || kind) === kind;
 
+// What an account that is not in the books yet can be, and where it is then. HAVE: it is there already.
+const KINDS = [["Assets:Bank:Checking", "Checking account"], ["Assets:Bank:Savings", "Savings account"],
+               ["Liabilities:CreditCard", "Credit card"]];
+const HAVE = "have";
+
+// The kind that the form of the file says by its name ("chase-card"), or "" when it says none.
+export const kindOfFile = (presets) => (presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p))
+  ? "Liabilities:CreditCard" : "");
+
 function OfWhom({ got, banks, accounts, step }) {
   const { file, upload_id: uploadId } = got;
   const known = banks.filter((b) => ofKind(b, file.kind));
   const [bank, setBank] = React.useState(known.some((b) => b.id === step) ? step : NEW);
   const [name, setName] = React.useState("");
+  const [kind, setKind] = React.useState(kindOfFile(file.presets));
   const [account, setAccount] = React.useState("");
-  const [more, setMore] = React.useState([]); // The accounts that the person opened here.
   const [preset, setPreset] = React.useState(file.presets[0] || "");
   const [key, setKey] = React.useState(file.keys[0] || "");
   const saving = useSaving({ done: (saved) => {
@@ -103,22 +112,29 @@ function OfWhom({ got, banks, accounts, step }) {
     check(saved.step);
   } });
   useUnsaved(!!name.trim());
-  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  if (saving.stage) {
+    return <LookOver saving={saving} title="This is what bookbot saves" names={[name.trim()]} />;
+  }
   const add = () => {
     viewDone();
     check(bank, { uploadId });
   };
-  const look = () => saving.look({ action: "sources.add", input: {
-    upload_id: uploadId, name: name.trim(), account, ...(preset ? { preset } : {}),
-    ...(key ? { account_key: key } : {}) } });
+  // For a new account the page says only its kind. bookbot takes the first free name of it, and saves the account, its
+  // name on the pages and the bank together, or nothing of it.
+  const look = () => {
+    const input = { upload_id: uploadId, name: name.trim(), ...(preset ? { preset } : {}),
+                    ...(key ? { account_key: key } : {}) };
+    const where = kind === HAVE ? { account } : { account: kind, new_account: "yes" };
+    return saving.look({ action: "sources.add", input: { ...input, ...where } });
+  };
   const days = file.first_day ? `, ${dateName(file.first_day)} to ${dateName(file.last_day)}` : "";
-  const list = [...accounts, ...more];
+  const ready = name.trim() && kind && (kind !== HAVE || account);
   return (
     <div className="bb-box">
       <p>{`This file has ${plural(file.lines, "line")}${days}.`}</p>
       {known.length ? (
         <label className="bb-label">
-          <span>Which bank or card is it of?</span>
+          <span>Which bank or card is this file from?</span>
           <select className="bb-field" value={bank} onChange={(e) => setBank(e.target.value)}>
             {known.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             <option value={NEW}>A new one</option>
@@ -126,7 +142,7 @@ function OfWhom({ got, banks, accounts, step }) {
         </label>
       ) : null}
       {bank !== NEW ? (
-        <div className="bb-row">
+        <div className="bb-row bb-actions">
           <button type="button" className="bb-button bb-main" onClick={add}>Look at its lines</button>
         </div>
       ) : (
@@ -137,16 +153,22 @@ function OfWhom({ got, banks, accounts, step }) {
                    onChange={(e) => setName(e.target.value)} />
           </label>
           <label className="bb-label">
-            <span>The account in your books</span>
-            <select className="bb-field" value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">Choose one</option>
-              {list.map((a) => <option key={a.account} value={a.account}>{a.name}</option>)}
+            <span>What kind of account is it?</span>
+            <select className="bb-field" value={kind} onChange={(e) => setKind(e.target.value)}>
+              {kind ? null : <option value="">Choose one</option>}
+              {KINDS.map(([id, words]) => <option key={id} value={id}>{words}</option>)}
+              {accounts.length ? <option value={HAVE}>An account that I already have in my books</option> : null}
             </select>
           </label>
-          <NewAccount taken={list} made={(a) => {
-            setMore([...more, a]);
-            setAccount(a.account);
-          }} />
+          {kind === HAVE ? (
+            <label className="bb-label">
+              <span>Which account do you already have?</span>
+              <select className="bb-field" value={account} onChange={(e) => setAccount(e.target.value)}>
+                <option value="">Choose one</option>
+                {accounts.map((a) => <option key={a.account} value={a.account}>{a.name}</option>)}
+              </select>
+            </label>
+          ) : kind ? <p className="bb-muted">bookbot opens a new account for it in your books.</p> : null}
           {file.presets.length > 1 ? (
             <label className="bb-label">
               <span>More than one kind of file looks like this. Which one is it?</span>
@@ -164,60 +186,16 @@ function OfWhom({ got, banks, accounts, step }) {
             </label>
           ) : null}
           <Problem text={saving.error} />
-          <div className="bb-row">
-            <button type="button" className="bb-button bb-main" disabled={!name.trim() || !account}
-                    aria-disabled={saving.working} onClick={look}>
-              Look it over
-            </button>
-          </div>
         </React.Fragment>
       )}
-    </div>
-  );
-}
-
-// An account that is not in the books yet. The button says all that it does.
-const KINDS = [["Assets:Bank:Checking", "Checking account"], ["Assets:Bank:Savings", "Savings account"],
-               ["Liabilities:CreditCard", "Credit card"]];
-
-function NewAccount({ taken, made }) {
-  const [kind, setKind] = React.useState("");
-  const [error, setError] = React.useState("");
-  const busy = React.useRef(false);
-  const names = new Set(taken.map((a) => a.account));
-  const found = KINDS.find(([account]) => account === kind);
-  let n = 1;
-  while (kind && names.has(n === 1 ? kind : `${kind}-${n}`)) n += 1;
-  const account = n === 1 ? kind : `${kind}-${n}`;
-  const title = found ? `${found[1]}${n > 1 ? ` ${n}` : ""}` : "";
-  const open = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setError("");
-    try {
-      await saveNow("accounts.add", { account });
-      made({ account, name: title });
-      setKind("");
-    } catch (e) {
-      setError(e.message);
-    }
-    busy.current = false;
-  };
-  return (
-    <React.Fragment>
-      <label className="bb-label">
-        <span>Not in the list? Open a new one</span>
-        <select className="bb-field" value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="">No, it is in the list</option>
-          {KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>
-      {kind ? (
-        <div className="bb-row">
-          <button type="button" className="bb-button" onClick={open}>{`Open “${title}” in your books`}</button>
+      {bank !== NEW ? null : (
+        <div className="bb-row bb-actions">
+          <button type="button" className="bb-button bb-main" disabled={!ready} aria-disabled={saving.working}
+                  onClick={look}>
+            Look it over
+          </button>
         </div>
-      ) : null}
-      <Problem text={error} />
-    </React.Fragment>
+      )}
+    </div>
   );
 }

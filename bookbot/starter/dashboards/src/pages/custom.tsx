@@ -301,8 +301,9 @@ function topExpenses(panel) {
       const byEntry = new Map((await transactions(ledger)).map((t) => [t.entry, t]));
       const list = top.map((r) => byEntry.get(r.entry));
       return table([
-        { field: "date", headerName: "Date", minWidth: 110 },
-        { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
+        { field: "date", headerName: "Date", minWidth: 110, phone: "plain" },
+        { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration,
+          phone: "name", bank: true },
         { field: "account", headerName: "Account", minWidth: 140 },
         { field: "value", headerName: "Amount", align: "right",
           valueFormatter: (v) => (typeof v === "number" ? m.full(v) : "") },

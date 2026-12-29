@@ -18,7 +18,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       matrix:
         python: ["3.11", "3.13", "3.14", "3.15"]
@@ -43,13 +43,27 @@ jobs:
         env:
           BOOKBOT_REQUIRE_NODE: "1"
         run: uv run --frozen pytest -q -rs
+      # The household pages in a real browser (tests/browser/). The script gets Playwright and axe by their hashes and
+      # Chromium, and one of them that is missing is a failure. It runs also after a failed test step.
+      - name: Check the pages in a browser
+        if: ${{ !cancelled() && matrix.python == '3.13' }}
+        run: >-
+          uv run --frozen python scripts/browser_check.py --screenshots-dir "$RUNNER_TEMP/screenshots"
+      # A picture of each page and each dialog, light and dark. The books in them are the invented demo.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.python == '3.13' }}
+        with:
+          name: household-pages-linux
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Build the wheel
         run: uv build --build-constraints scripts/build-constraints.txt --require-hashes
 
   # The full suite on macOS: the system of most owners (Apple's flock, BSD tools, APFS file names).
   test-macos:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +79,18 @@ jobs:
         env:
           BOOKBOT_REQUIRE_NODE: "1"
         run: uv run --frozen pytest -q -rs
+      - name: Check the pages in a browser
+        if: ${{ !cancelled() }}
+        run: >-
+          uv run --frozen python scripts/browser_check.py --screenshots-dir "$RUNNER_TEMP/screenshots"
+      # A picture of each page and each dialog, light and dark. The books in them are the invented demo.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: household-pages-macos
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   # Native Windows: the file locks (msvcrt), the background run, the token store and the Credential Manager. This job
   # runs each test file that holds on Windows: the locks and the run lock, writes and their rollback, the edit
@@ -78,6 +104,8 @@ jobs:
   # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
   # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
   # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
+  # The browser suite (scripts/browser_check.py) is not here: the 30 minutes of this job go to these tests and to the
+  # real household at its end. Linux and macOS run that suite. When there is time to spare, --smoke is the short one.
   test-windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -108,17 +136,38 @@ jobs:
               print("\n".join(bad))
               sys.exit(1)
           EOF
-      # With no -q, pytest prints a line for each file with a sign for each of its tests: the log shows that it ran.
+      # One process for all of it takes more than an hour, and this job has 30 minutes. So four processes share the
+      # tests: each takes one of every four, so that the slow files are in all of them. Most of the time goes into the
+      # start of git, thousands of times. The git.exe on the PATH is a small program that starts the real one: here the
+      # real one comes first, and git does not look after each commit if it has to clean up. (The steps below this one
+      # use Git as a household has it.) With -rs the log lists each skip with its reason.
       - name: Run the Windows tests (cp1252)
-        run: >-
-          uv run --frozen pytest -rs --durations=15
+        shell: python
+        run: |
+          import os, subprocess, sys, threading
+
+          FILES = """
+          tests/bookbot/test_plan_apply.py
+          tests/bookbot/test_household_wsgi.py
+          tests/bookbot/test_household_jobs.py
+          tests/bookbot/test_undo_setup_files.py
+          tests/bookbot/test_household_security.py
+          tests/bookbot/test_simplefin_connect.py
+          tests/bookbot/test_sources_add.py
+          tests/bookbot/test_commit_failures.py
+          tests/bookbot/test_ledger_ops.py
+          tests/bookbot/test_cash_add.py
+          tests/bookbot/test_import_id_addressing.py
+          tests/bookbot/test_update.py
+          tests/bookbot/test_autocheck.py
+          tests/bookbot/test_dashboard_upgrade.py
+          tests/bookbot/test_git_missing.py
           tests/bookbot/test_platform.py
           tests/bookbot/test_secrets_windows.py
           tests/bookbot/test_cross_platform.py
           tests/bookbot/test_no_fcntl.py
           tests/bookbot/test_ledger_lock.py
           tests/bookbot/test_write.py
-          tests/bookbot/test_ledger_ops.py
           tests/bookbot/test_custom_dashboards.py
           tests/bookbot/test_mappings.py
           tests/bookbot/test_security_tokens.py
@@ -143,8 +192,6 @@ jobs:
           tests/bookbot/test_connector_qif.py
           tests/bookbot/test_import_rule_roundtrip.py
           tests/bookbot/test_import_integrity.py
-          tests/bookbot/test_commit_failures.py
-          tests/bookbot/test_undo_setup_files.py
           tests/bookbot/test_relock_overlap.py
           tests/bookbot/test_cli_abbrev.py
           tests/bookbot/test_connector_text.py
@@ -152,30 +199,54 @@ jobs:
           tests/bookbot/test_household_lock_atomic.py
           tests/bookbot/test_integration_v061.py
           tests/bookbot/test_household_demo.py
-          tests/bookbot/test_sources_add.py
           tests/bookbot/test_weekly_loop.py
           tests/bookbot/test_inbox_status.py
           tests/bookbot/test_prompt_injection_chain.py
-          tests/bookbot/test_plan_apply.py
-          tests/bookbot/test_cash_add.py
-          tests/bookbot/test_import_id_addressing.py
           tests/bookbot/test_cli_json_file.py
-          tests/bookbot/test_git_missing.py
-          tests/bookbot/test_household_wsgi.py
-          tests/bookbot/test_household_security.py
           tests/bookbot/test_dashboard_prefs.py
-          tests/bookbot/test_dashboard_upgrade.py
           tests/bookbot/test_open.py
           tests/bookbot/test_integration_v070.py
           tests/bookbot/test_money_flow.py
           tests/bookbot/test_split_math.py
           tests/bookbot/test_to_sort.py
-          tests/bookbot/test_simplefin_connect.py
-          tests/bookbot/test_household_jobs.py
-          tests/bookbot/test_autocheck.py
-          tests/bookbot/test_update.py
           tests/bookbot/test_schedule_windows.py
           tests/bookbot/test_setup_guide.py
+          """.split()
+          WORKERS = 4
+          PART = """
+          import sys, pytest
+          part, of = int(sys.argv[1]), int(sys.argv[2])
+          class Part:
+              def pytest_collection_modifyitems(self, config, items):
+                  mine = set(sorted(x.nodeid for x in items)[part::of])
+                  config.hook.pytest_deselected(items=[x for x in items if x.nodeid not in mine])
+                  items[:] = [x for x in items if x.nodeid in mine]
+          sys.exit(pytest.main(["-q", "-rs", "--durations=15", "-p", "no:cacheprovider", *sys.argv[3:]], [Part()]))
+          """
+          env = dict(os.environ)
+          git = r"C:\Program Files\Git\mingw64\bin"
+          if os.path.isfile(os.path.join(git, "git.exe")):
+              env["PATH"] = git + os.pathsep + env["PATH"]
+
+          def one(part):
+              cmd = ["uv", "run", "--frozen", "python", "-c", PART, str(part), str(WORKERS), *FILES]
+              run = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+              for line in run.stdout:
+                  print(f"[{part + 1}] {line}", end="", flush=True)
+              codes[part] = run.wait()
+
+          sys.stdout.reconfigure(errors="replace")
+          subprocess.run(["git", "config", "--global", "maintenance.auto", "false"], check=True)
+          codes = [1] * WORKERS
+          threads = [threading.Thread(target=one, args=(part,)) for part in range(WORKERS)]
+          for thread in threads:
+              thread.start()
+          for thread in threads:
+              thread.join()
+          subprocess.run(["git", "config", "--global", "--unset", "maintenance.auto"], check=True)
+          print("The exit codes of the four parts:", codes)
+          sys.exit(1 if any(codes) else 0)
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
       # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
       # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.

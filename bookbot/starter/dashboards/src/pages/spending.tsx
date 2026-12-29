@@ -91,8 +91,8 @@ const yearVsYear = panel({
     const shown = thisYear.slice(0, TOP_CATEGORIES).reverse();
     const span = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
     return {
-      grid: { left: 8, right: 24, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: AXIS },
+      grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
+      names: true,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short,
           textStyle: { fontSize: 15 } },
       xAxis: { type: "value", axisLabel: { ...AXIS, formatter: m.axis, hideOverlap: true }, splitLine: SPLIT_LINE },

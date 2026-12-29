@@ -20,6 +20,10 @@ Read-only mode has no session, no job and no POST at all. It writes nothing, and
 A document of the books that can hold a script (HTML, SVG) is a download with no rights (_file_headers): on the page of
 bookbot, that script could press Save.
 
+A text of a bank is text on the pages of Fava too. The journal of Fava writes the names and notes of the entries as they
+are, so a store whose name is HTML would be a part of the page. Here its templates escape each text (_escape_texts), and
+a page of Fava runs no script that is written in it (FAVA_POLICY).
+
 The path that is checked is the path that Fava gets: decoded until nothing changes, with no empty part and no dot
 segment (clean_path). So no spelling of an address passes the wall as one thing and reaches Fava as another.
 
@@ -41,6 +45,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import secrets
 import socket
 import sys
@@ -77,10 +82,16 @@ GET_ROUTES = ("health", "session", "entry", "waiting", "categories", "store-hist
 POST_ROUTES = ("preview", "commit", "upload", "simplefin/claim", "simplefin/accounts", "jobs/refresh", "jobs/version",
                "jobs/update")
 FAVA_ROOTS = RESERVED_SLUGS - {PREFIX}  # The first part of an address of Fava that is no book.
+DATES = ["extension", "FavaDashboards", "v2_ledger"]  # Of a book: /<book>/extension/FavaDashboards/v2_ledger.
+NO_TRANSACTIONS = "no transactions found"  # What fava-dashboards says of a book with none.
 FILE_PAGES = ("document", "statement")  # The pages of Fava that give a file of the books as it is.
 # The files that a browser only shows. Any other type (HTML, SVG, XML) can hold a script.
 PASSIVE = frozenset({"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "text/plain",
                      "text/csv"})
+# The policy of each page of Fava, besides the one of the wall: scripts of this server only, and none that is written in
+# the page or in an attribute (onerror). fava-dashboards compiles the pages in the browser, so it needs eval.
+FAVA_POLICY = "script-src 'self' 'unsafe-eval'; object-src 'none'; base-uri 'self'; form-action 'self'"
+NO_ESCAPE = re.compile(r"(\{%[-+]?\s*autoescape\s+)false(\s*[-+]?%\})", re.I)
 IDLE_SECONDS = 30.0  # A connection with nothing for this long ends.
 LINE_MAX = 65536  # The bytes of the first line of a request.
 LINGER_SECONDS, LINGER_BYTES = 2.0, JSON_MAX  # See HouseholdServer.shutdown_request.
@@ -191,6 +202,9 @@ class HouseholdApp:
         def start(status: str, headers: list[tuple[str, str]], exc_info=None):
             log.info("%s %s %s", method, route, status[:3])
             headers = _file_headers(headers) if is_file and status[:1] == "2" else headers
+            if route == "fava" and any(k.lower() == "content-type" and guard._mimetype(v) == "text/html"
+                                       for k, v in headers):
+                headers = [*headers, ("Content-Security-Policy", FAVA_POLICY)]
             return start_response(status, _safe_headers(headers), exc_info)
 
         method = environ.get("REQUEST_METHOD", "")
@@ -210,6 +224,8 @@ class HouseholdApp:
                     path = "/" + "/".join(parts) + ("/" if environ.get("PATH_INFO", "").endswith("/") and parts else "")
                     inner = {**environ, "SCRIPT_NAME": "", "PATH_INFO": path.encode("utf-8").decode("latin-1")}
                     is_file = any(p.strip().casefold() in FILE_PAGES for p in parts[1:2])
+                    if parts[1:] == DATES:
+                        return self._dates(inner, start)
                     if is_file:  # Always the whole answer: a 304 has no type, and it would change the kept headers.
                         inner = {k: v for k, v in inner.items() if not k.startswith("HTTP_IF_")}
                     return self.fava(inner, start)
@@ -223,6 +239,19 @@ class HouseholdApp:
                                     "books hold now.", 500))
             answer.headers["Cache-Control"] = "no-store"
         return answer(environ, start)
+
+    def _dates(self, environ: dict, start_response: Callable) -> Iterable[bytes]:
+        """The dates of the book, that fava-dashboards asks Fava for on each page. For a book with no transaction the
+        answer is an error of the server (500), and the browser of a new household would write one in its console for
+        each page. It is no error: the answer stays as it is, with the status 200, and the page reads it (data.tsx)."""
+        from flask import Response
+
+        answer = Response.from_app(self.fava, environ, buffered=True)
+        if answer.status_code == 500:
+            with contextlib.suppress(ValueError, AttributeError):
+                if json.loads(answer.get_data()).get("error") == NO_TRANSACTIONS:
+                    answer.status_code = 200
+        return answer(environ, start_response)
 
     # The wall in front of Fava
 
@@ -387,7 +416,7 @@ class HouseholdApp:
 
         nonce = secrets.token_urlsafe(18)
         try:
-            text = household_help.page(household_help.gather(self.house, self.read_only), nonce)
+            text = household_help.page(household_help.gather(self.house, self.read_only, self.slug), nonce)
         except Exception as e:  # noqa: BLE001  This page opens always.
             log.error("the help page failed: %s", type(e).__name__)
             text = household_help.fallback()
@@ -484,6 +513,19 @@ def _use_public_slugs(fava: Flask) -> None:
     ledgers.__class__ = Public
 
 
+def _escape_texts(fava: Flask) -> None:
+    """Make each template of Fava escape the texts that it writes. The one of the journal turns that off, for speed, and
+    a name that comes from a bank would then be a part of the page."""
+    loader: Any = fava.jinja_env.loader
+    read = loader.get_source
+
+    def get_source(environment, template):
+        source, name, fresh = read(environment, template)
+        return NO_ESCAPE.sub(r"\1true\2", source), name, fresh
+
+    loader.get_source = get_source
+
+
 def make_app(root: Path | str, book: str, port: int, mode: str) -> HouseholdApp:
     """The app of a book: Fava, made read-only in both modes, behind the wall."""
     from fava.application import create_app
@@ -494,6 +536,7 @@ def make_app(root: Path | str, book: str, port: int, mode: str) -> HouseholdApp:
     fava = create_app([str(house.book.main_path)], read_only=True, poll_watcher=True)
     fava.config["TRUSTED_HOSTS"] = [HOST]
     _use_public_slugs(fava)
+    _escape_texts(fava)
     loading, seen = threading.Lock(), [0]
 
     def slug() -> str:

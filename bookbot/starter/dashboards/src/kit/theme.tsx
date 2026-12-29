@@ -58,7 +58,11 @@ export function signColor(value, { goodWhen = "up" } = {}) {
 export const inColor = (color) => (color ? { color } : undefined);
 export const onColor = (background) => ({ background });
 
-// The text of an ECharts axis and legend.
+// The bands of the picture of Money flow have the color of the group that they lead to, this much of it over SURFACE:
+// at least 3:1 against the page in both color modes (tests/bookbot/test_starter_dashboards.py computes it).
+export const BAND = 0.8;
+
+// The text of an ECharts axis.
 export const AXIS = { color: MUTED, fontSize: 15 };
 export const SPLIT_LINE = { lineStyle: { color: BORDER } };
 
@@ -68,12 +72,16 @@ const STYLE_ID = "bookbot-style";
 const STYLE = `
 .bb { color: ${INK}; font-size: 15px; line-height: 1.5; }
 .bb h2, .bb h3, .bb p, .bb ul, .bb dl, .bb dd { margin: 0; }
+.bb ol, .bb ul { padding-left: 24px; }
+.bb ol { list-style: decimal; margin: 0; } /* Fava shows a list with no number and no dot: steps then have no order. */
+.bb ul { list-style: disc; }
+.bb ul.bb-list { list-style: none; padding: 0; }
 .bb-full { height: 100%; }
 .bb-column { display: flex; flex-direction: column; height: 100%; }
 .bb-column > .bb-full { flex: 1; min-height: 0; }
 .bb-stack { display: flex; flex-direction: column; gap: 16px; }
 .bb-muted { color: ${MUTED}; }
-.bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
+.bb .bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
 .bb-cards { display: flex; flex-wrap: wrap; gap: 12px; }
 .bb-card { flex: 1; min-width: 190px; min-height: 44px; padding: 12px 16px; border: 1px solid ${BORDER};
   border-radius: 8px; background: ${SOFT}; color: ${INK}; font: inherit; text-align: left;
@@ -92,13 +100,24 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
   color: ${MUTED}; cursor: default; }
 .bb-open { font: inherit; font-size: 15px; min-height: 44px; min-width: 44px; padding: 4px 0; border: 0;
   background: none; color: ${NEUTRAL}; text-decoration: underline; text-align: left; cursor: pointer; }
-.bb :focus-visible, .bb:focus-visible { outline: 3px solid ${NEUTRAL}; outline-offset: 2px; }
+/* Fava makes a button gray for as long as it has the focus: after a press it would look as if it were still pressed. */
+.bb button:focus:not(:hover, :active) { box-shadow: none; filter: none; }
+/* A field for a date has parts, and with the focus in one of them the field itself is not :focus-visible. */
+.bb :focus-visible, .bb:focus-visible, .bb .bb-field:focus-within {
+  outline: 3px solid ${NEUTRAL}; outline-offset: 2px; }
 .bb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bb-row > .bb-grow { flex: 1; min-width: 160px; }
-.bb-pill { display: inline-block; font-size: 15px; padding: 2px 10px; border-radius: 12px; background: ${NEUTRAL};
-  color: ${ON_NEUTRAL}; }
+.bb-row > .bb-grow.bb-wide { flex-grow: 2; min-width: min(300px, 100%); } /* Its example is a long one. */
+/* Beside the field, and not beside its name. */
+.bb-row > .bb-label ~ .bb-button, .bb-row > .bb-label ~ .bb-check { align-self: flex-end; }
+.bb div:not([class]) > p + .bb-row { margin-top: 8px; }
+/* What a line is, and nothing to press: with no filled background, so that it looks like no button. */
+.bb-pill { display: inline-block; font-size: 15px; padding: 1px 10px; border-radius: 12px;
+  border: 1px dashed ${ATTENTION}; color: ${ATTENTION}; }
 .bb-field { font: inherit; font-size: 16px; min-height: 44px; padding: 8px 10px; border: 1px solid ${FIELD};
   border-radius: 8px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; max-width: 100%; margin: 0; }
+.bb-money { display: flex; align-items: center; gap: 8px; color: ${INK}; font-size: 16px; }
+.bb-money .bb-field { flex: 1; min-width: 0; }
 .bb-label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: ${MUTED}; }
 .bb-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .bb-check input { width: 22px; height: 22px; margin: 0; flex: none; }
@@ -113,28 +132,60 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
 .bb-table tbody th.bb-inner { padding-left: 34px; }
 .bb-table .bb-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bb-table tr.bb-total th, .bb-table tr.bb-total td { font-weight: 600; }
+.bb-table .bb-under { display: block; color: ${MUTED}; padding-bottom: 6px; }
+.bb-table.bb-phone td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.bb-table.bb-phone thead .bb-num { white-space: normal; }
 .bb-table tr.bb-press { cursor: pointer; }
 .bb-table tr.bb-press:hover { background: ${SOFT}; }
-.bb-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; overflow: auto;
+/* A chart: the names of its colors as text above it, on as many lines as they need, and the drawing in what is left. */
+.bb-chart { display: flex; flex-direction: column; height: 100%; }
+.bb-chart > [role="img"] { flex: 1; min-height: 0; }
+.bb .bb-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 20px; list-style: none; margin: 0;
+  padding: 0 0 8px; color: ${MUTED}; }
+.bb-legend .bb-swatch { margin-right: 6px; }
+/* A dialog has a head that stays, a part that scrolls, and the buttons of the form at its foot, always in view. */
+.bb-dialog { width: min(720px, calc(100vw - 24px)); max-height: 90vh; max-height: 90dvh; padding: 0; overflow: hidden;
   border: 1px solid ${FIELD}; border-radius: 12px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; }
+.bb-dialog[open] { display: flex; flex-direction: column; }
+.bb-dialog > * { flex-shrink: 0; }
 .bb-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-.bb-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; position: sticky; top: 0;
-  background: ${SURFACE}; border-bottom: 1px solid ${BORDER}; z-index: 1; }
+.bb-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  background: ${SURFACE}; border-bottom: 1px solid ${BORDER}; }
 .bb-dialog-head h2 { flex: 1; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; color: ${INK}; }
 .bb-dialog-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
-.bb-amount { font-size: 28px; font-weight: 600; }
-.bb-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
+.bb-dialog-body > * { flex-shrink: 0; }
+.bb-dialog-body.bb-ask { padding-bottom: 0; }
+.bb-dialog-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scroll-padding: 12px 0; }
+.bb-dialog-scroll:has(.bb-actions) { padding-bottom: 0; scroll-padding-bottom: 84px; }
+/* The box of a form is no box here: so its buttons can stay at the foot, whatever the part above them holds. */
+.bb-dialog-scroll > :has(> .bb-actions) { display: contents; }
+.bb-dialog .bb-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -16px; padding: 12px 16px;
+  background: ${SURFACE}; border-top: 1px solid ${FIELD}; }
+/* A form that goes on below its buttons: it fades out there, and the row of the buttons says so. */
+.bb-dialog .bb-actions.bb-more::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px;
+  background: linear-gradient(to top, ${SURFACE}, ${SURFACE}00); pointer-events: none; }
+.bb-cue { margin-left: auto; color: ${MUTED}; visibility: hidden; }
+.bb-more .bb-cue { visibility: visible; }
+.bb-amount { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.bb-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 6px 16px; }
+.bb fieldset { min-width: 0; }
 .bb-facts dt { color: ${MUTED}; }
-.bb-list { list-style: none; padding: 0; }
 .bb-list li { margin: 0; }
 .bb-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.bb-options { max-height: 300px; overflow-y: auto; border: 1px solid ${FIELD}; border-radius: 8px; }
+.bb-options { max-height: 260px; overflow-y: auto; border: 1px solid ${FIELD}; border-radius: 8px; }
 .bb-options-title { padding: 8px 12px 2px; color: ${MUTED}; font-weight: 600; font-size: 15px; }
 .bb-option { min-height: 44px; padding: 10px 12px; box-sizing: border-box; cursor: pointer; }
 .bb-option[aria-selected="true"] { background: ${NEUTRAL}; color: ${ON_NEUTRAL}; }
 .bb-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; }
 .bb-box { border: 1px solid ${FIELD}; border-radius: 8px; padding: 12px; display: flex; flex-direction: column;
   gap: 12px; }
+/* While the list is open it has the place of the buttons below it. */
+.bb-dialog .bb-picker:has([aria-expanded="true"]) + .bb-row { display: none; }
+.bb-part { flex-direction: row; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; align-items: flex-start; }
+.bb fieldset.bb-box { gap: 10px; }
+.bb-part > * { flex: 1 1 220px; min-width: 0; }
+.bb-part > .bb-pick:has([aria-expanded="true"]) { flex-basis: 100%; }
+.bb-jump::after { content: "\\a0\\2193" / ""; }
 .bb-warn { border-left: 4px solid ${ATTENTION}; padding: 4px 12px; }
 .bb-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex;
   align-items: center; gap: 12px; padding: 8px 16px; max-width: calc(100vw - 24px); box-sizing: border-box;
@@ -149,11 +200,29 @@ html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px
 .bb-line { border-top: 1px solid ${BORDER}; padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
 .bb-group { background: ${SOFT}; }
 .bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+/* fava-dashboards makes the row of panels wider than its place when the window is narrow: the page scrolls sideways. */
+@media (max-width: 767px) {
+  #favaDashboardsApp > div > .MuiStack-root { margin: 0 -16px -16px; }
+}
+/* A narrow phone, or a window at a large zoom. */
+@media (max-width: 340px) {
+  .bb-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .bb-facts dd { margin-bottom: 8px; }
+  .bb-dialog-body { padding: 8px; }
+  .bb-dialog .bb-actions { margin: 0 -8px; padding: 8px; }
+  .bb-box { padding: 8px; }
+  .bb-card { min-width: 0; }
+  .bb-row > .bb-grow { flex-basis: 100%; min-width: 0; }
+  .bb-cue { display: none; }
+}
 .headerline h3 a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 `;
 
 export function installStyle(id = STYLE_ID, text = STYLE) {
   if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+  // Fava does not say in which language its page is, and a screen reader then guesses. These pages are in English.
+  const root = document.documentElement;
+  if (root && !root.lang) root.lang = "en";
   const el = document.createElement("style");
   el.id = id;
   el.textContent = text;

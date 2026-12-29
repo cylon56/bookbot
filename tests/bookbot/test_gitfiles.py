@@ -20,6 +20,7 @@ def git(root, *args):
 @pytest.fixture
 def repo(tmp_path):
     git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "core.autocrlf", "false")  # Git for Windows turns it on for each repo.
     (tmp_path / ".gitignore").write_text("ignored.txt\n", encoding="utf-8", newline="\n")
     (tmp_path / "a.txt").write_text("a1\n", encoding="utf-8", newline="\n")
     (tmp_path / "b.txt").write_text("b1\n", encoding="utf-8", newline="\n")
@@ -244,6 +245,20 @@ def test_an_own_commit_keeps_the_line_ends_that_git_add_keeps(repo):
         sha = make(own, {"crlf.txt": b"1\r\n2\r\n", "new.txt": b"3\r\n"})
     assert gitfiles._git(repo, "cat-file", "blob", f"{sha}:crlf.txt").stdout == b"1\r\n2\r\n"
     assert gitfiles._git(repo, "cat-file", "blob", f"{sha}:new.txt").stdout == b"3\n"
+
+
+@pytest.mark.parametrize("setting, kept, shown", [("false", b"one\r\n", b"two\n"), ("true", b"one\n", b"two\r\n")])
+def test_an_own_commit_and_its_check_folder_follow_the_line_ends_of_git(repo, setting, kept, shown):
+    """Both settings of core.autocrlf: what the commit has, and what the check of a trial commit reads."""
+    committer(repo)
+    git(repo, "config", "core.autocrlf", setting)
+    with gitfiles.OwnCommit(repo, ["new.txt"]) as own:
+        sha = make(own, {"new.txt": b"one\r\n"})
+    assert gitfiles._git(repo, "cat-file", "blob", f"{sha}:new.txt").stdout == kept
+    with gitfiles.OwnCommit(repo, ["a.txt"], gitfiles.tip(repo), trial=True) as own:
+        _, why = own.stage({"a.txt": b"two\n"})
+        tree, bad = own.checkout("check")
+        assert why == bad == "" and (tree / "a.txt").read_bytes() == shown
 
 
 def test_a_file_is_replaced_only_while_it_has_the_known_bytes(tmp_path):
@@ -487,6 +502,31 @@ def test_a_text_that_cannot_go_back_is_never_deleted(tmp_path, monkeypatch, thei
         monkeypatch.setattr(gitfiles, "_give_back", held)
         with pytest.raises(PermissionError):
             gitfiles.install(path, b"ours", b"1")
+    rest = [p.read_bytes() for p in tmp_path.iterdir() if p != path]
+    assert path.read_bytes() == b"ours" and rest == ([b"theirs"] if theirs else [])
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("theirs", [False, True])
+def test_a_stop_while_a_text_goes_back_never_deletes_it(tmp_path, monkeypatch, stop, theirs):
+    """An editor saves at the same time, and the person stops bookbot while that text goes back to its place."""
+    path, replace = tmp_path / "a.txt", gitfiles.platform.replace
+    path.write_bytes(b"1")
+
+    def save_first(*args, **kw):
+        if theirs:
+            path.write_bytes(b"theirs")
+        replace(*args, **kw)
+
+    def stopped(*args, **kw):
+        raise stop()
+
+    monkeypatch.setattr(gitfiles.platform, "replace", save_first)
+    monkeypatch.setattr(gitfiles.platform, "swap", stopped)
+    if not theirs:
+        monkeypatch.setattr(gitfiles, "_give_back", stopped)
+    with pytest.raises(stop):
+        gitfiles.install(path, b"ours", b"1")
     rest = [p.read_bytes() for p in tmp_path.iterdir() if p != path]
     assert path.read_bytes() == b"ours" and rest == ([b"theirs"] if theirs else [])
 

@@ -348,10 +348,10 @@ def test_a_redirect_stays_on_this_server(web, path):
 # What a page may ask for
 
 
-NEVER = ("periods.lock", "snapshot.write", "task.run", "plugins.doctor", "sources.add", "simplefin.claim",
+NEVER = ("periods.lock", "snapshot.write", "task.run", "plugins.doctor", "simplefin.claim", "simplefin.fetch_accounts",
          "mapping.set",
          "pipeline.run", "pipeline.execute", "check.all", "dashboards.save", "pages.undo", "refresh", "", "PREFS.SAVE",
-         "simplefin.connect", "simplefin.remap", "simplefin.replay")
+         "simplefin.remap", "simplefin.replay", "schedule.render", "sources.remove")
 
 
 def test_the_allowlist_has_no_lock_no_snapshot_no_task_and_no_plugin(web, root):
@@ -366,6 +366,11 @@ def test_the_allowlist_has_no_lock_no_snapshot_no_task_and_no_plugin(web, root):
     assert state(root)[1] == before[1]
     for name in ALLOWLIST:
         assert name.split(".")[0] not in ("periods", "snapshot", "task", "plugins", "books", "fava", "mcp"), name
+    for name in ("sources.add", "simplefin.connect"):  # The two that write sources.yaml, each from a fixed template.
+        for data in ({}, {"run": ["sh"]}, {"steps": []}, {"secret": "env:X"}, {"connector": "evil:Bank"}):
+            answer = web.post("preview", {"action": name, "input": data})
+            assert answer.status_code in (400, 403) and answer.get_json()["code"] == "not-allowed", (name, data)
+    assert state(root)[1] == before[1]
 
 
 @pytest.mark.parametrize("key", sorted(SERVER_KEYS))

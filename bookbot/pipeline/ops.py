@@ -1,15 +1,17 @@
 """The pipeline operations: the plan, the status and the start of a refresh. Importing this module registers them."""
 
 import datetime as dt
+import os
 import shutil
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from bookbot.config import find_root, names_of
 from bookbot.dates import date_of
 from bookbot.ops import OpError, op
-from bookbot.pipeline import status
+from bookbot.pipeline import runlock, status
 from bookbot.pipeline.alerts import shorten
 from bookbot.pipeline.due import plan
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, load_pipeline
@@ -198,6 +200,8 @@ class ExecuteIn(BaseModel):
     only: list[str] = Field(default_factory=list, description="run these steps only, due or not")
     everything: bool = Field(False, description="run each scheduled step, due or not")
     trigger: str = Field("cli", description="who starts the run: cli, button, mcp or api")
+    scheduled: bool = Field(False, description="a scheduler starts it (schedule.render writes this): do nothing on a "
+                                               "day that had its morning check in the household server")
     root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
 
 
@@ -260,6 +264,16 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
     if pipeline.pipeline.engine != "bookbot":
         raise OpError("this repo runs its pipeline with its own command (sources.yaml, pipeline.command). "
                       "Use pipeline.run to start it.")
+    if inp.scheduled and _checked_today(folder, pipeline):
+        why = "not run: the morning check of the household pages was today"
+        return ExecuteOut(ok=True, status=why, summary=f"Nothing ran ({why}).", result_line=runner.result_line(
+            {}, "", "", [s.id for s in pipeline.steps], names_of(folder).result_prefix))
+    # A background run holds this lock for its own command, and says so in the environment.
+    if os.environ.get(runlock.BACKGROUND_ENV) != "1" and status.run_lock_held(status.state_dir(pipeline, folder)):
+        why = "not run: ledger busy"
+        return ExecuteOut(ok=False, status=why, summary=f"Nothing ran ({why}): another refresh is in progress.",
+                          result_line=runner.result_line({}, f"{why}. Another refresh is in progress", "", [],
+                                                         names_of(folder).result_prefix))
     lines: list[str] = []
     r = runner.run(folder, pipeline, runner.Options(trigger=inp.trigger, commit=inp.commit, only=inp.only or None,
                                                     everything=inp.everything), say=lines.append)
@@ -267,6 +281,17 @@ def pipeline_execute(inp: ExecuteIn) -> ExecuteOut:
                       checks=r.checks, alerts=r.alerts[:20], needs_decision=r.needs_decision[:50],
                       waiting_total=waiting_total(r), commit=r.commit, result_line=r.result_line,
                       summary=run_summary(r))
+
+
+def _checked_today(folder: Path, pipeline: Pipeline) -> bool:
+    """True when the household server had its morning check today: from its state folder, or from the run log, which
+    other computers have too."""
+    from bookbot.pipeline import autocheck
+
+    today, log = dt.date.today(), pipeline.pipeline.log
+    return autocheck.ran_on(folder / names_of(folder).lock_dir, today) or bool(log) and any(
+        e.date == today and e.meta.get("kind") == "ingest-run" and e.meta.get("trigger") == "morning"
+        for e in status.log_entries(folder / log))
 
 
 def waiting_total(r) -> int:
@@ -345,6 +370,12 @@ def _summary(found: list[tuple[str, StepPreview | str]], commit: bool) -> str:
 
 
 class ScheduleIn(BaseModel):
+    format: Literal["", "windows", "macos"] = Field("", description="windows, macos: the definition that opens your "
+                                                    "books at sign-in, and how to add and remove it. Empty: the files "
+                                                    "of a daily refresh")
+    book: str = Field("", description="windows, macos: the book id (default: the only book)")
+    port: int = Field(5077, ge=1024, le=65535, description="windows, macos: the port of the books")
+    user: str = Field("", description="windows: who signs in, COMPUTER\\name (default: the person of this session)")
     workdir: str = Field("", description="the folder of the repo on the machine that runs it (default: the repo root)")
     label: str = Field("books.refresh", description="the launchd label")
     log: str = Field("", description="the log file of the launchd job (default: ~/Library/Logs/<label>.log, a folder "
@@ -356,10 +387,14 @@ class ScheduleIn(BaseModel):
 
 class ScheduleOut(BaseModel):
     ok: bool
-    crontab: str
-    launchd: str
-    github_actions: str
-    routine_prompt: str
+    crontab: str = ""
+    launchd: str = ""
+    github_actions: str = ""
+    routine_prompt: str = ""
+    windows: str = Field(default="", description="the task of the Windows Task Scheduler (save it as UTF-16)")
+    macos: str = Field(default="", description="the LaunchAgent of macOS")
+    add: list[str] = Field(default_factory=list, description="how to add it: this operation adds nothing")
+    remove: list[str] = Field(default_factory=list, description="how to remove it")
     notes: list[str] = Field(default_factory=list, description="what to check before you use the files")
 
 
@@ -383,15 +418,45 @@ def schedule_render(inp: ScheduleIn) -> ScheduleOut:
     the prompt of a cloud routine. They come from sources.yaml. It writes no file: put each text where it belongs.
 
     The crontab line and the plist call the program of the command by its full path, found on the PATH of this
-    process (`notes` says which). The workflow and the routine keep the command as it is."""
+    process (`notes` says which). The workflow and the routine keep the command as it is. With format: the definition
+    that opens the books when the person signs in to Windows or macOS."""
     from bookbot.pipeline import schedule
 
+    if inp.format:
+        return _sign_in(inp)
     folder, pipeline = _load(inp.root)
     workdir = inp.workdir or str(folder)
-    argv, note = _full_path(pipeline.pipeline.argv())
+    plain = schedule.scheduled(pipeline.pipeline.argv())
+    argv, note = _full_path(plain)
     log = inp.log or str(Path.home() / "Library" / "Logs" / f"{inp.label}.log")
     return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir, argv),
                        launchd=schedule.launchd(pipeline, inp.label, workdir, log, argv),
                        notes=[n for n in (note, f"The plist writes its log to {log}. Its folder must exist.") if n],
-                       github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, utc_offset=inp.utc_offset),
-                       routine_prompt=schedule.routine_prompt(pipeline, names_of(folder).result_prefix))
+                       github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, argv=plain,
+                                                              utc_offset=inp.utc_offset),
+                       routine_prompt=schedule.routine_prompt(pipeline, names_of(folder).result_prefix, plain))
+
+
+def _sign_in(inp: ScheduleIn) -> ScheduleOut:
+    from bookbot import launch
+    from bookbot.pipeline import schedule
+
+    system = "win32" if inp.format == "windows" else "darwin"
+    root = find_root(Path(inp.root) if inp.root else None).resolve()
+    try:
+        book = launch.pick_book(root, inp.book).id
+        text = launch.sign_in_text(root, book, inp.port, system, user=inp.user, workdir=inp.workdir)
+    except launch.LaunchError as e:
+        raise OpError(str(e)) from None
+    more = f" --book {book}" if inp.book else ""
+    ours = [f"bookbot shortcut --sign-in{more} --no-dry-run", f"bookbot shortcut --sign-in{more} --remove --no-dry-run"]
+    if system == "win32":
+        by_hand = f'schtasks /Create /TN "{schedule.TASK}" /XML FILE.xml'
+        return ScheduleOut(ok=True, windows=text, add=[ours[0], by_hand],
+                           remove=[ours[1], f'schtasks /Delete /TN "{schedule.TASK}" /F'],
+                           notes=["Nothing was added. The task runs as you, not as an administrator, and opens no "
+                                  "window."])
+    path = f"~/Library/LaunchAgents/{schedule.AGENT}.plist"
+    return ScheduleOut(ok=True, macos=text, add=[ours[0], f"launchctl bootstrap gui/$(id -u) {path}"],
+                       remove=[ours[1], f"launchctl bootout gui/$(id -u)/{schedule.AGENT}"],
+                       notes=[f"Nothing was added. The file goes to {path}."])

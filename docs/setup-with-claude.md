@@ -44,10 +44,11 @@ Windows notes:
   hand-testing on a Windows PC).** Say so to the person. CI runs Python 3.13 on Windows: file locks, writes and
   rollback, edit tools, Windows Credential Manager, MCP token store and `bookbot mcp client-check`,
   `connectors.peek`, mappings, custom dashboards, `init --demo`, `check.all`, the CSV, OFX and QIF imports,
-  `sources.add`, `bookbot view`, `bookbot export`, `bookbot shortcut`, `lock-household` (and `--unlock`), and a
-  household from `init --household` to a committed import. Not run on Windows CI: Fava itself (`bookbot fava` is
-  tested with a stand-in), SimpleFIN, and the build of a dashboard page with Node. Beancount ships `win_amd64` wheels
-  for Python 3.11 to 3.14 (bookbot needs 3.11.5+), so a normal Intel or AMD PC works. On a Windows PC with an ARM
+  `sources.add`, `bookbot view`, `bookbot export`, `bookbot shortcut`, `lock-household` (and `--unlock`), a
+  household from `init --household` to a committed import, the server of the pages, the connection of a bank with a
+  made-up SimpleFIN server, the task at sign-in, and `bookbot update`. Not run on Windows CI: the real SimpleFIN
+  service, `scripts/windows/setup-bookbot.cmd`, and the build of a dashboard page with Node. Beancount ships `win_amd64`
+  wheels for Python 3.11 to 3.14 (bookbot needs 3.11.5+), so a normal Intel or AMD PC works. On a Windows PC with an ARM
   processor (Snapdragon), use WSL instead: [agents.md](agents.md#windows).
 - **Keep the books in `%USERPROFILE%\books`, not in `Documents`.** Windows often moves `Documents` into OneDrive,
   and a synced folder breaks git and the locks ([two-devices.md](two-devices.md) says why). On Windows, bookbot also
@@ -233,32 +234,33 @@ failed`).
 Say: "First a demo with invented data, so that you see what the books look like. Nothing in it is yours."
 
 ```sh
-~/.local/bin/bookbot init ~/bookbot-demo --demo
+~/.local/bin/bookbot init ~/bookbot-demo --household --demo
 cd ~/bookbot-demo && git init -q && git add -A && git commit -qm "bookbot demo"
 ~/.local/bin/bookbot check.all --root ~/bookbot-demo
+~/.local/bin/bookbot open --root ~/bookbot-demo
 ```
 
 - Before the commit: `git config --global user.email` must print the email that the person chose (step 1). If it
   does not, go back to step 1. `git add -A` is fine here and in step 5: the folder is new.
-- Say what `check.all` found: "the books load, the year 2024 is locked and has not changed."
+- Say what `check.all` found: "the books load, and all checks pass."
+- `bookbot open` starts a server on this computer only (`127.0.0.1`, port 5077), waits until it answers, and opens the
+  person's browser. The server goes on in the background, also when you stop. It prints `Your books are open at ...`:
+  that line is the proof. With no such line, read what it says, and run `~/.local/bin/bookbot doctor`.
 
-Show the books two ways:
+Let the person press what they like: everything can be taken back. Show them, in this order:
 
-1. **A page with no server.** `~/.local/bin/bookbot view --root ~/bookbot-demo` writes one HTML file of the books
-   and opens it in the browser: the month, what waits, spending and income, cash, cards and net worth. Nothing on it
-   can change the books, and nothing runs in the background. It does not update by itself: run it again for new
-   numbers.
-2. **Fava**, a web page on this computer only, with more: dashboards, the journal, the balance sheet. Run it in the
-   background, and stop it when the person is done:
+1. **Overview**: what came in, what went out, what is left, and what waits. A press on a card shows what is behind it.
+2. **Money flow**: where the money came from and where it went.
+3. **To sort**: a few lines wait. Let them sort one, look it over, save it, and press **Undo** at the top.
+4. **Data & Connections**: the demo has a card statement that waits. **Check now** shows what would come in, and
+   **Confirm** adds it. Nothing comes in before that.
 
-   ```sh
-   ~/.local/bin/bookbot fava --root ~/bookbot-demo
-   ```
+Two more ways to look: `~/.local/bin/bookbot view --root ~/bookbot-demo` writes one page of the books with no server,
+which nothing can change. `~/.local/bin/bookbot fava --root ~/bookbot-demo` starts plain Fava with its accounting pages,
+for a person who knows accounting.
 
-   It starts Fava on `127.0.0.1` on port 5077 (or the next free one, and it says which) and opens the Dashboards page.
-   Show "Dashboards" first (an overview, net worth, spending, income and expenses, cash and cards, and the lines that
-   wait), then Balance Sheet and Income Statement. Their own books show "No transactions yet" in Fava until the first
-   import: say so, it is expected. `bookbot view` shows a first-steps card then.
+The demo has the port 5077 now. Before you open their own books (step 5), close it: a restart of the computer does it,
+or `~/.local/bin/bookbot open --root ~/books --port 5078` opens theirs beside it.
 
 **Checkpoint:** the person has seen the books and wants their own.
 
@@ -686,13 +688,23 @@ If they said yes to SimpleFIN: see "SimpleFIN" below. Else say how to add it lat
    ! ~/.local/bin/bookbot shortcut --no-dry-run
    ```
 
-   It puts three launchers in `~/Desktop` (or in the home folder when there is no `Desktop` folder there, as when
-   OneDrive moves the Windows Desktop; `--dest <folder>` picks another): "My Books (Claude)" opens Claude Code in the books folder (with its
-   questions on; it never skips them), "My Books (Dashboards)" runs `bookbot fava` and opens the dashboards, and
-   "My Books (Summary)" runs `bookbot view`, a read-only summary page that still works after the lock below
-   (macOS `.command`, Linux `.desktop`, Windows `.cmd` files). An existing launcher is never overwritten. Some Linux
-   desktops ask the person to allow a launcher once (right-click, "Allow Launching"). The Dashboards launcher opens
-   Fava with its editor: it is for the person, never for a browser agent (see "Using Claude with Chrome").
+   It puts one launcher in `~/Desktop` (or in the home folder when there is no `Desktop` folder there, as when
+   OneDrive moves the Windows Desktop; `--dest <folder>` picks another): "My Books" runs `bookbot open`, so it opens the
+   pages in the browser, and starts them when they do not run (macOS `.command`, Linux `.desktop`, Windows `.cmd`
+   files). It works after the lock below too. With `--claude` there is one more, "My Books (Claude)": it opens Claude
+   Code in the books folder, with its questions on. An existing launcher is never overwritten. `--replace` writes ours
+   again, and removes the three of bookbot 0.6. Some Linux desktops ask the person to allow a launcher once
+   (right-click, "Allow Launching"). The pages can save with a click: they are for the person, never for a browser agent
+   (see "Using Claude with Chrome").
+
+   To have the books ready after each sign-in, on Windows and macOS (this is also what the morning check needs):
+
+   ```sh
+   cd ~/books && ~/.local/bin/bookbot shortcut --sign-in
+   ! ~/.local/bin/bookbot shortcut --sign-in --no-dry-run
+   ```
+
+   It opens no window and asks for no password. `--sign-in --remove` takes it away again.
 2. **Backup.** Offer a **private** git remote, or a copy on an external drive. Do not set one up unless they ask. Two
    computers: [two-devices.md](two-devices.md).
 3. **Sum up:** where the books are, the monthly routine (step 10), how to start (the launcher, or
@@ -742,6 +754,21 @@ Only when the person asked for it, after step 9.
 on their site, once, and it fetches your transactions each day. bookbot gets a key that can read those transactions
 and nothing else: it never sees your bank password, and it cannot move money. The key lives in your computer's safe
 for secrets."
+
+**In the browser** (the short way, and the one for a household): `~/.local/bin/bookbot open`, the page **Data &
+Connections**, **Connect a bank (SimpleFIN)**. The person does all of it, and you do nothing but wait:
+
+1. They sign up at SimpleFIN Bridge, connect their bank there, and make a setup token.
+2. They paste the token in the box of that page. Never in the chat. bookbot uses it once and puts the access in the safe
+   for secrets of the computer.
+3. They choose the accounts, give each one a name, and say whether the starting balance is right.
+4. **Check now**, then **Confirm**. When a step fails, they press the button again: the token is not needed again.
+
+It writes the step of `sources.yaml` itself, from a fixed form, in one commit. For an account that has lines from a CSV
+or OFX file in the last six weeks, choose a new account there, or do the cutover of item 3 below. Verify with
+`~/.local/bin/bookbot simplefin.status --step bank`: it lists the accounts and asks the bank nothing.
+
+**In a terminal** (with a step that you write, for example for more than one book):
 
 1. **The person signs up and connects the banks at SimpleFIN Bridge, themselves,** and makes a setup token for
    bookbot. You do not visit the site for them, you never see the bank login, and no browser agent helps with this
@@ -806,6 +833,65 @@ for secrets."
 6. On day D, the import is the same as any other: `pipeline_execute` with `only: ["bank"]`, `dry_run: false`,
    `commit: true`, and REFRESH. Its dry run does not ask the bank (it shows the plan only).
 
+## Claude Desktop App on Windows
+
+Claude can also work in its desktop app (the Code tab), not in a terminal. On Windows four things are different there.
+Read this before step 1 when you run in that app.
+
+**1. The app has an `AppData` of its own.** The desktop app comes as an MSIX package. Windows gives such an app, and
+each program that it starts, a private copy of `%APPDATA%` and `%LOCALAPPDATA%`. What you install there from the app is
+not there for the person: uv says that it installed bookbot, and a double-click on "My Books" finds nothing. Take one of
+these two ways, for the whole setup:
+
+- **Keep it out of `AppData`.** Set these in each command that installs something. The folders are under the user's own
+  folder, which everybody sees:
+
+  ```powershell
+  $env:UV_PYTHON_INSTALL_DIR = "$HOME\.bookbot\python"
+  $env:UV_TOOL_DIR = "$HOME\.bookbot\tools"
+  & "$HOME\.local\bin\uv.exe" tool install --python 3.13 --with-executables-from beancount,beanquery,fava "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
+  ```
+
+- **Or use the Terminal panel** of the app, or a PowerShell window from the Start menu, and let the person run the
+  installs there.
+
+**2. A script does the whole start.** `scripts/windows/setup-bookbot.cmd` of bookbot checks for Git and uv, installs
+what is missing, installs bookbot, makes the demo and opens it. It needs no administrator, and it can run again. The
+person pastes this line in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/cylon56/bookbot/v0.6.1/scripts/windows/setup-bookbot.cmd -OutFile "$HOME\setup-bookbot.cmd"; & "$HOME\setup-bookbot.cmd"
+```
+
+When they download the file with a browser and double-click it, Windows shows a blue window, "Windows protected your
+PC" (SmartScreen), because it does not know the file. They press **More info**, then **Run anyway**. Say that before it
+happens. They do it for this one file only, and only when it comes from the page of bookbot on GitHub.
+
+**3. A Run button is not an answer.** The app shows a command with a **Run** button. The person presses it, and the
+command runs. That is no answer to a question that you asked in words, and "yes" in the chat runs nothing. So ask one
+thing at a time, and say which one it is: "Press Run on the box above", or "Tell me yes or no". A real change
+(`--no-dry-run`) is always a command that the person runs, never a "yes".
+
+**4. Verify after every step, from outside.** A step is done when a check of its own says so, not when the installer
+says so. After each step, run the check, and read the answer before you go on:
+
+| After | Check | The answer |
+|---|---|---|
+| Git | `git --version` | a version |
+| uv | `& "$HOME\.local\bin\uv.exe" --version` | a version |
+| bookbot | `& "$HOME\.local\bin\bookbot.exe" --version` | the version of the install line |
+| the demo or the books | `& "$HOME\.local\bin\bookbot.exe" check.all --root "$HOME\books"` | `"ok": true` |
+| `bookbot open` | the page in the person's own browser | they say what they see |
+
+Then let the person check one time from outside of the app: they open PowerShell from the Start menu and run the line
+for bookbot. If it is not found there, it went into the private `AppData`: go back to 1.
+
+**The SimpleFIN token goes into the browser page or the terminal prompt, and never into the chat.** The order is: the
+books first (step 5), then `bookbot open`, then the page **Data & Connections**, and only then does the person make the
+token at SimpleFIN and paste it there. A token that is made too early waits somewhere, and that is where it gets lost.
+Say this before they go to the site of SimpleFIN. If it lands in the chat all the same: "When something fails", the last
+line.
+
 ## Using Claude with Chrome (optional)
 
 Claude in Chrome is a browser extension of Anthropic that can read and act in the person's Chrome. One use is
@@ -854,7 +940,7 @@ The guardrails, plainly:
 | Windows: the books folder is refused | It is outside the user's profile. | Move it into `%USERPROFILE%\books`. |
 | doctor: the books are in a cloud-synced folder | OneDrive, Dropbox, Google Drive or iCloud syncs the folder. | Move the books out of it ([two-devices.md](two-devices.md)). |
 | Linux: `secret-tool` not found | The Secret Service tool is missing. | The person runs `sudo apt install libsecret-tools` (Fedora: `sudo dnf install libsecret`). |
-| `/mcp`: books `Failed to connect` | The client could not start the server at all. | `cd ~/books && ~/.local/bin/bookbot doctor`. Often: run `~/.local/bin/bookbot mcp setup` again (the path of `bookbot-mcp` changed). |
+| `/mcp`: books `Failed to connect` | The client could not start the server at all. | `cd ~/books && ~/.local/bin/bookbot doctor`. Often: run `~/.local/bin/bookbot mcp setup --client claude-code` again (the path of `bookbot-mcp` changed). |
 | The server has one tool, `setup_problem` | The server could not start. The tool says why. | Call it, and do the fix with the person. |
 | `no token` | Solo: the safe for secrets has no token yet, or the person minted it for another folder. | Step 8.1. |
 | `invalid token`, `token expired`, `token revoked` | Revoked, ended, or `config/mcp-tokens.yaml` was put back. | `~/.local/bin/bookbot mcp token renew --name claude-code --keychain` (the person runs it), then commit `config/mcp-tokens.yaml` by name. |

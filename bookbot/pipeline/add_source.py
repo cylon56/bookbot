@@ -304,9 +304,16 @@ def q(text: str) -> str:
 
 
 def step_text(step: dict, indent: int) -> list[str]:
-    """The lines of the new step (a fixed template: each value is checked before)."""
+    """The lines of the new step (a fixed template: each value is checked before). A step with the connector simplefin
+    is the one of simplefin.connect."""
     o = step["options"]
     pad, inner = " " * indent, " " * (indent + 4)
+    if step["connector"] == "simplefin":
+        return [f"{pad}- id: {q(step['id'])}", f"{pad}  name: {q(step['name'])}", f"{pad}  connector: simplefin",
+                f"{pad}  secret: {q(step['secret'])}", f"{pad}  schedule: daily", f"{pad}  windowed: true",
+                f"{pad}  window: {{days: {step['window']['days']}}}", f"{pad}  feeds: [{q(step['feeds'][0])}]",
+                f"{pad}  writes: [{q(step['writes'][0])}]", f"{pad}  options:",
+                *(f"{inner}{k}: {q(o[k])}" for k in ("book", "out", "rules", "mappings") if k in o)]
     lines = [f"{pad}- id: {q(step['id'])}", f"{pad}  name: {q(step['name'])}", f"{pad}  connector: {step['connector']}",
              f"{pad}  schedule: manual", f"{pad}  feeds: [{q(step['feeds'][0])}]",
              f"{pad}  writes: [{q(step['writes'][0])}]", f"{pad}  options:", f"{inner}book: {q(o['book'])}"]
@@ -323,7 +330,7 @@ def step_text(step: dict, indent: int) -> list[str]:
 def source_text(source: dict, indent: int) -> list[str]:
     pad = " " * indent
     return [f"{pad}- id: {q(source['id'])}", f"{pad}  name: {q(source['name'])}", f"{pad}  book: {q(source['book'])}",
-            f"{pad}  files: [{q(source['files'][0])}]", f"{pad}  schedule: manual",
+            f"{pad}  files: [{q(source['files'][0])}]", f"{pad}  schedule: {source['schedule']}",
             f"{pad}  stale_days: {source['stale_days']}", f"{pad}  how: {q(source['how'])}"]
 
 

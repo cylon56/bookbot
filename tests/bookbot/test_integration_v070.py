@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -650,28 +651,41 @@ answer({ before, after: seen() });
 
 @pytest.mark.node
 def test_a_late_answer_from_before_a_save_is_never_shown(pages, root, served):
-    """A query that is on its way while a save runs: its answer comes last, and the panel still shows the new books."""
+    """A query that is on its way while a save runs: its answer comes last, and the panel still shows the new books. No
+    step waits for a time: each one waits for the one before it."""
     got = pages.run(START + """
-let slow = 0;
+let before = true; // Until the save, each question of the panel gets its answer only when `release` is called.
+let release;
+let asked;
+const held = new Promise((r) => { release = r; });
+const reached = new Promise((r) => { asked = r; });
+const late = [];
 const query = ledger.query;
-const real = { ...ledger, query: async (bql) => {
-  const rows = await query(bql);
-  if (slow) { slow--; await new Promise((r) => setTimeout(r, 1500)); }
-  return rows;
+const real = { ...ledger, query: (bql) => {
+  const rows = query(bql);
+  if (!before) return rows;
+  const answerLater = rows.then(async (found) => { asked(); await held; return found; });
+  late.push(answerLater);
+  return answerLater;
 } };
 kit.setAddress({ q: "corner shop" });
-slow = 2; // The first questions of the panel get their answer late: it is of the books before the save.
-const first = mount(panelOf("Transactions", "All transactions"), { ledger: real, variables: {} });
-await new Promise((r) => setTimeout(r, 400));
+const p = await mount(panelOf("Transactions", "All transactions"), { ledger: real, variables: {} });
+await reached; // The books of before the save gave an answer, and it did not come to the panel yet.
+const out = { empty: rows(p).length };
 const seen = await kit.preview("plan.apply", { edits: [input.edit] });
+before = false;
 await kit.commit(seen.preview_id);
-const p = await first;
-await new Promise((r) => setTimeout(r, 1500));
+while (!rows(p).length) await p.settle(); // The answer of after the save comes first.
+out.first = rows(p)[0];
+release();
+out.old = (await Promise.all(late)).map((found) => JSON.stringify(found).includes("CORNER SHOP"));
 await p.settle();
 const cached = await kit.cachedQuery(real, "SELECT count(*) AS n");
-answer({ rows: rows(p), same: cached === (await kit.cachedQuery(real, "SELECT count(*) AS n")) });
+answer({ ...out, rows: rows(p), same: cached === (await kit.cachedQuery(real, "SELECT count(*) AS n")) });
 """, served.base, server=True, edit={**PLAN["edits"][0], "splits": [], "category": "Expenses:Groceries"})
-    assert got["rows"][0][1:] == ["Corner shop", "Groceries", "-$100.00"] and got["same"]
+    new = ["Corner shop", "Groceries", "-$100.00"]
+    assert got["empty"] == 0 and True in got["old"]
+    assert got["first"][1:] == new and got["rows"][0][1:] == new and got["same"]
 
 
 @pytest.mark.node
@@ -686,6 +700,324 @@ answer([kit.lastSplit("Corner shop"), kept, p.find("Fill remaining").length]);
     assert got == [[], None, 1]
 
 
+# Data & Connections and Settings, with a bank that is made up (test_simplefin_connect.Bank)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """(a server of a new household, its bank, its folder)."""
+    jobs = load_module("test_household_jobs.py")
+    bank, _ = jobs.bank_of.plug_in(monkeypatch)
+    folder = jobs.bank_of.make_home(tmp_path / "home")
+    server = flow.Served(folder)
+    yield SimpleNamespace(server=server, bank=bank, root=folder, jobs=jobs)
+    server.stop()
+
+
+BANKS = """
+const ledger = await ledgerNow();
+const panel = (title, tab = "Data & Connections") => mount(panelOf(tab, title), { ledger, variables: {} });
+const until = async (p, what) => {
+  for (let i = 0; i < 600; i++) {
+    await p.settle();
+    if (what()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`it never came: ${p.text().slice(0, 1500)}`);
+};
+const sent = (route) => page.asked.filter((a) => a.route.split("?")[0] === route && a.method === "POST");
+const values = (p) => p.nodes().filter((n) => n.type === "input" || n.type === "select").map((n) => n.props.value);
+"""
+
+
+@pytest.mark.node
+def test_a_person_connects_a_bank_and_adds_its_lines_with_clicks_only(pages, home):
+    home.bank.names[home.jobs.bank_of.CARD] = "<img src=x onerror=1> Visa {b}"
+    got = pages.run(BANKS + """
+const add = await panel("Add a bank or a card");
+const banks = await panel("Your banks and files");
+const out = { empty: banks.text() };
+await add.press("Connect a bank (SimpleFIN)");
+const box = add.nodes().find((n) => n.type === "input");
+out.masked = [box.props.type, box.props.autoComplete];
+await add.type("Setup token", input.token);
+await add.press("Connect", { twice: true });
+await until(add, () => add.has("Choose the ones for your books"));
+out.kept = values(add).some((v) => String(v).includes(input.token));
+out.accounts = add.dialog();
+out.boxes = add.nodes().filter((n) => n.type === "input" && n.props.type === "checkbox").map((n) => n.props.checked);
+out.names = values(add).filter((v) => /Visa/.test(v));
+await add.press("Look it over");
+out.look = add.dialog();
+await add.press("Save", { twice: true });
+await until(banks, () => banks.has("Confirm: add 3 lines"));
+out.preview = banks.text();
+await banks.press("Confirm: add 3 lines", { twice: true });
+await until(banks, () => banks.has("The refresh is done"));
+await until(banks, () => banks.has("1 of 6 checks used today."));
+out.done = banks.text();
+out.claims = sent("simplefin/claim").length;
+out.refreshes = sent("jobs/refresh").map((a) => Object.keys(a.body).sort().join());
+out.where = page.asked.filter((a) => JSON.stringify(a).includes(input.token)).map((a) => a.route);
+answer(out);
+""", home.server.base, server=True, token=home.jobs.bank_of.TOKEN)
+    assert "No bank is set up yet" in got["empty"] and got["masked"] == ["password", "off"]
+    assert got["claims"] == 1 and got["where"] == ["simplefin/claim"] and got["kept"] is False
+    assert "Everyday Checking, First Example Bank" in got["accounts"] and got["boxes"] == [True, True, False]
+    assert "On " in got["accounts"] and "you had $812.50. Right?" in got["accounts"] and "you owed $0.00" in got[
+        "accounts"]
+    assert got["names"] == ["img src x onerror 1 Visa b"]
+    assert "Its lines" not in got["look"] and "its lines go to Assets > Bank > Checking" in got["look"]
+    assert "3 new lines, on " in got["preview"] and "3 will wait for you" in got["preview"]
+    assert "Last good check: today." in got["done"] and got["refreshes"] == ["step", "preview_id,step"]
+    assert home.bank.fetches == 1
+    assert household.git(home.root, "log", "--format=%s").splitlines()[1] == (
+        "bookbot simplefin.connect: 2 accounts (step bank)")
+
+
+@pytest.mark.node
+def test_a_check_goes_on_when_the_page_is_loaded_again_and_a_failure_is_said(pages, home):
+    jobs = home.jobs
+    web = jobs.Home(home.root, home.bank, None)
+    web.connect()
+    web.check()
+    home.bank.add("T-60", jobs.TODAY, "-4.00", "KIOSK")
+    got = pages.run(BANKS + """
+// The check was started, and then the page was loaded again: the new page knows nothing of it. It finds the job by its
+// session.
+await kit.check("bank");
+kit.forgetJob();
+const banks = await panel("Your banks and files");
+const out = {};
+await until(banks, () => banks.has("Confirm: add 1 line"));
+out.found = banks.text();
+await banks.press("Not now");
+await banks.settle();
+out.gone = banks.has("Confirm");
+answer(out);
+""", home.server.base, server=True)
+    assert "1 new line, on Checking" in got["found"] and got["gone"] is False
+    home.bank.fails = "blocked"
+    got = pages.run(BANKS + """
+const banks = await panel("Your banks and files");
+await banks.press("Check now: My banks");
+await until(banks, () => banks.has("The last check did not work."));
+const strip = await panel("Your books", "Overview");
+answer({ text: banks.text(), strip: strip.text(), links: strip.nodes().filter((n) => n.type === "a")
+  .map((n) => n.props.href) });
+""", home.server.base, server=True)
+    assert "blocked this program" in got["text"] and "Last good check: today." in got["text"]
+    assert "The last check of My banks did not work." in got["strip"] and "Banks checked" not in got["strip"]
+    assert got["links"] == [f"/{home.server.app.slug()}/extension/FavaDashboards/?dashboard=data_connections"]
+
+
+def add_second_bank(home) -> None:
+    """A second SimpleFIN connection of the same book, with a place of its own in the keyring."""
+    path = home.root / "sources.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    [step], [source] = data["steps"], data["sources"]
+    text = json.dumps({"step": step, "source": source})
+    more = json.loads(text.replace("bookbot-simplefin", "other-simplefin").replace("imports/bank-", "imports/other-")
+                      .replace('"id": "bank"', '"id": "other"').replace('["bank"]', '["other"]')
+                      .replace("My banks", "Other bank"))
+    data["steps"].append(more["step"])
+    data["sources"].append(more["source"])
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8", newline="\n")
+    household.git(home.root, "commit", "-qam", "a second connection")
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("banks", [1, 2])
+def test_connect_it_again_is_of_that_bank_and_the_old_problem_goes_away(pages, home, banks):
+    """The bank shows no new account, so nothing is saved. It answered, so the page does not say that it refused."""
+    jobs = home.jobs
+    web = jobs.Home(home.root, home.bank, None)
+    web.connect()
+    web.check()
+    if banks == 2:
+        add_second_bank(home)
+    home.bank.fails = "refused"
+    assert web.look()["state"] == "failed" and web.row()["problems"][0]["act"] == "connect"
+    home.bank.fails = ""
+    got = pages.run(BANKS + """
+const banks = await panel("Your banks and files");
+const out = { before: banks.has("SimpleFIN refused the access") };
+await banks.press("Connect it again: My banks");
+await banks.type("Setup token", input.token);
+await banks.press("Connect");
+await until(banks, () => banks.has("It shows no account that is new") || banks.has("There is more than one"));
+out.dialog = banks.dialog();
+await until(banks, () => !banks.has("SimpleFIN refused the access"));
+await banks.press("Close");
+out.after = banks.text();
+out.sent = ["simplefin/claim", "simplefin/accounts"].map((r) => sent(r).map((a) => a.body.step));
+answer(out);
+""", home.server.base, server=True, token=jobs.bank_of.TOKEN)
+    assert got["before"] and "Your bank is connected." in got["dialog"]
+    assert got["sent"] == [["bank"], ["bank"]]
+    assert "The last check did not work" not in got["after"] and "Last good check: today." in got["after"]
+
+
+@pytest.mark.node
+def test_at_the_limit_the_button_is_off_and_says_when_it_works_again(pages, home):
+    jobs = home.jobs
+    jobs.Home(home.root, home.bank, None).connect()
+    usage = home.root / ".ingest/simplefin/bank-usage.json"
+    usage.write_text(json.dumps({"day": str(jobs.TODAY), "count": 6}), encoding="utf-8")
+    got = pages.run(BANKS + """
+const banks = await panel("Your banks and files");
+answer({ text: banks.text(), off: banks.one("Check now: My banks").props.disabled });
+""", home.server.base, server=True)
+    assert got["off"] is True and "6 of 6 checks used today." in got["text"] and "again tomorrow" in got["text"]
+
+
+@pytest.mark.node
+def test_a_person_drops_a_file_and_adds_that_bank(pages, home):
+    csv = home.jobs.card_csv(home.jobs.TODAY).decode()
+    got = pages.run(BANKS + """
+// A file of the browser. The driver reads the body of a request as JSON first.
+const fileOf = (name, text) => ({ name, size: text.length, n: 0, toString() { return this.n++ ? text : "0"; } });
+const add = await panel("Add a bank or a card");
+const banks = await panel("Your banks and files");
+const out = { refused: [] };
+await add.press("Add a bank file");
+const choose = async (file) => {
+  add.nodes().find((n) => n.type === "input" && n.props.type === "file").props.onChange({ target: { files: [file] } });
+  await add.settle();
+};
+for (const name of ["statement.PDF", "card.xlsx", "notes.txt", "noname", "empty.csv"]) {
+  await choose(fileOf(name, name === "empty.csv" ? "" : "x"));
+  out.refused.push(add.dialog());
+}
+out.before = sent("upload").length;
+await choose(fileOf("Statement of 4111111111111111.csv", input.csv));
+await until(add, () => add.has("This file has 1 line"));
+await add.type("The name of the bank or card", "Corner Card");
+await add.type("Not in the list? Open a new one", "Liabilities:CreditCard");
+out.open = add.dialog();
+await add.press(/^Open “Credit card 2”/);
+await add.press("Look it over");
+out.look = add.dialog();
+await add.press("Save");
+await until(banks, () => banks.has("Confirm: add 1 line"));
+await banks.press("Confirm: add 1 line");
+await until(banks, () => banks.has("The refresh is done"));
+out.names = page.asked.filter((a) => JSON.stringify(a).includes("4111")).length;
+answer(out);
+""", home.server.base, server=True, csv=csv)
+    assert ["PDF" in x for x in got["refused"]] == [True, False, False, False, False]
+    assert all("CSV, OFX, QFX or QIF, then drop that file here" in x for x in got["refused"][:4]) and got["before"] == 0
+    assert 'A new bank or card: "Corner Card"' in got["look"] and got["names"] == 0
+    assert "TOY SHOP" in (home.root / f"books/personal/imports/corner-card-{home.jobs.TODAY.year}.beancount").read_text(
+        encoding="utf-8")
+
+
+@pytest.mark.node
+def test_the_automatic_checks_are_off_and_a_person_turns_them_on(pages, home):
+    from bookbot.pipeline import autocheck
+
+    runs = [{"day": "2026-12-20", "at": "2026-12-20T07:00-05:00", "ok": True, "new": 3, "waits": 1, "said": [],
+             "parts": [{"name": "My banks", "ok": True, "said": ""}]},
+            {"day": "2026-12-21", "at": "2026-12-21T07:00-05:00", "ok": False, "new": 0, "waits": 0, "said": [],
+             "parts": [{"name": "<b>bank</b>", "ok": False, "said": "SimpleFIN did not answer."}]}]
+    autocheck.save(home.root / ".ingest", runs)
+    got = pages.run(BANKS + """
+const auto = await panel("Automatic checks");
+const box = () => auto.nodes().find((n) => n.type === "input" && n.props.type === "checkbox").props.checked;
+const out = { off: box(), text: auto.text() };
+await auto.check("Check my banks each morning");
+await until(auto, () => box());
+await auto.type("At this time", "06:45");
+await auto.press("Save the time");
+await until(auto, () => auto.find("Save the time")[0].props.disabled);
+answer({ ...out, on: box(), sent: sent("preview").map((a) => a.body.input) });
+""", home.server.base, server=True)
+    assert got["off"] is False and got["on"] is True
+    assert "3 new lines, 1 waits for you" in got["text"] and "<b>bank</b>: SimpleFIN did not answer." in got["text"]
+    assert got["sent"] == [{"automation": {"morning_check": True, "time": "07:00"}},
+                           {"automation": {"morning_check": True, "time": "06:45"}}]
+    text = (home.root / "books/personal/dashboard-prefs.yaml").read_text(encoding="utf-8")
+    assert "morning_check: true" in text and "06:45" in text
+
+
+@pytest.mark.node
+def test_the_settings_page_renames_groups_and_takes_back(pages, home, monkeypatch):
+    from bookbot import update
+
+    monkeypatch.setattr(update, "releases", lambda run=None: {"99.1.0": "a" * 40})
+    accounts = (home.root / "books/personal/accounts.beancount").read_bytes()
+    got = pages.run(BANKS + """
+const names = await panel("Names and groups", "Settings");
+const changes = await panel("Recent changes", "Settings");
+const health = await panel("Is everything OK?", "Settings");
+const updates = await panel("Updates", "Settings");
+const experts = await panel("For experts", "Settings");
+const out = { off: names.one("Look it over").props.disabled };
+await names.type("Name of Checking", "Our money");
+await names.press("Move Savings up");
+await names.type("Name of Groceries", "<b>");
+await names.press("Look it over");
+await names.settle();
+out.bad = names.text();
+await names.type("Name of Groceries", "Food at home");
+await names.press("+ New group");
+await names.type("Name of the group 1 (new)", "Pets & co");
+await names.type("Group of Gifts", names.nodes().filter((n) => n.type === "option"
+  && textOf(n) === "Pets & co")[0].props.value);
+await names.press("Look it over");
+await until(names, () => names.has("This will change"));
+out.look = names.text();
+await names.press("Save");
+await until(names, () => names.has("Name of Our money"));
+await kit.settings();
+out.shown = kit.useStore ? names.text() : "";
+await until(changes, () => changes.has("The newest change: Changed the settings of the pages."));
+out.undos = changes.find("Undo").length;
+await changes.press("Undo");
+await until(changes, () => changes.has("This is what changes"));
+await changes.press("Undo");
+await until(changes, () => changes.has("Put it back"));
+out.health = health.text();
+await updates.press("Look for a new version");
+await until(updates, () => updates.has("Version 99.1.0 is ready"));
+out.updates = updates.text();
+out.links = [names, changes, health, updates, experts].flatMap((p) => p.nodes().filter((n) => n.type === "a")
+  .map((n) => n.props.href));
+out.install = sent("jobs/update").length;
+out.experts = experts.text();
+answer(out);
+""", home.server.base, server=True)
+    assert got["off"] is True and "bookbot did not" not in got["bad"] and "This will change" not in got["bad"]
+    assert "The names and the order of your accounts will change" in got["look"] and "Pets & co" in got["look"]
+    assert got["undos"] == 1 and "✓" in got["health"] and got["install"] == 0
+    assert "Look for a new version once a day" in got["updates"] and "sends nothing about you" in got["updates"]
+    assert "Show accounting menu (experts)" in got["experts"]
+    assert got["links"] == [f"/{home.server.app.slug()}/extension/FavaDashboards/?dashboard=data_connections"]
+    assert (home.root / "books/personal/accounts.beancount").read_bytes() == accounts  # No account got another name.
+
+
+@pytest.mark.node
+def test_the_form_of_a_bank_account_makes_the_input_of_the_server(pages):
+    offers = [{"ref": "a", "name": "Card", "bank": "B", "kind": "card", "wanted": True, "account": "", "balance": b,
+               "problem": ""} for b in ("-80.25", "12.00", "0.00", "")]
+    got = pages.run("""
+const rows = input.offers.map(kit.rowOf);
+const card = kit.connectInput("", rows, new Set());
+const asBank = input.offers.map((o) => kit.rowOf({ ...o, kind: "checking" }));
+const bank = kit.connectInput("bank", asBank, new Set());
+const used = kit.connectInput("", [{ ...rows[0], account: "Assets:X" }], new Set(["Assets:X"]));
+answer({ shown: rows.map((r) => r.amount), card, bank, used, names: ["<script>x</script>", "Söhne & Co. (joint)",
+  "a".repeat(99)].map(kit.firstName), why: ["a.pdf", "a.CSV", "a.qfx", "a"].map((n) => kit.whyNot(n, 5) === "") });
+""", offers=offers)
+    assert got["shown"] == ["80.25", "-12.00", "0.00", ""]  # What is owed has no minus. Money on a card has one.
+    assert [a["balance"] for a in got["card"]["accounts"]] == ["-80.25", "12.00", "0.00", ""]
+    assert [a["balance"] for a in got["bank"]["accounts"]] == ["-80.25", "12.00", "0.00", ""]
+    assert "step" not in got["card"] and got["bank"]["step"] == "bank"
+    assert got["used"]["accounts"][0]["balance"] == ""
+    assert got["names"] == ["script x /script", "Söhne & Co. (joint)", "a" * 60] and got["why"] == [
+        False, True, True, False]
+
+
 # The pages and their addresses
 
 
@@ -697,10 +1029,12 @@ const moved = ["net-worth", "spending", "income-and-expenses", "overview", "revi
   .map((d) => new URL(kit.movedAddress(`${at}?dashboard=${d}&time=2026`)).search);
 window.history.pushState(null, "", "/x/extension/FavaDashboards/?dashboard=spending"); // A click on an old link.
 answer({ tabs: config.dashboards.map((d) => d.name), moved, now: window.location.search, elsewhere:
-  kit.movedAddress(`${window.location.origin}/x/journal/?dashboard=spending`), panels: config.dashboards.at(-1).panels
-  .map((p) => p.title), first: page.steps[0] });
+  kit.movedAddress(`${window.location.origin}/x/journal/?dashboard=spending`), panels: config.dashboards
+  .find((d) => d.name === "More charts").panels.map((p) => p.title), first: page.steps[0] });
 """, href="http://127.0.0.1:1/x/extension/FavaDashboards/?dashboard=net-worth")
-    assert got["tabs"] == [name for _, name, _ in custom.TABS] and got["tabs"][:2] == ["Overview", "Money flow"]
+    assert got["tabs"] == [name for _, name, _ in custom.TABS] == [
+        "Overview", "Money flow", "Transactions", "To sort", "Accounts", "More charts", "Data & Connections",
+        "Settings"]
     chart = "?dashboard=more-charts&time=2026&chart="
     assert got["moved"][:3] == [chart + page_id for page_id, _, _ in custom.MOVED]
     assert got["moved"][3:] == [f"?dashboard={d}&time=2026" for d in ("overview", "review", "more-charts", "")]
@@ -729,7 +1063,8 @@ def test_the_help_lists_open():
 NEW_ON_WINDOWS = """
     test_plan_apply test_cash_add test_import_id_addressing test_cli_json_file test_git_missing test_household_wsgi
     test_household_security test_dashboard_prefs test_dashboard_upgrade test_open test_integration_v070
-    test_money_flow test_split_math
+    test_money_flow test_split_math test_to_sort test_simplefin_connect test_household_jobs test_autocheck test_update
+    test_schedule_windows test_setup_guide
 """.split()
 
 

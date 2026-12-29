@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import metadata
 
-from bookbot import __version__
+from bookbot import __version__, update
 from bookbot.dashboards import prefs
 from bookbot.fava.household_actions import Household
 
@@ -104,7 +104,14 @@ def gather(house: Household, read_only: bool) -> Facts:
 
     part(health, no_health)
     part(last, no_last)
+    def news() -> None:
+        found = update.info(house.state)
+        if found["ready"]:  # What bookbot heard of when somebody asked last. This page asks nobody.
+            facts.version += (f" Version {found['latest']} is ready. To get it, close your books and run in a "
+                              "terminal: bookbot update --no-dry-run")
+
     part(settings, lambda: None)
+    part(news, lambda: None)
     state = house.upgrade
     facts.pages = (PAGES_WORDS.get(state.state, "") + state.why).strip()
     return facts

@@ -91,8 +91,9 @@ bookbot is a tool for one person and one machine.
 
 ## The command line
 
-The command line is the surface of the person. A real write needs `--no-dry-run`, and it asks for no word. So an
-agent with a shell can write. Two things slow it down, and neither is a wall:
+The command line is the surface of the person. A real write needs `--no-dry-run`, and most ask for no word. Three
+also need `--confirm` with their word: `plan.apply` (APPLY), `cash.add` (CASH) and `simplefin.connect` (CONNECT). The
+word is in the command, so an agent with a shell can write. Two things slow it down, and neither is a wall:
 
 - **`bookbot init` writes `.claude/settings.json`** with deny rules for Claude Code (both `Bash(...)` and
   `PowerShell(...)`): `--no-dry-run`, `periods.lock`, `snapshot.write`, `--relock`, `--allow-closed-change`,
@@ -211,9 +212,14 @@ together:
 - **A document is no page.** A document of the books that can hold a script (HTML, SVG, XML) is a download, with a
   policy that takes its rights away (`sandbox`). Only PDF, plain text, CSV and pictures (PNG, JPEG, GIF, WebP) open in
   the browser.
-- **A short list of actions.** Sort, change, split and add transactions, add an account or a rule, undo, and the
-  settings and the pages of the dashboards. Never a lock, a snapshot, a task, a plugin or `books.yaml`. The server sets
-  the repo, the book, the commit and the word of the operation. A request that names one of them is refused.
+- **A short list of actions.** Sort, change, split and add transactions, add an account or a rule, undo, the settings
+  and the pages of the dashboards, and add a bank: from a file (`sources.add`) or with SimpleFIN (`simplefin.connect`).
+  Never a lock, a snapshot, a task, a plugin or `books.yaml`. The server sets the repo, the book, the commit and the
+  word of the operation. A request that names one of them is refused.
+- **The two actions that write `sources.yaml` add one step from a fixed form, and only that.** They write no command, no
+  connector of code and no path of the request. The person gives a name; the id of the step, its folder in `inbox/` and
+  the name of the file there are made by the server. A page adds no bank file while `sources.yaml` names a connector
+  that is not of bookbot.
 - **One book, in one currency.** The server changes the book that it serves, and no other book of the repo. Undo takes
   back the last change only when it is of that book alone. An entry with another currency, a cost or a price does not
   change here, and no new one is made. That holds for an undo too: it looks at each entry that it takes away or brings
@@ -239,9 +245,33 @@ together:
   has the time, the route and the status. It has no address of a page, no query, no amount and no name.
 - **Files and secrets.** An uploaded bank file goes to `.ingest/uploads/` (not in git, mode 600) under a name that the
   server makes; the name in the request is never a path. bookbot removes only files there that it made itself. It keeps
-  their names in `staged.json`, and it does not write over another file with that name. A SimpleFIN setup token is
-  claimed once, and the access URL goes to the credential store of the system. Neither is in an answer, an error, a log
-  or a file of the books. The server does not end between the claim and the store.
+  their names in `staged.json`, and it does not write over another file with that name. A file that nobody uses goes
+  within a day, also while the server runs. A SimpleFIN setup token is claimed once, and the access URL goes to the
+  credential store of the system. Neither is in an answer, an error, a log or a file of the books. The server does not
+  end between the claim and the store.
+- **What an upload is.** CSV, OFX, QFX, QBO and QIF only, at most 20 MB. bookbot looks what is in it with the code of
+  `connectors.peek`: the page gets the kind, the number of lines, the first and the last day, the presets that read it,
+  and for OFX the kind and the last 4 characters of an account. No payee, no amount and no name of the file. A PDF and
+  an Excel file are refused, also under another name: the copy goes away at once. For the preview, the file is in its
+  folder of `inbox/` for that moment; it stays there only after a save.
+- **The claim in the browser.** The token goes from a masked box to the server in the body of one POST, and the page
+  forgets it at once, also when the claim fails. After that the access is in the credential store, so a later step that
+  fails never needs the token again. Text of the bank (the names of the accounts) comes out in one place, the list to
+  choose from, and there it is text, never markup. None of it becomes a key, a path or an option of a file: the mappings
+  name an account by a digest of its id, and a new account of the books has a name of a fixed list.
+- **A check asks the bank one time.** The preview of a check sends the one request, saves the raw answer, and shows
+  counts. Confirm posts that same answer in a process that gets no secret and sends no request. A check has the run lock
+  of the pipeline, so it never runs beside a refresh in a terminal. A server that was stopped in the middle takes back,
+  at the next start, the files that its refresh wrote and nobody has changed since.
+- **The morning check is off by default.** When the person turns it on (`automation.morning_check`), the server checks
+  the banks that are due one time a day with nobody there. So this is the one write that no person looks at first. It
+  only adds new lines at the end of the files of the step, sorts them with the rules that are there, and runs
+  `check.all`. bookbot compares the bytes: when a file does not start with all that it had, or a check fails, everything
+  goes back. The day is used up before the check starts, so a failure is never tried again in a loop. The limit of
+  requests of a day, the `triggers` of a step and the list of connectors count here too. A payee is text from outside:
+  it can match a rule that you made, and nothing else.
+- **Settings and Data & Connections say little.** A problem is a fixed sentence with what to do. `bookbot doctor` on the
+  page Settings shows no path, no name and no output of a command.
 - **Read-only is strict.** With `--read-only`, `/_bookbot/` answers GET only, gives no session and starts no job. No
   request changes a file, and the server writes no log file, also when it has no terminal.
 
@@ -263,6 +293,33 @@ together:
   port that you gave.
 - An extension of your browser can read and change each page that you let it. bookbot cannot see that.
 - Each person and each program that reaches either port can read the books. There is no login.
+
+## Updates
+
+`bookbot update` installs a newer bookbot. It is code that runs as you, so what it takes is narrow:
+
+- **Only a release of the public repository.** The one input is the number of a version. bookbot asks
+  `https://github.com/cylon56/bookbot` for its tags, takes a tag `vX.Y.Z`, and installs the commit of that tag. An
+  address, a branch or a commit is refused. The trust is the one of the first install: GitHub, and the owner of the
+  repository. bookbot does not check a signature of the tag.
+- **A dry run by default, side by side.** A real run needs `--no-dry-run`. The version goes into its own folder in
+  `~/.bookbot/versions/`, and the one that runs is not changed. The new version first reads the books and checks them,
+  with no command of `books.yaml`. After the switch it must answer within 60 seconds, else bookbot goes back.
+- **The page cannot install one.** The browser shows that a version is ready, and the steps. The route that would
+  install it (`jobs/update`) is refused, and starts no process, while one constant (`UPDATE_GATE_OPEN`) is false. It
+  stays false until the update was checked on a real Windows PC.
+- **The question says nothing about you.** It is `git ls-remote` with none of your Git settings, no credential and the
+  agent name `bookbot`. bookbot asks when you run the command or press the button, or once a day after you turned that
+  on (`automation.update_check`, off by default).
+- **`~/.bookbot/current.json` names a number, never a path.** `bookbot open` starts that version when it is installed
+  there and newer. Who can write your home folder can change what runs as you, there as anywhere.
+- **A server closes for an update with a file** in the state folder that names the id of that server. Only who can write
+  the books folder can do that.
+
+`bookbot shortcut --sign-in` adds a task (Windows) or a LaunchAgent (macOS) that opens the books when you sign in. It is
+a dry run by default. It runs as you, not as an administrator, and keeps no password. `--remove` takes it away.
+`scripts/windows/setup-bookbot.cmd` needs no administrator. It installs Git and uv with `winget`, and the pinned release
+of bookbot. Take it only from the repository of bookbot.
 
 ## The static view and browser agents
 
@@ -386,14 +443,15 @@ can read the balances and lines of each connected account until it is revoked at
 - **The request budget.** The server allows about 24 requests a day and can turn off an access that asks for more.
   bookbot keeps its own count (`max_requests_per_day`, default 6, at most 24) in `<state_dir>/simplefin/`. A retry
   of the runner posts the answer that the failed try saved and asks the server nothing.
-- **Which surfaces make a request.** The step (through the runner) and the command-line operations
-  `simplefin.claim` and `simplefin.fetch_accounts`. Those two are `cli_only`: never an MCP tool, never on the Fava
-  page, refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer and says how old
-  it is. The step itself also runs from `pipeline.run` and `pipeline.execute`: the MCP tools `pipeline_run` and
-  `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`. Each sends a request only after the
-  person types `REFRESH`, and the request counts toward the budget. Their dry run sends none.
-  `simplefin.replay` and `simplefin.remap` write to the book, so through MCP they are confirming tools (words
-  `REFRESH` and `REMAP`).
+- **Which surfaces make a request.** The page Data & Connections of the household server, when the person presses a
+  button there or turned the morning check on ("The household server"). The step (through the runner) and the
+  command-line operations `simplefin.claim` and `simplefin.fetch_accounts`. Those two are `cli_only`: never an MCP tool,
+  never on the Fava page, refused by `ops.call`. The MCP tool `simplefin_accounts` answers from the last saved answer
+  and says how old it is. The step itself also runs from `pipeline.run` and `pipeline.execute`: the MCP tools
+  `pipeline_run` and `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`. Each sends a request
+  only after the person types `REFRESH`, and the request counts toward the budget. Their dry run sends none.
+  `simplefin.replay`, `simplefin.remap` and `simplefin.connect` write to the books and make no request, so through MCP
+  they are confirming tools (words `REFRESH`, `REMAP` and `CONNECT`).
 - **Raw snapshots.** Each fetch saves the raw answers in `<state_dir>/raw/<step>/` (by default `.ingest/raw/`): mode
   0600 in a folder of mode 0700, with a `.gitignore` of `*` so that no copy of the repo commits them. They hold
   account names, balances and lines, but no credential: a snapshot with a user and password in a URL is not saved.

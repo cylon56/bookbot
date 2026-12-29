@@ -137,20 +137,43 @@ send a file, and new worktrees; Claude Code's
 read tools, and any other MCP server or connector that you turned on, are not covered. It ends with a short summary:
 what changed, whether the checks of the books pass, and one next step (`--json`: the data, as before).
 
-Three launchers, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows them, and
-`bookbot shortcut --no-dry-run` writes "My Books (Claude)", "My Books (Dashboards)" and "My Books (Summary)" to the
-Desktop (macOS: `.command` files; Linux: `.desktop` files; Windows: `.cmd` files). The first opens Claude Code in the
-books folder, as you would in a terminal: it never passes a flag that skips Claude Code's questions. The second runs
-`bookbot fava`: Fava on `127.0.0.1` only (port 5077, or the next free one), and the dashboards in the browser.
-Ctrl+C in its window stops it. The third runs `bookbot view`: a static, read-only summary page with no server. When
-books.yaml has more than one book, `bookbot shortcut --book ID` says which book the Dashboards and Summary launchers
-open (without it, the command refuses). On Windows a books folder with `"`, `%` or `^` in its path is refused, and
-the `.cmd` files turn delayed expansion off.
+One launcher, for a person who does not use a terminal: `bookbot shortcut` (a dry run) shows it, and
+`bookbot shortcut --no-dry-run` writes "My Books" to the Desktop (macOS: a `.command` file; Linux: `.desktop`; Windows:
+`.cmd`). It runs `bookbot open`: the pages of your books in the browser, on `127.0.0.1` only. With `--claude` there is
+one more, "My Books (Claude)": it opens Claude Code in the books folder, as you would in a terminal, and never passes a
+flag that skips its questions. When books.yaml has more than one book, `--book ID` says which one to open (without it,
+the command refuses). On Windows a books folder with `"`, `%` or `^` in its path is refused, and the `.cmd` files turn
+delayed expansion off.
 
-`bookbot shortcut` never overwrites a file. To write the launchers again (after an update of bookbot, or a move of the
-books folder), give `--replace`: it overwrites only a file that holds the line ``Written by `bookbot shortcut` ``,
-which bookbot writes in each launcher. If one file at the three paths lacks that line, or is a link or a folder,
-nothing is written at all. Like the rest, it is a dry run without `--no-dry-run`.
+`bookbot shortcut` never overwrites a file. To write the launcher again (after a move of the books folder, or in the
+place of the three of bookbot 0.6), give `--replace`: it overwrites only a file that holds the line
+``Written by `bookbot shortcut` ``, which bookbot writes in each launcher. If a file at one of its paths lacks that
+line, or is a link or a folder, nothing is written at all. It also removes the launchers of bookbot that it does not
+write now ("My Books (Dashboards)", "My Books (Summary)", and without `--claude` the one of Claude), and only when they
+hold that line. The dry run names them.
+
+**The books at sign-in** (Windows and macOS). `bookbot shortcut --sign-in` shows a task of the Windows Task Scheduler,
+or a LaunchAgent of macOS, that runs `bookbot open --no-browser` when you sign in. `--no-dry-run` adds it, and
+`--sign-in --remove --no-dry-run` takes it away. It runs as you, with no more rights than you have, opens no window, and
+keeps no password. `bookbot schedule.render --format windows` (or `macos`) prints the same definition, to add by hand.
+The morning check of the banks needs the books to be open, so it goes well with this.
+
+## A newer version: `bookbot update`
+
+```
+bookbot update                  # a dry run: which version there is, and what a real run does
+bookbot update --no-dry-run     # do it
+```
+
+It installs the newest release beside the one that you have, in `~/.bookbot/versions/<version>/`, and lets it check your
+books, read-only. Only then it switches: `bookbot open` and "My Books" start the new version from then on. When your
+books are open, it closes them, opens them with the new version, and waits up to 60 seconds for a good answer. With none
+it goes back to the version that you had, and says so. `--version 0.7.1` takes that release. bookbot installs only a
+release of its public repository, never an address or a branch.
+
+The `bookbot` that you type in a terminal, and the MCP server, stay the version that you installed. Bring them up to
+date with the install line of the README. The page **Settings** says when there is a new version. It looks only when you
+ask, or once a day when you turn that on, and it does not install one itself.
 
 ## Next steps
 

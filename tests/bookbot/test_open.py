@@ -343,21 +343,24 @@ def test_the_start_replaces_the_old_pages_and_ignores_a_lock_variable_of_a_paren
 def test_a_job_that_runs_at_the_end_is_not_cut_off(root, monkeypatch, capsys):
     """A request starts the job, in a thread of the server, which is a daemon. The thread of the job is none, and the
     end of the server waits for it (and for its rollback). A job that comes later does not start."""
-    from bookbot.fava.household_actions import Household, Refusal, Session
+    from types import SimpleNamespace
+
+    from bookbot.fava.household_actions import Dry, Household, Refusal, Session
 
     monkeypatch.setattr(household_wsgi, "set_up_log", lambda folder: None)
     working, seen, done = threading.Event(), [], []
 
-    def slow(house, step_id):
+    def slow(house, step_id, answer=""):
         thread = threading.current_thread()
         seen.append((thread.name, thread.daemon))
         working.set()
         time.sleep(1)
         done.append(step_id)
-        return "digest", ["Nothing."]
+        return Dry("digest", ["Nothing."])
 
     monkeypatch.setattr(Household, "_refresh_dry", slow)
-    monkeypatch.setattr(Household, "_bank", lambda house, step_id: None)
+    monkeypatch.setattr(Household, "_bank", lambda house, step_id: (None, SimpleNamespace(
+        id=step_id, name="Card", connector="csv")))
     houses, threads = [], []
 
     def ask(server) -> None:

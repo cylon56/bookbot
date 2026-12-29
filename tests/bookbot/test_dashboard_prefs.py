@@ -62,7 +62,31 @@ automation: {morning_check: false, time: "07:00"}
 def test_the_defaults_are_the_ones_of_the_plan():
     got = prefs.parse(SPEC)
     assert got.state == "ok" and got.warning == "" and got.prefs == prefs.Prefs()
-    assert got.prefs.model_dump() == yaml.safe_load(SPEC)
+    wanted = yaml.safe_load(SPEC)
+    wanted["automation"]["update_check"] = False  # The daily look for a new version, which came with the Settings page.
+    assert got.prefs.model_dump() == wanted
+
+
+def test_what_runs_with_nobody_there_is_off_until_a_person_turns_it_on():
+    """The two of them, in a new file, in no file, and in a file that cannot be read. A wrong value turns nothing on."""
+    for text in ("", SPEC, "version: [", 'automation: {morning_check: "true"}', "automation: {update_check: 1}",
+                 "automation: {morning_check: yes, time: noon}"):
+        got = prefs.parse(text).prefs.automation
+        assert (got.morning_check, got.update_check) == (False, False), text
+    starter = Path(prefs.__file__).parents[1] / "starter/files/household" / prefs.FILE_NAME
+    assert prefs.parse(starter.read_text(encoding="utf-8")).prefs.automation == prefs.Automation()
+
+
+def test_a_save_of_the_automatic_checks_says_only_what_changes(root):
+    def said(**given):
+        return prefs.prefs_save(prefs.SaveIn(automation=given, root=str(root)))["sentences"]
+
+    assert said(morning_check=True) == ["The morning bank check will be on, at 07:00."]
+    assert said(update_check=True) == [
+        "bookbot will ask once a day whether there is a new version. It sends nothing about you."]
+    assert prefs.prefs_save(prefs.SaveIn(automation={"update_check": True}, root=str(root), dry_run=False))["written"]
+    assert said(update_check=False) == ["bookbot will not look for a new version on its own."]
+    assert prefs.load(file(root), root).prefs.automation == prefs.Automation(update_check=True)
 
 
 def test_a_missing_file_gives_the_defaults(tmp_path):
@@ -322,5 +346,5 @@ def test_the_docs_name_each_key_and_each_color():
     assert all(f"`{color}`" in text for color in prefs.COLORS)
     for key in ("version", "view.home", "view.simple", "view.spending_includes_taxes", "accounts",
                 "categories", "groups", "mixed_stores", "cash.account", "cash.untracked",
-                "automation.morning_check", "automation.time"):
+                "automation.morning_check", "automation.time", "automation.update_check"):
         assert f"| `{key}` |" in text, key

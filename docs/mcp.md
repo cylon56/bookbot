@@ -21,7 +21,7 @@ does not start if a tool has no kind.
 | Kind | What it does | Tools of bookbot |
 |---|---|---|
 | read | It changes no file. | `audit_commits`, `books_list`, `check_all`, `connectors_peek`, `dashboards_list`, `export_summary`, `history_list`, `inbox_status`, `mapping_list`, `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`, `review_list`, `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `tx_find`, `whoami` |
-| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE), `plan_apply` (APPLY), `cash_add` (CASH) |
+| confirm | A dry run by default. A real write asks the person for a word. | `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP), `simplefin_replay` (REFRESH), `review_decide` (DECIDE), `tx_edit` (EDIT), `tx_add` (ADD), `accounts_add` (ACCOUNT), `rules_add` (RULE), `changes_undo` (UNDO), `dashboards_save` (DASHBOARD), `dashboards_remove` (DASHBOARD), `mapping_set` (MAPPING), `sources_add` (SOURCE), `simplefin_connect` (CONNECT), `plan_apply` (APPLY), `cash_add` (CASH) |
 
 A tool of kind read changes no file. Some of them run commands that books.yaml names: `check_all` runs the
 `checks`. Treat books.yaml as code (see `SECURITY.md`).
@@ -123,6 +123,8 @@ account, what `connectors_peek` found in the folder, and how many lines a first 
 money in. It never writes a command, a secret or a connector of code, and never changes or removes a step.
 
 The tools of the SimpleFIN connector make no request to the bank: `simplefin_accounts` reads the last saved answer.
+`simplefin_connect` puts the accounts of that answer in the books, with their starting balances (word CONNECT). A person
+does the same on the page Data & Connections, which also takes the setup token: no tool ever does.
 `simplefin.claim` and `simplefin.fetch_accounts` make a request, so they are for the command line only and are never
 tools (see `docs/connectors.md`). `books.yaml` can keep all of them away from agents:
 `plugins: {simplefin: {surfaces: [cli]}}`.

@@ -142,8 +142,12 @@ def save_snapshot(folder: Path, snap: Snapshot, now: dt.datetime, keep_days: int
 
 def newest_snapshot(folder: Path, accounts: bool = False) -> Path | None:
     """The newest snapshot of a fetch in the folder. accounts: an accounts list (accounts-*.json) counts too."""
-    files = sorted((p for p in folder.glob("*.json") if accounts or not p.name.startswith("accounts-")),
-                   key=lambda p: p.name.removeprefix("accounts-"))
+    def when(path: Path) -> tuple[str, int, str]:  # Two of one second: the second one has "-2" after its time.
+        name = path.stem.removeprefix("accounts-")
+        more = name[16:] if name[15:16] == "-" else ""
+        return name[:15], int(more) if more.isascii() and more.isdigit() else 0, name
+
+    files = sorted((p for p in folder.glob("*.json") if accounts or not p.name.startswith("accounts-")), key=when)
     return files[-1] if files else None
 
 
@@ -199,6 +203,15 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: Any, conn, opts, days
     return snap, saved
 
 
+def posting_options(conn, opts: PostingOptions, snap: Snapshot, remaps: Remaps) -> PostingOptions:
+    """The options for the lines of this snapshot. A connector may keep its accounts in the settings by a name of its
+    own (`named`, see bookbot.connectors.simplefin.account_key); then the remaps of the book count."""
+    named = getattr(conn, "named", None)
+    if named is not None:
+        opts = named(opts, snap, [ref for pair in remaps.pairs.items() for ref in pair])
+    return apply_remaps(opts, remaps)
+
+
 @dataclass
 class Fetched:
     """What fetch_step gives: the answers of the service and the records made from them. Nothing was posted."""
@@ -236,7 +249,7 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
         if not isinstance(opts, PostingOptions):
             raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
         idx = index_book(book, generated_files(root, opts))
-        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+        opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
     else:
         idx = index_book(book, [])
     batch = conn.normalize(snap, opts)
@@ -277,7 +290,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
             if not isinstance(opts, PostingOptions):
                 raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
             idx = index_book(book, generated_files(root, opts))
-            opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+            opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
             batch = conn.normalize(snap, opts)
             res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
                        today=now.date(), idx=idx)

@@ -774,6 +774,42 @@ def run(root: Path | str | None = None, online: bool = False) -> dict:
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}
 
 
+# What a household reads on the page Settings, "Is everything OK?": check -> (what is wrong, the one thing to do), for a
+# row that is no "ok". No path, no name and no command output comes out.
+PLAIN = {
+    "git": ("Git is not installed, or bookbot cannot find it. Without it nothing can be saved or taken back.",
+            "Install Git, then close your books and open them again."),
+    "git repo": ("Your books folder keeps no history yet, so nothing can be saved or taken back here.",
+                 "Ask for help with step 5 of the setup guide: it starts the history."),
+    "git identity": ("Git does not know your name yet, so it cannot save a change.",
+                     "Ask for help with step 1 of the setup guide: it takes a name and an email."),
+    "signing": ("Each save is signed, and the question for the passphrase may not be seen.",
+                "If a save takes long, look for a window that asks for a passphrase."),
+    "folder": ("Your books are in a folder that is synced or shared. That can damage them.",
+               "Move the books to a plain folder on this computer, for example in your user folder."),
+    "keychain": ("This computer has no keyring that bookbot can use, so it cannot keep the access to a bank.",
+                 "Install the keyring of your system (on Linux: libsecret)."),
+}
+PLAIN_OK = "Your books are in a good place, and each change is saved in their history."
+
+
+def household_rows(root: Path) -> list[dict[str, str]]:
+    """The checks of the computer that matter to a household, in plain words, the problems first: {status, text, fix}.
+    They read, and they ask git. The books themselves are checked by the page."""
+    from bookbot.config import load_books
+
+    git = git_row(avoid=[root])
+    rows = [git]
+    if git.status == "ok":
+        repo = repo_row(root)
+        rows += [repo, identity_row(root), *([signing_row(root)] if repo.status == "ok" else [])]
+    rows += [*folder_row(root), *keychain_row(load_books(root))]
+    order = {"fail": 0, "warn": 1}
+    bad = sorted((r for r in rows if r.status in order and r.check in PLAIN), key=lambda r: order[r.status])
+    said = [{"status": r.status, "text": PLAIN[r.check][0], "fix": PLAIN[r.check][1]} for r in bad]
+    return said or [{"status": "ok", "text": PLAIN_OK, "fix": ""}]
+
+
 MARK = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL", "info": "info"}
 
 

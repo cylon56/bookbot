@@ -1,5 +1,5 @@
 """Open the books with no terminal skills: `bookbot fava` starts Fava and opens the browser, `bookbot open` opens the
-books that run already or starts them, and `bookbot shortcut` writes three double-click launchers.
+books that run already or starts them, and `bookbot shortcut` writes a double-click launcher.
 
   bookbot fava [--book ID] [--port 5077] [--strict-port] [--no-browser] [--household | --read-only] [--root DIR]
       Start Fava for the book on 127.0.0.1 only (never another address), on the port (1024 to 65535) or the next free
@@ -10,19 +10,22 @@ books that run already or starts them, and `bookbot shortcut` writes three doubl
       --household and --read-only serve one app from this process (bookbot.fava.household_wsgi): Fava, made read-only in
       both, behind a wall, and the routes of bookbot at /_bookbot/. With --household the pages of bookbot can save,
       after a preview. With --read-only nothing can: it is the one mode for a browser agent (SECURITY.md).
-  bookbot open [--book ID] [--port 5077] [--no-browser] [--root DIR]
+  bookbot open [--book ID] [--port 5077] [--strict-port] [--no-browser] [--root DIR]
       Open the books in the browser. When a server of this books folder runs on the port, open it. When nothing answers
       there, start `bookbot fava --household --strict-port` in the background, wait until it answers, and open it. When
-      another program or another books folder has the port, say so and start nothing.
-  bookbot shortcut [--book ID] [--dest DIR] [--platform auto|darwin|linux|win32] [--replace] [--no-dry-run]
+      another program or another books folder has the port, say so and start nothing: it never tries another port, with
+      --strict-port or without. After `bookbot update` it starts the server of the new version (bookbot.update).
+  bookbot shortcut [--book ID] [--claude] [--dest DIR] [--platform auto|darwin|linux|win32] [--replace] [--no-dry-run]
                    [--root DIR] [--json]
-      Three launchers for the books folder: "My Books (Claude)" opens Claude Code there, "My Books (Dashboards)" runs
-      `bookbot fava` (with --book ID when given; books.yaml with more than one book needs it), and "My Books
-      (Summary)" runs `bookbot view`: a read-only page that works after `lock-household` too. A dry run by default:
-      it shows each file and writes nothing. macOS: .command files; Linux: .desktop files; Windows: .cmd files. The
-      default folder is the Desktop. A launcher that is there already is never overwritten, unless --replace: then
-      only a file that bookbot wrote (it holds MARKER), and only when each of them is: a file with no marker, a link
-      or a folder at one of the paths, and nothing is written at all.
+      One launcher for the books folder: "My Books" runs `bookbot open`. --claude: one more, "My Books (Claude)", which
+      opens Claude Code there. A dry run by default: it shows each file and writes nothing. macOS: .command files;
+      Linux: .desktop files; Windows: .cmd files. The default folder is the Desktop. A launcher that is there already is
+      never overwritten, unless --replace: then only a file that bookbot wrote (it holds MARKER), and only when each of
+      them is: a file with no marker, a link or a folder at one of the paths, and nothing is written at all. --replace
+      also removes the launchers of older versions (OLDER) that hold MARKER, and no other file.
+  bookbot shortcut --sign-in [--remove] [--port 5077] [--no-dry-run] [--root DIR] [--book ID] [--json]
+      Open the books in the background at each sign-in: a task of the Windows Task Scheduler, or a LaunchAgent of macOS
+      (bookbot.pipeline.schedule). A dry run by default: it shows the definition. --remove takes it away again.
 
 The launchers start Claude Code as a person would in a terminal: they never pass a flag that skips its questions
 (no --dangerously-skip-permissions, no --permission-mode). A path with a control character (a new line, a tab) is
@@ -44,6 +47,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -327,6 +331,7 @@ def serve_app(root: Path | str, plan: dict, first_port: int, *, strict_port: boo
     message = plan["message"].replace(f"{HOST}:{plan['port']}/", f"{HOST}:{port}/")
     url = plan["url"].replace(f":{plan['port']}/", f":{port}/")
     previous = None
+    ends: list[Callable[[], None]] = []
 
     def on_term(signum, frame):  # As Ctrl+C.
         raise KeyboardInterrupt
@@ -337,10 +342,15 @@ def serve_app(root: Path | str, plan: dict, first_port: int, *, strict_port: boo
         previous = None
     try:
         if household:
+            from bookbot import update
             from bookbot.dashboards.custom import upgrade_pages
+            from bookbot.fava.household_jobs import recover
 
+            recover(app.house)  # What a server that was stopped in the middle of a refresh left.
             app.house.clean_uploads()
             app.house.upgrade = upgrade_pages(folder, plan["book"])
+            ends.append(update.watch(state, port, server.shutdown))
+            app.house.start_clock()
         print(message, flush=True)
         household_wsgi.log.info("started: bookbot %s, %s, port %s", household_wsgi.__version__, plan["mode"], port)
         if started is not None:
@@ -352,6 +362,8 @@ def serve_app(root: Path | str, plan: dict, first_port: int, *, strict_port: boo
         pass
     finally:
         server.server_close()
+        for end in ends:
+            end()
         if app.house.busy():  # The threads of the server end with Python: not in a write, and not in a job.
             print("\nbookbot still saves a change. It ends when that is done.", flush=True)
         app.house.close()
@@ -405,6 +417,7 @@ def open_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Pop
                                  "the ones that are open already, or a new server in the background.")
     ap.add_argument("--book", default="", help="the book id (default: the only book of books.yaml)")
     ap.add_argument("--port", type=int, default=PORT, help=f"the port, {PORTS[0]} to {PORTS[1]} (default: %(default)s)")
+    ap.add_argument("--strict-port", action="store_true", help="use this port and no other. It always does")
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     args = ap.parse_args(argv)
@@ -451,11 +464,12 @@ def open_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Pop
         found = health(args.port)
     if found is not None:
         return show(found)
-    from bookbot import platform
+    from bookbot import platform, update
 
-    process = popen(server_command(root, book.id, args.port), cwd=str(root), stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, LOG_ENV: "1"},
-                    **platform.detached_kwargs())
+    newer = update.python_now()
+    env = {**(update.own_env() if newer else os.environ), LOG_ENV: "1"}
+    process = popen(server_command(root, book.id, args.port, newer), cwd=str(root), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **platform.detached_kwargs())
     end = time.monotonic() + wait
     while time.monotonic() < end:
         ended = process.poll() is not None  # Before the question: a server that lost the port to another one of these.
@@ -473,12 +487,19 @@ def open_main(argv: list[str] | None = None, *, popen: Callable = subprocess.Pop
 # bookbot shortcut
 
 
+# (the launcher of the books, the one of Claude Code)
 NAMES = {
-    "darwin": ("My Books (Claude).command", "My Books (Dashboards).command", "My Books (Summary).command"),
-    "linux": ("my-books-claude.desktop", "my-books-dashboards.desktop", "my-books-summary.desktop"),
-    "win32": ("My Books (Claude).cmd", "My Books (Dashboards).cmd", "My Books (Summary).cmd"),
+    "darwin": ("My Books.command", "My Books (Claude).command"),
+    "linux": ("my-books.desktop", "my-books-claude.desktop"),
+    "win32": ("My Books.cmd", "My Books (Claude).cmd"),
 }
-SUMMARY_WHAT = "opens a read-only summary of your books in the browser (bookbot view: it changes nothing)."
+# The launchers that bookbot 0.6 wrote besides the one of Claude Code. --replace removes them.
+OLDER = {
+    "darwin": ("My Books (Dashboards).command", "My Books (Summary).command"),
+    "linux": ("my-books-dashboards.desktop", "my-books-summary.desktop"),
+    "win32": ("My Books (Dashboards).cmd", "My Books (Summary).cmd"),
+}
+BOOKS_WHAT = "opens your books in the browser, on this computer only (bookbot open)."
 
 
 def platform_of(given: str = "auto", current: str | None = None) -> str:
@@ -531,29 +552,29 @@ def bookbot_command(which: Callable[[str], str | None] = shutil.which, executabl
     return _command_of("bookbot", which)
 
 
-def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, book: str = "") -> dict[str, str]:
-    """The three launchers for a platform (Claude, Dashboards, Summary): file name -> text. Each path is checked
-    (safe_path) and quoted for that platform. No launcher passes a flag that skips the questions of Claude Code: the
-    arguments of each command are checked (FORBIDDEN_FLAGS), not the names of folders."""
+def launchers(root: Path | str, platform: str, *, claude: str = "", bookbot: str, book: str = "") -> dict[str, str]:
+    """The launcher of the books, and with `claude` (its command) the one of Claude Code: file name -> text. Each path
+    is checked (safe_path) and quoted for that platform. No launcher passes a flag that skips the questions of Claude
+    Code: the arguments of each command are checked (FORBIDDEN_FLAGS), not the names of folders."""
     root = safe_path(str(Path(root)), "the books folder", platform)
     claude = safe_path(claude, "the claude command", platform)
     bookbot = safe_path(bookbot, "the bookbot command", platform)
     book = safe_path(book, "the book id", platform)
     claude_args: list[str] = []  # Claude Code as a person starts it: no argument at all.
-    dash_args = ["fava", "--root", root, *(["--book", book] if book else [])]
-    view_args = ["view", "--root", root, *(["--book", book] if book else [])]
-    plain = {"fava", "view", "--root", "--book", book}  # Words of bookbot (a book id is [a-z0-9_-]): no quotes needed.
+    open_args = ["open", "--root", root, *(["--book", book] if book else [])]
+    plain = {"open", "--root", "--book", book}  # Words of bookbot (a book id is [a-z0-9_-]): no quotes needed.
 
     def words(quote: Callable[[str], str], args: list[str]) -> str:
         return " ".join(a if a in plain else quote(a) for a in args)
 
-    flags = [a.split("=")[0] for a in [*claude_args, *dash_args, *view_args] if a.startswith("--")]  # Not a folder.
+    flags = [a.split("=")[0] for a in [*claude_args, *open_args] if a.startswith("--")]  # Not a folder.
     if any(flag in FORBIDDEN_FLAGS for flag in flags):
         raise LaunchError("a launcher would skip the questions of Claude Code: refused (a bug of bookbot)")
-    claude_name, dash_name, view_name = NAMES[platform]
+    books_name, claude_name = NAMES[platform]
     from bookbot import __version__
 
     by = f"{MARKER} (bookbot {__version__})."
+    claude_what = "opens Claude Code in your books folder. It asks you before each change."
     if platform == "darwin":
         def command(title: str, run: str, what: str) -> str:
             return (f"#!/bin/sh\n# {title}: {what} {by}\n"
@@ -561,24 +582,16 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
                     f"{run} || {{ echo; echo 'Something went wrong (see above). Press Return to close this "
                     "window.'; read -r _; }\n")
 
-        return {claude_name: command("My Books (Claude)", sh_quote(claude),
-                                     "opens Claude Code in your books folder. It asks you before each change."),
-                dash_name: command("My Books (Dashboards)", words(sh_quote, [bookbot, *dash_args]),
-                                   "opens your dashboards in the browser (Fava on this computer only)."),
-                view_name: command("My Books (Summary)", words(sh_quote, [bookbot, *view_args]), SUMMARY_WHAT)}
+        out = {books_name: command("My Books", words(sh_quote, [bookbot, *open_args]), BOOKS_WHAT)}
+        return {**out, claude_name: command("My Books (Claude)", sh_quote(claude), claude_what)} if claude else out
     if platform == "linux":
         def entry(title: str, exec_: str, what: str) -> str:
             return ("[Desktop Entry]\nType=Application\nVersion=1.0\n"
-                    f"Name={title}\nComment={what} {by}\n"
+                    f"Name={title}\nComment={what[0].upper()}{what[1:]} {by}\n"
                     f"Path={desktop_value(root)}\nExec={exec_}\nTerminal=true\nCategories=Office;Finance;\n")
 
-        return {claude_name: entry("My Books (Claude)", desktop_arg(claude),
-                                   "Opens Claude Code in your books folder. It asks you before each change."),
-                dash_name: entry("My Books (Dashboards)",
-                                 words(desktop_arg, [bookbot, *dash_args]),
-                                 "Opens your dashboards in the browser (Fava on this computer only)."),
-                view_name: entry("My Books (Summary)", words(desktop_arg, [bookbot, *view_args]),
-                                 SUMMARY_WHAT[0].upper() + SUMMARY_WHAT[1:])}
+        out = {books_name: entry("My Books", words(desktop_arg, [bookbot, *open_args]), BOOKS_WHAT)}
+        return {**out, claude_name: entry("My Books (Claude)", desktop_arg(claude), claude_what)} if claude else out
 
     def cmd(title: str, run: str, what: str) -> str:
         return (f"@echo off\r\nsetlocal DisableDelayedExpansion\r\nrem {title}: {what} {by}\r\nchcp 65001 >nul\r\n"
@@ -587,28 +600,27 @@ def launchers(root: Path | str, platform: str, *, claude: str, bookbot: str, boo
                 ":failed\r\necho.\r\necho Something went wrong (see above). Press any key to close this window.\r\n"
                 "pause >nul\r\nexit /b 1\r\n")
 
-    return {claude_name: cmd("My Books (Claude)", f'"{claude}"',
-                             "opens Claude Code in your books folder. It asks you before each change."),
-            dash_name: cmd("My Books (Dashboards)", words(lambda a: f'"{a}"', [bookbot, *dash_args]),
-                           "opens your dashboards in the browser (Fava on this computer only)."),
-            view_name: cmd("My Books (Summary)", words(lambda a: f'"{a}"', [bookbot, *view_args]), SUMMARY_WHAT)}
+    out = {books_name: cmd("My Books", words(lambda a: f'"{a}"', [bookbot, *open_args]), BOOKS_WHAT)}
+    return {**out, claude_name: cmd("My Books (Claude)", f'"{claude}"', claude_what)} if claude else out
 
 
 def shortcut_plan(root: Path | str, dest: Path | str, platform: str, *, book: str = "",
-                  which: Callable[[str], str | None] = shutil.which) -> dict:
-    """The launchers as data: where each goes, its text, and whether a file is there already. Writes nothing.
-    LaunchError when books.yaml has more than one book and no book is given (pick_book)."""
+                  which: Callable[[str], str | None] = shutil.which, claude: bool = False) -> dict:
+    """The launchers as data: where each goes, its text, and whether a file is there already. older: the launchers of
+    bookbot there that this run does not write (--replace removes them). Writes nothing. LaunchError when books.yaml has
+    more than one book and no book is given (pick_book)."""
     root = Path(root).resolve()
     if not (root / "books.yaml").is_file():
         raise LaunchError(f"no books.yaml in {root}. Run it in the books folder, or give --root")
     chosen = pick_book(root, book)
     dest = Path(dest).expanduser()
     safe_path(str(dest), "the folder of the launchers", platform)
-    files = launchers(root, platform, claude=_command_of("claude", which), bookbot=bookbot_command(which),
-                      book=chosen.id if book else "")
+    files = launchers(root, platform, claude=_command_of("claude", which) if claude else "",
+                      bookbot=bookbot_command(which), book=chosen.id if book else "")
+    older = [dest / name for name in (*OLDER[platform], *NAMES[platform]) if name not in files]
     return {"ok": True, "platform": platform, "root": str(root), "dest": str(dest), "book": chosen.id,
             "files": [{"path": str(dest / name), "text": text, "exists": os.path.lexists(dest / name)}
-                      for name, text in files.items()]}
+                      for name, text in files.items()], "older": [str(p) for p in older if ours(p)]}
 
 
 def ours(path: Path | str) -> bool:
@@ -630,8 +642,9 @@ def replace_problems(plan: dict) -> list[str]:
 
 def write_launchers(plan: dict, replace: bool = False) -> list[str]:
     """Write the launchers of a plan (mode 0755). Without replace, refuse when one is there already; with replace,
-    refuse when one there is not a launcher of bookbot (replace_problems). A refusal writes nothing. A launcher that
-    is replaced is written whole in one step, and a failure puts the ones before it back."""
+    refuse when one there is not a launcher of bookbot (replace_problems), and remove the older ones after the new ones
+    are there. A refusal writes nothing. A launcher that is replaced is written whole in one step, and a failure puts
+    back what was there."""
     there = [f["path"] for f in plan["files"] if os.path.lexists(f["path"])]
     if there and not replace:
         raise LaunchError(f"{', '.join(there)} is there already. bookbot does not overwrite it: move it away first, or "
@@ -645,6 +658,7 @@ def write_launchers(plan: dict, replace: bool = False) -> list[str]:
 
     written: list[str] = []
     old: dict[str, bytes] = {f["path"]: Path(f["path"]).read_bytes() for f in plan["files"] if f["path"] in there}
+    gone: dict[str, bytes] = {}
     try:
         for f in plan["files"]:
             data = f["text"].encode("utf-8")  # As bytes: a .cmd file keeps the CRLF line ends that its text has.
@@ -655,7 +669,15 @@ def write_launchers(plan: dict, replace: bool = False) -> list[str]:
                     out.write(data)
             os.chmod(f["path"], 0o755)
             written.append(f["path"])
+        for name in plan.get("older") or [] if replace else []:
+            if ours(name):  # Again: it is looked at right before it goes.
+                data = Path(name).read_bytes()
+                Path(name).unlink()
+                gone[name] = data
     except BaseException:
+        for name, data in gone.items():
+            replace_bytes(name, data)
+            os.chmod(name, 0o755)
         for path in written:
             if path in old:
                 replace_bytes(path, old[path])
@@ -675,27 +697,132 @@ def default_dest(home: Path | None = None) -> Path:
     return home / "Desktop" if (home / "Desktop").is_dir() else home
 
 
-def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str | None] = shutil.which) -> int:
+def sign_in_command(root: Path, book: str, port: int, system: str, executable: str | None = None) -> list[str]:
+    """What runs at sign-in: `bookbot open` with no browser. On Windows pythonw, so that no window opens."""
+    python = executable or sys.executable
+    if system == "win32":
+        cut = max(python.rfind("\\"), python.rfind("/")) + 1
+        python = python[:cut] + "pythonw.exe"
+    return [python, "-P", "-m", "bookbot", "open", "--no-browser", "--strict-port", "--port", str(port), "--root",
+            str(root), "--book", book]
+
+
+def sign_in_text(root: Path, book: str, port: int, system: str, *, user: str = "", workdir: str = "",
+                 executable: str | None = None) -> str:
+    """The task of Windows or the LaunchAgent of macOS (bookbot.pipeline.schedule)."""
+    from bookbot.pipeline import schedule
+
+    argv = sign_in_command(root, book, port, system, executable)
+    for text in (*argv, workdir, user):
+        if any(unicodedata.category(c) == "Cc" for c in text):
+            raise LaunchError("a path or a name has a control character (a new line or a tab), so it cannot be used "
+                              "here")
+    if system == "darwin":
+        return schedule.macos_sign_in(argv, workdir or str(root))
+    who = user or "\\".join(x for x in (os.environ.get("USERDOMAIN", ""), os.environ.get("USERNAME", "")) if x)
+    return schedule.windows_sign_in(argv, workdir or str(root), who or "COMPUTER\\name")
+
+
+def _system(run: Callable[..., subprocess.CompletedProcess], cmd: list[str]) -> bool:
+    from bookbot import platform
+
+    try:
+        return run(cmd, capture_output=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
+                   **platform.headless_kwargs()).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def set_sign_in(root: Path, book: str, port: int, system: str, remove: bool, *, home: Path | None = None,
+                run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> None:
+    """Add the definition to this computer, or take it away. LaunchError when that is not possible."""
+    from bookbot.pipeline import schedule
+
+    if system == "win32":
+        tool = str(Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "schtasks.exe")
+        if remove:
+            if not _system(run, [tool, "/Delete", "/TN", schedule.TASK, "/F"]):
+                raise LaunchError("Windows did not remove the task. Is it there?")
+            return
+        with tempfile.TemporaryDirectory(prefix="bookbot-task-") as folder:
+            file = Path(folder) / "task.xml"
+            file.write_bytes(sign_in_text(root, book, port, system).encode("utf-16"))  # With its BOM.
+            if not _system(run, [tool, "/Create", "/F", "/TN", schedule.TASK, "/XML", str(file)]):
+                raise LaunchError("Windows did not take the task. Nothing was added")
+        return
+    path = (home or Path.home()) / "Library" / "LaunchAgents" / f"{schedule.AGENT}.plist"
+    if os.path.lexists(path) and not ours(path):
+        raise LaunchError(f"{path} is not a file that bookbot wrote. Nothing was changed")
+    where = f"gui/{getattr(os, 'getuid', lambda: 0)()}"
+    there = path.is_file()
+    if remove and not there:
+        raise LaunchError("it is not there, so nothing was removed")
+    if there:
+        _system(run, ["/bin/launchctl", "bootout", f"{where}/{schedule.AGENT}"])
+        path.unlink()
+    if remove:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="\n") as f:
+        f.write(sign_in_text(root, book, port, system))
+    if not _system(run, ["/bin/launchctl", "bootstrap", where, str(path)]):
+        path.unlink(missing_ok=True)
+        raise LaunchError("macOS did not take it. Nothing was added")
+
+
+def _sign_in_main(args: argparse.Namespace, root: Path, run: Callable[..., subprocess.CompletedProcess]) -> dict:
+    system = platform_of(args.platform)
+    if system == "linux":
+        raise LaunchError("--sign-in is for Windows and macOS. On Linux, add `bookbot open --no-browser` to the "
+                          "programs that your desktop starts")
+    if not PORTS[0] <= args.port <= PORTS[1]:
+        raise LaunchError(f"--port is a number from {PORTS[0]} to {PORTS[1]}, not {args.port}")
+    root = root.resolve()
+    book = pick_book(root, args.book).id
+    text = sign_in_text(root, book, args.port, system)
+    if args.no_dry_run:
+        if system != platform_of():
+            raise LaunchError(f"this computer is not {system}, so nothing can be added here")
+        set_sign_in(root, book, args.port, system, args.remove, run=run)
+    done = "removed" if args.remove else "added"
+    return {"ok": True, "dry_run": not args.no_dry_run, "platform": system, "text": "" if args.remove else text,
+            "message": f"Your books {'do not open' if args.remove else 'open'} in the background at each sign-in "
+                       "from now on." if args.no_dry_run else
+                       f"A dry run: nothing was {done}. To do it, give --no-dry-run."}
+
+
+def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str | None] = shutil.which,
+                  run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int:
     """`bookbot shortcut`."""
     ap = argparse.ArgumentParser(prog="bookbot shortcut", allow_abbrev=False,
-                                 description="Write three double-click launchers for the books: Claude Code, the "
-                                 "dashboards, and a read-only summary. A dry run by default.")
-    ap.add_argument("--book", default="", help="the book of the Dashboards launcher (needed when books.yaml has more "
-                    "than one book)")
+                                 description="Write a double-click launcher for the books, \"My Books\". A dry run by "
+                                 "default.")
+    ap.add_argument("--book", default="", help="the book to open (needed when books.yaml has more than one book)")
+    ap.add_argument("--claude", action="store_true", help="also a launcher that opens Claude Code in the books folder")
     ap.add_argument("--dest", default=None, help="the folder of the launchers (default: the Desktop)")
     ap.add_argument("--platform", default="auto", choices=["auto", *PLATFORMS])
     ap.add_argument("--no-dry-run", action="store_true", help="write the launchers. Default: show them only")
-    ap.add_argument("--replace", action="store_true", help="overwrite a launcher that bookbot wrote (and only such a "
-                    "file)")
+    ap.add_argument("--replace", action="store_true", help="overwrite a launcher that bookbot wrote, and remove its "
+                    "older ones (and only such files)")
+    ap.add_argument("--sign-in", action="store_true", help="in place of a launcher: open the books in the background "
+                    "at each sign-in (Windows, macOS)")
+    ap.add_argument("--remove", action="store_true", help="with --sign-in: take that away again")
+    ap.add_argument("--port", type=int, default=PORT, help="with --sign-in: the port (default: %(default)s)")
     ap.add_argument("--root", default=None, help="the books folder (default: the repo of the current folder)")
     ap.add_argument("--json", action="store_true", help="one JSON line")
     args = ap.parse_args(argv)
     from bookbot.config import ConfigError, find_root
 
+    if args.remove and not args.sign_in:
+        ap.error("--remove goes with --sign-in")
     try:
         root = Path(args.root).expanduser() if args.root else find_root()
+        if args.sign_in:
+            done = _sign_in_main(args, root, run)
+            print(json.dumps(done, sort_keys=True) if args.json else f"{done['text']}\n{done['message']}".strip())
+            return 0
         plan = shortcut_plan(root, args.dest or default_dest(), platform_of(args.platform), book=args.book,
-                             which=which)
+                             which=which, claude=args.claude)
         if args.replace and replace_problems(plan):
             raise LaunchError(f"{', '.join(replace_problems(plan))} is not a launcher that bookbot wrote (or is a link "
                               "or a folder): --replace leaves it alone, and writes nothing. Move it away first")
@@ -714,11 +841,18 @@ def shortcut_main(argv: list[str] | None = None, *, which: Callable[[str], str |
                  " (there already: it will not be overwritten; --replace overwrites a launcher of bookbot)")
         lines += [f"{f['path']}{there if f['exists'] else ''}", "",
                   f["text"].replace("\r\n", "\n").rstrip("\n"), ""]
-    again = ["bookbot", "shortcut", *(["--dest", str(plan["dest"])] if args.dest else []),
+    if plan["older"] and args.replace:
+        did = "Removed" if args.no_dry_run else "A real run removes"
+        lines += [f"{did} the older launchers of bookbot:", *plan["older"], ""]
+    elif plan["older"]:
+        lines += ["Older launchers of bookbot are there. --replace removes them:", *plan["older"], ""]
+    again = ["bookbot", "shortcut", *(["--claude"] if args.claude else []),
+             *(["--dest", str(plan["dest"])] if args.dest else []),
              *(["--root", str(plan["root"])] if args.root else []), *(["--book", args.book] if args.book else []),
              *(["--platform", args.platform] if args.platform != "auto" else []),
              *(["--replace"] if args.replace else []), "--no-dry-run"]
-    lines.append(f"To write them, run: {' '.join(_shell_word(a) for a in again)}" if out["dry_run"] else
-                 "Double-click a launcher to open your books. They ask before each change, as Claude Code always does.")
+    shown = " ".join(_shell_word(a) for a in again)
+    lines.append(f"To write them, run: {shown}" if out["dry_run"] else
+                 "Double-click “My Books” to open your books.")
     print("\n".join(lines))
     return 0

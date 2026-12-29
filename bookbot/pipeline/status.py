@@ -164,9 +164,10 @@ def state_dir(pipeline: Pipeline, root: Path) -> Path:
 def read_state(pipeline: Pipeline, root: Path) -> dict:
     path = state_dir(pipeline, root) / "status.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except ValueError:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (ValueError, RecursionError):  # Damaged, or lists in lists without an end.
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def run_lock_held(folder: Path) -> bool | None:

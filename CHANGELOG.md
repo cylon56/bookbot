@@ -13,21 +13,27 @@ imported adds no line.
 
 Changes that a repo must act on:
 
-- **The starter pages are other ones now.** Overview, Money flow, Transactions, To sort, Accounts, More charts. To sort
+- **The starter pages are other ones now.** Overview, Money flow, Transactions, To sort, Accounts, More charts, Data &
+  Connections, Settings. To sort
   was Review, and Accounts was Cash and cards. Net worth, Spending and Income and expenses are parts of More charts. The
   old addresses lead to the new places.
   `bookbot fava --household` (or `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody
   edited, in one commit, with your custom pages. It leaves a file that you edited: docs/dashboards.md says how to
   refresh it.
-- **A new custom page may not be called "Money flow", "Transactions", "To sort", "Accounts" or "More charts".** One that
-  you have already still works, with " (custom)" after its name.
+- **A new custom page may not be called "Money flow", "Transactions", "To sort", "Accounts", "More charts", "Data &
+  Connections" or "Settings".** One that you have already still works, with " (custom)" after its name.
 - **A book of an older bookbot lacks the first page and the sidebar links of Fava.** `bookbot doctor` gives the lines
   to add to the main file of a household book.
 - **`bookbot fava --read-only` serves another program in front of Fava.** It answers GET only, and not for the editor,
   the import page or the text of the source files.
 - **`plan` and `cash` are namespaces of bookbot now.** A plugin of either name does not load.
-- **New confirm words, `APPLY` and `CASH`, for the new write tools `plan_apply` and `cash_add`.** A host whose MCP
-  server keeps a hand-written `TOOL_KINDS` table adds both as `confirm`.
+- **New confirm words, `APPLY`, `CASH` and `CONNECT`, for the new write tools `plan_apply`, `cash_add` and
+  `simplefin_connect`.** A host whose MCP server keeps a hand-written `TOOL_KINDS` table adds them as `confirm`. On the
+  command line these three need `--confirm` and their word too, together with `--no-dry-run`.
+- **`bookbot shortcut` writes one launcher, "My Books", which runs `bookbot open`.** `--claude` adds the one for Claude
+  Code. `--replace` also removes the older launchers of bookbot, and no other file.
+- **Render your schedule again** (`schedule.render`) when you use the morning check of the pages: its commands say
+  `--scheduled` now, so a scheduled refresh does nothing on a day that had its morning check.
 
 The pages in the browser:
 
@@ -52,6 +58,17 @@ The pages in the browser:
   what is in your wallet.
 - Each page begins with a strip: when your banks were checked, and your last change with Undo or "Put it back". For a
   change that was not made on the pages, such as an import, it first shows what goes back.
+- **Data & Connections** has each bank and file that feeds your books: the last good check, the newest line, missing
+  months, the checks of today that are used, and each problem with the one thing to do. "Check now" shows what would
+  come in, and "Confirm" adds it. SimpleFIN is asked one time for both. When one bank fails, the others still come in.
+- **Connect a bank with SimpleFIN in the browser**: the token, the accounts, their names and their starting balances, in
+  one save. The token is needed once, also when a later step fails.
+- **Add a bank file** (CSV, OFX, QFX, QBO, QIF) by dropping it on the page. A PDF and an Excel file are refused, with
+  what to download in their place.
+- **Automatic checks**, off by default: once a day in the morning, or when the computer wakes. They only add new lines
+  and sort them with your rules, never change a line that is there, and never try again after a failure.
+- **Settings**: names, groups and order, recent changes with Undo, "Is everything OK?", and whether there is a new
+  version of bookbot.
 - `dashboard-prefs.yaml` holds the names, groups and colors of the pages, the first page, and whether taxes count as
   spending: one setting for every page, and each total says which way it counts. `init --household` writes one.
 - The simple view hides the accounting menu of Fava. "Show accounting menu (experts)" on Overview brings it back.
@@ -75,6 +92,13 @@ Commands and tools:
   a rule from a line that you renamed matches that text.
 - `rules.add` takes `accounts`, so a store can have one rule for each card. `changes.undo` takes `expect`, the commit
   that you mean, and an undo of an undo is called "Put it back".
+- `simplefin.connect` (MCP `simplefin_connect`, word CONNECT) puts the accounts of a SimpleFIN connection in the books,
+  from the last saved answer. The mappings name an account of the bank by a digest of its id.
+- `bookbot update` installs a newer release beside this one, checks your books with it, switches, and goes back when it
+  does not open them. A dry run by default, and only a release of the public repository.
+- `bookbot shortcut --sign-in` opens your books in the background when you sign in to Windows or macOS, with no window.
+  `schedule.render --format windows` (or `macos`) prints the definition.
+- `scripts/windows/setup-bookbot.cmd` prepares a new Windows computer: Git, uv, bookbot and the demo.
 - `--json-file PATH` and `--json -` give the input of an operation, as UTF-8. On a terminal, an operation without
   `--json` prints plain sentences.
 
@@ -84,6 +108,7 @@ Fixed:
   so, and that the token is probably still good. Before, every refusal read as a stolen token.
 - The number of waiting lines was never more than 50. `mapping.set` refused a valid list of accounts to ignore when it
   was not sorted.
+- Two saved answers of SimpleFIN of the same second were read in the wrong order.
 - With no Git, bookbot says that Git is missing, and how to get it, not that the folder is no git repo. On Windows it
   also finds Git where its installer puts it, and a background run opens no console window.
 
@@ -92,6 +117,8 @@ Security:
 - The household pages: only 127.0.0.1, the exact address, a session of this server, a value that another site cannot
   read, a fixed list of actions, and a save of exactly what the preview showed. No page reaches a lock, a snapshot, a
   task, a plugin or `books.yaml`. SECURITY.md says what this protects, and what it does not.
+- The setup token and the access of SimpleFIN are in no file of the books, no log, no commit and no answer of the pages.
+  No text of a bank becomes a key, a path or an option. An update from the browser is closed: the page shows the steps.
 - No name of a store, a category, an account or a bank is ever markup or a style in the pages. The server reads
   `sources.yaml`, the rules, the mappings and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file
   cannot stand for a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the

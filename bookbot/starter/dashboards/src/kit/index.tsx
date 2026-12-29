@@ -13,4 +13,7 @@ export * from "./panel";
 export * from "./category-picker";
 export * from "./tx-modal";
 export * from "./cash-modal";
+export * from "./job-progress";
+export * from "./connect-modal";
+export * from "./file-drop";
 export * from "./top-strip";

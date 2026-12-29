@@ -190,7 +190,7 @@ source, and the steps do not need each other in a circle.
 |---|---|---|---|
 | `run_at` | `str` `HH:MM` | `06:30` | The local time of the scheduled run (`schedule.render`). Checked: hours 0-23, minutes 0-59. |
 | `weekly_on` | `mon` to `sun` | `mon` | The day of the weekly steps. |
-| `command` | `list[str]` | `[uv, run, bookbot, pipeline.execute, --no-dry-run, --commit, --trigger, "{trigger}"]` | The command of a scheduled run and of `pipeline.run`. `{trigger}` becomes who started it. Outside a uv project, `uv run` runs the `bookbot` of your PATH. |
+| `command` | `list[str]` | `[uv, run, bookbot, pipeline.execute, --no-dry-run, --commit, --trigger, "{trigger}"]` | The command of a scheduled run and of `pipeline.run`. `{trigger}` becomes who started it. `schedule.render` adds `--scheduled` to a `pipeline.execute`: such a run does nothing on a day that had its morning check in the household pages. Outside a uv project, `uv run` runs the `bookbot` of your PATH. |
 | `engine` | `bookbot` or `external` | `bookbot` | `bookbot`: `pipeline.execute` runs the steps. `external`: `command` is the repo's own runner, and `pipeline.execute` refuses a real run. |
 | `preflight` | list of [command](#command) | `[]` | Code tests before the steps. A failure stops the run. |
 | `checks` | list of [command](#command) | `[]` | Data checks after `check.all`. A failure undoes the run. |
@@ -231,7 +231,7 @@ An item of `preflight` or `checks`.
 | `window` | [window](#window) | the defaults below | no | |
 | `secret` | `str` | `""` | no | A reference: `keychain:NAME`, `keychain:SERVICE/ACCOUNT` (an item that another tool stored: macOS service and account) or `env:NAME`. A keychain name is letters, digits and `. _ @ + -`. A value is refused at load. A `run:` step reads the secret itself. A connector step reads it in the connector process: never in argv or in the output. |
 | `profile` | `auto-post`, `staged`, `""` | `""` | no | A connector step: `staged` gives each new line the flag `!`, also a line that a rule matched. Else a matched line gets `*`. |
-| `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`). |
+| `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`, and `morning`: the morning check of the household pages). A check that a person starts on the page runs it whatever the list says. |
 | `fed_by` | `str` | `""` | no | 0.5. Who gathers the data of the step outside the pipeline: an agent, a person (for example `"the mail agent"`). Set: the step is never due, also not with `everything` or as a `needs` of a due step. `pipeline.plan` lists it in `not_due_steps` with the reason `fed by <who>`, and `pipeline.morning` lists it under "Fed elsewhere", not as skipped or not due. It runs only when asked by name (`--only ID`). The sources that it feeds still go old after their `stale_days`. |
 
 A step that only records data that someone else gathers (an agent reads a mailbox, a person types a statement) skipped
@@ -361,9 +361,9 @@ system it never runs a Git that is in the current folder or in a books folder, a
 - Exit 0: ok. Exit 1: `"ok": false`. Exit 2: a refused input or a bad `books.yaml`.
 - An operation that writes is a dry run unless you give `--no-dry-run`. `"dry_run": false` in the JSON input is not
   enough.
-- `plan.apply` and `cash.add` (0.7) also need their word for a real write: `--no-dry-run --confirm APPLY` and
-  `--no-dry-run --confirm CASH`. The word is not a part of the JSON input. A dry run needs no word, and the other
-  operations take none on the command line.
+- `plan.apply`, `cash.add` and `simplefin.connect` (0.7) also need their word for a real write, beside
+  `--no-dry-run`: `--confirm APPLY`, `--confirm CASH` and `--confirm CONNECT`. The word is not a part of the JSON input.
+  A dry run needs no word, and the other operations take none on the command line.
 - `bookbot help` lists the operations. `bookbot help --json` gives them as data, with the JSON Schema of each input
   and output.
 - A list field takes its values after one flag: `--only a b`. A second `--only` replaces the first.

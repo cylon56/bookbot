@@ -4,6 +4,7 @@ import React from "react";
 import { bankChecks, canSave, lastChanges, saveNow, session, useStore } from "./store";
 import { openView, say, viewDone } from "./dialog";
 import { dateName, dayDiff, daysSince } from "./dates";
+import { dashboardUrl } from "./link";
 import { Empty, panel } from "./panel";
 import { openCash } from "./cash-modal";
 import { LookOver, Problem, useSaving } from "./tx-modal";
@@ -18,6 +19,11 @@ export function ageWords(day) {
 // bank that was not checked with the others is named, so that a good check of one does not hide a problem of another.
 export function bankWords(banks) {
   if (!banks.length) return "No bank is set up yet.";
+  const failed = banks.filter((b) => b.failed);
+  if (failed.length) {
+    const good = failed[0].last_refresh ? ` Its last good check: ${ageWords(failed[0].last_refresh)}.` : "";
+    return `The last check of ${failed[0].name} did not work.${good}`;
+  }
   const days = banks.map((b) => b.last_refresh).filter(Boolean).sort();
   if (!days.length) return "Banks not checked yet.";
   const newest = days[days.length - 1];
@@ -86,7 +92,7 @@ function UndoOther({ last }) {
   );
 }
 
-function Strip({ mode, banks, last }) {
+function Strip({ ledger, mode, banks, last }) {
   const can = canSave(useStore());
   if (mode === "none") {
     return <p className="bb-muted">These pages are open for reading. To change something, run: bookbot open</p>;
@@ -95,6 +101,7 @@ function Strip({ mode, banks, last }) {
     <div className="bb-row">
       {can ? <button type="button" className="bb-button bb-main" onClick={openCash}>+ Add cash</button> : null}
       <span className="bb-grow">{banks}</span>
+      {can ? <a className="bb-button" href={dashboardUrl(ledger, "Data & Connections")}>Your banks</a> : null}
       {can && last ? <LastChange key={last.commit} last={last} /> : null}
     </div>
   );
@@ -102,7 +109,7 @@ function Strip({ mode, banks, last }) {
 
 export const topStrip = panel({
   title: "Your books",
-  load: async () => {
+  load: async ({ ledger }) => {
     const mode = await session();
     if (mode === "none") return <Strip mode={mode} />;
     const [banks, changes] = await Promise.all([
@@ -110,6 +117,6 @@ export const topStrip = panel({
       mode === "household" ? lastChanges().catch(() => null) : null,
     ]);
     const last = changes && changes.can_undo ? changes.changes[0] : null;
-    return <Strip mode={mode} banks={banks} last={last} />;
+    return <Strip ledger={ledger} mode={mode} banks={banks} last={last} />;
   },
 });

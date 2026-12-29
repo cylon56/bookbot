@@ -152,6 +152,9 @@ missing, writes `sources.yaml`, runs `check.all` and commits `sources.yaml` only
 takes away the folder that it made. Then import as usual: `pipeline.execute --only <step>`. Changing or removing a
 step, `changes.undo` of the commit, and a CSV that no preset reads stay setup tasks.
 
+In the browser, **Add a bank file** on the page Data & Connections does the same with a file that you drop there
+(`docs/dashboards.md`). You give the name and the account, and the server makes the step id and the folder.
+
 ## Data mappings: a file the owner can change
 
 The `accounts`, `categories` (csv and qif) and `ignore_accounts` of a step can also come from a data-only mappings file, so
@@ -362,6 +365,17 @@ tools `pipeline_run` and `pipeline_execute`, and the Fava Refresh button when `f
 simplefin step after the person types the word `REFRESH`. That request counts toward the daily budget. Their dry run
 shows the plan only and sends nothing.
 
+### In the browser
+
+A household does the same on the page **Data & Connections** of `bookbot open`: the token, the accounts, their names and
+their starting balances (`docs/dashboards.md`). The page uses the operation `simplefin.connect`. It works from the last
+saved answer of the server and makes no request. In one commit it writes the step and its source into `sources.yaml`
+from a fixed form, the accounts into `rules/mappings.yaml`, accounts that are new in the books, and one entry for each
+starting balance. No text of the bank becomes a key, a path or an option: the mappings name an account by a digest of
+its id (`acct-...`), and the connector finds the id again in each answer. The step asks for 43 days, which is one
+request. On MCP a real run needs the word CONNECT, and on the command line `--no-dry-run --confirm CONNECT`. In a repo
+with more than one book, a connection gets accounts of its own book only: give that book with `--book`.
+
 ## Options of the simplefin connector
 
 | Option | Default | What it does |
@@ -493,6 +507,18 @@ affects. The mapping of the old id is still the one place that says which book a
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
   mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
   only.
+
+## A scheduled refresh and the morning check
+
+A scheduler (`schedule.render`) and the morning check of the household pages both refresh the books with nobody there.
+On one day only one of them does it:
+
+- The commands of `schedule.render` say `--scheduled`. Such a run does nothing when the morning check was today, also
+  when that check failed. (Render the files again when they are from an older bookbot.)
+- The morning check does not start on a day with another run of the pipeline: from the status file of this computer, or
+  from the run log (`pipeline.log`), which a run in the cloud shares through git.
+
+A run that you start yourself always runs.
 
 ## Replay
 

@@ -72,9 +72,9 @@ jobs:
   # digests and lock vectors, LF and UTF-8 output, the trust of the user profile, git paths, and a Python with no file
   # locks; and what a household uses: bookbot view, export, shortcut and lock-household, the CSV, OFX and QIF imports,
   # rules, undo, relock and a commit that fails; and the household pages: many changes in one plan, cash, a missing Git,
-  # the server with its wall, the preferences, the upgrade of the pages, `bookbot open`, and a save over HTTP with its
-  # undo. A test that needs a POSIX tool (sh, sleep) or a symlink privilege stays out or skips itself, and -rs lists it
-  # with its reason.
+  # the server with its wall, the preferences, the upgrade of the pages, `bookbot open`, a save over HTTP with its undo,
+  # the banks and their checks, the morning check, updates, and the task at sign-in. A test that needs a
+  # POSIX tool (sh, sleep) or a symlink privilege stays out or skips itself, and -rs lists it with its reason.
   # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
   # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
   # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
@@ -169,6 +169,13 @@ jobs:
           tests/bookbot/test_integration_v070.py
           tests/bookbot/test_money_flow.py
           tests/bookbot/test_split_math.py
+          tests/bookbot/test_to_sort.py
+          tests/bookbot/test_simplefin_connect.py
+          tests/bookbot/test_household_jobs.py
+          tests/bookbot/test_autocheck.py
+          tests/bookbot/test_update.py
+          tests/bookbot/test_schedule_windows.py
+          tests/bookbot/test_setup_guide.py
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
       # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
       # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.
@@ -239,6 +246,71 @@ jobs:
           uv run --frozen bookbot shortcut --root "$home" | tee shortcut.txt
           grep -q "a dry run, nothing written" shortcut.txt
           uv run --frozen bookbot check.all --root "$home" --no-commands
+      # What only Windows can show: the Task Scheduler takes the task and gives it up again; `bookbot open` starts the
+      # server with pythonw and no console window; and an update goes from this version to a newer one, and back from
+      # one that does not start. The versions are wheels of this checkout with another number, so no release is needed.
+      - name: Sign-in, the launcher and an update on native Windows
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          home="$USERPROFILE\\bookbot-update"
+          uv run --frozen bookbot init "$home" --household --demo
+          git -C "$home" init -q
+          git -C "$home" config user.name "CI"
+          git -C "$home" config user.email "ci@example.com"
+          git -C "$home" add -A
+          git -C "$home" commit -q -m "bookbot init"
+          uv run --frozen bookbot shortcut --sign-in --root "$home" --no-dry-run
+          schtasks //Query //TN "My Books (bookbot)" //XML | grep -q "InteractiveToken"
+          uv run --frozen bookbot shortcut --sign-in --remove --root "$home" --no-dry-run
+          uv run --frozen python - "$home" <<'EOF'
+          import os, shutil, subprocess, sys, time
+          from pathlib import Path
+          from bookbot import __version__, launch, update
+
+          root, work = Path(sys.argv[1]), Path(os.environ["RUNNER_TEMP"]) / "versions"
+
+          def wheel(version, broken=False):
+              tree = work / f"src-{version}"
+              shutil.copytree(".", tree, ignore=shutil.ignore_patterns(".git", ".venv", "tests", "__pycache__"))
+              init = tree / "bookbot/__init__.py"
+              text = init.read_text(encoding="utf-8").replace(f'"{__version__}"', f'"{version}"')
+              init.write_text(text, encoding="utf-8", newline="\n")
+              if broken:
+                  server = tree / "bookbot/fava/household_wsgi.py"
+                  server.write_text("raise SystemExit(1)\n", encoding="utf-8", newline="\n")
+              subprocess.run(["uv", "build", "--wheel", "--out-dir", str(work / version), str(tree)], check=True)
+              return next((work / version).glob("*.whl"))
+
+          def go(version, file):
+              tags = f"{'a' * 40}\trefs/tags/v{version}\n"
+              def run(cmd, **more):
+                  if "ls-remote" in cmd:
+                      return subprocess.CompletedProcess(cmd, 0, tags, "")
+                  return subprocess.run(cmd, **more)
+              def command(version, sha):
+                  return [update.find_uv(), "tool", "install", "--force", "--python", update.PYTHON,
+                          "--with-executables-from", "beancount,beanquery,fava",
+                          f"bookbot-ledger[fava,mcp] @ {file.as_uri()}"]
+              return update.main(["--root", str(root), "--version", version, "--no-dry-run"], run=run, command=command)
+
+          def windows():
+              """The console windows that show, by the processes that have one."""
+              shown = "Get-Process python*,bookbot* -EA 0 | ? { $_.MainWindowHandle -ne 0 } | % { $_.Name }"
+              return subprocess.run(["powershell", "-NoProfile", "-Command", shown], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", check=False).stdout.split()
+
+          assert launch.open_main(["--root", str(root), "--no-browser", "--strict-port"]) == 0
+          assert launch.ask_health(launch.PORT)["version"] == __version__ and windows() == [], windows()
+          good, bad = wheel("97.0.0"), wheel("98.0.0", broken=True)
+          assert go("97.0.0", good) == 0
+          assert launch.ask_health(launch.PORT)["version"] == "97.0.0" and windows() == [], windows()
+          assert go("98.0.0", bad) == 2
+          time.sleep(1)
+          assert launch.ask_health(launch.PORT)["version"] == "97.0.0", launch.ask_health(launch.PORT)
+          assert update.current() == "97.0.0"
+          update.ask_to_close(root / ".ingest", launch.PORT)
+          EOF
       # The contract vectors stay as they are (their expected digests must not change). test_month_lock.py writes
       # "Vendor Ö" with write_text() and no encoding, so under cp1252 the file would not be UTF-8: these three run in
       # Python's UTF-8 mode. bookbot itself reads and writes UTF-8 either way; only the test's own write differs.

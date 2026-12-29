@@ -9,9 +9,11 @@ import transactions from "./transactions";
 import toSort from "./to-sort";
 import accounts from "./accounts";
 import moreCharts from "./more-charts";
+import connections from "./connections";
+import settings from "./settings";
 import { customPages } from "./custom";
 
-const starter = [overview, moneyFlow, transactions, toSort, accounts, moreCharts];
+const starter = [overview, moneyFlow, transactions, toSort, accounts, moreCharts, connections, settings];
 
 // Two pages have another name now (RENAMED of bookbot.dashboards.custom). An old link leads to the page of today.
 const RENAMED = { review: "to-sort", "cash-and-cards": "accounts" };

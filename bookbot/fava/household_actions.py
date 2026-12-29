@@ -28,6 +28,8 @@ nothing and gives a new preview. Else it runs the operation for real, with one g
   bank text. `explain` picks the sentence.
 - The setup token and the access URL of SimpleFIN go from the request to the keyring of the system. They are in no
   answer, no job, no log and no exception.
+- The jobs (a check of one bank or of all, the accounts of a new connection, the morning check) are in
+  bookbot.fava.household_jobs, and what the pages Data & Connections and Settings show is in bookbot.fava.connections.
 """
 
 from __future__ import annotations
@@ -49,8 +51,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
-from typing import Any, BinaryIO, NoReturn
+from typing import Any, BinaryIO, NamedTuple, NoReturn
 
 import yaml
 from beancount.core import data as bc
@@ -71,7 +72,7 @@ from bookbot.security import redact
 from bookbot.write.lock import LedgerBusy, ledger_lock
 
 ALLOWLIST = ("plan.apply", "cash.add", "review.decide", "tx.edit", "tx.add", "accounts.add", "rules.add",
-             "changes.undo", "prefs.save", "pages.reset")
+             "changes.undo", "prefs.save", "pages.reset", "sources.add", "simplefin.connect")
 SERVER_KEYS = frozenset({"root", "book", "commit", "dry_run", "confirm", "trigger", "surface"})
 REFRESH = "refresh"  # The action of the preview of a refresh job. It is not in ALLOWLIST: `commit` never takes it.
 PREVIEW_SECONDS = 10 * 60
@@ -92,6 +93,7 @@ UPLOADS_HEAD = {"app": "bookbot", "list": "uploads", "version": 1}  # In that li
 UPLOAD_NAME = re.compile(rf"[0-9a-f]{{32}}\.(?:{'|'.join(UPLOAD_TYPES)})")
 BANKS = ("simplefin", "csv", "ofx", "qif")  # The connectors that the browser may use: bookbot's own, for a bank.
 STEP_RUN = "bookbot.connectors.run"  # The command of a step (runner.connector_command).
+WORK = "household-job"  # The folder of the refresh that runs, in the state folder (household_jobs.work_folder).
 MADE_ENV = "BOOKBOT_STEP_FILES"  # For the process of a step: the file for the list of what it writes (_Refresh).
 # The settings of the pipeline that a refresh of the browser does not use: globs of a person, and commands.
 NOT_USED: dict[str, Any] = {"writes": [], "preflight": [], "checks": [], "pre_commit": [], "push": False}
@@ -152,6 +154,12 @@ CHANGED_WHILE = ("A file of the books changed while the refresh ran, so the refr
                  "change is still there. Look at it, then try again.")
 ODD_LIST = ("bookbot could not read its list of the uploaded files, so it did not take this file. Nothing was changed. "
             "Move the file staged.json out of the folder for uploads, then try again.")
+OTHER_BANKS = ("The list of your banks and files (sources.yaml) names a connector that is not of bookbot, so this page "
+               "adds no bank file. Add it with the sources.add command.")
+EARLIER_LINES = ("The check would change lines that are in your books already, so it added nothing. Check this bank "
+                 "yourself, and look at what it says.")
+MEND = ("Undo the last change if it made this, or ask the person who helps you with the computer to run: bookbot "
+        "check.all")
 OTHER_MONEY = ("This one has another currency than your household, or it is an investment, so it cannot change here. "
                "Nothing was changed.")
 # How a claim of a SimpleFIN token can fail: (the sentence, the HTTP status).
@@ -195,6 +203,25 @@ EXPLAIN = tuple((re.compile(pattern, re.I | re.S), code, sentence) for pattern, 
     (r"is for the payee", "not-allowed", "There is a rule for this store already."),
     (r"cannot undo|undoing the commit|the undo did not", "not-allowed", "The last change cannot be taken back here."),
     (r"bad input", "not-allowed", "The page sent something that bookbot does not accept, so nothing was changed."),
+    (r"two accounts of the bank go to one", "not-allowed", "Two accounts of the bank cannot go to one account of the "
+     "books."),
+    (r"has lines from another source in the same days", "not-allowed", "This account has lines from another source in "
+     "the same days, so each line would come two times. Choose a new account for it."),
+    (r"no saved answer of the bank|not in the last answer of the bank", "changed-since-preview", "The list of the "
+     "accounts is not of now. Ask for the accounts again."),
+    (r"another currency than the books", "not-allowed", OTHER_MONEY),
+    (r"is not an open bank or card account", "not-allowed", "That is not an open bank or card account of your books."),
+    (r"is not one of the book \S+ alone", "not-allowed", "Another book uses this bank connection, so it cannot change "
+     "here."),
+    (r"SimpleFIN connection already", "not-allowed", "SimpleFIN is connected already. Load the page again."),
+    (r"a name may hold no HTML|the name has a character|the name is 1 to 60|the name has 5 digits", "not-allowed",
+     "This name cannot be used. Take letters, digits and spaces, at most 60, and no account number."),
+    (r"reads no (?:CSV|OFX) file in|no OFX file in|no preset reads|file names? \w+ accounts?|a row of the file names",
+     "not-allowed", "bookbot cannot read this file as it is. Ask for help with it: it needs a setup by hand."),
+    (r"feeds \S+ with the same connector", "not-allowed", "You have this bank and this account already. Add the file "
+     "to that bank."),
+    (r"cannot edit this form of sources|sources.yaml (?:could not be read|does not load)|there is no sources.yaml",
+     "check-failed", "The list of your banks and files (sources.yaml) has a form that this page cannot change."),
     (r"did not end in time", "check-failed", "Saving took too long, so nothing was changed. Try again."),
 ))
 
@@ -231,6 +258,8 @@ SUBJECTS = tuple((re.compile(pattern), words) for pattern, words in (
     (r"^bookbot pages\.undo", "Went back to the pages from before"),
     (r"^bookbot dashboards\.save", "Saved a page of your own"),
     (r"^bookbot dashboards\.remove", "Removed a page of your own"),
+    (r"^bookbot simplefin\.connect", "Connected a bank"),
+    (r"^bookbot sources\.add", "Added a bank or a card"),
     (r"^bookbot (?:mapping|sources)\.", "Changed how a bank or card is read"),
     (r"^Add the imports of the refresh", "Added new lines from a bank or a file"),
 ))
@@ -665,6 +694,16 @@ def plain_rules(paths: Iterable[Path]) -> None:
             raise Refusal("check-failed", RULES_UNREAD) from None
 
 
+class Dry(NamedTuple):
+    """What a refresh of one step would do."""
+
+    digest: str  # Of the step and of all that it would add.
+    said: list[str]  # In plain sentences.
+    new: int = 0
+    waits: int = 0
+    accounts: tuple[str, ...] = ()  # The accounts of the household with new lines.
+
+
 def run_bank_step(argv: list[str]) -> int:
     """`python -m bookbot.fava.household_actions DIGEST ...`: one step of a refresh of the browser, in a process of its
     own, as bookbot.connectors.run runs it. It reads the steps as bank_pipeline does, and it stops when the step is not
@@ -768,12 +807,16 @@ class Job:
     sentences: list[str] = field(default_factory=list)
     preview_id: str = ""
     code: str = ""
+    progress: str = ""  # What it does now, in plain words.
+    parts: list[dict[str, Any]] = field(default_factory=list)  # One for each bank (household_jobs).
+    more: dict[str, Any] = field(default_factory=dict)  # The answer of a job of another kind, such as the accounts.
     # A refresh whose books changed since its preview fails, with changed-since-preview. When a new preview is possible,
     # preview_id is its id, and its sentences come after the one that says what happened.
 
     def data(self) -> dict:
         out: dict[str, Any] = {"ok": self.state != "failed", "id": self.id, "kind": self.kind, "state": self.state,
-                               "sentences": self.sentences}
+                               "sentences": self.sentences, "progress": self.progress,
+                               "parts": [dict(p) for p in self.parts], **self.more}
         if self.preview_id:
             out["preview_id"] = self.preview_id
         if self.preview_id and self.state == "failed":  # A new preview, in the form that a commit gives it.
@@ -828,14 +871,22 @@ class _Refresh:
     that is staged, and `git commit -- FILE` takes the file as it is at that moment; both can hold a change of somebody
     else. The hooks of the repo run as always. When the commit is not exactly as it should be, it does not stay.
 
-    When something does not fit, the refresh fails, and what somebody else saved stays (end)."""
+    When something does not fit, the refresh fails, and what somebody else saved stays (end).
 
-    def __init__(self, house: Household, pipeline: Pipeline, step: Step, folder: Path, head: str) -> None:
+    answer: a saved answer of the bank. The step posts it, and makes no request. append_only: a file that is there may
+    only get new text at its end (the morning check). The folder has what household_jobs.recover needs when this process
+    is stopped in the middle."""
+
+    def __init__(self, house: Household, pipeline: Pipeline, step: Step, folder: Path, head: str, answer: str = "",
+                 append_only: bool = False, tell: Callable[[str], None] = lambda text: None) -> None:
         self.house, self.root, self.head = house, house.root, head
+        self.answer, self.append_only, self.tell = answer, append_only, tell
+        self.earlier = False  # The step changed text that was there: append_only refused it.
         self.globs, self.log, self.keep_runs = pipeline, pipeline.pipeline.log, pipeline.pipeline.keep_runs
         self.wanted = step_digest(pipeline, step)
         self.made_file, self.index = folder / "made.json", folder / "index"
         replace_file(self.made_file, "{}")
+        replace_file(folder / "start.json", json.dumps({"head": head}))
         self.log_before = custom._pages_bytes(self.root / self.log) if self.log else None
         self.staged: dict[str, tuple[str, str]] = {}  # Path -> (mode, blob) of each version that is checked.
         self.log_staged = b""
@@ -890,9 +941,12 @@ class _Refresh:
         is_git = PurePosixPath(str(cmd[0]).replace("\\", "/")).name.lower().removesuffix(".exe") == "git"
         if cmd[1:3] == ["-m", STEP_RUN]:
             # -P: no file of the books folder can stand in for a module.
-            cmd = [cmd[0], "-P", "-m", "bookbot.fava.household_actions", self.wanted, *cmd[3:]]
+            cmd = [cmd[0], "-P", "-m", "bookbot.fava.household_actions", self.wanted, *cmd[3:],
+                   *(["--replay", self.answer] if self.answer else [])]
+            self.tell("Adding the new lines")
             code, out = proc.sh(cmd, cwd, timeout, **{**more, "env": {**os.environ, MADE_ENV: str(self.made_file)}})
             self.failed = code != 0
+            self.tell("Checking your books")
             return code, out
         if is_git and "add" in cmd and "--" in cmd:
             self.tried = True
@@ -933,11 +987,21 @@ class _Refresh:
                 self.log_staged = content
             elif made.get(path) != custom.digest(content):
                 return None
+            elif self.append_only and not self._appended(path, content):
+                self.earlier = True
+                return None
             blob = gitfiles._git(self.root, "hash-object", "-w", "--path", path, "--stdin", data=content)
             if blob.returncode != 0:
                 return None
             out[path] = blob.stdout.decode("ascii").strip()
         return out
+
+    def _appended(self, path: str, content: bytes) -> bool:
+        """The file has all that it had, byte for byte, and new text after it. Its notes about pending lines are no
+        entries of the books: a run writes that file again each time."""
+        before = custom._blob(self.root, f"HEAD:{path}")
+        pending = {str(s.options.get("pending_out") or "") for s in self.globs.steps}
+        return before is None or path in pending or content.startswith(before.rstrip(b"\r\n"))
 
     def _commit(self, cmd: list[str], cwd: Path | str, timeout: float, more: dict[str, Any]) -> tuple[int, str]:
         """The commit of the staged versions only. Any other change that is staged stays staged."""
@@ -1036,12 +1100,19 @@ class Household:
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._threads: list[threading.Thread] = []  # Of the jobs that run.
         self._closing = False
-        self._files = threading.Lock()  # For the list of the staged files.
+        self._files = threading.Lock()  # For the list of the staged files, and for checks.json.
+        self._coming: set[str] = set()  # The uploads whose bytes are not all there yet.
+        self.ticker: Any = None  # The clock of the morning check (bookbot.pipeline.autocheck.Ticker).
         self._loading = threading.Lock()
         self._loaded: tuple[tuple, Ledger] | None = None
         self._sorted: tuple[Ledger, dict[str, _Store]] | None = None  # The stores of the ledger that was loaded last.
         self._made: set[str] = set()  # The commits that the pages of this server made.
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # A `git status` for a GET does not write .git/index, whatever was set.
+
+    @property
+    def state(self) -> Path:
+        """The folder of what this server keeps besides the books. It is not in git."""
+        return self.root / names_of(self.root).lock_dir
 
     # Reading
 
@@ -1308,13 +1379,10 @@ class Household:
         """The ids of the books that a file (from the root) belongs to: the one that books.yaml names it for, else the
         one with the nearest folder around it. More than one: nobody can tell. loads: also each other book that
         includes it."""
+        from bookbot.connectors.connect import book_owners
+
         full = (self.root / path).resolve()
-        near: dict[str, int] = {}
-        for book in self.books:
-            named = [p.resolve() for p in (book.main_path, book.locks_path, *book.rules_paths) if p is not None]
-            folders = (*named, book.ledger_path.resolve(), book.main_path.resolve().parent)
-            near[book.id] = max((len(f.parts) for f in folders if full.is_relative_to(f)), default=0)
-        out = {book_id for book_id, depth in near.items() if depth and depth == max(near.values())}
+        out = book_owners(self.books, full)
         if loads:
             out |= {b.id for b in self.books if b.id not in (*out, self.book.id)
                     and full in core.load_ledger(self.books, b.id).loaded()}
@@ -1457,8 +1525,10 @@ class Household:
         pipeline, steps = self._banks()
         if pipeline is None:
             return {"ok": True, "banks": []}
-        log = pipeline.pipeline.log
-        good = status.last_good_runs(self.root / log) if log and not self._log_problem(pipeline) else {}
+        from bookbot.fava import connections, household_jobs
+
+        good, tried = household_jobs.last_good(self, pipeline), household_jobs.checks(self)
+        ran = connections._last_run(pipeline, self.root)
         sources = {s.id: s for s in status.source_status(pipeline, self.root, core.today())}
         rows = []
         for step in steps:
@@ -1467,31 +1537,37 @@ class Household:
                          "kind": "connection" if step.connector == "simplefin" else "file", "connector": step.connector,
                          "last_refresh": good[step.id].isoformat() if step.id in good else "",
                          "newest_line": max((s.last for s in fed), default=""),
+                         "failed": connections.failed(ran.get(step.id), tried.get(step.id) or {}),
                          "state": next((x for x in ("missing", "old", "unknown", "current", "closed")
                                         if any(s.state == x for s in fed)), "unknown")})
         return {"ok": True, "banks": rows}
 
     def health(self) -> list[str]:
-        """The health of the books in plain words. The built-in checks only: they read files and run no command."""
+        """The health of the books in plain words: what is wrong first, each with what to do."""
+        bad, said = self._health()
+        return [*map(" ".join, bad), *said]
+
+    def _health(self) -> tuple[list[tuple[str, str]], list[str]]:
+        """(each thing that is wrong and what to do, what else there is to say). The built-in checks only: they read
+        files and run no command."""
         from bookbot import checks
 
         rows = checks.check_book(self.book, self.root / self.books.names.snapshot_file, load=checks.load_uncached)
         bad = {r.check for r in rows if not r.ok}
-        said = []
+        wrong = []
         if "load" in bad:
-            said.append("The books have a line that bookbot cannot read, or a balance that is not right. Undo the last "
-                        "change if it made this, or ask the person who helps you with the computer to run: bookbot "
-                        "check.all")
+            wrong.append(("The books have a line that bookbot cannot read, or a balance that is not right.", MEND))
         if bad - {"load"}:
-            said.append("Something in a closed month or year changed. It must go back to how it was.")
+            wrong.append(("Something in a closed month or year changed. It must go back to how it was.", MEND))
         ledger = self.ledger()
         if not bad and not ledger.transactions():
-            return ["Your books are empty and ready. Import your first statement to see your numbers."]
+            return [], ["Your books are empty and ready. Import your first statement to see your numbers."]
+        said = [] if bad else ["Your books are fine: all checks pass."]
         waits = sum(1 for e in ledger.transactions() if core.waiting(e))
         if waits:
             said.append(f"{waits} {'line waits' if waits == 1 else 'lines wait'} for you to say what "
                         f"{'it is' if waits == 1 else 'they are'}.")
-        return said if bad else ["Your books are fine: all checks pass.", *said]
+        return wrong, said
 
     # Writing
 
@@ -1514,7 +1590,8 @@ class Household:
 
         registry = plugins.current(self.root).registry
         spec = registry.get(name)
-        if spec is None or spec.plugin != "core" or not spec.writes or not spec.on("api"):
+        owner = "simplefin" if name == "simplefin.connect" else "core"  # That one is a plugin of bookbot itself.
+        if spec is None or spec.plugin != owner or not spec.writes or not spec.on("api"):
             refuse("action-unavailable")
         if "book" not in spec.input.model_fields and name != "changes.undo" and len(list(self.books)) > 1:
             refuse("action-unavailable")  # It could not be told which book it is for.
@@ -1594,10 +1671,13 @@ class Household:
     def _call(self, name: str, registry: dict[str, ops.Op], data: dict, *, dry_run: bool) -> dict:
         """Run the operation with the values that only the server sets."""
         self._household_only(name, data)
+        if name == "simplefin.connect" and data.get("step"):
+            self._bank(data["step"])  # Refusal for a connection of another book.
+        ruled = name == "rules.add" or name == "plan.apply" and bool(data.get("rules"))
         # The dry run of a rule looks which step of sources.yaml uses it, and for that it loads each connector there.
-        if name == "rules.add" or name == "plan.apply" and data.get("rules"):
-            if foreign_connector(self.root):
-                refuse("not-allowed", OTHER_CONNECTORS)
+        if ruled and foreign_connector(self.root):
+            refuse("not-allowed", OTHER_CONNECTORS)
+        if ruled or name == "sources.add":  # The first look at a new bank file sorts its lines with the rules.
             plain_rules(self._rule_files())
         if name == "pages.undo" and "expect" in data:  # changes.undo takes it, and the pages are taken back by it too.
             self._newest_is(data["expect"])
@@ -1663,20 +1743,44 @@ class Household:
             refuse("not-allowed", "The page may not set how bookbot saves. Nothing was changed.", 400)
         if self.gate.locked():  # The files are in the middle of a write.
             refuse("busy")
-        with self._reset_noted(action):
+        with self._reset_noted(action), self._placed(session, action, data) as place:
             name, registry = self._resolve(action)
             head = gitfiles.head(self.root)
-            out = self._call(name, registry, data, dry_run=True)
+            out = self._call(name, registry, place.data, dry_run=True)
             if not out.get("ok", True):
                 raise self._failed(out)
         sentences = self._sentences(name, out, data)  # Before the id: what cannot be shown in full gets none.
-        warnings = warnings_of(name, out, self._names(self.ledger()), data)
+        warnings = self._warnings(name, out, data)
         preview_id = self._keep(Preview(session.id, action, name, json.dumps(data, sort_keys=True), head,
                                         digest_of(out), self.clock()))
         return {"ok": True, "preview_id": preview_id, "sentences": sentences, "warnings": warnings}
 
+    @contextlib.contextmanager
+    def _placed(self, session: Session, action: str, data: dict) -> Iterator[Any]:
+        """The input for the operation. For a bank file that was dropped, the file is in its folder for this time."""
+        from bookbot.fava import connections
+
+        if action != "sources.add":
+            yield connections.Placed(data)
+            return
+        with connections.placed(self, session, data) as place:
+            yield place
+
+    def _warnings(self, name: str, out: dict, data: dict) -> list[str]:
+        if name == "sources.add":
+            from bookbot.fava import connections
+
+            return connections.new_bank_warnings(out)
+        return warnings_of(name, out, self._names(self.ledger()), data)
+
     def _sentences(self, name: str, out: dict, data: dict) -> list[str]:
         ledger = self.ledger()
+        if name == "sources.add":
+            from bookbot.fava import connections
+
+            names = self._names(ledger)
+            lines = connections.new_bank_words(data, out, shown_names(names))
+            return _shown_in_full([Ready(x) for x in lines], names)
         return sentences_of(name, out, self._names(ledger), data, ledger.currency(), self.root)
 
     @contextlib.contextmanager
@@ -1714,6 +1818,7 @@ class Household:
     def commit(self, session: Session, preview_id: str) -> dict:
         """Write what a preview showed, when nothing changed since."""
         action = self._look(session, preview_id, False).action
+        place: Any
         if not self.gate.acquire(blocking=False):
             refuse("busy")
         try:
@@ -1722,15 +1827,17 @@ class Household:
                 data = json.loads(found.data)
                 name, registry = self._resolve(found.action)
                 same = self._young(found) and name == found.name and gitfiles.head(self.root) == found.head
+                with self._placed(session, found.action, data) if same else contextlib.nullcontext() as place:
+                    if same:
+                        out = self._call(name, registry, place.data, dry_run=True)
+                        same = digest_of(out) == found.digest
+                    if same:
+                        said = self._sentences(name, out, data)  # The ones of the preview: the dry run is the same.
+                        more = {"before": out["before"]} if name == "pages.reset" else {}  # Only over that file.
+                        out = self._call(name, registry, {**place.data, **more}, dry_run=False)
+                        self.writes += 1
+                        place.keep = bool(out.get("committed"))
                 if same:
-                    out = self._call(name, registry, data, dry_run=True)
-                    same = digest_of(out) == found.digest
-                if same:
-                    said = self._sentences(name, out, data)  # The ones of the preview: the dry run is the same.
-                    if name == "pages.reset":  # Only over the file that the dry run just saw.
-                        data = {**data, "before": out["before"]}
-                    out = self._call(name, registry, data, dry_run=False)
-                    self.writes += 1
                     if out.get("committed"):
                         self._made.add(gitfiles.head(self.root))
                     if not out.get("ok", True):
@@ -1739,7 +1846,8 @@ class Household:
                         self.upgrade = custom.Upgrade("none")  # What the start did is no news any more.
                     # commit: for `expect` of changes.undo, so that Undo takes back this change and no other.
                     return {"ok": True, "written": bool(out.get("written", True)), "sentences": said,
-                            "commit": str(out.get("committed") or "")}
+                            "commit": str(out.get("committed") or ""),
+                            **({"step": str(out["step"])} if out.get("step") else {})}
         except LedgerBusy:
             raise Refusal("busy") from None
         finally:
@@ -1817,8 +1925,8 @@ class Household:
         replace_file(path, text((names | ({name} if name else set())) - set(gone)))
 
     def clean_uploads(self) -> None:
-        """Remove the staged files of older servers: no session of this one knows them. A file that no server of
-        bookbot put there stays."""
+        """Remove the staged files that nobody used within UPLOAD_SECONDS, at the start and while the server runs. A
+        file that no server of bookbot put there stays."""
         try:
             folder = self._staging(make=False)
         except Refusal:
@@ -1841,8 +1949,10 @@ class Household:
 
     def upload(self, session: Session, kind: str, body: BinaryIO, length: int) -> dict:
         """Keep one bank file in the staging folder, under a name that the server makes. The id says nothing."""
+        from bookbot.fava import connections
+
         if kind not in UPLOAD_TYPES:
-            refuse("not-allowed", f"bookbot reads these files: {', '.join(UPLOAD_TYPES)}.", 415)
+            refuse("not-allowed", connections.not_a_type(kind), 415)
         if not 0 < length <= UPLOAD_MAX:
             refuse("not-allowed", "The file is empty, or it has more than 20 MB.", 413 if length else 400)
         folder = self._staging()
@@ -1853,17 +1963,24 @@ class Household:
         upload_id = secrets.token_hex(16)
         path = folder / f"{upload_id}.{kind}"
         with self._lock:  # The place is taken before the file comes in: two uploads at once cannot share the last one.
+            for old in [k for k, p in session.uploads.items() if not p.exists() and k not in self._coming]:
+                del session.uploads[old]  # clean_uploads took it away after a day.
             if len(session.uploads) >= UPLOADS_KEPT:
                 refuse("not-allowed", f"{UPLOADS_KEPT} files wait already, so bookbot did not take this one, and the "
                        "others are still there. To start again, close your books and open them.", 409)
             session.uploads[upload_id] = path
+            self._coming.add(upload_id)
         try:
             self._receive(path, body, length)
+            file = connections.bank_file(self, path)
         except BaseException:
             with self._lock:
                 session.uploads.pop(upload_id, None)
             raise
-        return {"ok": True, "upload_id": upload_id, "type": kind, "size": length}
+        finally:
+            with self._lock:
+                self._coming.discard(upload_id)
+        return {"ok": True, "upload_id": upload_id, "type": kind, "size": length, "file": file}
 
     def _receive(self, path: Path, body: BinaryIO, length: int) -> None:
         """Write the body to a new file. When it fails, the file goes away again, but never one that was there before:
@@ -1988,8 +2105,8 @@ class Household:
                                 pipeline.pipeline.keep_runs):
             refuse("not-allowed", NOT_SAVED_YET)
 
-    def _refresh_dry(self, step_id: str) -> tuple[str, list[str]]:
-        """(a digest of the step and of all that it would add, what a real run does in plain sentences)."""
+    def _refresh_dry(self, step_id: str, answer: str = "") -> Dry:
+        """What a refresh would do. answer: the saved answer of the bank, for a bank that is asked over the network."""
         from bookbot.connectors import ConnectorError, load_connector
         from bookbot.connectors.run import run_step
         from bookbot.pipeline.due import plan
@@ -2001,14 +2118,18 @@ class Household:
             if isinstance(step.options.get("rules"), str):
                 plain_rules([self.root / step.options["rules"]])
             seen = {"step": step_digest(pipeline, step)}
-            if not getattr(load_connector(step.connector, self.root), "offline", False):
-                return digest_of(seen), ["bookbot will ask your bank for new lines and add them to the books."]
+            if answer:
+                seen["answer"] = custom.digest(Path(answer).read_bytes())
+            elif not getattr(load_connector(step.connector, self.root), "offline", False):
+                refuse("check-failed")  # household_jobs asks the bank first.
             log = pipeline.pipeline.log
             [row] = plan(pipeline, last_good_runs(self.root / log) if log else {}, core.today(), only=[step_id])
             try:
-                out = run_step(self.root, pipeline, step, row.fetch_days or step.window.days, dry_run=True, save=False)
-            except (ConnectorError, OSError, ValueError):
-                raise Refusal("check-failed", "The files of this bank could not be read, so nothing was "
+                out = run_step(self.root, pipeline, step, row.fetch_days or step.window.days, dry_run=True, save=False,
+                               raw=Path(answer) if answer else None)
+            except (ConnectorError, OSError, ValueError, ArithmeticError):
+                raise Refusal("check-failed", "The answer of this bank could not be read, so nothing was added."
+                              if answer else "The files of this bank could not be read, so nothing was "
                               "added.") from None
         if out.would_fail:
             refuse("check-failed")
@@ -2016,80 +2137,51 @@ class Household:
         waits = int(out.report.get("waiting_total") or len(out.report.get("needs_decision") or []))
         said = [f"{new} new {'line comes' if new == 1 else 'lines come'} in." if new else "There is nothing new."]
         said += [f"{waits} of them will wait for you to say what they are."] if waits else []
-        return digest_of({**seen, "files": out.files, "added": out.added, "report": out.report}), said
+        return Dry(digest_of({**seen, "files": out.files, "added": out.added, "report": out.report}), said, new, waits,
+                   self._fed(out.added.values()))
 
-    def _refresh_real(self, preview: Preview) -> list[str]:
-        """Run the step, when nothing changed since its preview. The caller holds the gate."""
+    @staticmethod
+    def _fed(texts: Iterable[str]) -> tuple[str, ...]:
+        """The accounts of the household in new ledger text."""
+        from beancount.parser import parser
+
+        entries = [e for text in texts for e in parser.parse_string(text)[0] if isinstance(e, bc.Transaction)]
+        sides = [bank_side(e) for e in entries]
+        return tuple(dict.fromkeys(p.account for p in sides if p is not None))
+
+    def _refresh_real(self, step_id: str, digest: str, head: str, answer: str = "", *, trigger: str = "button",
+                      append_only: bool = False, tell: Callable[[str], None] = lambda text: None) -> tuple[int, int]:
+        """Run the step, when nothing changed since its preview: (the new lines, the ones that wait). The caller holds
+        the gate."""
+        from bookbot.fava.household_jobs import work_folder
         from bookbot.pipeline import runner
 
-        step_id = json.loads(preview.data)["step"]
         with ledger_lock(self.root, purpose="the household pages"):
-            if (not self._young(preview) or gitfiles.head(self.root) != preview.head
-                    or self._refresh_dry(step_id)[0] != preview.digest):
+            if gitfiles.head(self.root) != head or self._refresh_dry(step_id, answer).digest != digest:
                 refuse("changed-since-preview")
             pipeline, step = self._bank(step_id)
-            with TemporaryDirectory(prefix="bookbot-refresh-") as folder:
-                work = _Refresh(self, pipeline, step, Path(folder), preview.head)
-                options = runner.Options(trigger="button", commit=True, only=[step_id])
+            with work_folder(self) as folder:
+                work = _Refresh(self, pipeline, step, folder, head, answer, append_only, tell)
+                options = runner.Options(trigger=trigger, commit=True, only=[step_id])
                 done = runner.run(self.root, work.pipeline(), options, sh=work.sh, say=lambda line: None)
                 changed = work.end(done.ok)
             self.writes += 1
+        if work.earlier:
+            refuse("check-failed", EARLIER_LINES)
         if changed:
             refuse("check-failed", CHANGED_WHILE)
         if not done.ok or any(s.get("status") == "failed" for s in done.steps):
             if "busy" in done.status:
                 refuse("busy")
             refuse("check-failed", "The refresh did not work, so it added nothing. The page of your banks says more.")
-        waits = sum(int(s.get("waiting_total") or len(s.get("needs_decision") or [])) for s in done.steps)
-        new = sum(int((s.get("counts") or {}).get("new") or 0) for s in done.steps)
-        return [f"The refresh is done: {new} new {'line' if new == 1 else 'lines'}." if new else
-                "The refresh is done. There was nothing new.",
-                *([f"{waits} {'line waits' if waits == 1 else 'lines wait'} for you."] if waits else [])]
+        return (sum(int((s.get("counts") or {}).get("new") or 0) for s in done.steps),
+                sum(int(s.get("waiting_total") or len(s.get("needs_decision") or [])) for s in done.steps))
 
-    def refresh(self, session: Session, step_id: str, preview_id: str) -> dict:
-        """Start a preview of one step, or (with the id of that preview) the refresh itself, in the background."""
-        self._bank(step_id)
-        if self.running():
-            refuse("busy")
-        if not preview_id:
-            return self._start(session, "preview", lambda job: self._preview_job(session, step_id, job))
-        found = self._look(session, preview_id, True)
-        if json.loads(found.data) != {"step": step_id}:
-            refuse("not-allowed", "This preview is of another bank or file.")
-        if not self.gate.acquire(blocking=False):
-            refuse("busy")
-        try:
-            preview = self._take(session, preview_id, True)
+    def refresh(self, session: Session, step_id: str, preview_id: str, upload_id: str = "") -> dict:
+        """Start a preview of one step or of all, or (with the id of that preview) the refresh itself."""
+        from bookbot.fava import household_jobs
 
-            def work(job: Job) -> None:
-                try:
-                    job.sentences = self._refresh_real(preview)
-                except Refusal as e:
-                    if e.code == "changed-since-preview":
-                        self._offer_again(session, step_id, job)
-                    raise
-                finally:
-                    self.gate.release()
-
-            return self._start(session, "refresh", work)
-        except BaseException:  # The thread did not start, so it does not let the gate go.
-            self.gate.release()
-            raise
-
-    def _preview_job(self, session: Session, step_id: str, job: Job) -> None:
-        head = gitfiles.head(self.root)
-        seen, said = self._refresh_dry(step_id)
-        job.preview_id = self._keep(Preview(session.id, REFRESH, REFRESH, json.dumps({"step": step_id}), head, seen,
-                                            self.clock()))
-        job.sentences = said
-
-    def _offer_again(self, session: Session, step_id: str, job: Job) -> None:
-        """A new preview for a refresh whose books changed since its preview. Refusal when none is possible."""
-        try:
-            self._preview_job(session, step_id, job)
-        except Exception:  # noqa: BLE001  What the first preview showed is not possible any more.
-            raise Refusal("changed-since-preview", "The books changed after the preview, so nothing was added. Load "
-                          "the page again.") from None
+        return household_jobs.refresh(self, session, step_id, preview_id, upload_id)
 
     def _start(self, session: Session, kind: str, work: Callable[[Job], None]) -> dict:
         job = Job(secrets.token_urlsafe(18), session.id, kind)
@@ -2106,6 +2198,7 @@ class Household:
             except Exception:  # noqa: BLE001  No text of an exception comes out.
                 job.code, job.sentences = "check-failed", ["The refresh did not work."]
             finally:
+                job.progress = ""
                 job.state = state  # Last: a reader that sees the end sees the rest too.
 
         # Not a daemon, also when a thread of the server (a daemon) starts it: the end waits for its rollback (close).
@@ -2129,9 +2222,43 @@ class Household:
         """True while something is saved, or a job runs."""
         return self.gate.locked() or self.running()
 
+    def start_clock(self) -> None:
+        """Start the thread that looks at the clock: for the morning check, for staged files that are too old, and for
+        the look for a new version. The two that a person turns on are off until then."""
+        from bookbot import update
+        from bookbot.fava import household_jobs
+        from bookbot.pipeline import autocheck, status
+
+        hour = [0.0]
+
+        def settings():
+            return prefs.of_ledger(self.ledger()).prefs.automation
+
+        def other(day) -> bool:
+            pipeline, _ = self._banks()
+            if pipeline is None:
+                return False
+            log = pipeline.pipeline.log
+            return autocheck.other_run(self.root, status.state_dir(pipeline, self.root),
+                                       self.root / log if log and not self._log_problem(pipeline) else None, day)
+
+        def also() -> None:
+            if hour[0] and time.monotonic() - hour[0] < 3600:
+                return
+            hour[0] = time.monotonic()
+            self.clean_uploads()
+            if settings().update_check and not update.asked_on(self.state, core.today()):
+                update.look(self.state)
+
+        self.ticker = autocheck.Ticker(self.state, settings, lambda day: household_jobs.morning(self, day), other,
+                                       also)
+        self.ticker.start()
+
     def close(self) -> None:
         """The end of the server: no new job starts, each one that runs comes to its end (with its rollback), and so
         does a save or a claim. After this, no thread of this server writes."""
+        if self.ticker is not None:
+            self.ticker.stop()
         with self._lock:
             self._closing = True
             threads = list(self._threads)
@@ -2140,17 +2267,77 @@ class Household:
         self.gate.acquire()  # For good: a request that is late finds it taken.
 
     def job(self, session: Session | None, job_id: str) -> dict:
+        """The progress of a job of this session. "current": its newest one, so that a page that was loaded again finds
+        it."""
         with self._lock:
-            found = self._jobs.get(job_id)
+            mine = [j for j in self._jobs.values() if session is not None and j.session == session.id]
+            found = (mine[-1] if mine else None) if job_id == "current" else self._jobs.get(job_id)
+        if session is not None and job_id == "current" and found is None:
+            return {"ok": True, "id": "", "state": "none"}
         if session is None or found is None or found.session != session.id:
             refuse("not-allowed", "There is no such job.", 404)
         return found.data()
 
-    def update(self) -> dict:
-        """Refused while the gate is closed."""
+    def accounts(self, session: Session, step_id: str, again: bool) -> dict:
+        """Start the list of the accounts of a SimpleFIN connection."""
+        from bookbot.fava import household_jobs
+
+        return household_jobs.accounts(self, session, step_id, again)
+
+    def connections(self) -> dict:
+        """The page Data & Connections."""
+        from bookbot.fava import connections
+
+        return connections.view(self)
+
+    def doctor(self) -> dict:
+        """"Is everything OK?" on the page Settings: the books, then the computer, the problems first."""
+        from bookbot import doctor
+
+        rows = doctor.household_rows(self.root)
+        try:
+            bad, said = self._health()
+        except (ops.OpError, OSError, ValueError):
+            bad, said = [("bookbot could not read the books.",
+                          "Ask the person who helps you with the computer to run: bookbot doctor")], []
+        books = [*({"status": "fail", "text": text, "fix": fix} for text, fix in bad),
+                 *({"status": "ok", "text": text, "fix": ""} for text in said)]
+        order = {"fail": 0, "warn": 1}
+        return {"ok": True, "rows": sorted([*books, *rows], key=lambda r: order.get(r["status"], 2))}
+
+    def version(self) -> dict:
+        """What the page Settings says of updates: the version that runs, and the newest one that bookbot knows of."""
+        from bookbot import update
+
+        return {"ok": True, **update.info(self.state), "can_install": UPDATE_GATE_OPEN}
+
+    def look_for_version(self, session: Session) -> dict:
+        """Ask GitHub one time for the newest release, because the person pressed the button."""
+        from bookbot import update
+
+        def work(job: Job) -> None:
+            job.progress = "Looking for a new version…"
+            if not update.look(self.state):
+                refuse("check-failed", "bookbot could not look for a new version. Try again later.")
+            job.sentences = [update.words(update.info(self.state))]
+
+        return self._start(session, "version", work)
+
+    def update(self, version: str) -> dict:
+        """Install a version. Refused while the gate is closed: then nothing starts."""
         if not UPDATE_GATE_OPEN:
             refuse("update-gated")
-        refuse("action-unavailable")
+        from bookbot import update
+
+        try:
+            update.start(self.root, self.book.id, version)
+        except update.UpdateError:
+            refused = True
+        else:
+            refused = False
+        if refused:
+            refuse("not-allowed", "This is not a version that bookbot can install.")
+        return {"ok": True}
 
 
 if __name__ == "__main__":

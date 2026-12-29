@@ -22,8 +22,8 @@ same code. An MCP tool is only a wrapper, so no logic exists that the CLI does n
 An operation that writes (writes=True) must have a `dry_run: bool = True` input field: a write is never the default.
 
 One operation, four surfaces, the same result on each (call() is the one door for the API and the interface):
-  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run, and the ones in CLI_WORDS also
-        --confirm with their word (see cli).
+  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run, and some also need --confirm with
+        their word (needs_word, see cli).
   mcp   A tool for an agent. The server guards it (token, audit) and asks a person for the word of a real write.
   api   HTTP with JSON (the Fava extension bookbot.fava.ops_ext, or any server that calls call()).
   ui    A button in the interface, for the operations that have a `ui` label. It calls the api.
@@ -260,6 +260,7 @@ CONFIRM_DEST = "cli_confirm"
 # The writes that need their word on the command line too: they came with 0.7. The older ones need only --no-dry-run,
 # as the scripts of their users have it.
 CLI_WORDS = frozenset({"plan.apply", "cash.add"})
+CLI_WORDS_OF_PLUGINS = frozenset({"simplefin.connect"})  # The same, for a plugin that bookbot ships.
 
 
 def write_out(path: str, text: str) -> None:
@@ -270,7 +271,7 @@ def write_out(path: str, text: str) -> None:
 
 def needs_word(spec: Op) -> bool:
     """A real write of this operation needs --confirm and its word on the command line."""
-    return spec.writes and spec.name in CLI_WORDS
+    return spec.writes and (spec.name in CLI_WORDS or spec.name in CLI_WORDS_OF_PLUGINS)
 
 
 def _parser(spec: Op) -> argparse.ArgumentParser:
@@ -306,7 +307,8 @@ COMMANDS = (
     ("export", "Write a CPA workpaper folder (CSV files, summary.html, manifest.json): bookbot export --out DIR."),
     ("open", "Open your books in the browser, and start them when they do not run: bookbot open [--book ID]."),
     ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--household | --read-only]."),
-    ("shortcut", "Write double-click launchers for the books (a dry run first): bookbot shortcut [--no-dry-run]."),
+    ("shortcut", "Write a double-click launcher, My Books (a dry run first): bookbot shortcut [--no-dry-run]."),
+    ("update", "Install a newer bookbot beside this one, check it and switch (a dry run first): bookbot update."),
 )
 
 
@@ -440,7 +442,7 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
     `writes`, help text and schemas (see describe).
 
     A real write needs --no-dry-run. The command line is the surface of the person: most writes ask for no word there.
-    The ones in CLI_WORDS also need `--confirm WORD`, whatever the JSON says. It is a flag, never a question: a program
+    A few (needs_word) also need `--confirm WORD`, whatever the JSON says. It is a flag, never a question: a program
     that has no terminal gets the same answer."""
     argv = list(sys.argv[1:] if argv is None else argv)
     reg = _REGISTRY if registry is None else registry

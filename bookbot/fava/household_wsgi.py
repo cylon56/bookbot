@@ -4,9 +4,10 @@
   the wall       Fava gets GET requests only, and none for its editor, its import page, its source files or its
                  importers (blocked). The app of Fava is made with read_only=True in both modes: a second wall behind
                  the first.
-  /_bookbot/     GET: health, session, entry, waiting, categories, store-history, prefs, history, banks, help,
-                 jobs/<id>.
-                 POST, household mode only: preview, commit, upload, simplefin/claim, jobs/refresh, jobs/update.
+  /_bookbot/     GET: health, session, entry, waiting, categories, store-history, prefs, history, banks, connections,
+                 doctor, update, help, jobs/<id> (jobs/current: the newest one of the session).
+                 POST, household mode only: preview, commit, upload, simplefin/claim, simplefin/accounts,
+                 jobs/refresh, jobs/version, jobs/update.
   / and /<book>/ the first page of the preferences. The address of a book is its title in Fava, so it can change: an
                  address with an older title leads to the same page of the book as it is called now.
 
@@ -72,8 +73,9 @@ FIELDS_MAX = 20  # The fields of one query.
 SESSIONS_MAX = 64
 SESSION_SECONDS = 12 * 3600  # Since its last request.
 GET_ROUTES = ("health", "session", "entry", "waiting", "categories", "store-history", "prefs", "history", "banks",
-              "help")
-POST_ROUTES = ("preview", "commit", "upload", "simplefin/claim", "jobs/refresh", "jobs/update")
+              "connections", "doctor", "update", "help")
+POST_ROUTES = ("preview", "commit", "upload", "simplefin/claim", "simplefin/accounts", "jobs/refresh", "jobs/version",
+               "jobs/update")
 FAVA_ROOTS = RESERVED_SLUGS - {PREFIX}  # The first part of an address of Fava that is no book.
 FILE_PAGES = ("document", "statement")  # The pages of Fava that give a file of the books as it is.
 # The files that a browser only shows. Any other type (HTML, SVG, XML) can hold a script.
@@ -366,7 +368,8 @@ class HouseholdApp:
             return _json(house.waiting(int(offset)))
         if args:
             refuse("not-allowed", "This page takes no more words in its address.", 400)
-        views = {"categories": house.categories, "prefs": house.prefs, "history": house.history, "banks": house.banks}
+        views = {"categories": house.categories, "prefs": house.prefs, "history": house.history, "banks": house.banks,
+                 "connections": house.connections, "doctor": house.doctor, "update": house.version}
         return _json(views[name]())
 
     def _session_answer(self, request: Request) -> Response:
@@ -432,8 +435,11 @@ class HouseholdApp:
             if not isinstance(given, dict) or not isinstance(body["action"], str):
                 refuse("not-allowed", BAD_REQUEST, 400)
             return _json(house.preview(session, body["action"], given))
-        texts = {"commit": ({"preview_id"}, {"preview_id"}), "simplefin/claim": ({"token", "step"}, {"token"}),
-                 "jobs/refresh": ({"step", "preview_id"}, {"step"}), "jobs/update": ({"version"}, {"version"})}[name]
+        texts: tuple[set[str], set[str]] = {
+            "commit": ({"preview_id"}, {"preview_id"}), "simplefin/claim": ({"token", "step"}, {"token"}),
+            "simplefin/accounts": ({"step", "again"}, set()), "jobs/version": (set(), set()),
+            "jobs/refresh": ({"step", "preview_id", "upload_id"}, {"step"}),
+            "jobs/update": ({"version"}, {"version"})}[name]
         body = self._body(request, *texts)
         if not all(isinstance(v, str) for v in body.values()):
             refuse("not-allowed", BAD_REQUEST, 400)
@@ -441,9 +447,14 @@ class HouseholdApp:
             return _json(house.commit(session, body["preview_id"]))
         if name == "simplefin/claim":
             return _json(house.claim(body["token"], body.get("step", "")))
+        if name == "simplefin/accounts":
+            return _json(house.accounts(session, body.get("step", ""), body.get("again", "") == "yes"), 202)
         if name == "jobs/refresh":
-            return _json(house.refresh(session, body["step"], body.get("preview_id", "")), 202)
-        return _json(house.update())
+            more = (body.get("preview_id", ""), body.get("upload_id", ""))
+            return _json(house.refresh(session, body["step"], *more), 202)
+        if name == "jobs/version":
+            return _json(house.look_for_version(session), 202)
+        return _json(house.update(body["version"]))
 
 
 def environ_query(request: Request) -> str:

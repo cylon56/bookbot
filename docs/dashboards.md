@@ -21,7 +21,7 @@ Ctrl+C stops it, and Fava with it (a SIGTERM too). `--book ID` picks the book wh
 `bookbot fava --read-only` serves Fava read-only: then nothing can change through Fava at all. That
 turns off Fava's built-in editor (and its other ways to change a file) and the Bookbot page (its buttons run
 nothing, not even a dry run). `--strict-port` makes a port that is taken an error: no other port is tried.
-`bookbot shortcut --no-dry-run` puts a double-click launcher for it on the Desktop (`docs/init.md`).
+`bookbot shortcut --no-dry-run` puts a double-click launcher for your books on the Desktop (`docs/init.md`).
 
 <p align="center"><img src="img/dashboard-overview.png" alt="The Overview dashboard of the demo book: number cards, net worth by month, income and expenses, spending by category, the largest expenses" width="880"></p>
 
@@ -67,13 +67,15 @@ address that Fava has for your book (its title in lower case, with `-` for each 
 2026-01-01 custom "fava-sidebar-link" "To sort" "/home/extension/FavaDashboards/?dashboard=to-sort"
 2026-01-01 custom "fava-sidebar-link" "Accounts" "/home/extension/FavaDashboards/?dashboard=accounts"
 2026-01-01 custom "fava-sidebar-link" "More charts" "/home/extension/FavaDashboards/?dashboard=more-charts"
+2026-01-01 custom "fava-sidebar-link" "Data & Connections" "/home/extension/FavaDashboards/?dashboard=data_connections"
+2026-01-01 custom "fava-sidebar-link" "Settings" "/home/extension/FavaDashboards/?dashboard=settings"
 2026-01-01 custom "fava-sidebar-link" "Net worth" "/home/extension/FavaDashboards/?dashboard=net-worth"
 2026-01-01 custom "fava-sidebar-link" "Spending" "/home/extension/FavaDashboards/?dashboard=spending"
 2026-01-01 custom "fava-sidebar-link" "Income, expenses" "/home/extension/FavaDashboards/?dashboard=income-and-expenses"
 ```
 
 The last three lead to the parts of More charts. A link of an older bookbot to Review or to Cash and cards still works.
-`bookbot doctor` says when a household book lacks a line for one of the six pages, and gives the lines for your book.
+`bookbot doctor` says when a household book lacks a line for one of the eight pages, and gives the lines for your book.
 
 Then run `bookbot check.all`. The links do not follow a change of the title in plain `bookbot fava`. With `--household`
 and `--read-only` they do.
@@ -92,13 +94,13 @@ categories: []        # account, name, group
 groups: []            # id, name, color
 mixed_stores: []      # stores that sell many kinds of things: no automatic suggestion
 cash: {account: Assets:Cash, untracked: Expenses:Cash:Untracked}
-automation: {morning_check: false, time: "07:00"}
+automation: {morning_check: false, time: "07:00", update_check: false}
 ```
 
 | Key | What it is |
 |---|---|
 | `version` | The version of the form of this file: 1. |
-| `view.home` | The id of the first page: a starter page (`overview`, `money-flow`, `transactions`, `to-sort`, `accounts`, `more-charts`), a part of More charts (`net-worth`, `spending`, `income-and-expenses`) or a custom page. An id that no page has gives Overview. |
+| `view.home` | The id of the first page: a starter page (`overview`, `money-flow`, `transactions`, `to-sort`, `accounts`, `more-charts`, `connections`, `settings`), a part of More charts (`net-worth`, `spending`, `income-and-expenses`) or a custom page. An id that no page has gives Overview. |
 | `view.simple` | `true`: the pages show the simple view ("The simple view" below). |
 | `view.spending_includes_taxes` | `true`: taxes count as spending, on every page. Each total says "Taxes included" or "Taxes not counted". |
 | `accounts` | For a bank, card or cash `account`: its `name` to show, its `order` (a whole number, 0 first), and `hidden: true` to leave it out. |
@@ -109,6 +111,7 @@ automation: {morning_check: false, time: "07:00"}
 | `cash.untracked` | The category for cash that you do not remember. The pages call it "Cash, not tracked", or the name that you give it in `categories`. |
 | `automation.morning_check` | `true`: the bank check in the morning is on. It is off by default. |
 | `automation.time` | The time of that check, such as `"07:00"`. |
+| `automation.update_check` | `true`: bookbot asks GitHub once a day which versions of bookbot there are. It is off by default. |
 
 - A category that no group names is in the group "Everything else".
 - A name is one line of text, at most 60 characters. HTML, CSS (such as `margin: 0px` or `fill: red`) and a color
@@ -232,6 +235,45 @@ With `view.simple: true`, the pages hide the accounting parts of Fava while the 
 the journal, the query page, the editor and the trial balance) and the filter boxes. No page and no dialog then links to
 them. The style hides them and removes nothing. "Show accounting menu (experts)" at the end of Overview turns the simple
 view off.
+
+### Data & Connections
+
+Each bank and each file that feeds your books, with the last good check, the date of the newest line, and what is wrong
+with the one thing to do about it: a check that failed, a file that waits, a file that bookbot cannot read, a month with
+no line, an account at the bank that is not in your books. For SimpleFIN it says how many checks of today are used
+("3 of 6").
+
+- **Check now**, for one bank or for all. bookbot shows what would come in: how many new lines, on which accounts, how
+  many your rules sort, and how many wait. **Confirm** adds exactly those. SimpleFIN is asked one time, in the check, so
+  a check that you do not confirm is used too. Each bank is a change of its own: when one fails, the others still come
+  in, and the page names the one that failed. A check goes on when you go to another page or load it again.
+- **Connect a bank (SimpleFIN).** Paste the setup token of SimpleFIN. bookbot uses it once and keeps the access in the
+  keyring of your computer. Then choose the accounts (retirement and investment accounts start turned off), give them
+  names, and look at the starting balances: "On Sep 1, 2026 you had $812.50. Right?" bookbot works them out of the
+  balance of today and the lines of the last six weeks. When a step fails, go on from there: the token is not needed
+  again. When SimpleFIN refuses the access later, "Connect it again" at that bank takes a new token for it.
+- **Add a bank file.** Drop a CSV, OFX, QFX, QBO or QIF file, or choose one. For a bank that is there, bookbot looks at
+  its lines. For a new one, say its name and its account first. A PDF or an Excel file is refused, with what to download
+  in its place. A file that you do not use is removed within a day.
+- **Automatic checks** are off until you turn them on. Then bookbot checks your banks once a day at the time that you
+  choose, or as soon as the computer is awake after it, while your books are open in the background
+  (`bookbot shortcut --sign-in`, `docs/init.md`). It adds new lines at the end of the import files and sorts them with
+  your rules. It never changes a line that is there. When a check of the books fails, all of it goes back. It does not
+  try again on that day. The page shows the last checks: when, what came in, what waits and what went wrong. On a day
+  with a scheduled `bookbot pipeline.execute` there is no morning check, and the other way round (`docs/connectors.md`).
+
+Undo does not take back a new bank: it is in `sources.yaml`, which no undo changes.
+
+### Settings
+
+- **Names and groups**: the names and the order of your accounts, the names, groups and colors of your categories, and
+  the stores that sell many kinds of things. They are for the pages: no account in the books gets another name.
+- **Recent changes**, in plain English, with Undo on the newest one.
+- **Is everything OK?** What `bookbot doctor` says of your books and of this computer, the problems first, each with
+  what to do.
+- **Updates**: the version that you have, and the steps for a new one (`bookbot update`, `docs/init.md`). bookbot looks
+  for one only when you press the button, or once a day when you turn that on.
+- **For experts**: the accounting menu of Fava.
 
 ## How the numbers are made
 

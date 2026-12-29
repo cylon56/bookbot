@@ -33,9 +33,10 @@ so far is $1,808 below the same months of 2024.
 
 </details>
 
-`bookbot init` adds all six pages to each new book: Overview, Money flow, Transactions, Review, Cash and cards, and
-More charts ([docs/dashboards.md](docs/dashboards.md)). With `bookbot open` you can also sort, rename and split
-transactions in the browser: a preview in plain sentences, one click to save, and Undo.
+`bookbot init` adds eight pages to each new book: Overview, Money flow, Transactions, To sort, Accounts, More charts,
+Data & Connections, and Settings ([docs/dashboards.md](docs/dashboards.md)). With `bookbot open` you can also sort,
+rename and split transactions in the browser, connect a bank, add a bank file and check for new lines: a preview in
+plain sentences, one click to save, and Undo.
 
 ## Why bookbot
 
@@ -214,8 +215,10 @@ uv run bookbot init .
   Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards,
   `init --demo` and `check.all`; the CSV, OFX and QIF imports, `sources.add`, `bookbot view`, `export`, `shortcut`
   and `lock-household` (and `--unlock`); and a household from `init --household` to a committed import, imported
-  again with no new line; and the server of the household pages, with a save and its undo. Not run on Windows CI: the
-  SimpleFIN service, and what needs Node (the build of the pages and the tests of their code). Native Windows support
+  again with no new line; the server of the household pages, with a save and its undo, the connection of a bank with a
+  made-up SimpleFIN server, the task at sign-in, and `bookbot update`. Not run on Windows CI: the real SimpleFIN
+  service, `scripts/windows/setup-bookbot.cmd`, and what needs Node (the build of the pages and the tests of their
+  code). Native Windows support
   stays provisional in v0.6.1, until a person has used it on a physical Windows PC.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.

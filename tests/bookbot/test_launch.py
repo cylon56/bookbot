@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -127,15 +128,22 @@ def which(name):
 
 @pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
 def test_launchers_never_skip_the_questions_of_claude_code(root, tmp_path, platform):
-    plan = launch.shortcut_plan(root, tmp_path / "Desktop", platform, which=which)
+    plan = launch.shortcut_plan(root, tmp_path / "Desktop", platform, which=which, claude=True)
     names = [os.path.basename(f["path"]) for f in plan["files"]]
     assert names == list(launch.NAMES[platform])
     for f in plan["files"]:
         assert not any(flag in f["text"] for flag in ("--dangerously-skip-permissions", "--permission-mode",
                                                       "bypassPermissions", "--yes"))
-    claude, dash, summary = (re.sub(r"\\+", "/", f["text"]) for f in plan["files"])  # Windows: C:\\opt\\tools\\claude.
-    assert "/opt/tools/claude" in claude and "fava --root" in dash
-    assert "view --root" in summary and "fava" not in summary and "/opt/tools/claude" not in summary
+    books, claude = (re.sub(r"\\+", "/", f["text"]) for f in plan["files"])  # Windows: C:\\opt\\tools\\claude.
+    assert "/opt/tools/claude" in claude and "bookbot" in books and " open --root " in books
+    assert "/opt/tools/claude" not in books and " fava " not in books and " open --root" not in claude
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_there_is_one_launcher_and_the_one_of_claude_is_an_option(root, tmp_path, platform):
+    [only] = launch.shortcut_plan(root, tmp_path / "Desktop", platform, which=which)["files"]
+    assert Path(only["path"]).name == launch.NAMES[platform][0] and Path(only["path"]).stem in ("My Books", "my-books")
+    assert "My Books" in only["text"] and launch.MARKER in only["text"] and "claude" not in only["text"].lower()
 
 
 def test_macos_launchers_are_sh_scripts_that_quote_the_path(tmp_path):
@@ -145,9 +153,9 @@ def test_macos_launchers_are_sh_scripts_that_quote_the_path(tmp_path):
     assert text.startswith("#!/bin/sh\n")
     cd = [line for line in text.splitlines() if line.startswith("cd ")][0]
     assert shlex.split(cd)[1] == str(root)  # One word, with the ' and the $ as they are.
-    dash = files["My Books (Dashboards).command"]
-    run = [line for line in dash.splitlines() if "fava" in line][0].split(" || ")[0]
-    assert shlex.split(run) == ["/opt/bookbot", "fava", "--root", str(root)]
+    books = files["My Books.command"]
+    run = [line for line in books.splitlines() if line.startswith("'/opt/bookbot'")][0].split(" || ")[0]
+    assert shlex.split(run) == ["/opt/bookbot", "open", "--root", str(root)]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs a .command script with sh")
@@ -157,12 +165,12 @@ def test_a_written_macos_launcher_runs_in_the_books_folder(tmp_path, root):
     fake = bin_ / "claude"
     fake.write_text("#!/bin/sh\npwd > \"$OUT\"\necho \"$@\" >> \"$OUT\"\n", encoding="utf-8", newline="\n")
     fake.chmod(0o755)
-    plan = launch.shortcut_plan(root, tmp_path / "Desktop", "darwin",
+    plan = launch.shortcut_plan(root, tmp_path / "Desktop", "darwin", claude=True,
                                 which=lambda n: str(fake) if n == "claude" else None)
     written = launch.write_launchers(plan)
     assert all(os.stat(p).st_mode & 0o777 == 0o755 for p in written)
     out = tmp_path / "out.txt"
-    subprocess.run(["sh", written[0]], env={**os.environ, "OUT": str(out)}, check=True, timeout=30,
+    subprocess.run(["sh", written[1]], env={**os.environ, "OUT": str(out)}, check=True, timeout=30,
                    stdin=subprocess.DEVNULL)
     lines = out.read_text(encoding="utf-8").splitlines()
     assert os.path.realpath(lines[0]) == os.path.realpath(root) and lines[1] == ""  # No argument: no flag at all.
@@ -176,8 +184,8 @@ def test_linux_launchers_are_desktop_entries_with_escaped_values(tmp_path):
     claude = files["my-books-claude.desktop"].splitlines()
     assert claude[0] == "[Desktop Entry]" and "Type=Application" in claude and "Terminal=true" in claude
     assert f"Path={str(root).replace(chr(92), chr(92) * 2)}" in claude and 'Exec="/opt/claude"' in claude
-    exec_ = [line for line in files["my-books-dashboards.desktop"].splitlines() if line.startswith("Exec=")][0]
-    assert exec_.startswith('Exec="/opt/bookbot" fava --root "')
+    exec_ = [line for line in files["my-books.desktop"].splitlines() if line.startswith("Exec=")][0]
+    assert exec_.startswith('Exec="/opt/bookbot" open --root "')
     assert '\\\\"q\\\\"' in exec_ and "\\\\$x" in exec_ and "\\\\`y\\\\`" in exec_ and "100%%" in exec_
     assert "\\\\\\\\z" in exec_  # A backslash: four in the file (the quote rule, then the string rule).
 
@@ -189,8 +197,8 @@ def test_windows_launchers_are_cmd_files_that_pause_on_an_error(tmp_path):
     lines = claude.split("\r\n")
     assert lines[0] == "@echo off" and 'cd /d "C:\\Users\\Ann\\My Books" || goto failed' in lines
     assert 'call "C:\\npm\\claude.cmd"' in lines and "pause >nul" in lines and "\n" not in claude.replace("\r\n", "")
-    dash = files["My Books (Dashboards).cmd"]
-    assert 'call "C:\\py\\Scripts\\bookbot.exe" fava --root "C:\\Users\\Ann\\My Books"' in dash
+    books = files["My Books.cmd"]
+    assert 'call "C:\\py\\Scripts\\bookbot.exe" open --root "C:\\Users\\Ann\\My Books"' in books
 
 
 @pytest.mark.parametrize("bad", ["books\nrm -rf ~", "books\rx", "books\tx", "books\x00x"])
@@ -217,13 +225,13 @@ def test_shortcut_is_a_dry_run_by_default_and_writes_with_no_dry_run(root, tmp_p
     assert str(dest) in hint and str(root) in hint and "--platform linux" in hint
     assert launch.shortcut_main([*argv, "--no-dry-run", "--json"], which=which) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["dry_run"] is False and sorted(os.listdir(dest)) == sorted(launch.NAMES["linux"])
+    assert out["dry_run"] is False and os.listdir(dest) == [launch.NAMES["linux"][0]]
     assert launch.shortcut_main([*argv, "--no-dry-run", "--json"], which=which) == 2  # Never overwrites.
     assert "there already" in json.loads(capsys.readouterr().out)["error"]
 
 
 def test_a_written_windows_launcher_keeps_its_crlf(root, tmp_path):
-    plan = launch.shortcut_plan(root, tmp_path / "w", "win32",
+    plan = launch.shortcut_plan(root, tmp_path / "w", "win32", claude=True,
                                 which=lambda n: {"claude": "C:\\c\\claude.exe"}.get(n))
     for path in launch.write_launchers(plan):
         data = open(path, "rb").read()
@@ -262,12 +270,12 @@ def test_shortcut_with_two_books_needs_book_and_passes_it_on(root, tmp_path):
     two_books(root)
     with pytest.raises(launch.LaunchError, match="more than one book: give --book"):
         launch.shortcut_plan(root, tmp_path / "d", "darwin", which=which)
-    plan = launch.shortcut_plan(root, tmp_path / "d", "darwin", book="biz", which=which)
-    dash = plan["files"][1]["text"]
-    assert plan["book"] == "biz" and f"fava --root {launch.sh_quote(str(root))} --book biz" in dash
-    assert "--book" not in plan["files"][0]["text"]
-    one = launch.shortcut_plan(root, tmp_path / "d", "win32", book="personal", which=which)["files"][1]["text"]
-    assert f'fava --root "{root}" --book personal' in one
+    plan = launch.shortcut_plan(root, tmp_path / "d", "darwin", book="biz", which=which, claude=True)
+    books = plan["files"][0]["text"]
+    assert plan["book"] == "biz" and f"open --root {launch.sh_quote(str(root))} --book biz" in books
+    assert "--book" not in plan["files"][1]["text"]
+    one = launch.shortcut_plan(root, tmp_path / "d", "win32", book="personal", which=which)["files"][0]["text"]
+    assert f'open --root "{root}" --book personal' in one
 
 
 def test_a_folder_name_with_a_flag_in_it_is_not_a_flag(tmp_path):
@@ -411,8 +419,8 @@ def test_fava_is_stopped_when_bookbot_fava_fails_or_gets_sigterm(root, monkeypat
 
 
 def _write_all(root, dest, *extra):
-    return launch.shortcut_main(["--root", str(root), "--dest", str(dest), "--platform", "linux", *extra, "--json"],
-                                which=which)
+    return launch.shortcut_main(["--root", str(root), "--dest", str(dest), "--platform", "linux", "--claude", *extra,
+                                 "--json"], which=which)
 
 
 def test_replace_overwrites_only_launchers_that_bookbot_wrote(root, tmp_path, capsys):
@@ -466,3 +474,63 @@ def test_replace_writes_nothing_when_one_file_is_not_a_launcher_of_bookbot(root,
         assert {n: ((dest / n).read_bytes() if (dest / n).is_file() else None) for n in names} == before
     if kind == "link":
         assert target.is_symlink() and (tmp_path / "elsewhere.desktop").read_bytes() == linked
+
+
+OLD_TEXT = f"[Desktop Entry]\nComment=An older one. {launch.MARKER} (bookbot 0.6.1).\n"
+
+
+def test_replace_removes_the_older_launchers_of_bookbot_and_no_other_file(root, tmp_path, capsys):
+    dest = tmp_path / "Desktop"
+    dest.mkdir()
+    dash, summary, claude = (dest / n for n in (*launch.OLDER["linux"], launch.NAMES["linux"][1]))
+    dash.write_text(OLD_TEXT, encoding="utf-8")
+    summary.write_text("my own file with that name\n", encoding="utf-8")
+    claude.write_text(OLD_TEXT, encoding="utf-8")
+    other = dest / "notes.desktop"
+    other.write_text(OLD_TEXT, encoding="utf-8")  # It has the marker, and it is not a name of a launcher.
+    argv = ["--root", str(root), "--dest", str(dest), "--platform", "linux"]
+    assert launch.shortcut_main([*argv, "--no-dry-run"], which=which) == 0  # With no --replace: nothing goes.
+    assert "--replace removes them" in capsys.readouterr().out and dash.exists() and claude.exists()
+    assert launch.shortcut_main([*argv, "--replace"], which=which) == 0  # A dry run says which ones.
+    said = capsys.readouterr().out
+    assert str(dash) in said and str(claude) in said and str(summary) not in said and dash.exists()
+    assert launch.shortcut_main([*argv, "--replace", "--no-dry-run"], which=which) == 0
+    assert sorted(p.name for p in dest.iterdir()) == sorted([launch.NAMES["linux"][0], summary.name, other.name])
+
+
+def test_a_link_or_a_folder_with_an_older_name_is_not_removed(root, tmp_path):
+    dest = tmp_path / "Desktop"
+    dest.mkdir()
+    (dest / launch.OLDER["darwin"][0]).mkdir()
+    target = tmp_path / "elsewhere"
+    target.write_text(OLD_TEXT, encoding="utf-8")
+    try:
+        (dest / launch.OLDER["darwin"][1]).symlink_to(target)
+    except OSError:  # This Windows does not let the test make a link. The folder is still there.
+        pass
+    plan = launch.shortcut_plan(root, dest, "darwin", which=which)
+    assert plan["older"] == []
+    launch.write_launchers(plan, replace=True)
+    assert (dest / launch.OLDER["darwin"][0]).is_dir() and target.exists()
+
+
+def test_a_failure_brings_the_older_launchers_back(root, tmp_path, monkeypatch):
+    dest = tmp_path / "Desktop"
+    dest.mkdir()
+    one, two = (dest / n for n in launch.OLDER["linux"])
+    for path in (one, two):
+        path.write_text(OLD_TEXT, encoding="utf-8")
+    plan = launch.shortcut_plan(root, dest, "linux", which=which)
+    real = Path.unlink
+
+    def unlink(self, *args, **more):
+        if self == two:
+            raise OSError("no")
+        return real(self, *args, **more)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError):
+        launch.write_launchers(plan, replace=True)
+    monkeypatch.undo()
+    assert one.read_text(encoding="utf-8") == two.read_text(encoding="utf-8") == OLD_TEXT
+    assert sorted(p.name for p in dest.iterdir()) == sorted(launch.OLDER["linux"])

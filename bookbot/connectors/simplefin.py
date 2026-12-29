@@ -25,6 +25,8 @@ Safety:
 - Each request says `User-Agent: bookbot/<version>` and nothing about the person or the computer. The default of
   Python's urllib is refused by the web firewall of some sites, before the request reaches the SimpleFIN server.
 - `errlist` of the server is shown as alerts: the server asks each app to show it.
+- simplefin.connect writes no id of the server in a file of settings: the mapping of an account has a key that bookbot
+  makes of its id (account_key). `named` puts the id back when a snapshot with that id is there.
 """
 
 from __future__ import annotations
@@ -32,13 +34,14 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from bisect import bisect_left
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -131,6 +134,7 @@ ANY_TAG = re.compile(rb"<[^<>]*>")
 MENTION = re.compile(rb"<[a-z][a-z0-9]*[^<>]*>(?:[ \t]+[a-z]|[.,;:)])")  # "<main> is the part of the form that ..."
 PAGE_LOOK = 64 * 1024  # Bytes of a refusal that are looked at.
 JSON_CUT = re.compile(rb'[\[\s]*(?:"|\{\s*")')  # With match: the start of JSON that is longer than that.
+ACCOUNT_KEY = re.compile(r"acct-[0-9a-f]{32}")  # What account_key makes. With fullmatch.
 OPEN_MARGIN = 3600  # Seconds. A request with no end-date reaches to the server's now, a little after ours.
 
 
@@ -468,9 +472,10 @@ class Budget:
         self.limit, self.today = limit, today
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = {}
-        self.used = int(data.get("count", 0)) if data.get("day") == str(today) else 0
+        count = data.get("count") if isinstance(data, dict) and data.get("day") == str(today) else 0
+        self.used = max(0, count) if isinstance(count, int) else 0
 
     def left(self) -> int:
         return max(0, self.limit - self.used)
@@ -481,6 +486,47 @@ class Budget:
                                  "Try again tomorrow")
         self.used += n
         write_generated(self.path, json.dumps({"day": str(self.today), "count": self.used}) + "\n")
+
+
+# The accounts of simplefin.connect.
+
+
+def account_key(ref: str) -> str:
+    """The name of an account of the server in the files of the books: made of its id, and with no text of it."""
+    return "acct-" + hashlib.sha256(f"simplefin account\0{ref}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def refs_of(snap: Snapshot) -> list[str]:
+    """The ids of the accounts in the good answers of a snapshot."""
+    bodies = [r.get("body") for r in snap.responses if r.get("status") == 200]
+    rows = [a for b in bodies if isinstance(b, dict) and isinstance(b.get("accounts"), list) for a in b["accounts"]]
+    return list(dict.fromkeys(str(a["id"]) for a in rows if isinstance(a, dict) and a.get("id")))
+
+
+def with_refs(opts, refs: Iterable[str]):
+    """The options with the id of the server in the place of each account_key of one of `refs`. A mapping that names
+    the id itself wins."""
+    known = {account_key(r): r for r in refs}
+    if not known.keys() & {*opts.accounts, *opts.ignore_accounts}:
+        return opts
+    plain = {k: v for k, v in opts.accounts.items() if k not in known}
+    accounts = {**{known[k]: v for k, v in opts.accounts.items() if k in known}, **plain}
+    ignore = list(dict.fromkeys(known.get(k, k) for k in opts.ignore_accounts))
+    return opts.model_copy(update={"accounts": accounts, "ignore_accounts": [k for k in ignore if k not in accounts]})
+
+
+def trouble(snap: Snapshot) -> str:
+    """Why a fetch has not all of its data, or "": "limit" (the budget of today), "lapsed", "blocked" (a web firewall),
+    "refused" (the access is no good any more) or "no answer"."""
+    if snap.skipped and not snap.responses:
+        return "limit"
+    bad = next((r for r in snap.responses if r.get("status") != 200), None)
+    if bad is None:
+        return "" if snap.responses else "no answer"
+    body = bad.get("body")
+    if bad.get("status") == 403:
+        return "blocked" if isinstance(body, dict) and body.get("blocked") else "refused"
+    return "lapsed" if bad.get("status") == 402 else "no answer"
 
 
 # Dates.
@@ -584,6 +630,10 @@ class SimpleFIN:
             if status != 200:
                 break  # The next window gets the same answer, and each request counts.
         return snap
+
+    def named(self, opts: Options, snap: Snapshot, others: Iterable[str] = ()) -> Options:
+        """The options for this snapshot: with_refs, for its accounts and for `others` (the ids of a remap)."""
+        return with_refs(opts, [*refs_of(snap), *others])
 
     def normalize(self, snap: Snapshot, opts: Options) -> Batch:
         """The records of a snapshot. Pure."""

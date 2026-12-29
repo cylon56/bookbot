@@ -1,7 +1,8 @@
 # Rehearse the household demo
 
-One page to show bookbot to a household, or to rehearse before you do: the commands, what to say to Claude, what
-appears, and what to do when it does not. All the data is invented. It takes about 20 minutes.
+One page to show bookbot to a household, or to rehearse before you do: what to press in the browser, what to say to
+Claude, what appears, and what to do when it does not. All the data is invented. It takes about 30 minutes. The browser
+alone (parts 1 and 2) takes 15.
 
 You need git, uv, bookbot with its `mcp` extra, and Claude Code, installed as in the README ("Start with Claude" for
 Claude Code, the [five-minute demo](../README.md#terminal-demo) for git, uv and bookbot). `bookbot doctor` says what is
@@ -40,7 +41,36 @@ git add -A
 git commit -m "The demo books"
 ```
 
-## 2. Lock Claude Code in the folder
+## 2. In the browser, with no Claude
+
+```
+bookbot open
+```
+
+It says `Your books are open at http://127.0.0.1:5077/`, and the browser shows **Overview**. The server goes on in the
+background. Each save here is a preview in plain sentences, then one click. Nothing asks for a word.
+
+1. **Overview.** Press the card "Went out": the transactions behind the number. Press one of them, then **Next**.
+2. **Money flow.** Choose another month. Press a part of the picture. Then "Show as a list": the same numbers.
+3. **To sort.** Five lines wait. Choose a category for one store, press "Look them over", then **Save**. At the top of
+   the page, press **Undo**, then **Put it back**.
+4. **+ Add cash.** 12.50 at "Farm stand", for Groceries. Look it over, and save.
+5. **Data & Connections.** "Everyday card" says that one file waits. Press **Check now**. It shows 5 new lines, 2 that
+   will wait. Nothing is in the books yet. Press **Confirm**. Then "Open the lines that wait".
+6. **Add a bank file.** Press "Add a bank file" and choose any PDF: the page says why it cannot read it, and what to
+   download instead.
+7. **Connect a bank.** Press "Connect a bank (SimpleFIN)" to show the box for the token, and close it. With a token of
+   the demo bank of SimpleFIN Bridge you can go on: choose the accounts, give them names, look at the starting balances,
+   save, check, confirm.
+8. **Automatic checks** are off. Turn them on and off again, and show the time.
+9. **Settings.** Give an account another name, look it over, save, and see it on Accounts. "Recent changes" has all of
+   the above, with Undo on the newest one. "Is everything OK?" says so in words.
+10. Close the browser. Open the books again with `bookbot open`: they are as you left them.
+
+To go on with Claude below, take back nothing: the lines that you sorted here do not wait any more, so Claude shows
+fewer. For the numbers as they are written below, make a new demo in another folder.
+
+## 3. Lock Claude Code in the folder
 
 ```
 bookbot mcp lock-household
@@ -52,7 +82,7 @@ The first line is a dry run: it shows the rules and ends with `Nothing changed y
 them and ends with `Locked: Claude Code in this folder can no longer run commands, change files or use the web.` From
 now on, every change goes through bookbot, and bookbot asks you to type a word before it writes.
 
-## 3. The weekly loop, with Claude
+## 4. The weekly loop, with Claude
 
 Start Claude Code in the folder: `claude`. If it was open there before the lock, quit it (`/exit`) and start it
 again, so that it reads the lock. When it asks whether you trust the folder, say yes. Then say these, one at a time.
@@ -79,8 +109,8 @@ Then open the page of the books. In a terminal, in the folder: `bookbot view`. I
 browser: money in, money out, "Not sorted yet", net worth, and the lines that wait. `bookbot view --no-browser`
 writes the page and prints its path instead.
 
-To go on: [`finding-records.md`](finding-records.md) for real statements, [`init.md`](init.md) for the launchers
-(`bookbot shortcut`, a dry run; `--no-dry-run` puts three icons on the Desktop).
+To go on: [`finding-records.md`](finding-records.md) for real statements, [`init.md`](init.md) for the launcher
+(`bookbot shortcut`, a dry run; `--no-dry-run` puts "My Books" on the Desktop).
 
 ## When it does not go as planned
 
@@ -96,6 +126,9 @@ To go on: [`finding-records.md`](finding-records.md) for real statements, [`init
   `bookbot changes.undo --no-dry-run`.
 - **Claude asks you to type the word in the chat, or asks for a password**: do not. The word goes only in bookbot's
   box, and bookbot never needs a password.
+- **A page is empty or looks broken**: open `http://127.0.0.1:5077/_bookbot/help`. It opens always, undoes the last
+  change, and puts the standard pages back.
+- **`another program uses the port 5077`**: another demo or other books are open. Give `--port 5078`.
 - **A file is refused with `CSV QUOTE`**: the bank file has a stray quote mark. Download it again; nothing of that
   file was imported.
 
@@ -116,9 +149,14 @@ Native Windows is provisional. Tick each box on a real PC, in PowerShell, and no
 - [ ] "Undo the last change.", then `UNDO`: the rule is gone.
 - [ ] "Which statements are missing?" answers with the step and its last day.
 - [ ] `bookbot view` opens the page in the browser; names, months and amounts read right.
-- [ ] `bookbot shortcut`, then `bookbot shortcut --no-dry-run`: three `.cmd` files on the Desktop.
+- [ ] `scripts/windows/setup-bookbot.cmd` on a computer with no Git and no uv: the demo opens. Run it again: the same.
+- [ ] `bookbot shortcut --claude`, then with `--no-dry-run`: two `.cmd` files on the Desktop.
+- [ ] Double-click "My Books": the pages open in the browser, and no window stays open but the browser.
 - [ ] Double-click "My Books (Claude)": Claude Code opens in the books folder and asks its usual questions.
-- [ ] Double-click "My Books (Summary)": the page opens. "My Books (Dashboards)" opens Fava (needs the `fava` extra).
+- [ ] The browser part of this page (part 2), all ten steps.
+- [ ] `bookbot shortcut --sign-in --no-dry-run`, sign out and in: no window opens, and "My Books" opens at once.
+- [ ] Turn on the automatic checks, let the computer sleep over the time, and wake it: the check runs one time.
+- [ ] `bookbot update` says which version there is. With `--no-dry-run` it installs it, and the books open again.
 
 ## For the maintainer: Claude Desktop (on a Mac)
 

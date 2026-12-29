@@ -583,12 +583,28 @@ def test_a_group_on_windows_keeps_its_value():
     assert platform.group_kwargs("win32") == {"creationflags": 0x200}
 
 
-def test_whether_there_is_a_console():
+CONSOLE = """
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from bookbot import platform
+pathlib.Path(sys.argv[2]).write_text(str(platform.has_console()), encoding="utf-8")
+"""
+
+
+def test_whether_there_is_a_console(tmp_path):
+    """On Windows, in real processes. The python.exe of a virtual environment is a small starter: it starts the real
+    Python, and when it has no console itself, Windows gives that one a new console. So a program with no console is
+    the real python.exe, started detached, or a pythonw.exe (what `bookbot open` starts)."""
     assert platform.has_console("linux") and platform.has_console("darwin")
     if sys.platform != "win32":
         assert platform.has_console("win32") is False  # No kernel32 to ask: then no window either.
-    else:
-        code = "from bookbot import platform; print(platform.has_console())"
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=60, check=True, creationflags=subprocess.DETACHED_PROCESS)
-        assert done.stdout.strip() == "False"
+        return
+    real, quiet = Path(sys._base_executable), Path(sys.executable).with_name("pythonw.exe")
+    assert real.name.lower() == "python.exe" and quiet.is_file()
+    package = str(Path(platform.__file__).resolve().parents[1])
+    for n, (python, flags, wanted) in enumerate(((real, subprocess.DETACHED_PROCESS, "False"), (quiet, 0, "False"),
+                                                 (real, subprocess.CREATE_NO_WINDOW, "True"))):
+        out = tmp_path / f"{n}.txt"  # A file: a program with no console may have no standard output.
+        subprocess.run([str(python), "-c", CONSOLE, package, str(out)], stdin=subprocess.DEVNULL, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, creationflags=flags)
+        assert out.read_text(encoding="utf-8") == wanted, (python.name, flags)

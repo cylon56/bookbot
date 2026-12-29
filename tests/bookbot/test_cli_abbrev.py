@@ -12,6 +12,7 @@ from bookbot import catalog, ops
 from bookbot.launch import shortcut_main
 from bookbot.mcp.cli import main as mcp_main
 from bookbot.testing import copy_repo
+from bookbot.update import main as update_main
 
 PACKAGE = Path(__file__).resolve().parents[2] / "bookbot"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo"
@@ -19,7 +20,7 @@ FLAG = "--no-dry-run"
 PREFIXES = [FLAG[:n] for n in range(len("--n"), len(FLAG))]  # --n, --no, ... --no-dry-ru
 PARSERS = ("ops.py", "doctor.py", "launch.py", "snapshot.py", "mcp/cli.py", "connectors/run.py", "pipeline/runlock.py",
            "periods/month_lock.py", "dashboards/build.py", "dashboards/render.py", "starter/__init__.py",
-           "starter/build_dashboards.py")
+           "starter/build_dashboards.py", "update.py")
 
 
 @pytest.fixture
@@ -65,11 +66,13 @@ def test_the_commands_take_no_shortened_no_dry_run(repo, tmp_path, capsys, flag)
     refused(mcp_main, ["lock-household", "--unlock", *root, flag], capsys)
     refused(mcp_main, ["setup", "--client", "claude-code", "--command", "/opt/bookbot-mcp", *root, flag], capsys)
     refused(shortcut_main, ["--dest", str(tmp_path / "desktop"), *root, flag], capsys)
+    refused(shortcut_main, ["--sign-in", *root, flag], capsys)
+    refused(update_main, ["--version", "9.9.9", *root, flag], capsys)
     assert files(tmp_path) == before
 
 
 @pytest.mark.parametrize("args", [["accounts.add", "--book", "biz", "--account", "Expenses:Pets"],
-                                  ["mcp", "lock-household"], ["shortcut", "--dest", "out"]])
+                                  ["mcp", "lock-household"], ["shortcut", "--dest", "out"], ["update"]])
 def test_the_real_command_exits_2_and_writes_nothing(repo, args):
     before = files(repo)
     done = subprocess.run([sys.executable, "-m", "bookbot", *args, "--no-dry"], cwd=repo, capture_output=True,

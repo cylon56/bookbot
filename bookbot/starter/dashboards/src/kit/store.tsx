@@ -15,7 +15,7 @@ import { plainName } from "./format";
 const ROOT = "/_bookbot/";
 const CSRF_HEADER = "X-Bookbot-CSRF"; // bookbot.fava.household_wsgi
 
-let state = { mode: "none", epoch: 0, settings: null };
+let state = { mode: "none", epoch: 0, settings: null, job: null };
 const listeners = new Set();
 const subscribe = (listener) => {
   listeners.add(listener);
@@ -86,12 +86,13 @@ const get = (route, args = {}) => {
   return ask(query ? `${route}?${query}` : route);
 };
 
-// A POST. A session that ended (the server started again, or a long night) is renewed one time, and the request is
-// sent again: the person sees nothing of it, and what they typed is still there.
-async function post(route, body) {
+// A POST of JSON, or of a file as it is (type "application/octet-stream"). A session that ended (the server started
+// again, or a long night) is renewed one time, and the request is sent again: the person sees nothing of it, and what
+// they typed is still there.
+async function post(route, body, type = "application/json") {
   await session();
-  const send = () => ask(route, { method: "POST", body: JSON.stringify(body),
-                                  headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrf } });
+  const send = () => ask(route, { method: "POST", body: type === "application/json" ? JSON.stringify(body) : body,
+                                  headers: { "Content-Type": type, [CSRF_HEADER]: csrf } });
   const used = csrf;
   try {
     return await send();
@@ -114,6 +115,9 @@ export const entry = (place) => get("entry", place).then((got) => got.entry);
 export const storeHistory = (place) => get("store-history", place);
 export const bankChecks = () => get("banks").then((got) => got.banks);
 export const lastChanges = () => get("history");
+export const connections = () => get("connections");
+export const everythingOk = () => get("doctor").then((got) => got.rows);
+export const versionNews = () => get("update");
 
 // All lines that wait, the oldest first, and how the lines of each store were sorted before: { total, items, stores }.
 // They come from bookbot and not from Fava, so a filter in the address takes none away. The books can change between
@@ -223,6 +227,78 @@ export function saved() {
 export async function saveNow(action, input) {
   const seen = await preview(action, input);
   return commit(seen.preview_id);
+}
+
+// The setup token of SimpleFIN goes from the field to the server, one time. It is kept nowhere on the page.
+export const claimToken = (token, step = "") => post("simplefin/claim", step ? { token, step } : { token });
+
+// A bank file that a person dropped: { upload_id, file }. type: the end of its name. The name itself stays here.
+export const uploadFile = (file, type) => post(`upload?type=${encodeURIComponent(type)}`, file,
+                                               "application/octet-stream");
+
+// ---- Jobs ----
+
+// A job runs in the server, so it goes on when the page is loaded again. bookbot has one at a time. The check of a bank
+// that this page shows (its preview, then the check itself) is `job` of the store.
+const LOOK_MS = 400;
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function follow(id, show) {
+  for (;;) {
+    let job;
+    try {
+      job = await get(`jobs/${id}`);
+    } catch (e) {
+      job = { ok: false, id, kind: "", state: "failed", sentences: [e.message], parts: [], progress: "" };
+    }
+    show(job);
+    if (job.state !== "running") return job;
+    await pause(LOOK_MS);
+  }
+}
+
+// Start a job and wait for its end: what it says at the end. show gets each step of it.
+export async function runJob(route, body, show = () => {}) {
+  const { job } = await post(route, body);
+  return follow(job, show);
+}
+
+const showCheck = (step) => (job) => {
+  change({ job: { ...job, step } });
+  if (job.state !== "running") saved(); // New lines, or one more check of today is used: the panels load again.
+};
+
+// Check a bank ("*": all of them). With previewId: add what that preview showed. uploadId: a file for that bank.
+export async function check(step, { previewId = "", uploadId = "" } = {}) {
+  const words = previewId ? "Adding the new lines…" : "Checking…";
+  change({ job: { state: "running", kind: previewId ? "refresh" : "preview", progress: words, sentences: [], parts: [],
+                  step } });
+  try {
+    return await runJob("jobs/refresh", { step, ...(previewId ? { preview_id: previewId } : {}),
+                                          ...(uploadId ? { upload_id: uploadId } : {}) }, showCheck(step));
+  } catch (e) {
+    const job = { ok: false, state: "failed", kind: "preview", sentences: [e.message], parts: [], step };
+    change({ job });
+    return job;
+  }
+}
+export const forgetJob = () => change({ job: null });
+
+// After the page was loaded again: the check that still runs, or whose preview waits for its answer.
+let found = false;
+export async function findJob() {
+  if (found || state.job || (await session()) !== "household") return;
+  found = true;
+  let job;
+  try {
+    job = await get("jobs/current");
+  } catch (e) {
+    return; // There is none: the server started again.
+  }
+  if (!["preview", "refresh"].includes(job.kind) || state.job) return;
+  const step = job.parts.length === 1 ? job.parts[0].id : "*";
+  if (job.state === "running") await follow(job.id, showCheck(step));
+  else if (job.kind === "preview" && job.preview_id) change({ job: { ...job, step } });
 }
 
 // ---- The data of a panel ----

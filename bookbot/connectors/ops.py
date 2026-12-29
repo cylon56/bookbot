@@ -5,6 +5,7 @@
   simplefin.fetch_accounts  Command line only. Ask the server for the accounts now (one request), then the same list.
   simplefin.remap           After a reconnect: record that an old account id is now a new one. A dry run by default.
   simplefin.replay          Post a saved snapshot again, with no network. A dry run by default.
+  simplefin.connect         (bookbot.connectors.connect) Write the step, the accounts and their starting balances.
   simplefin.status          The requests of today, the last errors, the balance dates, the accounts that are not mapped.
 
 A real fetch and post is a step of the pipeline (pipeline.run): it has the checks, the undo and the commit. Only the
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from bookbot.config import find_root
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options
+from bookbot.connectors import connect as connecting
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.post import (
     HEADER,
@@ -45,12 +47,21 @@ from bookbot.connectors.run import (
     held_back,
     load_step,
     newest_snapshot,
+    posting_options,
     raw_dir,
     run_step,
     save_snapshot,
     would_fail_alert,
 )
-from bookbot.connectors.simplefin import Budget, SimpleFIN, SimpleFINError, check_url, claim, decode_setup_token
+from bookbot.connectors.simplefin import (
+    Budget,
+    SimpleFIN,
+    SimpleFINError,
+    check_url,
+    claim,
+    decode_setup_token,
+    with_refs,
+)
 from bookbot.generated import write_generated
 from bookbot.ops import OpError, op
 from bookbot.write.guard import WriteRejected, guarded_write, parse_proposed
@@ -58,6 +69,7 @@ from bookbot.write.lock import LedgerBusy, ledger_lock
 
 CONFIRM = "REFRESH"
 REMAP_CONFIRM = "REMAP"
+CONNECT_CONFIRM = "CONNECT"
 REMAP_TYPE = SimpleFIN.source + REMAP_SUFFIX
 ROOT_HELP = "the repo root (default: the nearest folder with a books.yaml)"
 REF = re.compile(r'^[^\s"\\/]{1,200}$')  # An account id of the server: no space, quote, backslash or slash.
@@ -95,14 +107,15 @@ def _check_all(folder: Path, book_id: str, failed: list[dict] | None = None):
     return check
 
 
-def _book_view(folder: Path, pipeline, step, opts):
-    """(the options with the remaps of the book, the remaps, the index). A book that does not load: no remaps."""
+def _book_view(folder: Path, pipeline, step, opts, snap: Snapshot):
+    """(the options for the accounts of the snapshot, with the remaps of the book, the remaps, the index). A book that
+    does not load: no remaps."""
     try:
         idx = index_book(book_of(folder, pipeline, step, opts), generated_files(folder, opts))
     except ConnectorError:
-        return opts, Remaps(SimpleFIN.source), None
+        return SimpleFIN().named(opts, snap), Remaps(SimpleFIN.source), None
     remaps = Remaps.of(idx, SimpleFIN.source)
-    return apply_remaps(opts, remaps), remaps, idx
+    return posting_options(SimpleFIN(), opts, snap, remaps), remaps, idx
 
 
 class ClaimIn(BaseModel):
@@ -195,7 +208,7 @@ def _age(as_of: str, now: dt.datetime) -> float | None:
 
 def _accounts_from(folder: Path, pipeline, step, opts, path: Path, now: dt.datetime) -> AccountsOut:
     snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
-    eff, remaps, _ = _book_view(folder, pipeline, step, opts)
+    eff, remaps, _ = _book_view(folder, pipeline, step, opts, snap)
     batch = SimpleFIN().normalize(snap, eff.model_copy(update={"accounts": {}, "ignore_accounts": []}))
     budget = Budget(folder / pipeline.pipeline.state_dir, step.id, opts.max_requests_per_day, now.date())
     rows = [AccountRow(id=a.id, name=a.name, connection=a.connection, currency=a.currency, balance=a.balance,
@@ -311,14 +324,15 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
             raise OpError(f"{old} is remapped to {remaps.ref(old)} already. Remap {remaps.ref(old)} to {new}")
         if new in remaps.pairs:
             raise OpError(f"{new} was replaced by {remaps.ref(new)} in an earlier remap. Give the newest id")
-        eff = apply_remaps(opts, remaps)
+        known = with_refs(opts, [old, new, *(ref for pair in remaps.pairs.items() for ref in pair)])
+        eff = apply_remaps(known, remaps)
         prefix = f"{SimpleFIN.source}:{old}/"
         lines = sum(1 for i in idx.ids if i.startswith(prefix))
         if old not in eff.accounts and old not in eff.ignore_accounts and not lines:
             raise OpError(f"{old} is not mapped in step {step.id} and no line of the book has it. Check the id "
                           "(simplefin.status lists the mapped accounts)")
-        if old in eff.accounts and new in opts.accounts and opts.accounts[new].account != eff.accounts[old].account:
-            raise OpError(f"{new} is mapped to {opts.accounts[new].account} in step {step.id}, and {old} to "
+        if old in eff.accounts and new in known.accounts and known.accounts[new].account != eff.accounts[old].account:
+            raise OpError(f"{new} is mapped to {known.accounts[new].account} in step {step.id}, and {old} to "
                           f"{eff.accounts[old].account}. Fix the mapping first")
         check_path(path, folder, step.writes, book, idx)
         return lines, idx, eff
@@ -365,6 +379,17 @@ def simplefin_remap(inp: RemapIn) -> RemapOut:
         return RemapOut(ok=False, message=f"checks failed, the file was put back: {e}")
     except ConnectorError as e:
         return RemapOut(ok=False, message=str(e))
+
+
+@op("simplefin.connect", connecting.ConnectIn, connecting.ConnectOut, writes=True, confirm=CONNECT_CONFIRM,
+    surfaces=("cli", "mcp", "api"))
+def simplefin_connect(inp: connecting.ConnectIn) -> dict:
+    """Put the accounts of a SimpleFIN connection in the books: the step of sources.yaml from a fixed template, which
+    account of the books each one is, and its starting balance. One save, then check.all.
+
+    It works from the last saved answer of the server and makes no request. The accounts that are not in the list stay
+    out. It always commits, and changes.undo does not take back a new connection."""
+    return connecting.connect(inp)
 
 
 class ReplayIn(BaseModel):
@@ -483,7 +508,7 @@ def simplefin_status(inp: StatusIn) -> StatusOut:
         return out
     snap = Snapshot.from_json(path.read_text(encoding="utf-8"))
     out.last_snapshot, out.last_fetch = path.name, snap.fetched_at
-    eff, remaps, idx = _book_view(folder, pipeline, step, opts)
+    eff, remaps, idx = _book_view(folder, pipeline, step, opts, snap)
     out.remaps = [f"{old} -> {new}" for old, new in sorted(remaps.pairs.items())]
     batch = SimpleFIN().normalize(snap, eff)
     out.errors = [a for a in batch.alerts if a.startswith("SIMPLEFIN")]

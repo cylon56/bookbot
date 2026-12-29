@@ -608,7 +608,9 @@ def test_an_upload_is_staged_under_a_name_of_the_server(web, root):
             **web.headers(), "Content-Type": "application/octet-stream", **headers})
 
     got = send("csv", **{"Content-Disposition": 'attachment; filename="../../books.yaml"'}).get_json()
-    assert re.fullmatch(r"[0-9a-f]{32}", got["upload_id"]) and set(got) == {"ok", "upload_id", "type", "size"}
+    assert re.fullmatch(r"[0-9a-f]{32}", got["upload_id"]) and set(got) == {
+        "ok", "upload_id", "type", "size", "file"}
+    assert "SHOP" not in json.dumps(got) and "books.yaml" not in json.dumps(got)  # What is in it stays in it.
     staged = root / ".ingest" / "uploads" / f"{got['upload_id']}.csv"
     assert staged.read_bytes() == data and git(root, "status", "-s") == ""
     if os.name != "nt":
@@ -1932,6 +1934,20 @@ def test_the_help_page_has_a_last_resort(web, monkeypatch):
     assert "SECRET" not in answer.get_data(as_text=True)
 
 
+def test_the_help_page_names_a_release_that_bookbot_heard_of(web, root):
+    from bookbot import update
+
+    assert "is ready" not in web.get("/_bookbot/help").get_data(as_text=True)
+    (root / ".ingest").mkdir(exist_ok=True)
+    news = {**update.NEWS_HEAD, "day": "2026-12-20", "latest": "99.1.0", "good": True}
+    (root / ".ingest" / update.NEWS).write_text(json.dumps(news), encoding="utf-8", newline="\n")
+    assert "Version 99.1.0 is ready." in web.get("/_bookbot/help").get_data(as_text=True)
+    (root / ".ingest" / update.NEWS).write_text(json.dumps({**news, "latest": "<b>9.9.9</b>"}),
+                                                encoding="utf-8", newline="\n")
+    text = web.get("/_bookbot/help").get_data(as_text=True)
+    assert "is ready" not in text and "<b>9" not in text
+
+
 def test_the_notice_of_a_new_version():
     words = household_help.version_words
     assert words("0.6.1", "0.7.0").startswith("Version 0.7.0 is ready.")
@@ -1944,9 +1960,12 @@ def test_the_notice_of_a_new_version():
 
 HERE = Path(__file__).resolve()
 TEXT_FILES = [*(HERE.parents[2] / "bookbot" / name for name in (
-    "fava/household_actions.py", "fava/household_help.py", "fava/household_wsgi.py", "dashboards/prefs.py")),
+    "fava/household_actions.py", "fava/household_help.py", "fava/household_wsgi.py", "dashboards/prefs.py",
+    "fava/household_jobs.py", "fava/connections.py", "connectors/connect.py", "pipeline/autocheck.py", "update.py",
+    "launch.py")),
     *(HERE.with_name(f"test_{name}.py") for name in (
-        "household_wsgi", "household_security", "dashboard_prefs", "dashboard_upgrade", "open"))]
+        "household_wsgi", "household_security", "dashboard_prefs", "dashboard_upgrade", "open", "simplefin_connect",
+        "household_jobs", "autocheck", "update", "schedule_windows", "setup_guide"))]
 
 
 def text_problems(source: str) -> list[str]:
@@ -2043,7 +2062,7 @@ def test_the_real_limit_of_the_log():
 
 def test_the_allowlist_is_the_one_of_the_plan():
     assert ALLOWLIST == ("plan.apply", "cash.add", "review.decide", "tx.edit", "tx.add", "accounts.add", "rules.add",
-                         "changes.undo", "prefs.save", "pages.reset")
+                         "changes.undo", "prefs.save", "pages.reset", "sources.add", "simplefin.connect")
     assert {"prefs.save", "pages.reset"} <= set(custom.PAGE_OPS) and not set(custom.PAGE_OPS) & set(ops._REGISTRY)
 
 
@@ -2163,6 +2182,31 @@ def test_rules_that_get_an_alias_after_the_preview_are_not_read_by_the_save(web,
     path.write_text(RULE_BOMBS["an id"], encoding="utf-8", newline="\n")
     refused(quick(lambda: web.commit(seen["preview_id"])), 403, "not-allowed")
     assert path.read_text(encoding="utf-8") == RULE_BOMBS["an id"] and not web.app.house.gate.locked()
+
+
+CARD_FILE = (b"Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n"
+             b"12/10/2026,12/11/2026,TOY SHOP,Shopping,Sale,-9.99,\n")
+
+
+def new_bank(web) -> dict:
+    """The input for a new bank, of a file that was dropped."""
+    up = upload(web, CARD_FILE).get_json()
+    return {"upload_id": up["upload_id"], "name": "Corner Card", "account": "Assets:Bank:Savings",
+            "preset": up["file"]["presets"][0]}
+
+
+@pytest.mark.parametrize("when", ["preview", "commit"])
+@pytest.mark.parametrize("name", RULE_BOMBS)
+def test_a_new_bank_file_does_not_read_rules_with_an_alias(web, root, name, when):
+    """Its first look sorts the lines with the rules of the book."""
+    given = new_bank(web)
+    seen = web.preview("sources.add", **given)
+    (root / BOOK / "rules/categorize.yaml").write_text(RULE_BOMBS[name], encoding="utf-8", newline="\n")
+    head, before, headers = git(root, "rev-parse", "HEAD"), files(root, ".git", ".ingest"), web.headers()
+    body = {"action": "sources.add", "input": given} if when == "preview" else {"preview_id": seen["preview_id"]}
+    got = refused(quick(lambda: web.post(when, body, **headers)), 403, "not-allowed")
+    assert got["error"] == household_actions.RULES_SHORT_FORMS and not web.app.house.gate.locked()
+    assert git(root, "rev-parse", "HEAD") == head and files(root, ".git", ".ingest") == before
 
 
 def test_a_refresh_does_not_read_rules_with_an_alias(web, root):

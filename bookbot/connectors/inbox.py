@@ -29,6 +29,7 @@ import datetime as dt
 import os
 import re
 import sys
+from collections.abc import Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -342,8 +343,19 @@ def inbox_status(inp: InboxIn) -> InboxOut:
     nothing."""
     from bookbot.pipeline.sources import SOURCES_NAME, load_pipeline
 
+    root, pipeline, warnings = _root(inp.root), None, []
     today = _today(inp.today)
-    root = _root(inp.root)
+    if (root / SOURCES_NAME).is_file():
+        try:
+            pipeline = load_pipeline(root / SOURCES_NAME)
+        except (ValueError, OSError):
+            warnings.append(f"{SOURCES_NAME} does not load: run check.all to see why.")
+    return look(root, pipeline, today, warnings)
+
+
+def look(root: Path, pipeline, today: dt.date, more: Sequence[str] = ()) -> InboxOut:
+    """inbox.status for a pipeline that is loaded already (the household server loads its own, with the connectors of
+    bookbot only). more: warnings to add."""
     warnings: list[str] = []
     files: list[PeekFile] = []
     try:
@@ -356,12 +368,7 @@ def inbox_status(inp: InboxIn) -> InboxOut:
             files, warnings = scan_folder(root, real, INBOX)
         else:
             warnings.append("inbox is not a folder.")
-    pipeline = None
-    if (root / SOURCES_NAME).is_file():
-        try:
-            pipeline = load_pipeline(root / SOURCES_NAME)
-        except (ValueError, OSError):
-            warnings.append(f"{SOURCES_NAME} does not load: run check.all to see why.")
+    warnings = [*warnings, *more]
     chosen = [s for s in pipeline.steps if s.connector in FILE_CONNECTORS and "files" in (s.options or {})] if (
         pipeline is not None) else []
     names, hidden = _screened(files, _known(chosen))

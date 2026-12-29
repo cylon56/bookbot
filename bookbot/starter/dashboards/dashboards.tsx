@@ -3,7 +3,7 @@
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
 // While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
 // next line tells that: the version, and a hash of all that follows it.
-// bookbot-dashboards 0.6.1 sha256:cd811c77a8a2b9caa6966ca4af96421245e8fcc7969361e5acfe117bb0c2a4ef
+// bookbot-dashboards 0.6.1 sha256:8fa831b68a8161d71cb7238141dba34e8f24785c6cb9491e196ba6adc2b9319e
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 
@@ -445,7 +445,7 @@ function followMovedPages() {
 import React2 from "react";
 var ROOT = "/_bookbot/";
 var CSRF_HEADER = "X-Bookbot-CSRF";
-var state = { mode: "none", epoch: 0, settings: null };
+var state = { mode: "none", epoch: 0, settings: null, job: null };
 var listeners2 = /* @__PURE__ */ new Set();
 var subscribe2 = (listener) => {
   listeners2.add(listener);
@@ -504,12 +504,12 @@ var get = (route, args = {}) => {
   const query2 = new URLSearchParams(args).toString();
   return ask(query2 ? `${route}?${query2}` : route);
 };
-async function post(route, body) {
+async function post(route, body, type = "application/json") {
   await session();
   const send = () => ask(route, {
     method: "POST",
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrf }
+    body: type === "application/json" ? JSON.stringify(body) : body,
+    headers: { "Content-Type": type, [CSRF_HEADER]: csrf }
   });
   const used = csrf;
   try {
@@ -530,6 +530,9 @@ var entry = (place) => get("entry", place).then((got) => got.entry);
 var storeHistory = (place) => get("store-history", place);
 var bankChecks = () => get("banks").then((got) => got.banks);
 var lastChanges = () => get("history");
+var connections = () => get("connections");
+var everythingOk = () => get("doctor").then((got) => got.rows);
+var versionNews = () => get("update");
 var waiting = { epoch: -1, promise: null };
 function allWaiting() {
   if (waiting.epoch !== state.epoch) {
@@ -560,7 +563,7 @@ var CASH = { account: "Assets:Cash", untracked: "Expenses:Cash:Untracked" };
 var LAST = 1e4;
 function settingsOf(got, lists) {
   const prefs = got ? got.prefs : null;
-  const names = new Map(Object.entries(lists && lists.names || {}));
+  const names2 = new Map(Object.entries(lists && lists.names || {}));
   const byAccount = new Map((prefs && prefs.categories || []).map((c) => [c.account, c.group]));
   const groups = prefs ? prefs.groups : [OTHER];
   const known = new Map(groups.map((g) => [g.id, g]));
@@ -570,7 +573,7 @@ function settingsOf(got, lists) {
     asked: !!prefs,
     simple: prefs ? prefs.view.simple !== false : false,
     taxes: prefs ? prefs.view.spending_includes_taxes !== false : true,
-    name: (account) => /(^|:)Uncategorized$/.test(account) ? "Not sorted yet" : names.get(account) || (account === cash.untracked ? "Cash, not tracked" : plainName(account)),
+    name: (account) => /(^|:)Uncategorized$/.test(account) ? "Not sorted yet" : names2.get(account) || (account === cash.untracked ? "Cash, not tracked" : plainName(account)),
     groups,
     group: (account) => known.get(byAccount.get(account)) || known.get(OTHER.id) || OTHER,
     categories: lists && lists.categories || [],
@@ -595,9 +598,9 @@ function settings() {
       } catch (e) {
         return state.settings || DEFAULTS;
       }
-    }).then((found) => {
-      if (epoch === state.epoch && state.settings !== found) change({ settings: found });
-      return found;
+    }).then((found2) => {
+      if (epoch === state.epoch && state.settings !== found2) change({ settings: found2 });
+      return found2;
     });
     loading = { epoch, promise };
   }
@@ -617,6 +620,74 @@ function saved() {
 async function saveNow(action, input) {
   const seen = await preview(action, input);
   return commit(seen.preview_id);
+}
+var claimToken = (token, step = "") => post("simplefin/claim", step ? { token, step } : { token });
+var uploadFile = (file, type) => post(
+  `upload?type=${encodeURIComponent(type)}`,
+  file,
+  "application/octet-stream"
+);
+var LOOK_MS = 400;
+var pause = (ms) => new Promise((done) => setTimeout(done, ms));
+async function follow(id, show) {
+  for (; ; ) {
+    let job;
+    try {
+      job = await get(`jobs/${id}`);
+    } catch (e) {
+      job = { ok: false, id, kind: "", state: "failed", sentences: [e.message], parts: [], progress: "" };
+    }
+    show(job);
+    if (job.state !== "running") return job;
+    await pause(LOOK_MS);
+  }
+}
+async function runJob(route, body, show = () => {
+}) {
+  const { job } = await post(route, body);
+  return follow(job, show);
+}
+var showCheck = (step) => (job) => {
+  change({ job: { ...job, step } });
+  if (job.state !== "running") saved();
+};
+async function check(step, { previewId = "", uploadId = "" } = {}) {
+  const words = previewId ? "Adding the new lines\u2026" : "Checking\u2026";
+  change({ job: {
+    state: "running",
+    kind: previewId ? "refresh" : "preview",
+    progress: words,
+    sentences: [],
+    parts: [],
+    step
+  } });
+  try {
+    return await runJob("jobs/refresh", {
+      step,
+      ...previewId ? { preview_id: previewId } : {},
+      ...uploadId ? { upload_id: uploadId } : {}
+    }, showCheck(step));
+  } catch (e) {
+    const job = { ok: false, state: "failed", kind: "preview", sentences: [e.message], parts: [], step };
+    change({ job });
+    return job;
+  }
+}
+var forgetJob = () => change({ job: null });
+var found = false;
+async function findJob() {
+  if (found || state.job || await session() !== "household") return;
+  found = true;
+  let job;
+  try {
+    job = await get("jobs/current");
+  } catch (e) {
+    return;
+  }
+  if (!["preview", "refresh"].includes(job.kind) || state.job) return;
+  const step = job.parts.length === 1 ? job.parts[0].id : "*";
+  if (job.state === "running") await follow(job.id, showCheck(step));
+  else if (job.kind === "preview" && job.preview_id) change({ job: { ...job, step } });
 }
 var renewed = /* @__PURE__ */ new WeakMap();
 function freshLedger(ledger) {
@@ -655,7 +726,7 @@ function useLoaded(ledger, load, deps = []) {
   const [got, setGot] = React2.useState({});
   React2.useEffect(() => {
     let wanted = true;
-    Promise.all([freshLedger(ledger), settings()]).then(([fresh, found]) => load(fresh, found)).then(
+    Promise.all([freshLedger(ledger), settings()]).then(([fresh, found2]) => load(fresh, found2)).then(
       (value) => wanted && setGot({ value, done: true }),
       (error) => wanted && setGot({ error, done: true })
     );
@@ -690,8 +761,8 @@ var active = () => typeof document === "undefined" ? null : document.activeEleme
 function focusOn(target) {
   if (!target) return;
   const { element, key } = target;
-  const found = element && element.isConnected ? element : key ? [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key) : null;
-  if (found && typeof found.focus === "function") found.focus();
+  const found2 = element && element.isConnected ? element : key ? [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key) : null;
+  if (found2 && typeof found2.focus === "function") found2.focus();
 }
 var targetNow = () => {
   const element = active();
@@ -878,20 +949,20 @@ function applySimpleView(simple) {
   document.documentElement.classList.toggle(SIMPLE, !!simple);
 }
 function useSimple() {
-  const found = useStore().settings;
+  const found2 = useStore().settings;
   React4.useEffect(() => {
     settings();
   }, []);
-  return found ? found.simple : true;
+  return found2 ? found2.simple : true;
 }
 function ViewChoices() {
   const store = useStore();
   const [busy, setBusy] = React4.useState(false);
-  const found = store.settings;
-  if (!found) return <p className="bb-muted">One moment…</p>;
+  const found2 = store.settings;
+  if (!found2) return <p className="bb-muted">One moment…</p>;
   if (!canSave(store)) {
     return <p className="bb-muted">
-        {`Spending ${found.taxes ? "includes" : "leaves out"} taxes. The accounting menu is ${found.simple ? "hidden" : "there"}.`}
+        {`Spending ${found2.taxes ? "includes" : "leaves out"} taxes. The accounting menu is ${found2.simple ? "hidden" : "there"}.`}
       </p>;
   }
   const save = async (view, text2) => {
@@ -909,7 +980,7 @@ function ViewChoices() {
       <label className="bb-check">
         <input
     type="checkbox"
-    checked={!found.simple}
+    checked={!found2.simple}
     disabled={busy}
     onChange={(e) => save(
       { simple: !e.target.checked },
@@ -921,7 +992,7 @@ function ViewChoices() {
       <label className="bb-check">
         <input
     type="checkbox"
-    checked={found.taxes}
+    checked={found2.taxes}
     disabled={busy}
     onChange={(e) => save(
       { spending_includes_taxes: e.target.checked },
@@ -1101,7 +1172,7 @@ function Picker({
   value,
   onChange,
   hint = null,
-  found,
+  found: found2,
   made,
   nameOf: nameOf2,
   income,
@@ -1118,15 +1189,15 @@ function Picker({
   const id = React6.useId();
   const wanted = plain(text2).split(/\s+/).filter(Boolean);
   const fits = (c) => wanted.every((w) => plain(`${c.name} ${leaf(c.account)}`).includes(w));
-  const fresh = made.filter((c) => !found.categories.some((k) => k.account === c.account));
-  const all = [...found.categories, ...fresh].filter((c) => !spending || c.account.startsWith("Expenses:"));
+  const fresh = made.filter((c) => !found2.categories.some((k) => k.account === c.account));
+  const all = [...found2.categories, ...fresh].filter((c) => !spending || c.account.startsWith("Expenses:"));
   const sections = [
-    ...found.groups.map((g) => ({
+    ...found2.groups.map((g) => ({
       title: g.name,
       color: groupColor(g.color),
       options: all.filter((c) => c.group === g.id)
     })),
-    { title: "Not spending: cash and transfers", color: "", options: spending ? [] : found.transfers }
+    { title: "Not spending: cash and transfers", color: "", options: spending ? [] : found2.transfers }
   ].map((s) => ({ ...s, options: s.options.filter(fits) })).filter((s) => s.options.length);
   const options = sections.flatMap((s) => s.options);
   const place = Math.min(at, options.length - 1);
@@ -1230,7 +1301,7 @@ function Picker({
       {open && adding ? <NewCategory
     start={text2}
     all={all}
-    found={found}
+    found={found2}
     income={income}
     refund={refund}
     choose={choose2}
@@ -1242,7 +1313,7 @@ function Picker({
   /> : null}
     </div>;
 }
-function NewCategory({ start, all, found, income, refund, choose: choose2, add: add2, stop }) {
+function NewCategory({ start, all, found: found2, income, refund, choose: choose2, add: add3, stop }) {
   const [name, setName] = React6.useState(start);
   const [group, setGroup] = React6.useState("everything-else");
   const [comesIn, setComesIn] = React6.useState(income && !refund);
@@ -1257,7 +1328,7 @@ function NewCategory({ start, all, found, income, refund, choose: choose2, add: 
       <label className="bb-label">
         <span>Group</span>
         <select className="bb-field" value={group} onChange={(e) => setGroup(e.target.value)}>
-          {found.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          {found2.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
       </label>
       {income ? <label className="bb-check">
@@ -1274,7 +1345,7 @@ function NewCategory({ start, all, found, income, refund, choose: choose2, add: 
     type="button"
     className="bb-button bb-main"
     disabled={!account || !!taken}
-    onClick={() => add2({ account, name: name.trim(), group })}
+    onClick={() => add3({ account, name: name.trim(), group })}
   >
           Use this name
         </button>
@@ -1287,7 +1358,7 @@ function SplitEditor({ rows, setRows, total, m, title, stop, pick, what = "Amoun
   const cents = rowCents(rows, total);
   const left = leftOf(rows, total);
   const set = (i, values) => setRows(rows.map((r, k) => k === i ? { ...r, ...values } : r));
-  const add2 = () => setRows([...rows, { category: "", text: "", touched: false }]);
+  const add3 = () => setRows([...rows, { category: "", text: "", touched: false }]);
   const drop = (i) => setRows(rows.filter((r, k) => k !== i));
   return <fieldset className="bb-box">
       <legend>{title}</legend>
@@ -1319,7 +1390,7 @@ function SplitEditor({ rows, setRows, total, m, title, stop, pick, what = "Amoun
         <strong>{left < 0 ? `${m.size(left)} too much` : `What's left: ${m.cents(left)}`}</strong>
       </p>
       <div className="bb-row">
-        <button type="button" className="bb-button" disabled={rows.length >= 20} onClick={add2}>+ Add a part</button>
+        <button type="button" className="bb-button" disabled={rows.length >= 20} onClick={add3}>+ Add a part</button>
         <button
     type="button"
     className="bb-button"
@@ -1374,12 +1445,12 @@ function ListView({ ledger, load, more }) {
 var placeWords = (t, name) => t.waiting ? "Not sorted yet" : t.categories.map(name).join(", ");
 function TxTable({ ledger, rows }) {
   const [most, setMost] = React7.useState(PAGE2);
-  const found = useStore().settings || DEFAULTS;
+  const found2 = useStore().settings || DEFAULTS;
   const m = money(ledger.ccy);
   const spec = table([
     { field: "date", headerName: "Date", minWidth: 110, valueFormatter: dateName },
     { field: "name", headerName: "Name", minWidth: 140 },
-    { field: "categories", headerName: "Category", minWidth: 140, valueGetter: (v, t) => placeWords(t, found.name) },
+    { field: "categories", headerName: "Category", minWidth: 140, valueGetter: (v, t) => placeWords(t, found2.name) },
     {
       field: "amount",
       headerName: "Amount",
@@ -1419,18 +1490,18 @@ function detailOf(t, name) {
 }
 async function ask2(t, again = false) {
   const place = { file: t.file, line: t.line, date: t.date };
-  let found;
+  let found2;
   try {
-    found = await entry(t.importId ? { import_id: t.importId } : place);
+    found2 = await entry(t.importId ? { import_id: t.importId } : place);
   } catch (e) {
     if (!t.importId || e.status !== 409) throw e;
-    found = { ...await entry(place), import_id: "" };
+    found2 = { ...await entry(place), import_id: "" };
   }
-  if (again && found.import_id && found.import_id === t.importId) return found;
-  if (found.date !== t.date || found.payee !== t.payee || found.narration !== t.narration) {
+  if (again && found2.import_id && found2.import_id === t.importId) return found2;
+  if (found2.date !== t.date || found2.payee !== t.payee || found2.narration !== t.narration) {
     throw new Error("The books changed after this page was loaded.");
   }
-  return found;
+  return found2;
 }
 function TxView({ ledger, rows, index }) {
   const store = useStore();
@@ -1440,11 +1511,11 @@ function TxView({ ledger, rows, index }) {
     let wanted = true;
     const { asked: before } = got;
     (async () => {
-      const found2 = await settings();
-      const old = { found: found2, detail: before ? got.detail : detailOf(rows[index], found2.name), asked: before, error: "" };
+      const found3 = await settings();
+      const old = { found: found3, detail: before ? got.detail : detailOf(rows[index], found3.name), asked: before, error: "" };
       if (await session() === "none") return old;
       try {
-        return { found: found2, detail: await ask2(rows[index], before), asked: true, error: "" };
+        return { found: found3, detail: await ask2(rows[index], before), asked: true, error: "" };
       } catch (e) {
         const quiet = before && e.code === "gone";
         return { ...old, asked: quiet, error: quiet ? "" : e.message };
@@ -1459,7 +1530,7 @@ function TxView({ ledger, rows, index }) {
       wanted = false;
     };
   }, [store.epoch]);
-  const { detail, found, error, asked, form } = got;
+  const { detail, found: found2, error, asked, form } = got;
   if (!detail) return <Empty>One moment…</Empty>;
   const t = asked ? {
     ...rows[index],
@@ -1484,7 +1555,7 @@ function TxView({ ledger, rows, index }) {
           <p><strong>This one can&rsquo;t be changed here</strong></p>
           <p>{detail.problem}</p>
         </div> : null}
-      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found} typed={typed} /> : null}
+      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found2} typed={typed} /> : null}
       <div className="bb-row">
         {rows.length > 1 ? <React7.Fragment>
             <button
@@ -1598,20 +1669,20 @@ function planOf(detail, {
   }
   return Object.keys(input).length ? input : null;
 }
-function groupsOf(found, made) {
-  const saved2 = new Map((found.prefs && found.prefs.categories || []).map((c) => [c.account, c]));
-  const told = made.filter((c) => (c.group !== "everything-else" || c.name !== found.name(c.account)) && !(saved2.get(c.account)?.group === c.group && saved2.get(c.account).name === c.name));
-  if (!told.length || !found.prefs) return null;
+function groupsOf(found2, made) {
+  const saved2 = new Map((found2.prefs && found2.prefs.categories || []).map((c) => [c.account, c]));
+  const told = made.filter((c) => (c.group !== "everything-else" || c.name !== found2.name(c.account)) && !(saved2.get(c.account)?.group === c.group && saved2.get(c.account).name === c.name));
+  if (!told.length || !found2.prefs) return null;
   const accounts2 = new Set(told.map((c) => c.account));
   return { categories: [
-    ...found.prefs.categories.filter((c) => !accounts2.has(c.account)),
+    ...found2.prefs.categories.filter((c) => !accounts2.has(c.account)),
     ...told.map(({ account, name, group }) => ({ account, name, group }))
   ] };
 }
-function groupStep(found, made) {
-  const groups = groupsOf(found, made);
+function groupStep(found2, made) {
+  const groups = groupsOf(found2, made);
   if (!groups) return {};
-  const nameOf2 = (id) => (found.groups.find((g) => g.id === id) || {}).name || "Everything else";
+  const nameOf2 = (id) => (found2.groups.find((g) => g.id === id) || {}).name || "Everything else";
   return {
     first: { action: "prefs.save", input: groups },
     said: made.map((c) => `\u201C${c.name}\u201D will be in the group \u201C${nameOf2(c.group)}\u201D.`)
@@ -1709,7 +1780,7 @@ function LookOver({
       </div>
     </div>;
 }
-function Editor({ ledger, detail, found, typed }) {
+function Editor({ ledger, detail, found: found2, typed }) {
   const store = useStore();
   const others2 = otherParts(detail);
   const total = Math.abs(toCents(detail.amount) || 0);
@@ -1741,14 +1812,14 @@ function Editor({ ledger, detail, found, typed }) {
     storeHistory(id).then(setHistory, () => setHistory(null));
   }, []);
   const parts = rows ? splitParts(rows, total) : null;
-  const cash = notCash || rows ? "" : category2 === found.cash.account ? "wallet" : category2 === found.cash.untracked ? "untracked" : category2 || asking ? "spent" : "";
+  const cash = notCash || rows ? "" : category2 === found2.cash.account ? "wallet" : category2 === found2.cash.untracked ? "untracked" : category2 || asking ? "spent" : "";
   const input = planOf(detail, { name, category: category2, parts, always, onlyHere, settle: cash, made });
   const touched = name !== first.name || category2 !== first.category || always || JSON.stringify(rows) !== JSON.stringify(first.rows);
   typed.current = touched || !!saving.stage;
   useUnsaved(touched);
   if (!canSave(store) && !touched) return null;
-  const names = new Map(made.map((c) => [c.account, c.name]));
-  const nameOf2 = (account) => names.get(account) || found.name(account);
+  const names2 = new Map(made.map((c) => [c.account, c.name]));
+  const nameOf2 = (account) => names2.get(account) || found2.name(account);
   const m = money(detail.currency || ledger.ccy);
   const chosen2 = (rows ? rows.map((r) => r.category) : [category2]).filter(Boolean);
   const refund = toCents(detail.amount) > 0 && (chosen2.length ? chosen2 : others2.map((p) => p.account)).some((a) => a.startsWith("Expenses:"));
@@ -1759,21 +1830,21 @@ function Editor({ ledger, detail, found, typed }) {
   const canRule = !rows && !!category2 && !!detail.bank_text && !category2.startsWith("Assets:Cash");
   const look = () => {
     const wanted = made.filter((c) => (parts || [{ category: category2 }]).some((p) => p.category === c.account));
-    return saving.look({ action: "plan.apply", input, ...groupStep(found, wanted) });
+    return saving.look({ action: "plan.apply", input, ...groupStep(found2, wanted) });
   };
   if (saving.stage) return <LookOver saving={saving} />;
   const split = () => {
-    const last = lastSplit(detail.bank_text || detail.payee).filter((a) => [...found.categories, ...found.transfers].some((c) => c.account === a));
+    const last = lastSplit(detail.bank_text || detail.payee).filter((a) => [...found2.categories, ...found2.transfers].some((c) => c.account === a));
     const start = last.length > 1 ? last : [category2, ""];
     setRows(start.map((c) => ({ category: c, text: "", touched: false })));
     setAlways(false);
   };
-  const answer = (how) => {
-    setAsking(how === "spent");
-    setCategory(how === "wallet" ? found.cash.account : how === "untracked" ? found.cash.untracked : cash === "spent" ? category2 : "");
+  const answer = (how2) => {
+    setAsking(how2 === "spent");
+    setCategory(how2 === "wallet" ? found2.cash.account : how2 === "untracked" ? found2.cash.untracked : cash === "spent" ? category2 : "");
   };
   const pick = {
-    found,
+    found: found2,
     made,
     nameOf: nameOf2,
     income: toCents(detail.amount) > 0,
@@ -1869,7 +1940,7 @@ function Submit({ saving, ready, look }) {
     </div>;
 }
 function AddCash({ ledger }) {
-  const found = useStore().settings;
+  const found2 = useStore().settings;
   const [amount, setAmount] = React8.useState("");
   const [where, setWhere] = React8.useState("");
   const [category2, setCategory] = React8.useState("");
@@ -1887,13 +1958,13 @@ function AddCash({ ledger }) {
     viewDone();
   } });
   useUnsaved(!!(amount || where || category2 || rows));
-  if (!found) return null;
+  if (!found2) return null;
   if (saving.stage) return <LookOver saving={saving} />;
   const m = money(ledger.ccy);
-  const names = new Map(made.map((c) => [c.account, c.name]));
-  const nameOf2 = (account) => names.get(account) || found.name(account);
+  const names2 = new Map(made.map((c) => [c.account, c.name]));
+  const nameOf2 = (account) => names2.get(account) || found2.name(account);
   const pick = {
-    found,
+    found: found2,
     made,
     nameOf: nameOf2,
     income: false,
@@ -1909,7 +1980,7 @@ function AddCash({ ledger }) {
   const top = history && !history.mixed && history.history.find((h) => h.account.startsWith("Expenses:"));
   const hint = top && !rows && top.account !== category2 ? { account: top.account, name: nameOf2(top.account), reason: "As the last time" } : null;
   const split = () => {
-    const last = lastSplit(where).filter((a) => found.categories.some((c) => c.account === a));
+    const last = lastSplit(where).filter((a) => found2.categories.some((c) => c.account === a));
     const start = last.length > 1 ? last : [category2, ""];
     setRows(start.map((c) => ({ category: c, text: "", touched: false })));
   };
@@ -1923,8 +1994,8 @@ function AddCash({ ledger }) {
       when,
       key: key.current,
       made,
-      wallet: found.cash.account
-    }), ...groupStep(found, used) });
+      wallet: found2.cash.account
+    }), ...groupStep(found2, used) });
   };
   return <div className="bb-box">
       <label className="bb-label">
@@ -1973,17 +2044,17 @@ function AddCash({ ledger }) {
     </div>;
 }
 function CountWallet() {
-  const found = useStore().settings;
+  const found2 = useStore().settings;
   const [amount, setAmount] = React8.useState("");
   const saving = useSaving({ done: (saved2) => {
     say(saved2.commit ? "Saved." : "Your books said the same already.", saved2.commit);
     viewDone();
   } });
   useUnsaved(!!amount);
-  if (!found) return null;
+  if (!found2) return null;
   if (saving.stage) return <LookOver saving={saving} />;
   const cents = parseCents(amount);
-  const { account, untracked } = found.cash;
+  const { account, untracked } = found2.cash;
   const look = () => saving.look({ action: "cash.add", input: {
     counted: centsText(cents),
     date: today(),
@@ -2004,25 +2075,566 @@ function CountWallet() {
   />
       </label>
       <p className="bb-muted">
-        {`Count the cash in your wallet, today, ${dateName(today())}. The difference to your books goes to \u201C${found.name(untracked)}\u201D.`}
+        {`Count the cash in your wallet, today, ${dateName(today())}. The difference to your books goes to \u201C${found2.name(untracked)}\u201D.`}
       </p>
       <Submit saving={saving} ready={cents !== null} look={look} />
     </div>;
 }
 
-// src/kit/top-strip.tsx
+// src/kit/job-progress.tsx
 import React9 from "react";
+function partWords(part) {
+  if (part.state === "failed") return part.sentences[0] || "This check did not work.";
+  if (part.state !== "done") return "Not checked yet.";
+  if (!part.new) return "Nothing new.";
+  const into = part.accounts.length ? `, on ${part.accounts.join(" and ")}` : "";
+  const sorted = part.new - part.waits;
+  return `${plural(part.new, "new line")}${into}. ` + (sorted > 0 ? `Your rules sort ${sorted}. ` : "") + (part.waits ? `${part.waits} will wait for you to say what ${part.waits === 1 ? "it is" : "they are"}.` : "");
+}
+function Parts({ parts }) {
+  if (!parts.length) return null;
+  return <ul>
+      {parts.map((p) => <li key={p.id}><strong>{p.name}</strong>{`: ${p.state === "failed" ? "not checked. " : ""}${partWords(p)}`}</li>)}
+    </ul>;
+}
+async function answered(asked, show, nobody) {
+  if (await session() === "none") return <Empty>{nobody}</Empty>;
+  try {
+    return show(await asked());
+  } catch (e) {
+    return <Problem text={e.message} />;
+  }
+}
+function JobBox() {
+  const store = useStore();
+  const pressed = React9.useRef("");
+  React9.useEffect(() => {
+    findJob();
+  }, []);
+  const { job } = store;
+  if (!job || !canSave(store)) return null;
+  const confirm = () => {
+    if (pressed.current === job.preview_id) return;
+    pressed.current = job.preview_id;
+    check(job.step, { previewId: job.preview_id });
+  };
+  const running = job.state === "running";
+  const lines = (job.parts || []).reduce((n, p) => n + (p.new || 0), 0);
+  const asks = !running && !!job.preview_id;
+  return <div className="bb-box">
+      <div role="status" aria-live="polite">
+        {running ? <p>{job.progress || "One moment\u2026"}</p> : null}
+        {!running && job.state === "done" ? <React9.Fragment>
+            <h3>{asks ? lines ? "This would come in" : "There is nothing new" : "Done"}</h3>
+            {asks ? null : job.sentences.map((s, i) => <p key={i}>{s}</p>)}
+          </React9.Fragment> : null}
+      </div>
+      {!running && job.state === "failed" ? <Problem text={job.sentences.join(" ")} /> : null}
+      {running && job.parts.length < 2 ? null : running || job.parts.length > 1 || asks ? <Parts parts={job.parts} /> : null}
+      {running ? <p className="bb-muted">You can go to another page. The check goes on.</p> : <div className="bb-row">
+          {asks && lines ? <button type="button" className="bb-button bb-main" onClick={confirm}>
+              {`Confirm: add ${plural(lines, "line")}`}
+            </button> : null}
+          <button type="button" className="bb-button" onClick={forgetJob}>{asks && lines ? "Not now" : "OK"}</button>
+        </div>}
+    </div>;
+}
+
+// src/kit/connect-modal.tsx
+import React10 from "react";
+var KINDS = [
+  ["checking", "Checking account"],
+  ["savings", "Savings account"],
+  ["card", "Credit card"],
+  ["loan", "Loan"],
+  ["other", "Something else"]
+];
+var owes = (kind) => kind === "card" || kind === "loan";
+var openConnect = ({ step = "", again = false, renew = false } = {}) => openView(
+  renew ? "Connect your bank again" : step ? "New accounts at your bank" : "Connect a bank",
+  Connect,
+  { step, start: !renew && (step || again) ? "ask" : "" }
+);
+var firstName = (text2) => String(text2).replace(/[^\p{L}\p{N} .,'&()+/-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+function rowOf(offer) {
+  const cents = offer.balance === "" ? null : parseCents(offer.balance.replace("-", ""));
+  const less = offer.balance.startsWith("-");
+  const own = owes(offer.kind);
+  return {
+    ref: offer.ref,
+    bank: offer.bank,
+    title: offer.name,
+    on: offer.wanted && !offer.problem,
+    problem: offer.problem,
+    kind: offer.kind,
+    account: offer.account,
+    name: firstName(offer.name),
+    amount: cents === null ? "" : `${less !== own && cents ? "-" : ""}${centsText(cents)}`
+  };
+}
+function centsOf(text2) {
+  const plain3 = text2.trim();
+  const cents = parseCents(plain3.replace(/^[-−]\s*/, ""));
+  return cents === null ? null : /^[-−]/.test(plain3) ? -cents : cents;
+}
+function connectInput(step, rows, used) {
+  const accounts2 = rows.filter((r) => r.on).map((r) => {
+    const cents = r.amount.trim() && !used.has(r.account) ? centsOf(r.amount) : null;
+    return {
+      ref: r.ref,
+      kind: r.kind,
+      name: r.name.trim(),
+      account: r.account,
+      balance: cents === null ? "" : centsText(owes(r.kind) ? -cents : cents)
+    };
+  });
+  return { ...step ? { step } : {}, accounts: accounts2 };
+}
+function Connect({ ledger, step, start }) {
+  const [stage, setStage] = React10.useState(start || "token");
+  const [offer, setOffer] = React10.useState(null);
+  const [error, setError] = React10.useState("");
+  const ask3 = async (again = false) => {
+    setError("");
+    setStage("asking");
+    try {
+      const job = await runJob("simplefin/accounts", { ...step ? { step } : {}, ...again ? { again: "yes" } : {} });
+      if (job.state !== "done") throw new Error(job.sentences[0]);
+      setOffer(job.connect);
+      setStage("accounts");
+      if (step) saved();
+    } catch (e) {
+      setError(e.message);
+      setStage("stopped");
+    }
+  };
+  React10.useEffect(() => {
+    if (start === "ask") ask3();
+  }, []);
+  if (stage === "token") return <Token step={step} done={() => ask3()} />;
+  if (stage === "accounts") {
+    return <Accounts ledger={ledger} step={offer.step} offer={offer} again={() => ask3(true)} />;
+  }
+  if (stage !== "stopped") return <p role="status">Asking your bank for its accounts…</p>;
+  return <div className="bb-box">
+      <Problem text={error} />
+      <p>If you gave your token already, it is not needed again. You go on from here.</p>
+      <div className="bb-row">
+        <button type="button" className="bb-button bb-main" onClick={() => ask3()}>Try again</button>
+        <button type="button" className="bb-button" onClick={() => setStage("token")}>I have a new token</button>
+      </div>
+    </div>;
+}
+function Token({ step, done }) {
+  const [token, setToken] = React10.useState("");
+  const [error, setError] = React10.useState("");
+  const [working, setWorking] = React10.useState(false);
+  const busy = React10.useRef(false);
+  const send = async () => {
+    if (busy.current || !token.trim()) return;
+    busy.current = true;
+    setWorking(true);
+    setError("");
+    const once2 = token.trim();
+    setToken("");
+    try {
+      await claimToken(once2, step);
+      done();
+    } catch (e) {
+      setError(e.message);
+      setWorking(false);
+    }
+    busy.current = false;
+  };
+  return <div className="bb-box">
+      <p>
+        SimpleFIN is a paid service that reads your bank and gives bookbot the new lines. bookbot never sees the
+        password of your bank.
+      </p>
+      <ol>
+        <li>Open SimpleFIN and connect your bank there.</li>
+        <li>Make a new setup token there, and copy it.</li>
+        <li>Paste it here. Never paste it in a chat or an email.</li>
+      </ol>
+      <div className="bb-row">
+        <a className="bb-button" href="https://beta-bridge.simplefin.org/" target="_blank" rel="noopener noreferrer">
+          Open SimpleFIN
+        </a>
+      </div>
+      <label className="bb-label">
+        <span>Setup token</span>
+        <input
+    className="bb-field"
+    type="password"
+    autoComplete="off"
+    spellCheck={false}
+    value={token}
+    onChange={(e) => setToken(e.target.value)}
+  />
+      </label>
+      <Problem text={error} />
+      <div className="bb-row">
+        <button
+    type="button"
+    className="bb-button bb-main"
+    disabled={!token.trim()}
+    aria-disabled={working}
+    onClick={send}
+  >
+          {working ? "One moment\u2026" : "Connect"}
+        </button>
+        <button type="button" className="bb-button" disabled={working} onClick={done}>I gave my token already</button>
+      </div>
+    </div>;
+}
+function Accounts({ ledger, step, offer, again }) {
+  const found2 = useStore().settings;
+  const [rows, setRows] = React10.useState(() => offer.accounts.map(rowOf));
+  const [touched, setTouched] = React10.useState(false);
+  const saving = useSaving({ done: (saved2) => {
+    say("Your bank is connected. bookbot looks at its first lines now.", saved2.commit && step ? saved2.commit : "");
+    viewDone();
+    check(saved2.step || step);
+  } });
+  useUnsaved(touched);
+  if (!rows.length) {
+    return <div className="bb-box">
+        <p>
+          {`${step ? "Your bank is connected. " : ""}It shows no account that is new. If you added one at SimpleFIN just now, ask again.`}
+        </p>
+        <div className="bb-row"><button type="button" className="bb-button" onClick={again}>Ask again</button></div>
+      </div>;
+  }
+  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  const m = money(ledger.ccy);
+  const used = new Set(offer.choices.filter((c) => !c.empty).map((c) => c.account));
+  const change3 = (ref, values) => {
+    setTouched(true);
+    setRows(rows.map((r) => r.ref === ref ? { ...r, ...values } : r));
+  };
+  const on = rows.filter((r) => r.on);
+  const wrong = on.find((r) => r.amount.trim() && centsOf(r.amount) === null);
+  const twice = on.find((r) => r.account && on.some((x) => x !== r && x.account === r.account));
+  const why = !on.length ? "Choose at least one account." : wrong ? `The amount of ${wrong.title} is no amount.` : twice ? "Two accounts go to the same place. Choose another one for one of them." : "";
+  const look = () => saving.look({ action: "simplefin.connect", input: connectInput(step, rows, used) });
+  return <div className="bb-stack">
+      <p>{`Your bank shows ${plural(rows.length, "account")}. Choose the ones for your books.`}</p>
+      {rows.map((r) => <Account
+    key={r.ref}
+    row={r}
+    m={m}
+    day={offer.day}
+    choices={offer.choices}
+    used={used}
+    found={found2}
+    change={(values) => change3(r.ref, values)}
+  />)}
+      {why ? <p className="bb-muted" role="status">{why}</p> : null}
+      <Problem text={saving.error} />
+      <div className="bb-row">
+        <button
+    type="button"
+    className="bb-button bb-main"
+    disabled={!!why}
+    aria-disabled={saving.working}
+    onClick={look}
+  >
+          Look it over
+        </button>
+      </div>
+    </div>;
+}
+function Account({ row, m, day, choices: choices2, used, change: change3 }) {
+  const owed = owes(row.kind);
+  const cents = centsOf(row.amount);
+  const box = <label className="bb-check">
+      <input
+    type="checkbox"
+    checked={row.on}
+    disabled={!!row.problem}
+    onChange={(e) => change3({ on: e.target.checked })}
+  />
+      <span>{`${row.title}${row.bank ? `, ${row.bank}` : ""}`}</span>
+    </label>;
+  if (row.problem) {
+    return <div className="bb-box">
+        {box}
+        <p className="bb-muted">It is in another currency than your books, so it stays out.</p>
+      </div>;
+  }
+  if (!row.on) return <div className="bb-box">{box}</div>;
+  return <div className="bb-box">
+      {box}
+      <label className="bb-label">
+        <span>What do you call it?</span>
+        <input
+    className="bb-field"
+    autoComplete="off"
+    maxLength={60}
+    value={row.name}
+    onChange={(e) => change3({ name: e.target.value })}
+  />
+      </label>
+      <label className="bb-label">
+        <span>What is it?</span>
+        <select className="bb-field" value={row.kind} onChange={(e) => change3({ kind: e.target.value, account: "" })}>
+          {KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+      <label className="bb-label">
+        <span>Where do its lines go?</span>
+        <select className="bb-field" value={row.account} onChange={(e) => change3({ account: e.target.value })}>
+          <option value="">A new account in your books</option>
+          {choices2.map((c) => <option key={c.account} value={c.account}>{c.name}</option>)}
+        </select>
+      </label>
+      {used.has(row.account) ? <p className="bb-muted">This account has lines in your books already, so it needs no starting balance.</p> : <React10.Fragment>
+          <p>
+            {cents === null ? `What ${owed ? "did you owe on it" : "was in it"} on ${dateName(day)}?` : `On ${dateName(day)} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
+          </p>
+          <label className="bb-label">
+            <span>{owed ? "What you owed" : "What you had"}</span>
+            <input
+    className="bb-field"
+    inputMode="decimal"
+    autoComplete="off"
+    value={row.amount}
+    aria-invalid={!!row.amount.trim() && cents === null}
+    onChange={(e) => change3({ amount: e.target.value })}
+  />
+          </label>
+        </React10.Fragment>}
+    </div>;
+}
+
+// src/kit/file-drop.tsx
+import React11 from "react";
+var TYPES = ["csv", "ofx", "qfx", "qbo", "qif"];
+var MOST = 20 * 1024 * 1024;
+var INSTEAD = "Go back to your bank and download the same days as CSV, OFX, QFX or QIF, then drop that file here.";
+function whyNot(name, size) {
+  const type = /\.([^.]+)$/.exec(name)?.[1].toLowerCase() || "";
+  if (type === "pdf") return `This is a PDF: a picture of a statement, with no lines that bookbot can read. ${INSTEAD}`;
+  if (["xls", "xlsx", "xlsm", "numbers", "ods"].includes(type)) {
+    return `This is an Excel file, and bookbot does not read those. ${INSTEAD}`;
+  }
+  if (!TYPES.includes(type)) return `This is not a file of a bank that bookbot can read. ${INSTEAD}`;
+  if (!size) return "This file is empty. Download it again.";
+  return size > MOST ? "This file has more than 20 MB. Download fewer days in one file." : "";
+}
+var typeOf = (name) => name.split(".").pop().toLowerCase();
+var openFile = ({ banks: banks2, accounts: accounts2, step = "" }) => openView("Add a bank file", AddFile, { banks: banks2, accounts: accounts2, step });
+function Drop({ take, working }) {
+  const [over, setOver] = React11.useState(false);
+  const chosen2 = (list3) => {
+    if (list3 && list3.length && !working) take(list3[0]);
+  };
+  const stop = (e, is) => {
+    e.preventDefault();
+    setOver(is);
+  };
+  return <div
+    className="bb-box"
+    onDragOver={(e) => stop(e, true)}
+    onDragLeave={(e) => stop(e, false)}
+    onDrop={(e) => {
+      stop(e, false);
+      chosen2(e.dataTransfer && e.dataTransfer.files);
+    }}
+  >
+      <p>{over ? "Let go to add this file." : "Drop the file here, or choose it from your computer."}</p>
+      <label className="bb-label">
+        <span>A CSV, OFX, QFX or QIF file of your bank</span>
+        <input
+    className="bb-field"
+    type="file"
+    accept={TYPES.map((t) => `.${t}`).join(",")}
+    disabled={working}
+    onChange={(e) => chosen2(e.target.files)}
+  />
+      </label>
+      {working ? <p role="status">bookbot looks at the file…</p> : null}
+    </div>;
+}
+function AddFile({ banks: banks2, accounts: accounts2, step }) {
+  const [got, setGot] = React11.useState(null);
+  const [error, setError] = React11.useState("");
+  const [working, setWorking] = React11.useState(false);
+  const take = async (file) => {
+    setError("");
+    const why = whyNot(file.name, file.size);
+    if (why) {
+      setError(why);
+      return;
+    }
+    setWorking(true);
+    try {
+      const answer = await uploadFile(file, typeOf(file.name));
+      if (answer.file.problem) setError(answer.file.problem);
+      else setGot(answer);
+    } catch (e) {
+      setError(e.message);
+    }
+    setWorking(false);
+  };
+  if (got) return <OfWhom got={got} banks={banks2} accounts={accounts2} step={step} />;
+  return <div className="bb-stack">
+      <Drop take={take} working={working} />
+      <Problem text={error} />
+    </div>;
+}
+var NEW = "";
+var ofKind = (bank, kind) => bank.kind === "file" && (bank.connector || kind) === kind;
+function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
+  const { file, upload_id: uploadId } = got;
+  const known = banks2.filter((b) => ofKind(b, file.kind));
+  const [bank, setBank] = React11.useState(known.some((b) => b.id === step) ? step : NEW);
+  const [name, setName] = React11.useState("");
+  const [account, setAccount] = React11.useState("");
+  const [more, setMore] = React11.useState([]);
+  const [preset, setPreset] = React11.useState(file.presets[0] || "");
+  const [key, setKey] = React11.useState(file.keys[0] || "");
+  const saving = useSaving({ done: (saved2) => {
+    say("This bank is in your books now. bookbot looks at its lines.");
+    viewDone();
+    check(saved2.step);
+  } });
+  useUnsaved(!!name.trim());
+  if (saving.stage) return <LookOver saving={saving} title="This is what bookbot saves" />;
+  const add3 = () => {
+    viewDone();
+    check(bank, { uploadId });
+  };
+  const look = () => saving.look({ action: "sources.add", input: {
+    upload_id: uploadId,
+    name: name.trim(),
+    account,
+    ...preset ? { preset } : {},
+    ...key ? { account_key: key } : {}
+  } });
+  const days = file.first_day ? `, ${dateName(file.first_day)} to ${dateName(file.last_day)}` : "";
+  const list3 = [...accounts2, ...more];
+  return <div className="bb-box">
+      <p>{`This file has ${plural(file.lines, "line")}${days}.`}</p>
+      {known.length ? <label className="bb-label">
+          <span>Which bank or card is it of?</span>
+          <select className="bb-field" value={bank} onChange={(e) => setBank(e.target.value)}>
+            {known.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value={NEW}>A new one</option>
+          </select>
+        </label> : null}
+      {bank !== NEW ? <div className="bb-row">
+          <button type="button" className="bb-button bb-main" onClick={add3}>Look at its lines</button>
+        </div> : <React11.Fragment>
+          <label className="bb-label">
+            <span>The name of the bank or card</span>
+            <input
+    className="bb-field"
+    autoComplete="off"
+    maxLength={60}
+    value={name}
+    onChange={(e) => setName(e.target.value)}
+  />
+          </label>
+          <label className="bb-label">
+            <span>The account in your books</span>
+            <select className="bb-field" value={account} onChange={(e) => setAccount(e.target.value)}>
+              <option value="">Choose one</option>
+              {list3.map((a) => <option key={a.account} value={a.account}>{a.name}</option>)}
+            </select>
+          </label>
+          <NewAccount taken={list3} made={(a) => {
+    setMore([...more, a]);
+    setAccount(a.account);
+  }} />
+          {file.presets.length > 1 ? <label className="bb-label">
+              <span>More than one kind of file looks like this. Which one is it?</span>
+              <select className="bb-field" value={preset} onChange={(e) => setPreset(e.target.value)}>
+                {file.presets.map((p) => <option key={p} value={p}>{p.replace(/-/g, " ")}</option>)}
+              </select>
+            </label> : null}
+          {file.keys.length > 1 ? <label className="bb-label">
+              <span>The file has more than one account. Which one?</span>
+              <select className="bb-field" value={key} onChange={(e) => setKey(e.target.value)}>
+                {file.keys.map((k) => <option key={k} value={k}>{k.replace("-", ", ends with ")}</option>)}
+              </select>
+            </label> : null}
+          <Problem text={saving.error} />
+          <div className="bb-row">
+            <button
+    type="button"
+    className="bb-button bb-main"
+    disabled={!name.trim() || !account}
+    aria-disabled={saving.working}
+    onClick={look}
+  >
+              Look it over
+            </button>
+          </div>
+        </React11.Fragment>}
+    </div>;
+}
+var KINDS2 = [
+  ["Assets:Bank:Checking", "Checking account"],
+  ["Assets:Bank:Savings", "Savings account"],
+  ["Liabilities:CreditCard", "Credit card"]
+];
+function NewAccount({ taken, made }) {
+  const [kind, setKind] = React11.useState("");
+  const [error, setError] = React11.useState("");
+  const busy = React11.useRef(false);
+  const names2 = new Set(taken.map((a) => a.account));
+  const found2 = KINDS2.find(([account2]) => account2 === kind);
+  let n = 1;
+  while (kind && names2.has(n === 1 ? kind : `${kind}-${n}`)) n += 1;
+  const account = n === 1 ? kind : `${kind}-${n}`;
+  const title = found2 ? `${found2[1]}${n > 1 ? ` ${n}` : ""}` : "";
+  const open = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setError("");
+    try {
+      await saveNow("accounts.add", { account });
+      made({ account, name: title });
+      setKind("");
+    } catch (e) {
+      setError(e.message);
+    }
+    busy.current = false;
+  };
+  return <React11.Fragment>
+      <label className="bb-label">
+        <span>Not in the list? Open a new one</span>
+        <select className="bb-field" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">No, it is in the list</option>
+          {KINDS2.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+      {kind ? <div className="bb-row">
+          <button type="button" className="bb-button" onClick={open}>{`Open \u201C${title}\u201D in your books`}</button>
+        </div> : null}
+      <Problem text={error} />
+    </React11.Fragment>;
+}
+
+// src/kit/top-strip.tsx
+import React12 from "react";
 function ageWords(day) {
   const days = daysSince(day);
   return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 }
-function bankWords(banks) {
-  if (!banks.length) return "No bank is set up yet.";
-  const days = banks.map((b) => b.last_refresh).filter(Boolean).sort();
+function bankWords(banks2) {
+  if (!banks2.length) return "No bank is set up yet.";
+  const failed = banks2.filter((b) => b.failed);
+  if (failed.length) {
+    const good = failed[0].last_refresh ? ` Its last good check: ${ageWords(failed[0].last_refresh)}.` : "";
+    return `The last check of ${failed[0].name} did not work.${good}`;
+  }
+  const days = banks2.map((b) => b.last_refresh).filter(Boolean).sort();
   if (!days.length) return "Banks not checked yet.";
   const newest = days[days.length - 1];
-  const never = banks.find((b) => !b.last_refresh);
-  const oldest = never || banks.find((b) => b.last_refresh === days[0]);
+  const never = banks2.find((b) => !b.last_refresh);
+  const oldest = never || banks2.find((b) => b.last_refresh === days[0]);
   const late = never || dayDiff(days[0], newest) > 1;
   return `Banks checked ${ageWords(newest)}.` + (late ? ` ${oldest.name}: ${never ? "not checked yet" : ageWords(days[0])}.` : "");
 }
@@ -2034,8 +2646,8 @@ function said(last, done) {
   else say("Taken back. Your books are as they were before.", done.commit, "Put it back");
 }
 function LastChange({ last }) {
-  const [busy, setBusy] = React9.useState(false);
-  const pressed = React9.useRef(false);
+  const [busy, setBusy] = React12.useState(false);
+  const pressed = React12.useRef(false);
   const press = async () => {
     if (!last.here) {
       openView(takenBack(last) ? "Put this back?" : "Take this back?", UndoOther, { last });
@@ -2053,20 +2665,20 @@ function LastChange({ last }) {
     setBusy(false);
   };
   const from = last.here || /outside these pages/.test(last.what) ? "" : ", not made on these pages";
-  return <React9.Fragment>
+  return <React12.Fragment>
       <span>{`Last change${from}: ${nameOf(last)}, ${ageWords(last.date)}.`}</span>
       <button type="button" className="bb-button" aria-disabled={busy} onClick={press}>{undoWord(last)}</button>
-    </React9.Fragment>;
+    </React12.Fragment>;
 }
 function UndoOther({ last }) {
   const saving = useSaving({ done: (done) => {
     said(last, done);
     viewDone();
   } });
-  React9.useEffect(() => {
+  React12.useEffect(() => {
     saving.look({ action: "changes.undo", input: { expect: last.commit } });
   }, []);
-  return <React9.Fragment>
+  return <React12.Fragment>
       <p>{`This change was not made on these pages: ${nameOf(last)}, on ${dateName(last.date)}.`}</p>
       {saving.stage ? <LookOver
     saving={saving}
@@ -2075,30 +2687,31 @@ function UndoOther({ last }) {
     back="Leave it"
     onBack={viewDone}
   /> : saving.error ? <Problem text={saving.error} /> : <Empty>One moment…</Empty>}
-    </React9.Fragment>;
+    </React12.Fragment>;
 }
-function Strip({ mode, banks, last }) {
+function Strip({ ledger, mode, banks: banks2, last }) {
   const can = canSave(useStore());
   if (mode === "none") {
     return <p className="bb-muted">These pages are open for reading. To change something, run: bookbot open</p>;
   }
   return <div className="bb-row">
       {can ? <button type="button" className="bb-button bb-main" onClick={openCash}>+ Add cash</button> : null}
-      <span className="bb-grow">{banks}</span>
+      <span className="bb-grow">{banks2}</span>
+      {can ? <a className="bb-button" href={dashboardUrl(ledger, "Data & Connections")}>Your banks</a> : null}
       {can && last ? <LastChange key={last.commit} last={last} /> : null}
     </div>;
 }
 var topStrip = panel({
   title: "Your books",
-  load: async () => {
+  load: async ({ ledger }) => {
     const mode = await session();
     if (mode === "none") return <Strip mode={mode} />;
-    const [banks, changes] = await Promise.all([
+    const [banks2, changes2] = await Promise.all([
       bankChecks().then(bankWords, (e) => e.message),
       mode === "household" ? lastChanges().catch(() => null) : null
     ]);
-    const last = changes && changes.can_undo ? changes.changes[0] : null;
-    return <Strip mode={mode} banks={banks} last={last} />;
+    const last = changes2 && changes2.can_undo ? changes2.changes[0] : null;
+    return <Strip ledger={ledger} mode={mode} banks={banks2} last={last} />;
   }
 });
 
@@ -2186,12 +2799,12 @@ var priceTable = once(async (ledger) => {
 function priceAt(prices, currency, month) {
   const list3 = prices.get(currency);
   if (!list3) return null;
-  let found = null;
+  let found2 = null;
   for (const [m, p] of list3) {
     if (m > month) break;
-    found = p;
+    found2 = p;
   }
-  return found;
+  return found2;
 }
 function valueAt(units, month, prices, ccy, missing = /* @__PURE__ */ new Set()) {
   let total = 0;
@@ -2213,19 +2826,19 @@ var balanceMonths = once(async (ledger) => {
       WHERE ${BALANCE_ACCOUNTS} GROUP BY year, month, root, currency`),
     priceTable(ledger)
   ]);
-  const changes = /* @__PURE__ */ new Map();
+  const changes2 = /* @__PURE__ */ new Map();
   for (const r of rows) {
     const month = ym(r.year, r.month);
-    if (!changes.has(month)) changes.set(month, []);
-    changes.get(month).push(r);
+    if (!changes2.has(month)) changes2.set(month, []);
+    changes2.get(month).push(r);
   }
-  const known = [...changes.keys()].sort();
+  const known = [...changes2.keys()].sort();
   const out = { months: [], assets: [], liabilities: [], net: [], missing: [] };
   if (!known.length) return out;
   const units = { [ASSETS]: {}, [LIABILITIES]: {} };
   let missing = /* @__PURE__ */ new Set();
   for (const month of monthsFrom(known[0], thisMonth(ledger))) {
-    for (const r of changes.get(month) || []) {
+    for (const r of changes2.get(month) || []) {
       const side = units[r.root];
       if (side) side[r.currency] = (side[r.currency] || 0) + r.n;
     }
@@ -2343,7 +2956,7 @@ var sumOf = (postings) => postings.reduce((s, p) => s + (p.cents || 0), 0);
 function oneTransaction(e) {
   const flows = e.postings.filter((p) => isFlow(p.account));
   const sides = e.postings.filter((p) => !isFlow(p.account));
-  const names = (list3) => [...new Set(list3.map((p) => p.account))];
+  const names2 = (list3) => [...new Set(list3.map((p) => p.account))];
   const amount = flows.length ? -sumOf(flows) : sumOf(sides.filter((p) => p.cents < 0));
   const text2 = (v) => String(v ?? "");
   const from = flows.length ? sides : sides.filter((p) => p.cents < 0);
@@ -2360,18 +2973,18 @@ function oneTransaction(e) {
     importId: text2(e.import_id),
     bankText: e.import_id ? text2(e.bank_payee) || text2(e.payee) || text2(e.raw || e.narration) : "",
     waiting: e.flag === WAITING_FLAG || e.postings.some((p) => isUncategorized(p.account)),
-    split: names(into).length > 1,
+    split: names2(into).length > 1,
     kind: !flows.length ? "moved" : amount < 0 ? "out" : "in",
     amount,
     postings: e.postings,
-    paid: names(from),
-    categories: names(into)
+    paid: names2(from),
+    categories: names2(into)
   };
 }
 function withPart(rows, wanted) {
   return rows.map((t) => {
-    const found = t.postings.filter((p) => wanted(p, t));
-    return found.length ? { ...t, part: found.every((p) => isFlow(p.account)) ? -sumOf(found) : sumOf(found) } : null;
+    const found2 = t.postings.filter((p) => wanted(p, t));
+    return found2.length ? { ...t, part: found2.every((p) => isFlow(p.account)) ? -sumOf(found2) : sumOf(found2) } : null;
   }).filter(Boolean);
 }
 var openPostings = (title, { from = "", to = "" }, wanted, more = {}) => openList(title, async (ledger) => withPart(await transactions(ledger, from, to), wanted), more);
@@ -2638,17 +3251,17 @@ var overview_default = {
 };
 
 // src/pages/money-flow.tsx
-import React10 from "react";
+import React13 from "react";
 import { EChartsPanel as EChartsPanel2 } from "fava-dashboards";
 async function flowOf(ledger, period) {
   const ccy = str(ledger.ccy);
-  const found = await cachedQuery(ledger, `SELECT account, flag, currency(convert(position, ${ccy}, date)) AS c,
+  const found2 = await cachedQuery(ledger, `SELECT account, flag, currency(convert(position, ${ccy}, date)) AS c,
       sum(number(convert(position, ${ccy}, date))) AS v, count(position) AS n
     WHERE account ~ '^(${INCOME}|${EXPENSES}):' AND date >= ${period.from} AND date <= ${period.to}
     GROUP BY account, flag, c`);
   const rows = /* @__PURE__ */ new Map();
   let [unpriced, unpricedWaits] = [0, 0];
-  for (const r of found) {
+  for (const r of found2) {
     const waiting2 = r.flag === WAITING_FLAG || isUncategorized(r.account);
     if (r.c !== ledger.ccy) {
       unpriced += r.n;
@@ -2881,7 +3494,7 @@ function periodIn(ledger, address) {
 }
 function Flow({ ledger, settings: settings2 }) {
   const address = useAddress();
-  const [asList, setAsList] = React10.useState(false);
+  const [asList, setAsList] = React13.useState(false);
   const wanted = periodIn(ledger, address);
   const { value: flow2, error } = useLoaded(
     ledger,
@@ -2915,10 +3528,10 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
   const { nodes } = sankeyOf(shown2);
   const right = nodes.length - shown2.sources.length;
   const size = { height: Math.max(360, 40 * Math.max(right, shown2.sources.length)), minWidth: 760 };
-  const chart3 = React10.useMemo(() => sankeyChart(shown2, m, open), [flow2, settings2]);
+  const chart3 = React13.useMemo(() => sankeyChart(shown2, m, open), [flow2, settings2]);
   const waits = shown2.waits + flow2.unpricedWaits;
   const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting));
-  return <React10.Fragment>
+  return <React13.Fragment>
       <Cards>
         <Card
     label="Came in"
@@ -2984,7 +3597,7 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
             {`${plural(flow2.unpriced, "posting is", "postings are")} not in the picture: there is no price in ${ledger.ccy} for ${flow2.unpriced === 1 ? "it" : "them"}.`}
           </Note> : null}
       </div>
-    </React10.Fragment>;
+    </React13.Fragment>;
 }
 var flow = panel({
   title: "Where the money came from, and where it went",
@@ -2993,13 +3606,13 @@ var flow = panel({
 var money_flow_default = { name: "Money flow", panels: [flow] };
 
 // src/pages/transactions.tsx
-import React11 from "react";
+import React14 from "react";
 var plain2 = (text2) => String(text2 ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 var DAY = /^\d{4}-\d{2}-\d{2}$/;
 function filtered(rows, f, name = (a) => a) {
   const words = plain2(f.q).split(/\s+/).filter(Boolean);
   const cents = f.q ? parseCents(f.q) : null;
-  const found = rows.filter((t) => {
+  const found2 = rows.filter((t) => {
     if (words.length) {
       const text2 = plain2([t.payee, t.narration, t.bankText, ...t.categories.map(name)].join(" "));
       const amount = cents !== null && (Math.abs(t.amount) === cents || t.postings.some((p) => Math.abs(p.cents || 0) === cents));
@@ -3015,17 +3628,17 @@ function filtered(rows, f, name = (a) => a) {
     if (f.show === "split" && !t.split) return false;
     return true;
   });
-  return f.order === "largest" ? found.map((t, i) => [t, i]).sort((a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1]).map(([t]) => t) : found;
+  return f.order === "largest" ? found2.map((t, i) => [t, i]).sort((a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1]).map(([t]) => t) : found2;
 }
 var FILTERS = ["q", "category", "paid", "store", "from", "to", "side", "show", "order"];
 function Typed({ label, value, set, ...rest }) {
-  const [text2, setText] = React11.useState(value);
-  const sent = React11.useRef(value);
-  React11.useEffect(() => {
+  const [text2, setText] = React14.useState(value);
+  const sent = React14.useRef(value);
+  React14.useEffect(() => {
     if (value !== sent.current) setText(value);
     sent.current = value;
   }, [value]);
-  React11.useEffect(() => {
+  React14.useEffect(() => {
     if (text2 === sent.current) return void 0;
     const timer = setTimeout(() => {
       sent.current = text2;
@@ -3128,8 +3741,8 @@ var list = panel({
 var transactions_default = { name: "Transactions", panels: [list] };
 
 // src/pages/to-sort.tsx
-import React12 from "react";
-var MOST = 200;
+import React15 from "react";
+var MOST2 = 200;
 var PAGE3 = 25;
 var WHOLE = 1e4;
 var TRANSFERS = "Assets:Transfers:";
@@ -3147,7 +3760,7 @@ var subscribe4 = (listener) => {
   kept.listeners.add(listener);
   return () => kept.listeners.delete(listener);
 };
-var useKept = () => React12.useSyncExternalStore(subscribe4, () => kept.version);
+var useKept = () => React15.useSyncExternalStore(subscribe4, () => kept.version);
 var chosen = (c) => !c.skip && Boolean(c.category || c.settle || c.rows || c.move);
 function changed() {
   kept.version += 1;
@@ -3254,13 +3867,13 @@ function editOf(e, choice, transfers) {
   }
   return { ...edit, category: parts[0].category, ...choice.settle ? { settle: choice.settle } : {} };
 }
-function batchOf(lines, choices2, found, made, most = MOST) {
+function batchOf(lines, choices2, found2, made, most = MOST2) {
   const ready = lines.filter((e) => isReady(e, choices2.get(e.key)));
-  const known = new Set([...found.categories, ...found.transfers].map((c) => c.account));
+  const known = new Set([...found2.categories, ...found2.transfers].map((c) => c.account));
   const fresh = /* @__PURE__ */ new Set();
   const edits = [];
   for (const e of ready) {
-    const edit = editOf(e, choices2.get(e.key), found.transfers);
+    const edit = editOf(e, choices2.get(e.key), found2.transfers);
     const wanted = edit.settle ? [] : edit.splits ? edit.splits.map((p) => p.category) : [edit.category];
     const more = [...new Set(wanted)].filter((a) => !known.has(a) && !fresh.has(a) && (made.some((c) => c.account === a) || a.startsWith(TRANSFERS)));
     if (edits.length + 1 + fresh.size + more.length > most) break;
@@ -3302,12 +3915,12 @@ var sameFor = (lines, choices2) => {
   return all.every((c) => c && JSON.stringify(c) === JSON.stringify(all[0])) ? all[0] : null;
 };
 var kindOf = (account) => account.startsWith(`${LIABILITIES}:`) ? "card" : account.startsWith(`${ASSETS}:`) && !/^Assets:(Transfers:|Cash(:|$))/.test(account) ? "bank" : "";
-function movesOf(lines, found) {
+function movesOf(lines, found2) {
   const own = new Set(lines.map((e) => e.account));
   const kinds = new Set([...own].map(kindOf));
   const [kind] = kinds;
   if (kinds.size !== 1 || !kind) return [];
-  const options = (wanted) => found.accounts.filter((a) => a.kind === wanted && !own.has(a.account) && !found.hidden(a.account)).sort((a, b) => found.order(a.account) - found.order(b.account));
+  const options = (wanted) => found2.accounts.filter((a) => a.kind === wanted && !own.has(a.account) && !found2.hidden(a.account)).sort((a, b) => found2.order(a.account) - found2.order(b.account));
   return [
     {
       move: "card",
@@ -3318,11 +3931,11 @@ function movesOf(lines, found) {
     { move: "own", text: "Between my own accounts", options: options(kind), ask: "Which account is the other one?" }
   ];
 }
-function MoveBox({ lines, way, choice, m, found }) {
+function MoveBox({ lines, way, choice, m, found: found2 }) {
   const set = (other) => choose(lines, { move: way.move, other });
   const lonely = choice.other ? lines.filter((e) => !otherSide(e, choice.other)) : [];
   const side = choice.other && !lonely.length ? otherSide(lines[0], choice.other) : null;
-  const name = choice.other ? found.name(choice.other) : "";
+  const name = choice.other ? found2.name(choice.other) : "";
   const what = `The other side${lines.length > 1 ? ` of ${lonely.length} of these ${lines.length} lines` : ""}`;
   const amount = lonely.length === 1 ? m.size(sizeOf(lonely[0])) : "the same amount";
   if (!way.options.length) return <p className="bb-warn">Your books have no other account for this.</p>;
@@ -3331,7 +3944,7 @@ function MoveBox({ lines, way, choice, m, found }) {
         <span>{way.ask}</span>
         <select className="bb-field" value={choice.other} onChange={(e) => set(e.target.value)}>
           <option value="">Choose an account</option>
-          {way.options.map((a) => <option key={a.account} value={a.account}>{found.name(a.account)}</option>)}
+          {way.options.map((a) => <option key={a.account} value={a.account}>{found2.name(a.account)}</option>)}
         </select>
       </label>
       {lonely.length ? <p className="bb-warn" role="status">
@@ -3343,17 +3956,17 @@ function MoveBox({ lines, way, choice, m, found }) {
     </div>;
 }
 function Controls({ lines, says, m, label }) {
-  const found = useStore().settings;
+  const found2 = useStore().settings;
   useKept();
   const choice = sameFor(lines, kept.choices);
   const some = !choice && lines.some((e) => kept.choices.has(e.key));
   const set = (value) => choose(lines, value);
-  const names = new Map(kept.made.map((c) => [c.account, c.name]));
-  const nameOf2 = (account) => names.get(account) || found.name(account);
+  const names2 = new Map(kept.made.map((c) => [c.account, c.name]));
+  const nameOf2 = (account) => names2.get(account) || found2.name(account);
   const comesIn = lines.every((e) => toCents(e.amount) > 0);
   const refund = comesIn && !!choice && (choice.category || "").startsWith("Expenses:");
   const pick = {
-    found,
+    found: found2,
     made: kept.made,
     nameOf: nameOf2,
     income: comesIn,
@@ -3367,11 +3980,11 @@ function Controls({ lines, says, m, label }) {
   const percent = sizes.size > 1;
   const [size] = sizes;
   const split = () => {
-    const last = lastSplit(lines[0].bank_text || lines[0].payee).filter((a) => [...found.categories, ...found.transfers].some((c) => c.account === a));
+    const last = lastSplit(lines[0].bank_text || lines[0].payee).filter((a) => [...found2.categories, ...found2.transfers].some((c) => c.account === a));
     const start = last.length > 1 ? last : [choice && choice.category || "", ""];
     set({ rows: start.map((category2) => ({ category: category2, text: "", touched: false })), percent });
   };
-  const moves = movesOf(lines, found);
+  const moves = movesOf(lines, found2);
   const way = choice && choice.move ? moves.find((x) => x.move === choice.move) : null;
   const cash = lines.every((e) => e.withdrawal) && !(choice && choice.notCash);
   const picker = (props) => <Picker
@@ -3395,9 +4008,9 @@ function Controls({ lines, says, m, label }) {
       stop={() => set(null)}
       title={choice.percent ? `Split each of the ${lines.length} lines the same way` : `${comesIn ? "Refund of" : "Split"} ${m.cents(size)}${lines.length > 1 ? ", each line" : ""}`}
     />;
-  } else if (way) fields = <MoveBox lines={lines} way={way} choice={choice} m={m} found={found} />;
+  } else if (way) fields = <MoveBox lines={lines} way={way} choice={choice} m={m} found={found2} />;
   else if (cash) {
-    const answer = (settle) => set({ settle, category: settle === "wallet" ? found.cash.account : settle === "untracked" ? found.cash.untracked : "" });
+    const answer = (settle) => set({ settle, category: settle === "wallet" ? found2.cash.account : settle === "untracked" ? found2.cash.untracked : "" });
     fields = <CashQuestion value={choice && choice.settle || ""} onChange={answer} notCash={() => set({ notCash: true })}>
         {picker({ label: "What was it for?", spending: true, hint: hint && hint.account.startsWith("Expenses:") ? hint : null, onChange: (category2) => set({ settle: "spent", category: category2 }) })}
       </CashQuestion>;
@@ -3425,7 +4038,7 @@ function Controls({ lines, says, m, label }) {
       </div>
     </div>;
 }
-var rowOf = (e) => ({
+var rowOf2 = (e) => ({
   entry: "",
   date: e.date,
   flag: e.flag,
@@ -3452,7 +4065,7 @@ var rowOf = (e) => ({
 var amountIn2 = (e, m) => toCents(e.amount) === null ? `${e.amount} ${e.currency}` : m.cents(toCents(e.amount));
 function Line({ lines, index, m, says, alone }) {
   const e = lines[index];
-  const open = () => openTx(lines.map(rowOf), index);
+  const open = () => openTx(lines.map(rowOf2), index);
   const can = canSave(useStore());
   return <div className={alone ? "bb-stack" : "bb-line"}>
       <div className="bb-row">
@@ -3473,8 +4086,8 @@ function More({ most, all, set }) {
     </div>;
 }
 function Group({ group, m }) {
-  const [open, setOpen] = React12.useState(false);
-  const [most, setMost] = React12.useState(PAGE3);
+  const [open, setOpen] = React15.useState(false);
+  const [most, setMost] = React15.useState(PAGE3);
   const { lines, says, name } = group;
   const can = canSave(useStore());
   const free = lines.filter((e) => !e.problem);
@@ -3485,7 +4098,7 @@ function Group({ group, m }) {
         <span>{`${plural(lines.length, "line")}, ${m.cents(group.cents)}`}</span>
       </div>
       {suggestion ? <p className="bb-muted">{suggestion}</p> : null}
-      {lines.length === 1 ? <Line lines={lines} index={0} m={m} says={says} alone /> : <React12.Fragment>
+      {lines.length === 1 ? <Line lines={lines} index={0} m={m} says={says} alone /> : <React15.Fragment>
           {can && free.length ? <Controls lines={free} says={says} m={m} label={`All ${free.length} lines of ${name}`} /> : null}
           <div className="bb-row">
             <button type="button" className="bb-button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -3494,7 +4107,7 @@ function Group({ group, m }) {
           </div>
           {open ? lines.slice(0, most).map((e, i) => <Line key={e.key} lines={lines} index={i} m={m} says={says} />) : null}
           {open ? <More most={most} all={lines.length} set={setMost} /> : null}
-        </React12.Fragment>}
+        </React15.Fragment>}
     </section>;
 }
 function Sure({ groups, nameOf: nameOf2, cash }) {
@@ -3520,7 +4133,7 @@ function Sure({ groups, nameOf: nameOf2, cash }) {
     </div>;
 }
 function Skipped({ lines, m }) {
-  const [most, setMost] = React12.useState(PAGE3);
+  const [most, setMost] = React15.useState(PAGE3);
   if (!lines.length) return null;
   return <section className="bb-box" aria-label="Skipped">
       <p>{`Skipped for now: ${plural(lines.length, "line")}. They stay waiting.`}</p>
@@ -3553,7 +4166,7 @@ function Gone() {
 function Lines({ ledger, lines, stores }) {
   const store = useStore();
   useKept();
-  const [most, setMost] = React12.useState(PAGE3);
+  const [most, setMost] = React15.useState(PAGE3);
   const m = money(ledger.ccy);
   const here = lines.filter((e) => !kept.saved.has(e.key));
   const skipped = here.filter((e) => (kept.choices.get(e.key) || {}).skip);
@@ -3576,7 +4189,7 @@ function Lines({ ledger, lines, stores }) {
   >
             {`${ready} ready \u2014 Look them over`}
           </button>
-          {ready > MOST ? <span className="bb-muted">{`One save takes ${MOST}. The rest stays ready.`}</span> : null}
+          {ready > MOST2 ? <span className="bb-muted">{`One save takes ${MOST2}. The rest stays ready.`}</span> : null}
         </div> : null}
     </div>;
 }
@@ -3585,13 +4198,13 @@ var How = () => <Note>
     Claude to go through the waiting lines with you: it asks before it changes anything.
   </Note>;
 function Batch({ ledger }) {
-  const found = useStore().settings;
+  const found2 = useStore().settings;
   const { value: got } = useLoaded(ledger, loadLines);
   useKept();
-  const sent = React12.useRef(null);
-  const tries = React12.useRef(0);
-  const [note, setNote] = React12.useState("");
-  const [bad, setBad] = React12.useState([]);
+  const sent = React15.useRef(null);
+  const tries = React15.useRef(0);
+  const [note, setNote] = React15.useState("");
+  const [bad, setBad] = React15.useState([]);
   const saving = useSaving({
     done: (answer) => {
       const { taken: taken2, rest: rest2 } = sent.current;
@@ -3615,7 +4228,7 @@ function Batch({ ledger }) {
     }
   });
   const look = () => {
-    const batch = batchOf(got.lines, kept.choices, found, kept.made);
+    const batch = batchOf(got.lines, kept.choices, found2, kept.made);
     sent.current = batch;
     setBad([]);
     saving.back();
@@ -3625,12 +4238,12 @@ function Batch({ ledger }) {
       const { move, other } = kept.choices.get(e.key);
       return move && !otherSide(e, other);
     }).length;
-    const { first, said: said2 = [] } = groupStep(found, made);
+    const { first, said: said2 = [] } = groupStep(found2, made);
     saving.look({ action: "plan.apply", input: batch.input, first, said: [...said2, ...alone ? [
       `${plural(alone, "payment")} between your accounts ${alone === 1 ? "has" : "have"} no other side yet: the money counts as on its way.`
     ] : []] });
   };
-  React12.useEffect(() => {
+  React15.useEffect(() => {
     if (got && got.lines) look();
   }, [got]);
   if (got && !got.lines) {
@@ -3647,12 +4260,12 @@ function Batch({ ledger }) {
     choose(bad.map((r) => r.line), null);
     look();
   };
-  return <React12.Fragment>
+  return <React15.Fragment>
       {note ? <p className="bb-warn" role="status">{note}</p> : null}
       <Gone />
       {!input ? <Empty>Nothing is left to save.</Empty> : null}
       {rest ? <p>
-          {`One save takes ${MOST} at most. These are the first ${taken.length}, and the other ${rest} stay ready.`}
+          {`One save takes ${MOST2} at most. These are the first ${taken.length}, and the other ${rest} stay ready.`}
         </p> : null}
       {input && saving.stage ? <LookOver saving={saving} onBack={viewDone} /> : null}
       {input && !saving.stage && !saving.error ? <Empty>One moment…</Empty> : null}
@@ -3664,14 +4277,14 @@ function Batch({ ledger }) {
             <button type="button" className="bb-button" onClick={viewDone}>Go back</button>
           </div>
         </div> : null}
-    </React12.Fragment>;
+    </React15.Fragment>;
 }
 var cards2 = panel({
   title: "Waiting for you",
   load: async ({ ledger }) => {
     const m = money(ledger.ccy);
     const got = await loadLines();
-    const rows = got.lines ? got.lines.map(rowOf) : await waitingLines(ledger);
+    const rows = got.lines ? got.lines.map(rowOf2) : await waitingLines(ledger);
     const total = got.lines ? got.total : rows.length;
     const oldest = rows.map((t) => t.date).sort()[0];
     const side = (kind) => sumCents(rows.filter((t) => t.kind === kind).map((t) => Math.abs(t.amount)));
@@ -3713,7 +4326,7 @@ var list2 = panel({
 var to_sort_default = { name: "To sort", panels: [cards2, list2] };
 
 // src/pages/accounts.tsx
-import React13 from "react";
+import React16 from "react";
 async function cashAndCards(ledger, settings2) {
   const all = (await accountBalances(ledger)).filter((a) => cashLike(a, ledger.ccy) && Math.abs(a.value) >= 5e-3);
   const order2 = (by) => (a, b) => settings2.order(a.account) - settings2.order(b.account) || by(a, b);
@@ -3746,17 +4359,17 @@ var wallet = panel({
   width: "50%",
   load: async ({ ledger, settings: settings2 }) => {
     const { account } = settings2.cash;
-    const found = (await accountBalances(ledger)).find((a) => a.account === account);
+    const found2 = (await accountBalances(ledger)).find((a) => a.account === account);
     return <Wallet
-      value={money(ledger.ccy).full(found ? found.units[ledger.ccy] || 0 : 0)}
+      value={money(ledger.ccy).full(found2 ? found2.units[ledger.ccy] || 0 : 0)}
       account={account}
       name={settings2.name(account)}
     />;
   }
 });
 function StartBalance({ ledger, row }) {
-  const found = useStore().settings;
-  const [amount, setAmount] = React13.useState("");
+  const found2 = useStore().settings;
+  const [amount, setAmount] = React16.useState("");
   const saving = useSaving({ done: (saved2) => {
     say("Saved.", saved2.commit);
     viewDone();
@@ -3764,8 +4377,8 @@ function StartBalance({ ledger, row }) {
   useUnsaved(!!amount);
   if (saving.stage) return <LookOver saving={saving} />;
   const card = row.account.startsWith(`${LIABILITIES}:`);
-  const purse = !!found && row.account === found.cash.account;
-  const name = found ? found.name(row.account) : "it";
+  const purse = !!found2 && row.account === found2.cash.account;
+  const name = found2 ? found2.name(row.account) : "it";
   const cents = parseCents(amount);
   const equity = Object.keys(ledger.accounts || {}).find((a) => /^Equity:(.*:)?Opening/.test(a)) || "Equity:Opening-Balances";
   const look = () => {
@@ -3962,18 +4575,18 @@ var trend = unless(panel({
     const months = monthsFrom(addMonths(now, -11), now);
     const rows = await cachedQuery(ledger, `SELECT year, month, account, sum(number) AS n
       WHERE account ~ '^(${ASSETS}|${LIABILITIES}):' AND currency = ${str(ledger.ccy)} GROUP BY year, month, account`);
-    const changes = /* @__PURE__ */ new Map();
+    const changes2 = /* @__PURE__ */ new Map();
     for (const r of rows) {
       const side = cashSet.has(r.account) ? "cash" : cardSet.has(r.account) ? "owed" : null;
       if (!side) continue;
       const key = ym(r.year, r.month) < months[0] ? "start" : ym(r.year, r.month);
-      if (!changes.has(key)) changes.set(key, { cash: 0, owed: 0 });
-      changes.get(key)[side] += r.n;
+      if (!changes2.has(key)) changes2.set(key, { cash: 0, owed: 0 });
+      changes2.get(key)[side] += r.n;
     }
-    const running = { ...changes.get("start") || { cash: 0, owed: 0 } };
+    const running = { ...changes2.get("start") || { cash: 0, owed: 0 } };
     const series = { cash: [], owed: [] };
     for (const month of months) {
-      const c = changes.get(month);
+      const c = changes2.get(month);
       if (c) {
         running.cash += c.cash;
         running.owed += c.owed;
@@ -4017,7 +4630,7 @@ var accounts_default = {
 };
 
 // src/pages/more-charts.tsx
-import React14 from "react";
+import React17 from "react";
 
 // src/pages/income-and-expenses.tsx
 function recentMonths(ledger, rows, count2) {
@@ -4305,8 +4918,8 @@ var byMonth2 = panel({
     const cats = spendingByCategory(rows, months, settings2.taxes).filter((c) => c.value > 0);
     if (!cats.length) return emptyChart("No spending yet.");
     const top = cats.slice(0, TOP_CATEGORIES).map((c) => c.category);
-    const names = cats.length > top.length ? [...top, "Other"] : top;
-    const series = names.map((name, i) => ({
+    const names2 = cats.length > top.length ? [...top, "Other"] : top;
+    const series = names2.map((name, i) => ({
       name: name === "Other" ? name : settings2.name(`${EXPENSES}:${name}`),
       type: "bar",
       stack: "spending",
@@ -4389,7 +5002,7 @@ var startOf = (part) => [...document.querySelectorAll("h3.title")].find((h) => h
 function Chooser() {
   const { chart: chart3 = "" } = useAddress();
   const part = PARTS.find((p) => p.id === chart3);
-  React14.useEffect(() => {
+  React17.useEffect(() => {
     if (!part) return void 0;
     const go = () => {
       const start = startOf(part);
@@ -4419,6 +5032,560 @@ function Chooser() {
 var chooser = panel({ title: "Which charts", load: async () => <Chooser /> });
 var more_charts_default = { name: "More charts", panels: [chooser, ...PARTS.flatMap((p) => p.panels)] };
 
+// src/pages/connections.tsx
+import React18 from "react";
+var NOBODY = "To see your banks here, open your books with \u201CMy Books\u201D, or run: bookbot open";
+function stateWords(bank) {
+  const good = bank.last_good ? `Last good check: ${ageWords(bank.last_good)}.` : "No good check yet.";
+  return bank.failed ? `The last check did not work. ${good}` : good;
+}
+function Todo({ bank, problem, all }) {
+  const store = useStore();
+  if (!canSave(store) || !problem.act) return null;
+  const acts = {
+    check: ["Check now", () => check(bank.id)],
+    accounts: ["Choose the accounts", () => openConnect({ step: bank.id })],
+    connect: ["Connect it again", () => openConnect({ step: bank.id, renew: true })],
+    drop: ["Add a file", () => openFile({ banks: all.banks, accounts: all.accounts, step: bank.id })]
+  };
+  const [words, act] = acts[problem.act] || [];
+  return act ? <button
+    type="button"
+    className="bb-button"
+    data-opener={`todo ${bank.id} ${problem.act}`}
+    onClick={act}
+    aria-label={`${words}: ${bank.name}`}
+  >
+      {words}
+    </button> : null;
+}
+function Bank({ bank, all }) {
+  const store = useStore();
+  const busy = !!store.job && store.job.state === "running";
+  const { budget } = bank;
+  const none = budget && budget.used >= budget.limit;
+  const calm = !bank.problems.length;
+  const color = calm ? GOOD : ATTENTION;
+  return <li className="bb-box bb-group">
+      <h3>{bank.name}</h3>
+      <p className="bb-muted">{bank.kind === "connection" ? "Connected with SimpleFIN" : "From files that you add"}</p>
+      <p style={inColor(color)}>{`${calm ? "\u2713" : "!"} ${stateWords(bank)}`}</p>
+      <p>{bank.newest_line ? `Its newest line is of ${dateName(bank.newest_line)}.` : "It has no lines yet."}</p>
+      {budget ? <p>{`${budget.used} of ${budget.limit} checks used today.`}</p> : null}
+      {bank.problems.map((p, i) => <div key={i} className="bb-warn">
+          <p>{p.text}</p>
+          {p.todo ? <p>{p.todo}</p> : null}
+          {p.act === "check" ? null : <Todo bank={bank} problem={p} all={all} />}
+        </div>)}
+      {canSave(store) ? <div className="bb-row">
+          <button
+    type="button"
+    className="bb-button bb-main"
+    disabled={!!none}
+    aria-disabled={busy}
+    aria-label={`Check now: ${bank.name}`}
+    onClick={() => !busy && check(bank.id)}
+  >
+            Check now
+          </button>
+          {none ? <span>All checks of today are used. You can check again tomorrow.</span> : null}
+          {bank.kind === "file" ? <button
+    type="button"
+    className="bb-button"
+    data-opener={`file ${bank.id}`}
+    aria-label={`Add a file: ${bank.name}`}
+    onClick={() => openFile({ banks: all.banks, accounts: all.accounts, step: bank.id })}
+  >
+              Add a file
+            </button> : null}
+        </div> : null}
+    </li>;
+}
+function Banks({ all, ledger }) {
+  const store = useStore();
+  const busy = !!store.job && store.job.state === "running";
+  const can = canSave(store);
+  return <div className="bb-stack">
+      <JobBox />
+      {all.waits ? <div className="bb-row">
+          <span>{`${plural(all.waits, "line waits", "lines wait")} for you to say what ${all.waits === 1 ? "it is" : "they are"}.`}</span>
+          <a className="bb-button" href={dashboardUrl(ledger, "To sort")}>Open the lines that wait</a>
+        </div> : null}
+      {can && all.banks.length > 1 ? <div className="bb-row">
+          <button type="button" className="bb-button bb-main" aria-disabled={busy} onClick={() => !busy && check("*")}>
+            Check all now
+          </button>
+        </div> : null}
+      {all.banks.length ? <ul className="bb-list bb-stack">{all.banks.map((b) => <Bank key={b.id} bank={b} all={all} />)}</ul> : <Empty>No bank is set up yet. Connect one, or add a file of your bank.</Empty>}
+      {all.wrong_place ? <p className="bb-warn">
+          {`${plural(all.wrong_place, "file")} in the folder for bank files (inbox) ${all.wrong_place === 1 ? "belongs" : "belong"} to no bank yet. Add ${all.wrong_place === 1 ? "it" : "them"} here with \u201CAdd a bank file\u201D.`}
+        </p> : null}
+    </div>;
+}
+var banks = panel({
+  title: "Your banks and files",
+  load: ({ ledger }) => answered(connections, (all) => <Banks all={all} ledger={ledger} />, NOBODY)
+});
+function Add({ all }) {
+  if (!canSave(useStore())) return <Empty>These books are open for reading only.</Empty>;
+  return <div className="bb-stack">
+      {all.can_connect ? <div>
+          <p>With SimpleFIN, bookbot gets the new lines of your bank on its own.</p>
+          <div className="bb-row">
+            <button type="button" className="bb-button bb-main" data-opener="connect" onClick={() => openConnect()}>
+              Connect a bank (SimpleFIN)
+            </button>
+          </div>
+        </div> : null}
+      <div>
+        <p>Or download a file from the site of your bank (CSV, OFX, QFX or QIF), and add it here.</p>
+        <div className="bb-row">
+          <button
+    type="button"
+    className="bb-button"
+    data-opener="file"
+    onClick={() => openFile({ banks: all.banks, accounts: all.accounts })}
+  >
+            Add a bank file
+          </button>
+        </div>
+      </div>
+    </div>;
+}
+var add2 = panel({
+  title: "Add a bank or a card",
+  width: "50%",
+  load: () => answered(connections, (all) => <Add all={all} />, NOBODY)
+});
+function runWords(run) {
+  const failed = run.parts.filter((p) => !p.ok).map((p) => `${p.name}: ${p.said}`);
+  const waits = run.waits ? `, ${run.waits} ${run.waits === 1 ? "waits" : "wait"} for you` : "";
+  const came = run.new ? `${plural(run.new, "new line")}${waits}` : run.parts.some((p) => p.ok) ? "Nothing new" : "";
+  return [came, ...failed, ...run.said].filter(Boolean).join(". ").replace(/\.\./g, ".");
+}
+function Automatic({ automatic: automatic2 }) {
+  const can = canSave(useStore());
+  const [time, setTime] = React18.useState(automatic2.time);
+  const [busy, setBusy] = React18.useState(false);
+  const save = async (on, when, words) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const done = await saveNow("prefs.save", { automation: { morning_check: on, time: when } });
+      say(words, done.commit);
+    } catch (e) {
+      say(e.message);
+    }
+    setBusy(false);
+  };
+  const good = /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  return <div className="bb-stack">
+      {can ? <React18.Fragment>
+          <label className="bb-check">
+            <input
+    type="checkbox"
+    checked={automatic2.on}
+    disabled={busy}
+    onChange={(e) => save(e.target.checked, automatic2.time, e.target.checked ? `The morning check is on, at ${automatic2.time}.` : "The morning check is off.")}
+  />
+            <span>Check my banks each morning</span>
+          </label>
+          <div className="bb-row">
+            <label className="bb-label">
+              <span>At this time</span>
+              <input className="bb-field" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            </label>
+            <button
+    type="button"
+    className="bb-button"
+    disabled={!good || time === automatic2.time || busy}
+    onClick={() => save(automatic2.on, time, `The time is ${time} now.`)}
+  >
+              Save the time
+            </button>
+          </div>
+        </React18.Fragment> : <p>{automatic2.on ? `The morning check is on, at ${automatic2.time}.` : "The morning check is off."}</p>}
+      <p className="bb-muted">
+        It runs once a day while your books are open in the background: at this time, or as soon as the computer is
+        awake after it. It adds new lines and sorts them with your rules. It never changes a line that is in your books.
+      </p>
+      <Table {...table([
+    { field: "day", headerName: "When", minWidth: 150, valueFormatter: (v, r) => `${dateName(v)}, ${r.at}` },
+    {
+      field: "ok",
+      headerName: "How it went",
+      valueFormatter: (v) => v ? "\u2713 Good" : "! Not all of it worked",
+      color: (r) => r.ok ? GOOD : ATTENTION
+    },
+    { field: "words", headerName: "What came in", minWidth: 220 }
+  ], automatic2.runs.map((r) => ({ ...r, words: runWords(r) })), { message: "No automatic check yet." })} />
+    </div>;
+}
+var automatic = panel({
+  title: "Automatic checks",
+  width: "50%",
+  load: () => answered(connections, ({ automatic: a }) => <Automatic key={`${a.on} ${a.time}`} automatic={a} />, NOBODY)
+});
+var how = panel({
+  title: "How this works",
+  load: async () => <Note>
+      Each check first shows what would come in. Nothing is in your books before you confirm. The access to your bank is
+      in the keyring of this computer, never in your books.
+    </Note>
+});
+var connections_default = {
+  name: "Data & Connections",
+  panels: [banks, add2, automatic, how]
+};
+
+// src/pages/settings.tsx
+import React19 from "react";
+var NOBODY2 = "To change your settings, open your books with \u201CMy Books\u201D, or run: bookbot open";
+var OTHER2 = "everything-else";
+var COLORS = ["blue", "orange", "green", "red", "teal", "yellow", "purple", "pink", "brown", "gray"];
+function formOf(found2) {
+  const own = new Map(found2.prefs.accounts.map((a) => [a.account, a]));
+  const cats = new Map(found2.prefs.categories.map((c) => [c.account, c]));
+  const order2 = (a) => own.get(a.account)?.order ?? 1e4;
+  return {
+    accounts: [...found2.accounts].sort((a, b) => order2(a) - order2(b)).map((a) => ({
+      account: a.account,
+      shown: a.name,
+      name: own.get(a.account)?.name || "",
+      hidden: !!own.get(a.account)?.hidden
+    })),
+    categories: found2.categories.map((c) => ({
+      account: c.account,
+      shown: c.name,
+      name: cats.get(c.account)?.name || "",
+      group: c.group
+    })),
+    groups: found2.groups.map((g) => ({ ...g })),
+    mixed: found2.prefs.mixed_stores.join("\n"),
+    moved: false
+  };
+}
+function changesOf(found2, first, now) {
+  const out = {};
+  const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  if (differs(first.accounts, now.accounts) || now.moved) {
+    const old = new Map(found2.prefs.accounts.map((a) => [a.account, a]));
+    const known = new Set(now.accounts.map((a) => a.account));
+    const rows = now.accounts.map((a, i) => {
+      const place = now.moved ? i + 1 : old.get(a.account)?.order;
+      return {
+        account: a.account,
+        ...a.name.trim() ? { name: a.name.trim() } : {},
+        ...place == null ? {} : { order: place },
+        ...a.hidden ? { hidden: true } : {}
+      };
+    });
+    out.accounts = [
+      ...rows.filter((r) => Object.keys(r).length > 1),
+      ...found2.prefs.accounts.filter((a) => !known.has(a.account)).map(({ order: order2, ...a }) => ({ ...a, ...order2 == null ? {} : { order: order2 } }))
+    ];
+  }
+  if (differs(first.categories, now.categories)) {
+    const known = new Set(now.categories.map((c) => c.account));
+    out.categories = [
+      ...now.categories.filter((c) => c.name.trim() || c.group !== OTHER2).map((c) => ({
+        account: c.account,
+        ...c.name.trim() ? { name: c.name.trim() } : {},
+        ...c.group !== OTHER2 ? { group: c.group } : {}
+      })),
+      ...found2.prefs.categories.filter((c) => !known.has(c.account)).map((c) => now.groups.some((g) => g.id === c.group) ? c : { ...c, group: "" })
+    ];
+  }
+  if (differs(first.groups, now.groups)) {
+    out.groups = now.groups.map((g) => ({ id: g.id, name: g.name.trim(), color: g.color }));
+  }
+  if (first.mixed !== now.mixed) {
+    out.mixed_stores = [...new Set(now.mixed.split("\n").map((s) => s.trim()).filter(Boolean))];
+  }
+  return out;
+}
+function Swatch({ group: g }) {
+  const s = { color: groupColor(g.color) };
+  return <span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />;
+}
+function Names({ found: found2 }) {
+  const first = React19.useMemo(() => formOf(found2), [JSON.stringify(found2.prefs)]);
+  const [form, setForm] = React19.useState(first);
+  React19.useEffect(() => setForm(first), [first]);
+  const saving = useSaving({ done: (saved2) => {
+    say("Saved. Your pages use it now.", saved2.commit);
+    saving.back();
+  } });
+  const row = (list3, i, values) => setForm({ ...form, [list3]: form[list3].map((x, n) => n === i ? { ...x, ...values } : x) });
+  const move = (i, by) => {
+    const accounts2 = [...form.accounts];
+    const [one] = accounts2.splice(i, 1);
+    accounts2.splice(i + by, 0, one);
+    setForm({ ...form, accounts: accounts2, moved: true });
+  };
+  const addGroup = () => {
+    let n = form.groups.length + 1;
+    while (form.groups.some((g) => g.id === `group-${n}`)) n += 1;
+    setForm({ ...form, groups: [{ id: `group-${n}`, name: "", color: COLORS[n % COLORS.length] }, ...form.groups] });
+  };
+  const dropGroup = (id) => setForm({
+    ...form,
+    groups: form.groups.filter((g) => g.id !== id),
+    categories: form.categories.map((c) => c.group === id ? { ...c, group: OTHER2 } : c)
+  });
+  const input = changesOf(found2, first, form);
+  const empty = form.groups.some((g) => !g.name.trim());
+  if (saving.stage) return <LookOver saving={saving} />;
+  return <div className="bb-stack">
+      <h3>Accounts</h3>
+      <ul className="bb-list bb-stack">
+        {form.accounts.map((a, i) => <li key={a.account} className="bb-row">
+            <label className="bb-label bb-grow">
+              <span>{`Name of ${a.shown}`}</span>
+              <input
+    className="bb-field"
+    maxLength={60}
+    placeholder={a.shown}
+    value={a.name}
+    onChange={(e) => row("accounts", i, { name: e.target.value })}
+  />
+            </label>
+            <label className="bb-check">
+              <input
+    type="checkbox"
+    checked={a.hidden}
+    onChange={(e) => row("accounts", i, { hidden: e.target.checked })}
+  />
+              <span>{`Hide ${a.shown} in lists`}</span>
+            </label>
+            <button
+    type="button"
+    className="bb-button"
+    disabled={!i}
+    aria-label={`Move ${a.shown} up`}
+    onClick={() => move(i, -1)}
+  >↑</button>
+            <button
+    type="button"
+    className="bb-button"
+    disabled={i === form.accounts.length - 1}
+    aria-label={`Move ${a.shown} down`}
+    onClick={() => move(i, 1)}
+  >↓</button>
+          </li>)}
+      </ul>
+      <h3>Groups of categories</h3>
+      <ul className="bb-list bb-stack">
+        {form.groups.map((g, i) => <li key={g.id} className="bb-row">
+            <Swatch group={g} />
+            <label className="bb-label bb-grow">
+              <span>{`Name of the group ${found2.groups.find((x) => x.id === g.id)?.name || `${i + 1} (new)`}`}</span>
+              <input
+    className="bb-field"
+    maxLength={60}
+    value={g.name}
+    onChange={(e) => row("groups", i, { name: e.target.value })}
+  />
+            </label>
+            <label className="bb-label">
+              <span>Color</span>
+              <select
+    className="bb-field"
+    value={g.color}
+    onChange={(e) => row("groups", i, { color: e.target.value })}
+  >
+                {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            {g.id === OTHER2 ? null : <button
+    type="button"
+    className="bb-button"
+    aria-label={`Remove the group ${g.name}`}
+    onClick={() => dropGroup(g.id)}
+  >Remove</button>}
+          </li>)}
+      </ul>
+      <div className="bb-row"><button type="button" className="bb-button" onClick={addGroup}>+ New group</button></div>
+      <h3>Categories</h3>
+      <ul className="bb-list bb-stack">
+        {form.categories.map((c, i) => <li key={c.account} className="bb-row">
+            <label className="bb-label bb-grow">
+              <span>{`Name of ${c.shown}`}</span>
+              <input
+    className="bb-field"
+    maxLength={60}
+    placeholder={c.shown}
+    value={c.name}
+    onChange={(e) => row("categories", i, { name: e.target.value })}
+  />
+            </label>
+            <label className="bb-label">
+              <span>{`Group of ${c.shown}`}</span>
+              <select className="bb-field" value={c.group} onChange={(e) => row("categories", i, { group: e.target.value })}>
+                {form.groups.map((g) => <option key={g.id} value={g.id}>{g.name || "New group"}</option>)}
+              </select>
+            </label>
+          </li>)}
+      </ul>
+      <h3>Stores that sell many kinds of things</h3>
+      <label className="bb-label">
+        <span>One store on each line. bookbot suggests no category for them.</span>
+        <textarea
+    className="bb-field"
+    rows={4}
+    value={form.mixed}
+    onChange={(e) => setForm({ ...form, mixed: e.target.value })}
+  />
+      </label>
+      {empty ? <p className="bb-muted" role="status">Give each group a name.</p> : null}
+      <Problem text={saving.error} />
+      <div className="bb-row">
+        <button
+    type="button"
+    className="bb-button bb-main"
+    disabled={!Object.keys(input).length || empty}
+    aria-disabled={saving.working}
+    onClick={() => saving.look({ action: "prefs.save", input })}
+  >
+          Look it over
+        </button>
+      </div>
+      <p className="bb-muted">These names are for your pages. The accounts in your books keep their own.</p>
+    </div>;
+}
+var names = panel({
+  title: "Names and groups",
+  load: async ({ settings: settings2 }) => await session() !== "household" || !settings2.prefs ? <Empty>{NOBODY2}</Empty> : <Names found={settings2} />
+});
+function UndoNewest({ change: change3 }) {
+  const [busy, setBusy] = React19.useState(false);
+  const back2 = change3.what.startsWith("Took back: ");
+  const saving = useSaving({ done: (done) => {
+    say(
+      back2 ? "Your change is in the books again." : "Taken back. Your books are as they were before.",
+      done.commit,
+      back2 ? "Undo" : "Put it back"
+    );
+    saving.back();
+  } });
+  const undo = back2 ? "Put it back" : "Undo";
+  if (saving.stage) return <LookOver saving={saving} title="This is what changes" save={undo} />;
+  const press = async () => {
+    if (busy) return;
+    setBusy(true);
+    await saving.look({ action: "changes.undo", input: { expect: change3.commit } });
+    setBusy(false);
+  };
+  return <div>
+      <Problem text={saving.error} />
+      <div className="bb-row">
+        <span className="bb-grow">
+          {`The newest change: ${change3.what}${change3.detail ? ` (${change3.detail})` : ""}.`}
+        </span>
+        <button type="button" className="bb-button" aria-disabled={busy} onClick={press}>{undo}</button>
+      </div>
+    </div>;
+}
+function Changes({ got }) {
+  const can = canSave(useStore());
+  const [newest] = got.changes;
+  return <div className="bb-stack">
+      {can && got.can_undo && newest ? <UndoNewest key={newest.commit} change={newest} /> : can && newest ? <p className="bb-muted">The newest change cannot be taken back here.</p> : null}
+      <Table {...table([
+    { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v) },
+    { field: "what", headerName: "What changed", valueFormatter: (v, r) => `${v}${r.detail ? ` (${r.detail})` : ""}` }
+  ], got.changes, { message: "No change yet." })} />
+    </div>;
+}
+var changes = panel({
+  title: "Recent changes",
+  width: "50%",
+  load: () => answered(lastChanges, (got) => <Changes got={got} />, NOBODY2)
+});
+var MARKS = { ok: ["\u2713", GOOD], warn: ["! Look at this:", ATTENTION], fail: ["\u2717 Problem:", BAD] };
+var health = panel({
+  title: "Is everything OK?",
+  width: "50%",
+  load: () => answered(everythingOk, (rows) => <ul className="bb-list bb-stack">
+      {rows.map((r, i) => {
+    const [mark, color] = MARKS[r.status] || MARKS.warn;
+    return <li key={i}>
+            <p><strong style={inColor(color)}>{mark}</strong>{` ${r.text}`}</p>
+            {r.fix ? <p>{`What to do: ${r.fix}`}</p> : null}
+          </li>;
+  })}
+    </ul>, NOBODY2)
+});
+function Updates({ news, daily }) {
+  const can = canSave(useStore());
+  const [seen, setSeen] = React19.useState(news);
+  const [said2, setSaid] = React19.useState("");
+  const [busy, setBusy] = React19.useState(false);
+  const once2 = async (work) => {
+    if (busy) return;
+    setBusy(true);
+    setSaid("");
+    try {
+      await work();
+    } catch (e) {
+      setSaid(e.message);
+    }
+    setBusy(false);
+  };
+  const look = () => once2(async () => {
+    const job = await runJob("jobs/version", {});
+    if (job.state === "done") setSeen(await versionNews());
+    setSaid(job.sentences.join(" "));
+  });
+  const turn = (on) => once2(async () => {
+    const done = await saveNow("prefs.save", { automation: { update_check: on } });
+    say(on ? "bookbot looks for a new version once a day." : "bookbot does not look on its own any more.", done.commit);
+  });
+  return <div className="bb-stack">
+      {seen.ready ? <div className="bb-box">
+          <h3>{`Version ${seen.latest} is ready`}</h3>
+          <p>{`You use version ${seen.running}. To get the new one:`}</p>
+          <ol>{seen.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+        </div> : <p>{`You use version ${seen.running}.${seen.day ? ` bookbot last looked on ${dateName(seen.day)}.` : ""}`}</p>}
+      {can ? <React19.Fragment>
+          <div className="bb-row">
+            <button type="button" className="bb-button" aria-disabled={busy} onClick={look}>
+              Look for a new version
+            </button>
+          </div>
+          <p role="status">{said2}</p>
+          <label className="bb-check">
+            <input type="checkbox" checked={daily} disabled={busy} onChange={(e) => turn(e.target.checked)} />
+            <span>Look for a new version once a day</span>
+          </label>
+          <p className="bb-muted">bookbot asks GitHub which versions there are. It sends nothing about you.</p>
+        </React19.Fragment> : null}
+    </div>;
+}
+var updates = panel({
+  title: "Updates",
+  width: "50%",
+  load: ({ settings: settings2 }) => {
+    const daily = !!settings2.prefs?.automation?.update_check;
+    return answered(versionNews, (news) => <Updates key={String(daily)} news={news} daily={daily} />, NOBODY2);
+  }
+});
+var experts = panel({
+  title: "For experts",
+  width: "50%",
+  load: async ({ ledger }) => <div className="bb-stack">
+      <ViewChoices />
+      <div className="bb-row">
+        <span className="bb-grow">Your banks and files have a page of their own.</span>
+        <a className="bb-button" href={dashboardUrl(ledger, "Data & Connections")}>Data & Connections</a>
+      </div>
+    </div>
+});
+var settings_default = {
+  name: "Settings",
+  panels: [names, changes, health, updates, experts]
+};
+
 // src/pages/custom.tsx
 // BOOKBOT-CUSTOM-DASHBOARDS-START
 var CUSTOM_DASHBOARDS_JSON = "[]";
@@ -4426,7 +5593,7 @@ var CUSTOM_DASHBOARDS_JSON = "[]";
 var ROOTS = ["Assets", "Liabilities", "Equity", "Income", "Expenses"];
 var CREDIT_ROOTS = ["Income", "Liabilities", "Equity"];
 var DEBIT_ROOTS = ["Assets", "Expenses"];
-var KINDS = ["kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "top_expenses"];
+var KINDS3 = ["kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "top_expenses"];
 var WINDOWS = ["this_month", "last_month", "ytd", "last_12_months", "all_time"];
 var WIDTHS = { full: "100%", half: "50%", third: "33.33%" };
 var ACCOUNT = /^(Assets|Liabilities|Equity|Income|Expenses)(:[A-Z0-9][A-Za-z0-9-]*)+$/;
@@ -4437,7 +5604,7 @@ var text = (v, most) => typeof v === "string" ? v.slice(0, most) : "";
 var accountOk = (a) => typeof a === "string" && (ROOTS.includes(a) || ACCOUNT.test(a));
 var rootOf = (a) => a.split(":")[0];
 function checkPanel(p) {
-  if (!p || typeof p !== "object" || !KINDS.includes(p.kind)) return null;
+  if (!p || typeof p !== "object" || !KINDS3.includes(p.kind)) return null;
   const accounts2 = Array.isArray(p.accounts) ? p.accounts.filter(accountOk).slice(0, 20) : [];
   if (!accounts2.length || !text(p.title, 80)) return null;
   const roots = accounts2.map(rootOf);
@@ -4734,7 +5901,7 @@ function customPages(taken = []) {
 }
 
 // src/pages/index.tsx
-var starter = [overview_default, money_flow_default, transactions_default, to_sort_default, accounts_default, more_charts_default];
+var starter = [overview_default, money_flow_default, transactions_default, to_sort_default, accounts_default, more_charts_default, connections_default, settings_default];
 var RENAMED = { review: "to-sort", "cash-and-cards": "accounts" };
 function renamedAddress(href) {
   const url = new URL(href, window.location.href);

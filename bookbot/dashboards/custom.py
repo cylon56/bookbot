@@ -91,6 +91,8 @@ TABS = (
     ("to-sort", "To sort", "the lines that wait for a decision, by store, to sort many in one save"),
     ("accounts", "Accounts", "your bank accounts, your cash, your cards and loans, and your net worth"),
     ("more-charts", "More charts", "net worth, spending by category, and income and expenses by month"),
+    ("connections", "Data & Connections", "your banks and files: check them, connect one, add a file"),
+    ("settings", "Settings", "names and groups, recent changes, is everything OK, updates"),
 )
 # Three pages of bookbot 0.6 are parts of More charts now. Their addresses still work: a bookmark, a link in the main
 # file and `view.home` lead to those charts (kit/link.tsx MOVED).
@@ -105,7 +107,8 @@ RENAMED = {"review": "to-sort", "cash-and-cards": "accounts"}
 STARTER = (*TABS, *MOVED)  # Each page and part that has a link of its own in the sidebar of a new book.
 # The starter pages that bookbot 0.6 did not have. A custom page of that time can have one of these ids or names. It
 # still loads, with " (custom)" after its name (free_name), and only a new page like that is refused (_save_plan).
-NEW_STARTER = frozenset({"money-flow", "transactions", "to-sort", "accounts", "more-charts"})
+NEW_STARTER = frozenset({"money-flow", "transactions", "to-sort", "accounts", "more-charts", "connections",
+                         "settings"})
 # A new custom page may not take the id or the name of an address that leads to a page of bookbot.
 RESERVED_IDS = frozenset({p[0] for p in STARTER} | set(RENAMED) | {"data", "custom", "index", "kit"})
 

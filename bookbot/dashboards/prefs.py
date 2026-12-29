@@ -7,7 +7,7 @@
   groups: []            # id, name, color: one of COLORS
   mixed_stores: []      # stores that sell many kinds of things: no automatic suggestion
   cash: {account: Assets:Cash, untracked: Expenses:Cash:Untracked}
-  automation: {morning_check: false, time: "07:00"}
+  automation: {morning_check: false, time: "07:00", update_check: false}
 
 The file is data, never code. A name is one line of visible text, checked as the title of a custom page is, with no
 HTML, no CSS and no color value in it. A color is a name of COLORS: the pages know the value of each name, so that it
@@ -278,8 +278,9 @@ class CashPref(_Part):
 
 
 class Automation(_Part):
-    morning_check: StrictBool = False
+    morning_check: StrictBool = False  # Off until the person turns it on: nothing is fetched with nobody there.
     time: str = "07:00"
+    update_check: StrictBool = False  # Ask once a day whether there is a new version of bookbot.
 
     @field_validator("time", mode="before")
     @classmethod
@@ -565,8 +566,13 @@ def _changes(old: Prefs, new: Prefs, pages: list[custom.CustomPage]) -> list[str
         out.append(f"Cash in your wallet will be in {full_name(new.cash.account)}. Cash that you do not remember will "
                    f"go to {full_name(new.cash.untracked)}.")
     if old.automation != new.automation:
-        out.append(f"The morning bank check will be on, at {new.automation.time}." if new.automation.morning_check else
-                   "The morning bank check will be off.")
+        now, then = old.automation, new.automation
+        if (now.morning_check, now.time) != (then.morning_check, then.time):
+            out.append(f"The morning bank check will be on, at {then.time}." if then.morning_check else
+                       "The morning bank check will be off.")
+        if now.update_check != then.update_check:
+            out.append("bookbot will ask once a day whether there is a new version. It sends nothing about you."
+                       if then.update_check else "bookbot will not look for a new version on its own.")
     return out
 
 

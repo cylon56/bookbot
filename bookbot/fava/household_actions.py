@@ -59,8 +59,9 @@ from pydantic import PrivateAttr
 from bookbot import ops
 from bookbot.config import CONFIG_NAME, load_books, names_of
 from bookbot.dashboards import custom, prefs
-from bookbot.dashboards.custom import PAGE_OPS
+from bookbot.dashboards.custom import PAGE_OPS, ShortForm, plain_yaml
 from bookbot.edit import core
+from bookbot.edit import ops as edit_ops
 from bookbot.edit.core import Ledger
 from bookbot.generated import ignored_folder, replace_bytes, replace_file
 from bookbot.periods.ops import book_of
@@ -135,6 +136,11 @@ NO_CURRENCY = ("Your books do not say which one currency they use (operating_cur
                "here. Nothing was changed.")
 OTHER_CONNECTORS = ("The list of your banks and files (sources.yaml) names a connector that is not of bookbot, so "
                     "this page adds no rule. Add it with the rules.add command.")
+SHORT_FORMS = ("The list of your banks and files (sources.yaml) uses the short forms & and * of YAML. This page does "
+               "not read them, so it adds no rule. Add it with the rules.add command.")
+RULES_SHORT_FORMS = ("The file with the rules for new lines uses the short forms & and * of YAML. This page does not "
+                     "read them, so nothing was changed.")
+RULES_UNREAD = "The file with the rules for new lines could not be read, so nothing was changed."
 ODD_PLACES = ("The settings of the refresh (sources.yaml) name a place for its log or its state that this page may not "
               "write to, so it does not run.")
 CHANGED_WHILE = ("A file of the books changed while the refresh ran, so the refresh saved nothing in the history. That "
@@ -156,8 +162,11 @@ CLAIM_FAILED = {
 EXPLAIN = tuple((re.compile(pattern, re.I | re.S), code, sentence) for pattern, code, sentence in (
     (r"ledger is busy|Try again when it is done|another git program", "busy", ""),
     (r"locked (?:year|month|period)|closed (?:period|year|month)", "closed-period", ""),
-    (r"changed since it was listed|the file changed|changed while it was read", "changed-since-preview",
+    (r"changed since it was listed|the file changed|changed while it was read|not as you saw it|no \w+ with the "
+     r"import_id|earlier plan edited", "changed-since-preview",
      "The books changed after this page was loaded. Load the page again."),
+    (r"the books changed since then", "changed-since-preview",
+     "Something else changed in the books after that, so nothing was taken back."),
     (r"load errors?", "check-failed", "The books have a problem that must be fixed first. Open the help page."),
     (r"has a staged version", "not-allowed", STAGED_DRAFT),
     (r"not committed", "not-allowed", NOT_SAVED_YET),
@@ -166,6 +175,13 @@ EXPLAIN = tuple((re.compile(pattern, re.I | re.S), code, sentence) for pattern, 
     (r"preferences file", "not-allowed", "Your settings file could not be read, so bookbot did not write over it."),
     (r"custom.dashboards|pages file", "not-allowed", "The file of the pages could not be read or changed."),
     (r"add up to|do not balance", "not-allowed", "The parts do not add up to the total."),
+    (r"is an investment|has an exchange rate or a price|more than one currency", "not-allowed", OTHER_MONEY),
+    (r"does not have one bank or card side|nothing would say which side", "not-allowed",
+     "This one is between two of your own accounts, so it cannot change here."),
+    (r"is not a withdrawal", "not-allowed", "This is not cash that you took out of the bank."),
+    (r"the bank wrote no name|when the bank gives no name", "not-allowed",
+     "The bank wrote no name for this one, so bookbot cannot know the next one. Sort such lines one by one."),
+    (r"is not a new category", "not-allowed", "This name cannot be a category. Choose another one."),
     (r"would not change|nothing to change|nothing would change", "not-allowed", "There is nothing to change."),
     (r"would be too big", "not-allowed", "These are more settings than the settings file can hold."),
     (r"does not wait for a decision", "not-allowed", "This line is sorted already. Load the page again."),
@@ -220,6 +236,8 @@ def change_words(subject: str) -> str:
     inner = re.fullmatch(r'Revert "(.*)"', subject, re.S)
     if inner:
         return "Took back: " + change_words(inner.group(1))
+    if subject.startswith("Put it back: "):  # The undo of an undo (bookbot.edit.history, PUT_BACK).
+        return "Put back: " + change_words(subject.removeprefix("Put it back: "))
     for pattern, words in SUBJECTS:
         found = pattern.match(subject)
         if found:
@@ -466,17 +484,19 @@ def _undone(root: Path, files: list[str], shown: Shown) -> list[str]:
 
 
 def _undone_rules(root: Path, file: str, shown: Shown) -> list[str]:
-    """What an undo of HEAD does to a file with the rules for new lines."""
+    """What an undo of HEAD does to a file with the rules for new lines. A file that cannot be read, or that has an
+    anchor or an alias, is not compared."""
+    unknown = ["The rules for new lines go back to how they were before the last change."]
     found: list[dict[str, dict]] = []
     for rev in ("HEAD^", "HEAD"):
         got = core.git(root, "show", f"{rev}:{file}")
         try:
-            data = yaml.safe_load(got.stdout if got.returncode == 0 else "")
+            data = plain_yaml(got.stdout if got.returncode == 0 else "")
             rules = data.get("rules") if isinstance(data, dict) else None
             rules = [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
             found.append({str(r.get("id")): r for r in rules})
-        except (yaml.YAMLError, RecursionError):
-            found.append({})
+        except (yaml.YAMLError, ValueError, RecursionError):
+            return unknown
     old, new = found
     said = []
     for what, rows, others in (("goes away", new, old), ("comes back", old, new)):
@@ -484,7 +504,7 @@ def _undone_rules(root: Path, file: str, shown: Shown) -> list[str]:
             if isinstance(rule.get("payee_exact"), str) and isinstance(rule.get("to"), str):
                 said.append(f'The rule for new lines from "{rule["payee_exact"]}" {what}. It sends them to '
                             f"{shown(rule['to'])}.")
-    return said or ["The rules for new lines go back to how they were before the last change."]
+    return said or unknown
 
 
 def sentences_of(name: str, out: dict, names: dict[str, str], given: dict, currency: str, root: Path) -> list[str]:
@@ -561,7 +581,7 @@ def bank_pipeline(root: Path) -> Pipeline | None:
     if not path.is_file():
         return None
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = plain_yaml(path.read_text(encoding="utf-8")) or {}
         if isinstance(raw, dict) and isinstance(raw.get("steps"), list):
             ids = [s.get("id") for s in raw["steps"] if isinstance(s, dict)]
             banks = [s for s in raw["steps"] if isinstance(s, dict) and s.get("connector") in BANKS]
@@ -583,13 +603,16 @@ def step_digest(pipeline: Pipeline, step: Step) -> str:
 
 def foreign_connector(root: Path) -> bool:
     """True when a step of sources.yaml names a connector that is not of bookbot, or when the steps are no plain list.
-    It reads the file as data: whoever reads the list with load_pipeline looks up each connector, and imports it."""
+    It reads the file as data: whoever reads the list with load_pipeline looks up each connector, and imports it.
+    Refusal for a file with an anchor or an alias: load_pipeline can read it, and this function does not."""
     from bookbot.plugins import builtin_connectors
 
     try:
-        raw = yaml.safe_load((root / SOURCES_NAME).read_text(encoding="utf-8"))
+        raw = plain_yaml((root / SOURCES_NAME).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return False
+    except ShortForm:
+        raise Refusal("not-allowed", SHORT_FORMS) from None
     except (OSError, ValueError, RecursionError, yaml.YAMLError):
         return False  # load_pipeline cannot read it either, so it looks nothing up.
     steps = raw.get("steps") if isinstance(raw, dict) else None
@@ -598,6 +621,19 @@ def foreign_connector(root: Path) -> bool:
     ours = builtin_connectors()
     return not isinstance(steps, list) or any(not isinstance(s, dict) or not (
         s.get("connector") in (None, "") or isinstance(s["connector"], str) and s["connector"] in ours) for s in steps)
+
+
+def plain_rules(paths: Iterable[Path]) -> None:
+    """Refusal when one of these files with rules has an anchor or an alias, or is not YAML. The operations and the
+    connectors read them with a loader that takes aliases, so nothing that uses a rule runs before this."""
+    for path in dict.fromkeys(paths):
+        try:
+            if path.is_file():  # Whoever needs a file that is not there says so.
+                plain_yaml(path.read_text(encoding="utf-8"))
+        except ShortForm:
+            raise Refusal("not-allowed", RULES_SHORT_FORMS) from None
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            raise Refusal("check-failed", RULES_UNREAD) from None
 
 
 def run_bank_step(argv: list[str]) -> int:
@@ -1017,13 +1053,37 @@ class Household:
                     "amount": amount(p), "currency": str(getattr(p.units, "currency", "") or "")}
 
         return {"tx_id": ledger.tx_id(e), "import_id": str(meta.get("import-id") or ""),
-                "bank_payee": str(meta.get("bank-payee") or ""), "date": e.date.isoformat(), "flag": e.flag or "",
+                "bank_payee": str(meta.get("bank-payee") or ""),
+                "bank_text": core.bank_text(e) if core.import_id_of(e) else "",
+                "problem": self._why_not(ledger, e), "date": e.date.isoformat(), "flag": e.flag or "",
                 "payee": e.payee or "", "narration": e.narration or "", "waiting": core.waiting(e),
                 "locked": bool(ledger.locked(e.date)), "hint": str(meta.get("category") or ""),
                 "account": main.account if main is not None else "", "amount": amount(main),
                 "currency": str(getattr(main.units, "currency", "") or "") if main is not None else "",
                 "postings": [named(p) for p in e.postings], "file": ledger.rel(meta.get("filename")),
                 "line": int(meta.get("lineno") or 0)}
+
+    @staticmethod
+    def _why_not(ledger: Ledger, e) -> str:
+        """Why the pages cannot change this entry, in a plain sentence, or "" when they can. plan.apply decides: this
+        only tells the person before they fill in a form."""
+        home = set(ledger.options.get("operating_currency") or [])
+        side = core.own_sides(e.postings)
+        numbers = [getattr(p.units, "number", None) for p in e.postings]
+        if ledger.locked(e.date):
+            return "It is in a month or a year that is closed."
+        if len(home) != 1:
+            return "Your books do not say which one currency they use."
+        if any(p.cost is not None or p.price is not None for p in e.postings):
+            return "It is an investment, or it has an exchange rate."
+        if {getattr(p.units, "currency", None) for p in e.postings} != home:
+            return "It is in another currency than your household."
+        if len(side) != 1:
+            return "It is between two of your own accounts, or it has no bank or card side."
+        paid = numbers[side[0]]
+        if not paid or any(n is None or (n > 0) == (paid > 0) for i, n in enumerate(numbers) if i != side[0]):
+            return "Its parts go both ways: some money went out, and some came in."
+        return ""
 
     def find(self, args: dict[str, str]):
         """(the book, the one entry) of a GET: by import_id, by tx_id, or by file, line and date. The file is compared
@@ -1070,6 +1130,7 @@ class Household:
         accounts = ledger.open_categories()
         names = self._names(ledger)
         return {"ok": True, "categories": prefs.categories_of(accounts, settings), "groups": prefs.groups_of(settings),
+                "names": names,  # Of every account, also a closed one and a bank: the pages show old entries too.
                 "transfers": [{"account": a, "name": names[a]} for a in sorted(ledger.opens)
                               if core.is_transfer_target(a) and not ledger.inactive(a, core.today())]}
 
@@ -1394,8 +1455,13 @@ class Household:
         """Run the operation with the values that only the server sets."""
         self._household_only(name, data)
         # The dry run of a rule looks which step of sources.yaml uses it, and for that it loads each connector there.
-        if (name == "rules.add" or name == "plan.apply" and data.get("rules")) and foreign_connector(self.root):
-            refuse("not-allowed", OTHER_CONNECTORS)
+        if name == "rules.add" or name == "plan.apply" and data.get("rules"):
+            if foreign_connector(self.root):
+                refuse("not-allowed", OTHER_CONNECTORS)
+            plain_rules(self._rule_files())
+        if name == "pages.undo" and "expect" in data:  # changes.undo takes it, and the pages are taken back by it too.
+            self._newest_is(data["expect"])
+            data = {k: v for k, v in data.items() if k != "expect"}
         spec = registry[name]
         fixed = {"root": str(self.root), "book": self.book.id, "commit": True, "trigger": "button", "dry_run": dry_run}
         full = {**data, **{k: v for k, v in fixed.items() if k in spec.input.model_fields}}
@@ -1404,9 +1470,28 @@ class Household:
         except ops.OpError as e:
             raise explain(str(e)) from None
 
+    def _rule_files(self) -> list[Path]:
+        """The files with the rules of this book: the ones of books.yaml, and the one that a new rule goes to."""
+        files = list(self.book.rules_paths)
+        with contextlib.suppress(ops.OpError):  # There is none: the operation says so.
+            files.append(edit_ops.rules_file(self.ledger()))
+        return files
+
+    def _newest_is(self, expect: Any) -> None:
+        """Refusal when the newest commit is not the one that `expect` names, as changes.undo refuses it."""
+        from bookbot.edit.history import check_expect, wanted_commit
+
+        try:
+            check_expect(self.root, wanted_commit(str(expect)), gitfiles.head(self.root))
+        except ops.OpError as e:
+            raise explain(str(e)) from None
+
     @staticmethod
     def _failed(out: dict) -> Refusal:
         """The refusal for a result that is not ok."""
+        refused = [str(r.get("text", "")) for r in out.get("refused") or []]
+        if refused:  # plan.apply says it for each row: no check ran, and the first one is what the person must fix.
+            return explain(refused[0])
         said = " ".join([str(out.get("summary", "")), *map(str, out.get("problems") or [])])
         found = explain(said)
         return found if found.code in ("busy", "check-failed", "closed-period") else Refusal("check-failed")
@@ -1499,7 +1584,9 @@ class Household:
                         raise self._failed(out)
                     if registry is PAGE_OPS and name.startswith("pages."):
                         self.upgrade = custom.Upgrade("none")  # What the start did is no news any more.
-                    return {"ok": True, "written": bool(out.get("written", True)), "sentences": said}
+                    # commit: for `expect` of changes.undo, so that Undo takes back this change and no other.
+                    return {"ok": True, "written": bool(out.get("written", True)), "sentences": said,
+                            "commit": str(out.get("committed") or "")}
         except LedgerBusy:
             raise Refusal("busy") from None
         finally:
@@ -1758,6 +1845,8 @@ class Household:
         with ledger_lock(self.root, purpose="the household pages"):
             pipeline, step = self._bank(step_id)
             self._refresh_ready(pipeline)
+            if isinstance(step.options.get("rules"), str):
+                plain_rules([self.root / step.options["rules"]])
             seen = {"step": step_digest(pipeline, step)}
             if not getattr(load_connector(step.connector, self.root), "offline", False):
                 return digest_of(seen), ["bookbot will ask your bank for new lines and add them to the books."]

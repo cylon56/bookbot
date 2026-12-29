@@ -28,7 +28,12 @@ const useEffect = (fn, deps) => {
   const old = inst.effectDeps[i];
   if (deps && old && same(deps, old)) return;
   inst.effectDeps[i] = deps;
-  inst.effects.push(fn);
+  // As React does: what the effect of before gave back runs first (it stops a subscription or a late answer).
+  inst.effects.push(() => {
+    const clean = (inst.cleanups ??= {});
+    if (typeof clean[i] === "function") clean[i]();
+    return (clean[i] = fn());
+  });
 };
 const useMemo = (fn, deps) => {
   const [inst, i] = slot();

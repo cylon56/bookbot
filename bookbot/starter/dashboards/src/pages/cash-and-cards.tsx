@@ -1,10 +1,11 @@
 // Cash and cards: the accounts that hold the operating currency only. Cash is an Assets account of that kind, a card
-// or a loan is a Liabilities account of that kind. Accounts with shares, funds or points are on the Net worth page.
+// or a loan is a Liabilities account of that kind. Accounts with shares, funds or points are on the page More charts.
+import React from "react";
 import {
-  ATTENTION, BAD, GOOD, MUTED, NEUTRAL, accountUrl, addMonths, cachedQuery, card, cardRow, colorCell, dateName,
-  dayDiff, emptyChart, emptyTable, linkCell, money, monthChart, monthShort, monthsFrom, signColor, str, table, ym,
+  ATTENTION, BAD, Card, Cards, GOOD, MUTED, NEUTRAL, addMonths, cachedQuery, dateName, dayDiff, emptyChart, emptyTable,
+  money, monthChart, monthShort, monthsFrom, panel, plural, signColor, str, table, ym,
 } from "@kit";
-import { ASSETS, LIABILITIES, accountBalances, cashLike, thisMonth } from "./data";
+import { ASSETS, LIABILITIES, accountBalances, cashLike, openAccount, thisMonth } from "./data";
 
 // The cash and the card accounts now: { cash: [...], cards: [...] }. An account with no balance is left out.
 async function cashAndCards(ledger) {
@@ -17,57 +18,61 @@ async function cashAndCards(ledger) {
 
 const sum = (list) => list.reduce((s, a) => s + a.value, 0);
 
-const cards = {
+const cards = panel({
   title: "Cash and cards today",
-  kind: "html",
-  height: "auto",
-  width: "100%",
-  spec: async ({ ledger }) => {
+  load: async ({ ledger }) => {
     const m = money(ledger.ccy);
     const { cash, cards: owed } = await cashAndCards(ledger);
     const left = sum(cash) + sum(owed);
-    return cardRow(
-      card({ label: "Cash", value: m.short(sum(cash)), color: GOOD, note: `${cash.length} account${cash.length === 1 ? "" : "s"} in ${ledger.ccy}` }),
-      card({ label: "Owed on cards and loans", value: m.short(-sum(owed)), color: owed.length ? BAD : MUTED, note: `${owed.length} account${owed.length === 1 ? "" : "s"}` }),
-      card({ label: "Cash less what you owe", value: m.short(left), color: signColor(left), note: "What is left if you paid all of it today" }),
+    return (
+      <Cards>
+        <Card label="Cash" value={m.short(sum(cash))} color={GOOD}
+            note={`${plural(cash.length, "account")} in ${ledger.ccy}`} />
+        <Card label="Owed on cards and loans" value={m.short(-sum(owed))} color={owed.length ? BAD : MUTED}
+            note={plural(owed.length, "account")} />
+        <Card label="Cash less what you owe" value={m.short(left)} color={signColor(left)}
+            note="What is left if you paid all of it today" />
+      </Cards>
     );
   },
-};
+});
 
 // A table of accounts. sign: 1 for cash, -1 for cards (a debt shows as a positive amount owed).
-function accountTable(ledger, list, sign, header, none) {
+function accountTable(ledger, settings, list, sign, header, none) {
   const m = money(ledger.ccy);
   if (!list.length) return emptyTable(none);
+  const old = (day) => !!day && dayDiff(day, ledger.dateLast) > 45;
   return table([
-    { field: "account", headerName: "Account", flex: 2, minWidth: 200, renderCell: linkCell((r) => accountUrl(ledger, r.account)) },
-    { field: "value", headerName: header, flex: 1, minWidth: 110, align: "right", headerAlign: "right", valueFormatter: (v) => m.full(sign * v) },
-    { field: "last", headerName: "Last entry", flex: 1, minWidth: 120, valueFormatter: (v) => (v ? dateName(v) : ""),
-      renderCell: colorCell((r) => (r.last && dayDiff(r.last, ledger.dateLast) > 45 ? ATTENTION : "")) },
-  ], list.map((a) => ({ account: a.account, value: a.value, last: a.last })));
+    { field: "account", headerName: "Account", minWidth: 160, valueFormatter: (v) => settings.name(v) },
+    { field: "value", headerName: header, align: "right", valueFormatter: (v) => m.full(sign * v) },
+    { field: "last", headerName: "Last entry", minWidth: 120,
+        valueFormatter: (v) => (v ? `${dateName(v)}${old(v) ? " (old)" : ""}` : ""),
+      color: (r) => (old(r.last) ? ATTENTION : "") },
+  ], list.map((a) => ({ account: a.account, value: a.value, last: a.last })),
+               { open: (r) => () => openAccount(r.account, settings.name(r.account)) });
 }
 
-const cashTable = {
+const cashTable = panel({
   title: "Cash accounts",
   kind: "table",
-  height: "auto",
   width: "50%",
-  spec: async ({ ledger }) => accountTable(ledger, (await cashAndCards(ledger)).cash, 1, "Balance", `No ${ledger.ccy} account with a balance yet.`),
-};
+  load: async ({ ledger, settings }) => accountTable(ledger, settings, (await cashAndCards(ledger)).cash, 1, "Balance",
+                                                     `No ${ledger.ccy} account with a balance yet.`),
+});
 
-const cardTable = {
+const cardTable = panel({
   title: "Cards and loans",
   kind: "table",
-  height: "auto",
   width: "50%",
-  spec: async ({ ledger }) => accountTable(ledger, (await cashAndCards(ledger)).cards, -1, "Owed", "Nothing owed."),
-};
+  load: async ({ ledger, settings }) => accountTable(ledger, settings, (await cashAndCards(ledger)).cards, -1, "Owed",
+                                                     "Nothing owed."),
+});
 
-const trend = {
+const trend = panel({
   title: "Cash and what you owe, last 12 months",
-  kind: "echarts",
-  width: "100%",
-  height: "320px",
-  spec: async ({ ledger }) => {
+  kind: "chart",
+  height: "340px",
+  load: async ({ ledger }) => {
     const m = money(ledger.ccy);
     const now = thisMonth(ledger);
     const { cash, cards: owed } = await cashAndCards(ledger);
@@ -105,7 +110,7 @@ const trend = {
       extra: { color: [GOOD, BAD, NEUTRAL] },
     });
   },
-};
+});
 
 export default {
   name: "Cash and cards",

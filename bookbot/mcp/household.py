@@ -15,9 +15,9 @@ is: the tool is blocked, in every permission mode. So the lock is made of denies
           message or a notification, or make a worktree (DENY). The deny rules that were there stay.
   allow   the bookbot tools that only read (READ_TOOLS), for the server `books` (.mcp.json) and `bookbot` (the local
           scope and Claude Desktop): Claude Code does not ask before each of these.
-The write tools of bookbot (review_decide, tx_edit, tx_add, accounts_add, rules_add, changes_undo, pipeline_execute,
-dashboards_save, mapping_set, ...) are not in the allow list: each one still runs its dry run and asks you to type
-its word.
+The write tools of bookbot (review_decide, tx_edit, tx_add, plan_apply, cash_add, accounts_add, rules_add,
+changes_undo, pipeline_execute, dashboards_save, mapping_set, ...) are not in the allow list: each one still runs its
+dry run and asks you to type its word.
 
 What it does not cover: Claude Code's own read tools (Read, Grep, Glob) still work, and so does any other MCP server
 or connector that you turned on (this file does not name them). It locks the Claude Code sessions of this folder; it

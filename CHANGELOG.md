@@ -3,6 +3,83 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## Unreleased
+
+A household can now do its everyday bookkeeping in the browser: see where the money went, open any transaction, sort,
+rename or split it, and take the change back with one click. Fava itself stays read-only, and the pages save only
+through bookbot, on this computer. No new dependency. The lock digests, the month digests of the snapshot, the
+`REFRESH RESULT:` line and the run log text did not change, and neither did the import-id of any line: a file that 0.6.1
+imported adds no line.
+
+Changes that a repo must act on:
+
+- **The starter pages are other ones now.** Overview, Money flow, Transactions, Review, Cash and cards, More charts.
+  Net worth, Spending and Income and expenses are parts of More charts, and their old addresses lead there.
+  `bookbot fava --household` (or `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody
+  edited, in one commit, with your custom pages. It leaves a file that you edited: docs/dashboards.md says how to
+  refresh it.
+- **A new custom page may not be called "Money flow", "Transactions" or "More charts".** One that you have already
+  still works, with " (custom)" after its name.
+- **A book of an older bookbot lacks the first page and the sidebar links of Fava.** `bookbot doctor` gives the lines
+  to add to the main file of a household book.
+- **`bookbot fava --read-only` serves another program in front of Fava.** It answers GET only, and not for the editor,
+  the import page or the text of the source files.
+- **`plan` and `cash` are namespaces of bookbot now.** A plugin of either name does not load.
+- **New confirm words, `APPLY` and `CASH`, for the new write tools `plan_apply` and `cash_add`.** A host whose MCP
+  server keeps a hand-written `TOOL_KINDS` table adds both as `confirm`.
+
+The pages in the browser:
+
+- `bookbot open` opens your books in the browser, and starts them in the background when they do not run.
+  `bookbot fava --household` is the same server in a terminal, and `--strict-port` makes a port that is taken an error.
+- **Overview** says what came in, what went out, what is left and what waits. **Money flow** shows a month or a year
+  as one picture, and as a list with the same numbers to the cent. **Transactions** has a search and filters that a
+  bookmark keeps. A press on a card, a bar or a row opens the transactions behind it.
+- The dialog of a transaction shows what the bank wrote, and changes the name, the category or the parts of a split
+  bill. It suggests the category that you gave the store before, and says why. It can make a rule for the store, for
+  any card or for one. A preview in plain sentences comes before each save, and Undo after it.
+- `dashboard-prefs.yaml` holds the names, groups and colors of the pages, the first page, and whether taxes count as
+  spending: one setting for every page, and each total says which way it counts. `init --household` writes one.
+- The simple view hides the accounting menu of Fava. "Show accounting menu (experts)" on Overview brings it back.
+- Text has at least 15px, what you press at least 44px, and the colors meet WCAG 2.2 AA in the light and the dark
+  mode.
+- `http://127.0.0.1:5077/_bookbot/help` opens also when the pages, the settings or the books are broken. It undoes the
+  last change and puts the standard pages back.
+
+Commands and tools:
+
+- `plan.apply` (MCP `plan_apply`, word APPLY) makes many changes in one write and one commit: new categories, edits,
+  splits, cash and rules. All of them or none. It has no `commit`: a real run always commits. Each edit says in `was`
+  the date and the amount that you saw. At most 200 rows, and 15 on MCP.
+- `cash.add` (MCP `cash_add`, word CASH) books cash that you spent, says what became of a withdrawal, and sets the
+  wallet to the cash that you counted. It warns when the same money would count twice.
+- `review.list` and `tx.find` give the `import_id` and what the bank wrote (`bank_payee`), and `review.list` has pages
+  (`offset`). `review.decide` and `tx.edit` take an `import_id`, and `was`. A new name keeps the text of the bank, and
+  a rule from a line that you renamed matches that text.
+- `rules.add` takes `accounts`, so a store can have one rule for each card. `changes.undo` takes `expect`, the commit
+  that you mean, and an undo of an undo is called "Put it back".
+- `--json-file PATH` and `--json -` give the input of an operation, as UTF-8. On a terminal, an operation without
+  `--json` prints plain sentences.
+
+Fixed:
+
+- SimpleFIN: a request names bookbot (`User-Agent`), so fewer sites block it. When a site blocks it, the message says
+  so, and that the token is probably still good. Before, every refusal read as a stolen token.
+- The number of waiting lines was never more than 50. `mapping.set` refused a valid list of accounts to ignore when it
+  was not sorted.
+- With no Git, bookbot says that Git is missing, and how to get it, not that the folder is no git repo. On Windows it
+  also finds Git where its installer puts it, and a background run opens no console window.
+
+Security:
+
+- The household pages: only 127.0.0.1, the exact address, a session of this server, a value that another site cannot
+  read, a fixed list of actions, and a save of exactly what the preview showed. No page reaches a lock, a snapshot, a
+  task, a plugin or `books.yaml`. SECURITY.md says what this protects, and what it does not.
+- No name of a store, a category, an account or a bank is ever markup or a style in the pages. The server reads
+  `sources.yaml`, the rules and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file cannot stand for
+  a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the file, and show no
+  custom page.
+
 ## 0.6.1 (2026-12-17)
 
 0.6.1 makes the household kit of 0.6.0 ready to show to a person who has never used a terminal. An import, a rule, an

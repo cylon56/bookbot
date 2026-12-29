@@ -1,10 +1,12 @@
-// Income and expenses: by month, the savings rate, and where the income comes from.
-// Expenses here are all of Expenses, taxes too. Saved = income less expenses.
+// The charts of income and expenses, a part of the page More charts: by month, the savings rate, and where the income
+// comes from. The setting about taxes decides if expenses include them. Saved is always income less all expenses.
+import React from "react";
 import {
-  BAD, GOOD, MUTED, NEUTRAL, PALETTE, addMonths, card, cardRow, colorCell, emptyChart, emptyTable, money, monthName,
-  monthShort, monthsFrom, noRoot, pct, plural, signColor, table,
+  AXIS, BAD, Card, Cards, GOOD, MUTED, NEUTRAL, PALETTE, SPLIT_LINE, addMonths, emptyChart, emptyTable, money,
+      monthName,
+  monthShort, monthsFrom, panel, pct, plural, signColor, table,
 } from "@kit";
-import { INCOME, flowRows, monthTotals, thisMonth } from "./data";
+import { INCOME, flowRows, monthTotals, taxWords, thisMonth } from "./data";
 
 // The months of the book up to this month, the last `count` of them.
 function recentMonths(ledger, rows, count) {
@@ -13,66 +15,69 @@ function recentMonths(ledger, rows, count) {
   return monthsFrom(addMonths(now, -(count - 1)), now).filter((x) => x >= first);
 }
 
-const cards = {
+const cards = panel({
   title: "The last 12 months",
-  kind: "html",
-  height: "auto",
-  width: "100%",
-  spec: async ({ ledger }) => {
+  load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
     const months = recentMonths(ledger, rows, 12);
-    const t = monthTotals(rows, months);
-    const income = months.reduce((s, x) => s + t[x].income, 0);
-    const expenses = months.reduce((s, x) => s + t[x].expenses, 0);
-    const saved = income - expenses;
+    const t = monthTotals(rows, months, settings.taxes);
+    const sum = (key) => months.reduce((s, x) => s + t[x][key], 0);
+    const income = sum("income");
+    const saved = income - sum("expenses");
     const span = months.length ? `${monthShort(months[0])} to ${monthShort(months[months.length - 1])}` : "No months yet";
-    return cardRow(
-      card({ label: "Income", value: m.short(income), color: GOOD, note: span }),
-      card({ label: "Expenses", value: m.short(expenses), color: BAD, note: "Taxes included" }),
-      card({ label: "Saved", value: m.short(saved), color: signColor(saved), note: `${plural(months.length, "month")}` }),
-      card({ label: "Savings rate", value: income > 0 ? pct(saved / income) : "–", color: income > 0 ? signColor(saved) : MUTED, note: "Saved as a share of income" }),
+    return (
+      <Cards>
+        <Card label="Income" value={m.short(income)} color={GOOD} note={span} />
+        <Card label="Expenses" value={m.short(sum("spending"))} color={BAD} note={taxWords(settings.taxes)} />
+        <Card label="Saved" value={m.short(saved)} color={signColor(saved)}
+            note={`${plural(months.length, "month")}, after taxes`} />
+        <Card label="Savings rate" value={income > 0 ? pct(saved / income) : "–"}
+            color={income > 0 ? signColor(saved) : MUTED}
+              note="Saved as a share of income, after taxes" />
+      </Cards>
     );
   },
-};
+});
 
-const chart = {
+const chart = panel({
   title: "Income, expenses and savings rate by month",
-  kind: "echarts",
-  width: "100%",
-  height: "380px",
-  spec: async ({ ledger }) => {
+  kind: "chart",
+  height: "400px",
+  load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
     if (!rows.length) return emptyChart("No income or expenses yet.");
     const months = recentMonths(ledger, rows, 24);
-    const t = monthTotals(rows, months);
+    const t = monthTotals(rows, months, settings.taxes);
     const rate = months.map((x) => (t[x].income > 0 ? Math.round((1000 * (t[x].income - t[x].expenses)) / t[x].income) / 10 : null));
     return {
-      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, textStyle: { color: MUTED } },
-      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      xAxis: { type: "category", data: months.map(monthShort), axisLabel: { color: MUTED } },
+      grid: { left: 8, right: 8, top: 40, bottom: 8, containLabel: true },
+      legend: { top: 0, textStyle: AXIS },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, textStyle: { fontSize: 15 } },
+      xAxis: { type: "category", data: months.map(monthShort), axisLabel: AXIS },
       yAxis: [
-        { type: "value", axisLabel: { color: MUTED, formatter: m.axis }, splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
-        { type: "value", axisLabel: { color: MUTED, formatter: "{value}%" }, splitLine: { show: false } },
+        { type: "value", axisLabel: { ...AXIS, formatter: m.axis }, splitLine: SPLIT_LINE },
+        { type: "value", axisLabel: { ...AXIS, formatter: "{value}%" }, splitLine: { show: false } },
       ],
       series: [
         { name: "Income", type: "bar", data: months.map((x) => t[x].income), itemStyle: { color: GOOD, borderRadius: [3, 3, 0, 0] }, tooltip: { valueFormatter: m.short } },
-        { name: "Expenses", type: "bar", data: months.map((x) => t[x].expenses), itemStyle: { color: BAD, borderRadius: [3, 3, 0, 0] }, tooltip: { valueFormatter: m.short } },
+        { name: `Expenses (${taxWords(settings.taxes).toLowerCase()})`, type: "bar",
+            data: months.map((x) => t[x].spending), itemStyle: { color: BAD, borderRadius: [3, 3, 0, 0] },
+                tooltip: { valueFormatter: m.short } },
         { name: "Savings rate", type: "line", yAxisIndex: 1, data: rate, smooth: 0.2, symbol: "circle", symbolSize: 5, connectNulls: true,
           lineStyle: { width: 2, color: NEUTRAL }, itemStyle: { color: NEUTRAL }, tooltip: { valueFormatter: (v) => (v == null ? "–" : `${v}%`) } },
       ],
     };
   },
-};
+});
 
-const sources = {
+const sources = panel({
   title: "Income by source, last 12 months",
-  kind: "echarts",
+  kind: "chart",
   width: "50%",
   height: "590px",
-  spec: async ({ ledger }) => {
+  load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
     const months = new Set(recentMonths(ledger, rows, 12));
@@ -84,42 +89,41 @@ const sources = {
     if (!list.length) return emptyChart("No income in the last 12 months.");
     const top = list.slice(0, 7);
     const rest = list.slice(7).reduce((s, x) => s + x.value, 0);
-    const data = [...top.map((x, i) => ({ name: noRoot(x.account), value: x.value, itemStyle: { color: PALETTE[i % PALETTE.length] } })),
+    const data = [...top.map((x, i) => ({ name: settings.name(x.account), value: x.value,
+        itemStyle: { color: PALETTE[i % PALETTE.length] } })),
       ...(rest > 0 ? [{ name: "Other", value: rest, itemStyle: { color: MUTED } }] : [])];
     return {
-      tooltip: { trigger: "item", valueFormatter: m.short },
-      legend: { type: "scroll", orient: "vertical", right: 0, top: "middle", textStyle: { color: MUTED }, width: "45%" },
+      tooltip: { trigger: "item", valueFormatter: m.short, textStyle: { fontSize: 15 } },
+      legend: { type: "scroll", orient: "vertical", right: 0, top: "middle", textStyle: AXIS, width: "45%" },
       series: [{ type: "pie", radius: ["45%", "75%"], center: ["28%", "50%"], label: { show: false }, data }],
     };
   },
-};
+});
 
-const byMonth = {
+const byMonth = panel({
   title: "Month by month",
   kind: "table",
-  height: "auto",
   width: "50%",
-  spec: async ({ ledger }) => {
+  load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const rows = await flowRows(ledger);
     const months = recentMonths(ledger, rows, 12).reverse();
     if (!rows.length || !months.length) return emptyTable("No income or expenses yet.");
-    const t = monthTotals(rows, months);
-    const color = colorCell((r, v) => signColor(v));
+    const t = monthTotals(rows, months, settings.taxes);
+    const color = (r, v) => signColor(v);
     return table([
-      { field: "month", headerName: "Month", flex: 1, minWidth: 90, valueFormatter: (v) => monthName(v) },
-      { field: "income", headerName: "Income", flex: 1, minWidth: 90, align: "right", headerAlign: "right", valueFormatter: (v) => m.short(v) },
-      { field: "expenses", headerName: "Expenses", flex: 1, minWidth: 90, align: "right", headerAlign: "right", valueFormatter: (v) => m.short(v) },
-      { field: "saved", headerName: "Saved", flex: 1, minWidth: 90, align: "right", headerAlign: "right", valueFormatter: (v) => m.short(v), renderCell: color },
-      { field: "rate", headerName: "Rate", width: 70, align: "right", headerAlign: "right", valueFormatter: (v) => (v == null ? "–" : pct(v)), renderCell: color },
+      { field: "month", headerName: "Month", valueFormatter: (v) => monthName(v) },
+      { field: "income", headerName: "Income", align: "right", valueFormatter: (v) => m.short(v) },
+      { field: "spending", headerName: `Expenses (${taxWords(settings.taxes).toLowerCase()})`, align: "right",
+          valueFormatter: (v) => m.short(v) },
+      { field: "saved", headerName: "Saved after taxes", align: "right", valueFormatter: (v) => m.short(v), color },
+      { field: "rate", headerName: "Rate", align: "right", valueFormatter: (v) => (v == null ? "–" : pct(v)), color },
     ], months.map((x) => {
-      const { income, expenses } = t[x];
-      return { month: x, income, expenses, saved: income - expenses, rate: income > 0 ? (income - expenses) / income : null };
+      const { income, expenses, spending } = t[x];
+      return { month: x, income, spending, saved: income - expenses, rate: income > 0 ? (income - expenses) / income
+          : null };
     }));
   },
-};
+});
 
-export default {
-  name: "Income and expenses",
-  panels: [cards, chart, sources, byMonth],
-};
+export default [cards, chart, sources, byMonth];

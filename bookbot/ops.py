@@ -304,7 +304,8 @@ COMMANDS = (
             "bookbot mcp setup, bookbot mcp lock-household."),
     ("view", "Write a read-only HTML page of the books and open it: bookbot view [--book ID] [--no-browser]."),
     ("export", "Write a CPA workpaper folder (CSV files, summary.html, manifest.json): bookbot export --out DIR."),
-    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--read-only]."),
+    ("open", "Open your books in the browser, and start them when they do not run: bookbot open [--book ID]."),
+    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--household | --read-only]."),
     ("shortcut", "Write double-click launchers for the books (a dry run first): bookbot shortcut [--no-dry-run]."),
 )
 

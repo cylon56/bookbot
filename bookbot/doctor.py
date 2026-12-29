@@ -16,7 +16,8 @@ OneDrive, Dropbox, Google Drive or iCloud Drive; in WSL not on a Windows drive u
 Linux when the books use keychain: secrets, and the plugins. For git: the books folder is the top of a git repo, the
 name and the email of git are set (it says whether, never what they are), and commits that are signed (the signing can
 ask for a passphrase where nobody sees it). Also fava-dashboards next to Fava, the state of `bookbot mcp
-lock-household`, and prices of a closed period that no snapshot seals.
+lock-household`, prices of a closed period that no snapshot seals, and a household book whose main file does not lead
+Fava to the dashboards (the first page and the links of the sidebar).
 A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
 client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
@@ -433,6 +434,45 @@ def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     return rows, books
 
 
+HOUSEHOLD_SKILL = ".claude/skills/books-household/SKILL.md"  # `bookbot init --household` writes it.
+
+
+def first_page_rows(books) -> list[Row]:
+    """For each household book with the dashboards on: a row when its main file does not name the dashboards as the
+    first page of Fava, or lacks the link of a starter page in the sidebar, with the lines to add. A book of an older
+    bookbot has neither."""
+    from beancount import loader
+    from beancount.core import data
+
+    from bookbot.dashboards import custom, prefs
+    from bookbot.starter import sidebar_links
+
+    rows = []
+    for book in books:
+        if not (Path(books.root) / HOUSEHOLD_SKILL).is_file() and not (
+                book.main_path.parent / prefs.FILE_NAME).is_file():
+            continue
+        try:
+            entries, _, options = loader.load_file(str(book.main_path))
+        except Exception:  # noqa: BLE001  (a book that does not load has its row above)
+            continue
+        found = [(e.type, [str(v.value) for v in e.values or []]) for e in entries if isinstance(e, data.Custom)]
+        if not any(kind == "fava-extension" and values[:1] == ["fava_dashboards"] for kind, values in found):
+            continue
+        year = next((e.date.year for e in entries), 1970)
+        lines = [] if any(kind == "fava-option" and values[:1] == ["default-page"] for kind, values in found) else [
+            f'{year}-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"']
+        there = " ".join(values[1] for kind, values in found if kind == "fava-sidebar-link" and len(values) > 1) + " "
+        links = sidebar_links(str(options.get("title") or ""), year).splitlines()
+        lines += [line for line, page in zip(links, custom.STARTER, strict=True)
+                  if page in custom.TABS and f"dashboard={custom.fava_slug(page[1])} " not in there]
+        if lines:
+            rows.append(Row("first page", "info", f"the main file of the book {book.id} does not lead Fava to all of "
+                            "its dashboards (the first page, and a link in the sidebar for each page)",
+                            "\n".join([f"Add to {book.main}:", *lines])))
+    return rows
+
+
 def unsealed_rows(books) -> list[Row]:
     """A warning for each book with prices in a closed period that the snapshot does not seal: a change of such a price
     changes a closed report, and no check sees it. The snapshot has no file, is older than the lock, or is of bookbot
@@ -728,7 +768,8 @@ def run(root: Path | str | None = None, online: bool = False) -> dict:
     rows += household_row(folder)
     rows += folder_row(folder)
     rows += keychain_row(books)
-    rows += [fava_row(), *dashboards_row(), port_row(root=folder)]
+    rows += [fava_row(), *dashboards_row(), *(first_page_rows(books) if books is not None else []),
+             port_row(root=folder)]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}
 
@@ -741,7 +782,7 @@ def text(out: dict) -> str:
     for r in out["checks"]:
         lines.append(f"{MARK[r['status']]}  {r['check']}: {r['detail']}")
         if r["fix"] and r["status"] != "ok":
-            lines.append(f"      fix: {r['fix']}")
+            lines.append(f"      fix: {r['fix']}".replace("\n", "\n           "))
     bad = [r for r in out["checks"] if r["status"] in ("fail", "warn")]
     lines += ["", "All good." if not bad else
               f"{sum(r['status'] == 'fail' for r in bad)} problem(s) and {sum(r['status'] == 'warn' for r in bad)} "

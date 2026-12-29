@@ -451,6 +451,48 @@ def test_fava_with_no_fava_dashboards_is_a_warning():
     assert doctor.dashboards_row(lambda name: False) == []  # The fava row says it.
 
 
+def test_a_household_book_with_no_first_page_and_no_links_gets_the_lines_to_add(tmp_path):
+    from beancount import loader
+
+    from bookbot.config import load_books
+    from bookbot.dashboards import custom
+
+    root = tmp_path / "home"
+    assert init(root, year=2026, household=True, title='The "Lee" home')["ok"]
+    main = root / "books/personal/main.beancount"
+    whole = main.read_text(encoding="utf-8")
+    assert doctor.first_page_rows(load_books(root)) == []  # A new book has all of them.
+
+    def without(*words):
+        text = "".join(x for x in whole.splitlines(keepends=True) if not any(w in x for w in words))
+        main.write_text(text, encoding="utf-8", newline="\n")
+        return doctor.first_page_rows(load_books(root)), text
+
+    (row,), text = without("fava-option", "fava-sidebar-link")  # The main file of a book of bookbot 0.6.
+    assert row.status == "info" and "first page" in row.detail and "books/personal/main.beancount" in row.fix
+    lines = row.fix.splitlines()[1:]
+    assert len(lines) == 1 + len(custom.TABS) and 'default-page" "extension/FavaDashboards/"' in lines[0]
+    assert [line.split('"')[3] for line in lines[1:]] == [name for _, name, _ in custom.TABS]
+    main.write_text(text + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    assert loader.load_file(str(main))[1] == [] and doctor.first_page_rows(load_books(root)) == []
+    shown = doctor.text({"bookbot_version": "0", "root": "", "checks": [vars(row)]})
+    assert all(f"           {line}" in shown.splitlines() for line in lines)
+
+    (row,), _ = without("Money flow")
+    assert row.fix.count("custom ") == 1 and "?dashboard=money-flow" in row.fix and "/the-lee-home/" in row.fix
+    assert without("fava_dashboards")[0] == []  # The dashboards are off: there is nothing to lead to.
+
+
+def test_a_book_that_is_no_household_gets_no_first_page_row(books):
+    from bookbot.config import load_books
+
+    main = books[0] / "books/personal/main.beancount"
+    text = main.read_text(encoding="utf-8")
+    main.write_text("".join(x for x in text.splitlines(keepends=True) if "fava-option" not in x), encoding="utf-8",
+                    newline="\n")
+    assert doctor.first_page_rows(load_books(books[0])) == [] and "first page" not in by_check(doctor.run(books[0]))
+
+
 # The household lock
 
 

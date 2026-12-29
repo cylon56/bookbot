@@ -1,7 +1,9 @@
 // Queries. fava-dashboards runs each panel on its own, so two panels that need the same rows would each send the same
 // query. cachedQuery keeps the answer for each ledger object and each BQL text: the second panel gets the same
-// promise. A reload of the data gives a new ledger object, so the cache starts empty then. A failed query is not kept.
-// Do not change the rows of a cached answer: copy them first.
+// promise. A failed query is not kept. Do not change the rows of a cached answer: copy them first.
+//
+// The key is the ledger object, and a save gives a new one (freshLedger in store.tsx). So an answer from before a save,
+// also one that is still on its way, is never the answer to a question from after it.
 
 const cache = new WeakMap();
 

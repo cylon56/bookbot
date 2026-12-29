@@ -62,12 +62,18 @@ address that Fava has for your book (its title in lower case, with `-` for each 
 ```beancount
 2026-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"
 2026-01-01 custom "fava-sidebar-link" "Overview" "/home/extension/FavaDashboards/?dashboard=overview"
+2026-01-01 custom "fava-sidebar-link" "Money flow" "/home/extension/FavaDashboards/?dashboard=money-flow"
+2026-01-01 custom "fava-sidebar-link" "Transactions" "/home/extension/FavaDashboards/?dashboard=transactions"
+2026-01-01 custom "fava-sidebar-link" "Review" "/home/extension/FavaDashboards/?dashboard=review"
+2026-01-01 custom "fava-sidebar-link" "Cash and cards" "/home/extension/FavaDashboards/?dashboard=cash-and-cards"
+2026-01-01 custom "fava-sidebar-link" "More charts" "/home/extension/FavaDashboards/?dashboard=more-charts"
 2026-01-01 custom "fava-sidebar-link" "Net worth" "/home/extension/FavaDashboards/?dashboard=net-worth"
 2026-01-01 custom "fava-sidebar-link" "Spending" "/home/extension/FavaDashboards/?dashboard=spending"
 2026-01-01 custom "fava-sidebar-link" "Income, expenses" "/home/extension/FavaDashboards/?dashboard=income-and-expenses"
-2026-01-01 custom "fava-sidebar-link" "Cash and cards" "/home/extension/FavaDashboards/?dashboard=cash-and-cards"
-2026-01-01 custom "fava-sidebar-link" "Review" "/home/extension/FavaDashboards/?dashboard=review"
 ```
+
+The last three lead to the parts of More charts. `bookbot doctor` says when a household book lacks a line for one of
+the six pages, and gives the lines for your book.
 
 Then run `bookbot check.all`. The links do not follow a change of the title in plain `bookbot fava`. With `--household`
 and `--read-only` they do.
@@ -92,9 +98,9 @@ automation: {morning_check: false, time: "07:00"}
 | Key | What it is |
 |---|---|
 | `version` | The version of the form of this file: 1. |
-| `view.home` | The id of the first page: a starter page (`overview`, `net-worth`, `spending`, `income-and-expenses`, `cash-and-cards`, `review`) or a custom page. An id that no page has gives Overview. |
-| `view.simple` | `true`: the pages show the simple view. |
-| `view.spending_includes_taxes` | `true`: taxes count as spending. |
+| `view.home` | The id of the first page: a starter page (`overview`, `money-flow`, `transactions`, `review`, `cash-and-cards`, `more-charts`), a part of More charts (`net-worth`, `spending`, `income-and-expenses`) or a custom page. An id that no page has gives Overview. |
+| `view.simple` | `true`: the pages show the simple view ("The simple view" below). |
+| `view.spending_includes_taxes` | `true`: taxes count as spending, on every page. Each total says "Taxes included" or "Taxes not counted". |
 | `accounts` | For a bank, card or cash `account`: its `name` to show, its `order` (a whole number, 0 first), and `hidden: true` to leave it out. |
 | `categories` | For an Expenses or Income `account`: its `name` to show, and the id of its `group`. |
 | `groups` | An `id` (lowercase letters, digits and `-`), a `name`, and a `color`: `blue`, `orange`, `green`, `red`, `teal`, `yellow`, `purple`, `pink`, `brown` or `gray`. |
@@ -117,26 +123,81 @@ automation: {morning_check: false, time: "07:00"}
 
 | Page | What it shows |
 |---|---|
-| Overview | Net worth now and its change in 12 months. Spending this month against the average of the 12 months before. Income this month. The savings rate of the last 12 months. The count of lines that wait for a decision. The date of the newest entry. Net worth by month, income and expenses by month, spending this month by category, and the largest expenses of the month. |
-| Net worth | Assets, liabilities and net worth by month (a chart of all the months). Each Assets and Liabilities account now and 12 months ago. |
-| Spending | Spending by category and month for 12 months, this year against the same months of last year, and the largest expenses of the month. |
-| Income and expenses | Income, expenses and the savings rate by month. Income by source. A table of the last 12 months. |
+| Overview | This month: what came in, what went out, what is left, and how many lines wait for you. Each month of the last 12, spending this month by category against a usual month, and the largest expenses. |
+| Money flow | Where the money of a month or a year came from, and where it went, as one picture. "Show as a list" gives the same numbers as a table. |
+| Transactions | All transactions, with a search and filters: category, account, store, days, money in or out, waiting, and split bills. The newest or the largest first. The filters are in the address, so a bookmark and the Back button work. |
+| Review | The lines that wait for a decision: a transaction with the flag `!`, or a line on an `Uncategorized` account. |
 | Cash and cards | The accounts that hold only the operating currency: cash (Assets) and cards and loans (Liabilities), with the date of the last entry of each. Cash and what you owe by month. |
-| Review | The lines that wait for a decision: a transaction with the flag `!`, or a line on `Expenses:Uncategorized` or `Income:Uncategorized`. Each date opens the entry in Fava's journal. The totals of the Uncategorized accounts. |
+| More charts | Net worth: assets, liabilities and net worth by month, and each account now and 12 months ago. Spending: by category and month, this year against the same months of last year, and the largest expenses. Income and expenses: by month, with the savings rate, and income by source. |
+
+A press on a card, a bar, a part of the picture or a row opens a dialog in the page, with the transactions behind the
+number. A press on one of them shows it: the day, the name, the amount, what paid it, what the bank wrote, and the
+category or the parts.
+
+Net worth, Spending and Income and expenses were pages of their own in bookbot 0.6. Their old addresses
+(`?dashboard=net-worth`, `spending`, `income-and-expenses`) lead to their part of More charts.
 
 Each figure follows Fava's filters (time, account, tag). "This month" is the month of the newest entry that the
-filter keeps.
+filter keeps. Money flow and Transactions say it when the address has a time filter.
+
+### Change a transaction in the browser
+
+Open your books with `bookbot open`. Then the dialog of a transaction has fields:
+
+- **Name.** Your own name for the store. What the bank wrote stays with the entry.
+- **Category.** Search, or choose from the groups. When you sorted this store before, the dialog suggests that category
+  and says why ("11 of 12 times"). It suggests nothing for a store of `mixed_stores`. "+ New category" asks for a name
+  and a group, and says when you have nearly the same name already.
+- **Always sort this store.** Off by default. It makes a rule from the text of the bank, for any card or only for this
+  one. It changes no line that is in the books.
+- **Split bill.** Type the amount of each part. The last part that you did not touch takes the rest, and "Fill
+  remaining" gives the rest to the part that you are in. Amounts are positive, also for a refund. You can go on only
+  when "What's left" is 0. The browser keeps the categories of the last split of a store, and never an amount.
+
+"Look it over" shows in plain sentences what will change. "Save" saves exactly that, in one commit. The message after it
+has **Undo**, and then **Put it back**. Undo takes back only that save: when something else changed since, it says so
+and does nothing. The group of a new category is a setting of the pages, so it is saved in a commit of its own, before
+the change of the books. Undo leaves it.
+
+Some entries cannot change here: one in a closed month or year, in another currency, an investment, one between two of
+your own accounts, and one whose parts go both ways. The dialog says why.
+
+With `bookbot fava --read-only`, with plain `bookbot fava`, and when the server is gone, the pages show the same
+numbers and have no button to change anything. Plain `bookbot fava` does not give the pages your settings: they use the
+defaults, with names made of the accounts and the group "Everything else".
+
+### Money flow
+
+- The picture goes from what came in, through your groups, to the categories. A group with one category in it has no
+  part of its own.
+- When more went out than came in, "Beyond money in" is the difference. When less went out, it is "Left over".
+- Lines that wait are "Not sorted yet", whatever category they have for now.
+- A category that got more back than it cost cannot flow backwards. It is money that came in ("Refunds"), and a
+  sentence names it.
+- When taxes do not count as spending, they are still in the picture, as "Taxes (not counted as spending)". What is
+  left is always after taxes.
+- A posting with no price in the operating currency is not in the picture, and a sentence says how many there are.
+- The amounts are whole cents. The cards, the picture, the list and a query of the same days agree to the cent. (With a
+  second currency, each category is rounded to the cent, and the totals are the sum of what you see.)
+
+### The simple view
+
+With `view.simple: true`, the pages hide the accounting parts of Fava while the dashboards are open: the sidebar (with
+the journal, the query page, the editor and the trial balance) and the filter boxes. No page and no dialog then links to
+them. The style hides them and removes nothing. "Show accounting menu (experts)" at the end of Overview turns the simple
+view off.
 
 ## How the numbers are made
 
 - The pages use no account name of their own. They work by the roots `Assets`, `Liabilities`, `Income` and
-  `Expenses`, and by the operating currency of the ledger (the first `option "operating_currency"`). A category is
-  the second part of an account name: `Expenses:Food:Groceries` is in "Food".
-- Spending is all of `Expenses` except taxes (`Expenses:Taxes` and below). The savings rate counts all expenses,
-  taxes too: saved = income less expenses.
+  `Expenses`, and by the operating currency of the ledger (the first `option "operating_currency"`). In a chart by
+  category, a category is the second part of an account name: `Expenses:Food:Groceries` is in "Food". Money flow and
+  Transactions show each account. The names come from `dashboard-prefs.yaml`, else from the account.
+- Spending is all of `Expenses`, with or without taxes (`Expenses:Taxes` and below): `view.spending_includes_taxes`.
+  What is left, what is saved and the savings rate count all expenses, taxes too: saved = income less expenses.
 - Other commodities (shares, funds, crypto, points). A balance is valued in the operating currency at the last
   price on or before the end of each month (a `price` entry, either way round). A commodity with no such price is
-  left out, and the Net worth page names it ("Not counted"). An income or expense line is converted at the price of
+  left out, and More charts names it ("Not counted"). An income or expense line is converted at the price of
   its own date. A line in a commodity with no price is left out.
 - A new book with no transaction yet: each page says so in a calm sentence ("No transactions yet. Import your first
   statement to see your numbers here."). fava-dashboards itself (2.1.0: its `v2_ledger` endpoint) answers such a book
@@ -145,7 +206,7 @@ filter keeps.
   book too: it opens the main page of Fava and says "No transactions yet — import your first statement to see your
   dashboards."
 - A table has one row for each posting. A receipt that is split over two categories is two rows, each with its own
-  amount, and the date of both opens the same entry.
+  amount, and both open the same transaction. (The page Transactions has one row for each transaction.)
 
 ## Custom pages (no code)
 
@@ -197,16 +258,19 @@ pages:
 | `limit` | 1 to 50 | 15 | `top_expenses` |
 | `width` | `full`, `half`, `third` | `half` | all |
 
+The file is plain YAML: one with anchors or aliases (`&` and `*`) is refused as a whole.
+
 Any other key, an account that is not a name, a text with a line break, a control, an invisible or a bidirectional
 character, a text with `<<<` or `>>>` (they mark the preview in the MCP question), or a tag with other characters is
-refused. So is a panel that mixes Income, Liabilities or Equity with Assets or Expenses: they count with opposite signs
-here, so their amounts would add up instead of netting (make two panels, or use the Overview or Net worth page). A page
+refused. So is a panel that mixes Income, Liabilities or Equity with Assets or Expenses: they count with opposite
+signs here, so their amounts would add up instead of netting (make two panels, or use Overview or More charts). A page
 name needs at least one ASCII letter or digit, and two names may not give the same Fava link: fava-dashboards links a
-page by its name with each other character as `-`, a run of `-` as `_`, in lower case (`Trips 2026` and `Trips-2026` are
-the same link, and `Net-worth` is the starter page). `window` is used by `kpi_total`, `category_breakdown` and
-`top_expenses`, `months` and `chart` by `monthly_trend`, `limit` by `top_expenses`: `dashboards.save` warns when a panel
-sets one that its kind does not use. Nothing of the spec becomes code or a query: the queries are fixed texts, and the
-accounts, the payee and the tag filter the rows after the query.
+page by its name with each other character as `-`, a run of `-` as `_`, in lower case (`Trips 2026` and `Trips-2026`
+are the same link, and `More-charts` is the starter page). A page that you made before a starter page got its name
+("Transactions", for example) still works: it has " (custom)" after its name. `window` is used by `kpi_total`,
+`category_breakdown` and `top_expenses`, `months` and `chart` by `monthly_trend`, `limit` by `top_expenses`:
+`dashboards.save` warns when a panel sets one that its kind does not use. Nothing of the spec becomes code or a query:
+the queries are fixed texts, and the accounts, the payee and the tag filter the rows after the query.
 
 The numbers. A panel counts the money that moved during its window (a flow: a change, not an ending balance). A
 posting counts when its account is an account of the panel or below it, in the operating currency (converted at the
@@ -245,7 +309,7 @@ asking you. Two ways to change it:
 
 1. Edit `books/<name>/dashboards.tsx` itself. It is one file for fava-dashboards 2.x: a kit (colors, formats,
    queries) first, then one block for each page, then the list of pages at the end. Fava reads it again when you
-   reload the page. The choices (the roots, the taxes rule, the flag, the Uncategorized accounts) are at the top of
+   reload the page. The choices (the roots, the tax accounts, the flag, the Uncategorized accounts) are at the top of
    the block `// src/pages/data.tsx`. The bundle has no comments: they are in the sources.
 2. Edit the sources and build again. The sources are in bookbot: `bookbot/starter/dashboards/src/` (`kit/` and
    `pages/`). Copy them into your repo, change them, and bundle them into one file. This needs Node and npx:

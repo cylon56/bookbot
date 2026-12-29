@@ -1,8 +1,13 @@
-// The kit of the starter dashboards: colors, formats, dates, queries, links and the pieces of a panel.
-// A page imports it as "@kit" (python -m bookbot.dashboards.build --kit names this folder).
+// The kit of the starter dashboards: colors, formats, dates, queries, addresses, the talk with bookbot, and the pieces
+// of a page. A page imports it as "@kit" (python -m bookbot.dashboards.build --kit names this folder).
 export * from "./theme";
 export * from "./format";
+export * from "./money";
 export * from "./dates";
 export * from "./query";
-export * from "./panel";
 export * from "./link";
+export * from "./store";
+export * from "./simple-view";
+export * from "./dialog";
+export * from "./panel";
+export * from "./tx-modal";

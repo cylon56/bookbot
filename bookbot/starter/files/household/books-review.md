@@ -19,6 +19,10 @@ Follow the skill `books-household`: plain words, bookbot tools only, no commands
    preview in words, then `dry_run: false` with `commit: true`. The owner types DECIDE in the confirmation box.
    A line `Note: ...` in the preview is a warning (for example a paycheck that goes to a spending category): say it, and
    ask before you go on.
+   When a line needs more than a category (a split, a better name, a new category or a rule), use `plan_apply` for the
+   batch: at most 15 rows, each edit with `import_id` (or `tx_id`) and with `was`, the date and the amount that you saw.
+   It has no `commit` (a real run always saves), and the owner types APPLY. Cash from an ATM: `cash_add` with the
+   `import_id` and `settle` says what became of it (the owner types CASH).
 5. After each batch, call `review_list` again before the next batch: a change gives the lines below it a new `tx_id`,
    so the old list no longer fits.
 6. When the owner sorted the same shop the same way before, offer a rule so that bookbot sorts it next time:

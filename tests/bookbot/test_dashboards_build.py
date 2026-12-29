@@ -207,6 +207,59 @@ def test_the_render_check_names_query_rows_that_are_arrays(tmp_path, rows, array
     assert (problems == []) is not arrays
 
 
+ASKS = """import React from "react";
+const Panel = () => {
+  const [said, set] = React.useState("One moment");
+  React.useEffect(() => {
+    fetch("/_bookbot/prefs").then(async (a) => (a.ok ? (await a.json()).name : "nobody")).then(async (name) => {
+      const more = await fetch("/_bookbot/categories");
+      set(more.ok ? `${name} NaN` : name === "nobody" ? "fine" : "NaN NaN"); // The check looks at the last render.
+    });
+    return () => { globalThis.left = true; };
+  }, []);
+  return React.createElement("p", null, said);
+};
+const Again = () => {
+  const [n, set] = React.useState(0);
+  const seen = React.useRef([]);
+  React.useEffect(() => {
+    seen.current.push(`in ${n}`);
+    set(n < 2 ? n + 1 : seen.current.join() === "in 0,out 0,in 1,out 1,in 2" ? 3 : 4);
+    return () => seen.current.push(`out ${n}`);
+  }, [Math.min(n, 2)]);
+  return React.createElement("p", null, n === 4 ? "NaN" : "right");
+};
+export default { dashboards: [{ name: "T", panels: [{ title: "Asks", kind: "react", spec: Panel },
+  { title: "Again", kind: "react", spec: Again }] }] };
+"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("answers, faults", [(None, []), ({"prefs": {"name": "x"}, "categories": {"a": 1}}, ["NaN"])])
+def test_the_render_check_gives_the_answers_of_bookbot_and_waits_for_them(tmp_path, answers, faults):
+    """With no answers, nobody is at /_bookbot/ (plain Fava). A panel that asks two things is drawn with both."""
+    import json
+
+    npx = _npx_or_skip()
+    env = render.render_env(npx)
+    source, given = tmp_path / "dashboards.tsx", tmp_path / "answers.json"
+    source.write_text(ASKS, encoding="utf-8", newline="\n")
+    given.write_text(json.dumps(answers), encoding="utf-8", newline="\n")
+    bundled = render.bundle(npx, env, tmp_path, "asks", source)
+    script = tmp_path / "run.mjs"  # The harness with a Fava that gives the ledger data only.
+    script.write_text("globalThis.fetch = async () => new Response(JSON.stringify({ success: true, data: "
+                      "{ ledgerData: { ccy: 'USD' } } }));\n"
+                      f"process.argv = [process.argv[0], 'x', {str(bundled)!r}, 'http://127.0.0.1:1/x', 'default', '1'"
+                      + (f", {str(given)!r}" if answers else "") + "];\n"
+                      f"await import({(render.NODE_DIR / 'render_run.mjs').as_uri()!r});\n", encoding="utf-8",
+                      newline="\n")
+    done = subprocess.run([render.find_node(npx), str(script)], capture_output=True, text=True, timeout=60, env=env,
+                          check=False, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-2000:]
+    panels = {p["title"]: p for p in json.loads(done.stdout)["dashboards"][0]["panels"]}
+    assert [p["cls"] for p in panels["Asks"]["problems"]] == faults and panels["Again"]["problems"] == []
+
+
 # The stamp in the header
 
 

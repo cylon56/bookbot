@@ -7,7 +7,9 @@
 //     and the Net worth page names it.
 //   income and expenses: each posting is converted at the price of its own date (BQL convert). A posting in a
 //     commodity with no price is left out (for example vacation hours).
-import { amountIn, cachedQuery, monthEnd, monthOf, monthsFrom, once, str, ym } from "@kit";
+import {
+  amountIn, cachedQuery, dateName, monthEnd, monthName, monthOf, monthsFrom, once, openList, str, toCents, ym,
+} from "@kit";
 
 // ---- Choices: change them here ----
 
@@ -16,22 +18,31 @@ export const LIABILITIES = "Liabilities";
 export const INCOME = "Income";
 export const EXPENSES = "Expenses";
 
-// Expenses that count as expenses but not as spending (the Spending page and the spending cards). Taxes are a large
-// part of the expenses of a gross pay, and a person does not choose them month by month.
-export const NOT_SPENDING = "^Expenses:Taxes(:|$)";
+// The accounts of taxes. One setting (view.spending_includes_taxes of dashboard-prefs.yaml) says for every page if
+// they count as spending. Each total says which way it counts (taxWords).
+export const TAXES = "^Expenses:Taxes(:|$)";
 
 // A line waits for a decision when its transaction has the flag "!" or it posts to one of these accounts (a
-// connector posts there when no rule decides the category).
+// connector posts there when no rule decides the category). The same rule as bookbot.bean.is_waiting.
 export const WAITING_FLAG = "!";
-export const UNCATEGORIZED = "^(Expenses|Income):Uncategorized(:|$)";
+export const UNCATEGORIZED = "^((Expenses|Income):Uncategorized(:.*)?|.*:Uncategorized)$";
 
 // How many category series a chart shows. The rest is "Other".
 export const TOP_CATEGORIES = 8;
 
 // ---- Helpers ----
 
-const notSpending = new RegExp(NOT_SPENDING);
-export const isSpending = (account) => account.startsWith(`${EXPENSES}:`) && !notSpending.test(account);
+const taxes = new RegExp(TAXES);
+const uncategorized = new RegExp(UNCATEGORIZED);
+export const isTax = (account) => taxes.test(account);
+export const isUncategorized = (account) => uncategorized.test(account);
+export const isFlow = (account) => account.startsWith(`${INCOME}:`) || account.startsWith(`${EXPENSES}:`);
+
+// True for an account of spending. withTaxes: settings.taxes.
+export const isSpending = (account, withTaxes) => account.startsWith(`${EXPENSES}:`) && (withTaxes || !isTax(account));
+
+// What a total of spending says about taxes.
+export const taxWords = (withTaxes) => (withTaxes ? "Taxes included" : "Taxes not counted");
 
 // The category of an expense or income account: its second part ("Expenses:Food:Groceries" gives "Food").
 export const category = (account) => String(account).split(":")[1] || String(account);
@@ -213,8 +224,9 @@ export const flowRows = once(async (ledger) => {
     .filter((r) => Math.abs(r.value) >= 0.005);
 });
 
-// The totals of each month of a list: { month: { income, expenses, spending } }, all positive when normal.
-export function monthTotals(rows, months) {
+// The totals of each month of a list: { month: { income, expenses, spending } }, all positive when normal. expenses is
+// all that went out, so income less expenses is what is left. spending is without taxes when withTaxes is false.
+export function monthTotals(rows, months, withTaxes) {
   const out = Object.fromEntries(months.map((m) => [m, { income: 0, expenses: 0, spending: 0 }]));
   for (const r of rows) {
     const t = out[r.month];
@@ -222,68 +234,115 @@ export function monthTotals(rows, months) {
     if (r.account.startsWith(`${INCOME}:`)) t.income -= r.value;
     else {
       t.expenses += r.value;
-      if (isSpending(r.account)) t.spending += r.value;
+      if (isSpending(r.account, withTaxes)) t.spending += r.value;
     }
   }
   return out;
 }
 
 // The spending of each category in some months: [{ category, value }], the largest first.
-export function spendingByCategory(rows, months) {
+export function spendingByCategory(rows, months, withTaxes) {
   const keep = new Set(months);
   const sums = new Map();
   for (const r of rows) {
-    if (!keep.has(r.month) || !isSpending(r.account)) continue;
+    if (!keep.has(r.month) || !isSpending(r.account, withTaxes)) continue;
     const c = category(r.account);
     sums.set(c, (sums.get(c) || 0) + r.value);
   }
   return [...sums].map(([category, value]) => ({ category, value })).sort((a, b) => b.value - a.value);
 }
 
+// ---- Transactions ----
+
+// Each transaction from one day to another (no days: all of them), the newest first:
+//   { entry, date, flag, payee, narration, name, file, line, importId, bankText, waiting, split, amount, kind,
+//     postings: [{ account, cents, number, currency }], paid: [accounts], categories: [accounts] }
+// entry is the id that Fava gives it. amount: whole cents in the operating currency, less than 0 for money out. kind:
+// "in", "out", or "moved" for a transfer between two accounts of the household (its amount has no side then).
+// cents is null for a posting with no price in the operating currency.
+export const transactions = once(async (ledger, from = "", to = "") => {
+  const ccy = str(ledger.ccy);
+  const days = [from && `date >= ${from}`, to && `date <= ${to}`].filter(Boolean).join(" AND ");
+  const rows = await cachedQuery(ledger, `SELECT id, date, flag, payee, narration, account, number, currency,
+      number(convert(position, ${ccy}, date)) AS n, currency(convert(position, ${ccy}, date)) AS c,
+      entry_meta('filename') AS file, entry_meta('lineno') AS line, entry_meta('import-id') AS import_id,
+      entry_meta('bank-payee') AS bank_payee, entry_meta('raw-description') AS raw ${days && `WHERE ${days}`}`);
+  const byId = new Map();
+  for (const r of rows) {
+    if (!byId.has(r.id)) byId.set(r.id, { ...r, postings: [] });
+    byId.get(r.id).postings.push({ account: String(r.account), cents: r.c === ledger.ccy ? toCents(r.n) : null,
+                                   number: r.number, currency: r.currency || "" });
+  }
+  const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...byId.values()].map(oneTransaction)
+    .sort((a, b) => order(b.date, a.date) || order(b.file, a.file) || b.line - a.line);
+});
+
+const sumOf = (postings) => postings.reduce((s, p) => s + (p.cents || 0), 0);
+
+function oneTransaction(e) {
+  const flows = e.postings.filter((p) => isFlow(p.account));
+  const sides = e.postings.filter((p) => !isFlow(p.account));
+  const names = (list) => [...new Set(list.map((p) => p.account))];
+  const amount = flows.length ? -sumOf(flows) : sumOf(sides.filter((p) => p.cents < 0));
+  const text = (v) => String(v ?? "");
+  const from = flows.length ? sides : sides.filter((p) => p.cents < 0);
+  const into = flows.length ? flows : sides.filter((p) => !(p.cents < 0));
+  return {
+    entry: e.id, date: text(e.date), flag: text(e.flag), payee: text(e.payee), narration: text(e.narration),
+    name: text(e.payee) || text(e.narration) || "No name", file: text(e.file), line: Number(e.line) || 0,
+    importId: text(e.import_id), bankText: e.import_id ? text(e.bank_payee) || text(e.payee)
+        || text(e.raw || e.narration) : "",
+    waiting: e.flag === WAITING_FLAG || e.postings.some((p) => isUncategorized(p.account)),
+    split: names(into).length > 1, kind: !flows.length ? "moved" : amount < 0 ? "out" : "in", amount,
+    postings: e.postings, paid: names(from), categories: names(into),
+  };
+}
+
+// The transactions with a posting that `wanted` takes, each with `part`: the cents of those postings, less than 0 for
+// money out. A split bill counts here with its part of that category only.
+export function withPart(rows, wanted) {
+  return rows.map((t) => {
+    const found = t.postings.filter((p) => wanted(p, t));
+    return found.length ? { ...t, part: found.every((p) => isFlow(p.account)) ? -sumOf(found) : sumOf(found) } : null;
+  }).filter(Boolean);
+}
+
+// Open the dialog with the transactions of some days that have such a posting.
+export const openPostings = (title, { from = "", to = "" }, wanted, more = {}) =>
+  openList(title, async (ledger) => withPart(await transactions(ledger, from, to), wanted), more);
+
+// Open the dialog with the transactions of one account.
+export const openAccount = (account, name) =>
+  openPostings(name, {}, (p) => p.account === account, { account });
+
+// "2026-11" and "2026" as a period: { id, from, to, name }.
+export function periodOf(id) {
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(id);
+  return { id, from: month ? `${id}-01` : `${id}-01-01`, to: month ? monthEnd(id) : `${id}-12-31`,
+           name: month ? monthName(id) : id };
+}
+
+// The words for the time filter of Fava, when the address has one: the numbers are of those days only.
+export const filterWords = (ledger) =>
+  (ledger.filterFirst && ledger.filterLast ? `Only ${dateName(String(ledger.filterFirst))} to `
+    + `${dateName(String(ledger.filterLast))}, as the address of this page says.` : "");
+
 // The single expense postings of one month, the largest first (spending only). [{ entry, date, payee, narration,
-// account, amount }]: entry is the transaction id. Two postings of one transaction are two rows.
-export const largestExpenses = once(async (ledger, month, limit) => {
-  const ccy = ledger.ccy;
-  const rows = await cachedQuery(ledger, `SELECT id, date, payee, narration, account,
-      number(convert(position, ${str(ccy)}, date)) AS amount
-    WHERE account ~ '^${EXPENSES}:' AND NOT account ~ ${str(NOT_SPENDING)}
-      AND currency(convert(position, ${str(ccy)}, date)) = ${str(ccy)}
-      AND date >= ${month}-01 AND date <= ${monthEnd(month)}
-    ORDER BY amount DESC LIMIT ${Number(limit)}`);
-  return rows.map(({ id, ...r }) => ({ ...r, entry: id, payee: r.payee || "", narration: r.narration || "" }));
+// account, amount, tx }]: tx is the whole transaction. Two postings of one transaction are two rows.
+export const largestExpenses = once(async (ledger, month, limit, withTaxes) => {
+  const { from, to } = periodOf(month);
+  const rows = (await transactions(ledger, from, to)).slice().reverse().flatMap((tx) => tx.postings
+    .filter((p) => p.cents !== null && isSpending(p.account, withTaxes))
+    .map((p) => ({ entry: tx.entry, date: tx.date, payee: tx.payee, narration: tx.narration, account: p.account,
+                   cents: p.cents, amount: p.cents / 100, tx })));
+  return rows.sort((a, b) => b.cents - a.cents).slice(0, limit);
 });
 
 // ---- Lines that wait for a decision ----
 
-// One row for each transaction that waits: [{ entry, date, flag, payee, narration, accounts, categories, amount }].
-// amount: the money in (+) or out (−) of the bank and card side, in the operating currency.
-export const waitingLines = once(async (ledger) => {
-  const ccy = ledger.ccy;
-  const rows = await cachedQuery(ledger, `SELECT id, date, flag, payee, narration, account,
-      number(convert(position, ${str(ccy)}, date)) AS n, currency(convert(position, ${str(ccy)}, date)) AS c
-    WHERE flag = ${str(WAITING_FLAG)} OR id IN (SELECT id WHERE account ~ ${str(UNCATEGORIZED)})
-    ORDER BY date DESC`);
-  const byId = new Map();
-  for (const r of rows) {
-    if (!byId.has(r.id)) {
-      byId.set(r.id, { entry: r.id, date: r.date, flag: r.flag, payee: r.payee || "", narration: r.narration || "",
-                       postings: [] });
-    }
-    byId.get(r.id).postings.push(r);
-  }
-  const isFlow = (a) => a.startsWith(`${INCOME}:`) || a.startsWith(`${EXPENSES}:`);
-  return [...byId.values()].map((e) => {
-    const flows = e.postings.filter((p) => isFlow(p.account));
-    const sides = e.postings.filter((p) => !isFlow(p.account));
-    const inCcy = (list) => list.filter((p) => p.c === ccy).reduce((s, p) => s + p.n, 0);
-    return {
-      entry: e.entry, date: e.date, flag: e.flag, payee: e.payee, narration: e.narration,
-      accounts: [...new Set(sides.map((p) => p.account))].join(", "),
-      categories: [...new Set(flows.map((p) => p.account))].join(", "),
-      amount: flows.length ? -inCcy(flows) : inCcy(sides),
-    };
-  });
-});
+// The transactions that wait, the newest first.
+export const waitingLines = once(async (ledger) => (await transactions(ledger)).filter((t) => t.waiting));
 
 // The totals of the Uncategorized accounts: [{ account, value }] (income negative, as in the ledger).
 export const uncategorizedTotals = once(async (ledger) => {

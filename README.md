@@ -20,8 +20,8 @@ uses is tested in CI on Windows, awaiting real-world hand-testing). WSL is an un
 
 <p align="center"><img src="docs/img/dashboard-overview.png" alt="The Overview dashboard of the demo book in Fava: net worth, this month's spending, income, savings rate, transactions to decide; net worth by month; income and expenses by month; spending by category; the largest expenses" width="880"></p>
 
-The demo book in Fava: two years of invented, fixed transactions. December shows $958 of spending, through the
-newest entry. Is that typical?
+The demo book in Fava (pictures of v0.6.1): two years of invented, fixed transactions. December shows $958 of
+spending, through the newest entry. Is that typical?
 
 <details>
 <summary>How does spending compare with last year?</summary>
@@ -33,7 +33,9 @@ so far is $1,808 below the same months of 2024.
 
 </details>
 
-`bookbot init` adds all six dashboards to each new book ([docs/dashboards.md](docs/dashboards.md)).
+`bookbot init` adds all six pages to each new book: Overview, Money flow, Transactions, Review, Cash and cards, and
+More charts ([docs/dashboards.md](docs/dashboards.md)). With `bookbot open` you can also sort, rename and split
+transactions in the browser: a preview in plain sentences, one click to save, and Undo.
 
 ## Why bookbot
 
@@ -168,7 +170,7 @@ bookbot fava             # Fava on 127.0.0.1, port 5077 or the next free one
 ```
 
 `check.all` prints one JSON line with `"ok": true`. `bookbot fava` opens the **Dashboards** page in your browser.
-Ctrl-C stops Fava.
+Ctrl-C stops Fava. For your own books, `bookbot open` starts the pages that can save, and opens them.
 
 **Try breaking last year.** 2024 is locked. In any text editor, change a payee (a text in quotes) in
 `books/personal/years/2024.beancount`, and save. Then:
@@ -212,9 +214,9 @@ uv run bookbot init .
   Manager, MCP token store and `bookbot mcp client-check`, `connectors.peek`, mappings, custom dashboards,
   `init --demo` and `check.all`; the CSV, OFX and QIF imports, `sources.add`, `bookbot view`, `export`, `shortcut`
   and `lock-household` (and `--unlock`); and a household from `init --household` to a committed import, imported
-  again with no new line. Not run on Windows CI: Fava itself (`bookbot fava` is tested with a stand-in), SimpleFIN,
-  and the build of a dashboard page with Node. Native Windows support stays provisional in v0.6.1, until a person
-  has used it on a physical Windows PC.
+  again with no new line; and the server of the household pages, with a save and its undo. Not run on Windows CI: the
+  SimpleFIN service, and what needs Node (the build of the pages and the tests of their code). Native Windows support
+  stays provisional in v0.6.1, until a person has used it on a physical Windows PC.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 

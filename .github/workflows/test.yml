@@ -71,8 +71,10 @@ jobs:
   # operations, dashboards and mappings, the token store, a stdio MCP round trip (bookbot mcp client-check), the
   # digests and lock vectors, LF and UTF-8 output, the trust of the user profile, git paths, and a Python with no file
   # locks; and what a household uses: bookbot view, export, shortcut and lock-household, the CSV, OFX and QIF imports,
-  # rules, undo, relock and a commit that fails. A test that needs a POSIX tool (sh, sleep) or a symlink privilege
-  # stays out or skips itself, and -rs lists it with its reason.
+  # rules, undo, relock and a commit that fails; and the household pages: many changes in one plan, cash, a missing Git,
+  # the server with its wall, the preferences, the upgrade of the pages, `bookbot open`, and a save over HTTP with its
+  # undo. A test that needs a POSIX tool (sh, sleep) or a symlink privilege stays out or skips itself, and -rs lists it
+  # with its reason.
   # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
   # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
   # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
@@ -154,6 +156,19 @@ jobs:
           tests/bookbot/test_weekly_loop.py
           tests/bookbot/test_inbox_status.py
           tests/bookbot/test_prompt_injection_chain.py
+          tests/bookbot/test_plan_apply.py
+          tests/bookbot/test_cash_add.py
+          tests/bookbot/test_import_id_addressing.py
+          tests/bookbot/test_cli_json_file.py
+          tests/bookbot/test_git_missing.py
+          tests/bookbot/test_household_wsgi.py
+          tests/bookbot/test_household_security.py
+          tests/bookbot/test_dashboard_prefs.py
+          tests/bookbot/test_dashboard_upgrade.py
+          tests/bookbot/test_open.py
+          tests/bookbot/test_integration_v070.py
+          tests/bookbot/test_money_flow.py
+          tests/bookbot/test_split_math.py
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio
       # (the token store with its msvcrt lock, a refused write, a wrong word, the right word, the audit log). The demo
       # is in the user profile: on Windows bookbot trusts a books folder there only. bash: a failed line fails the step.

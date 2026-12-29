@@ -1,8 +1,5 @@
 // Number and text formats. Pure functions.
 
-// Text for html: & < > " are escaped.
-export const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
 // Formats of money in one currency (the operating currency of the ledger). The browser's language sets the look.
 // A currency that Intl does not know (not a three-letter code) is written after the number: "12.50 POINTS".
 const cache = new Map();
@@ -26,7 +23,8 @@ function numberFormat(ccy, digits, compact) {
 const clean = (v) => (v == null || !isFinite(v) || Math.abs(v) < 0.005 ? 0 : v); // No "-$0.00", no NaN.
 
 // money(ccy) gives the formats of one currency:
-//   full(1234.5) "$1,234.50", short(1234.5) "$1,235", axis(123456) "$123K", signed(-12) "−$12" or "+$12".
+//   full(1234.5) "$1,234.50", short(1234.5) "$1,235", axis(123456) "$123K", signed(-12) "−$12" or "+$12",
+//   cents(-1850) "-$18.50" (whole cents), and size(-1850) "$18.50" (with no sign: the words beside it say which way).
 export function money(ccy) {
   const full = numberFormat(ccy, 2, false);
   const short = numberFormat(ccy, 0, false);
@@ -36,6 +34,8 @@ export function money(ccy) {
     full: (v) => full(clean(v)),
     short: (v) => short(clean(v)),
     axis: (v) => axis(clean(v)),
+    cents: (c) => full(clean(c == null ? c : c / 100)),
+    size: (c) => full(clean(c == null ? c : Math.abs(c) / 100)),
     signed: (v) => (Math.abs(clean(v)) < 0.5 ? short(0) : `${v > 0 ? "+" : "−"}${short(Math.abs(v))}`),
   };
 }
@@ -48,6 +48,14 @@ export const leaf = (account) => String(account).split(":").pop();
 
 // An account name without its root: "Expenses:Food:Groceries" gives "Food:Groceries".
 export const noRoot = (account) => String(account).split(":").slice(1).join(":") || String(account);
+
+// The last part of an account in plain words: "Expenses:Home-Supplies" is "Home supplies". The same words as
+// bookbot.dashboards.prefs.plain_name, for a page that cannot ask bookbot for the names.
+export function plainName(account) {
+  const [first, ...rest] = leaf(account).split("-");
+  const word = (w) => (/^[A-Za-z]+$/.test(w) && w !== w.toUpperCase() ? w.toLowerCase() : w);
+  return [first, ...rest.filter(Boolean).map(word)].join(" ");
+}
 
 // The plural of a word for a count: plural(1, "line") "1 line", plural(3, "line") "3 lines".
 export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;

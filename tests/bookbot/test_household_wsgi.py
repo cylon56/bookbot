@@ -2044,3 +2044,269 @@ def test_the_allowlist_is_the_one_of_the_plan():
     assert ALLOWLIST == ("plan.apply", "cash.add", "review.decide", "tx.edit", "tx.add", "accounts.add", "rules.add",
                          "changes.undo", "prefs.save", "pages.reset")
     assert {"prefs.save", "pages.reset"} <= set(custom.PAGE_OPS) and not set(custom.PAGE_OPS) & set(ops._REGISTRY)
+
+
+# YAML with anchors and aliases: a few lines that stand for billions of values
+
+
+def bomb(tail: str) -> str:
+    """Twenty lists of ten times the list before."""
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    lines += [f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 10)}]" for n in range(1, 20)]
+    return "\n".join([*lines, tail]) + "\n"
+
+
+def quick(work):
+    """What the work gives, in less than a second."""
+    start = time.perf_counter()
+    out = work()
+    assert time.perf_counter() - start < 1
+    return out
+
+
+BOMBS = {"steps": bomb("steps: *a19"), "a step": bomb("steps:\n  - {id: x, connector: csv, options: {files: *a19}}"),
+         "the settings": bomb("pipeline: {log: *a19}\nsteps: []"), "a merge": "a: &a {id: x}\nsteps:\n  - {<<: *a}\n",
+         "only an anchor": "steps: &s []\n"}
+
+
+@pytest.mark.parametrize("name", BOMBS)
+def test_the_list_of_the_banks_with_an_alias_is_refused_at_once(web, root, name):
+    path = root / "sources.yaml"
+    path.write_text(BOMBS[name], encoding="utf-8", newline="\n")
+    with pytest.raises(household_actions.Refusal) as banks:
+        quick(lambda: household_actions.bank_pipeline(root))
+    assert (banks.value.code, banks.value.sentence) == ("check-failed", "The list of your banks and files could not be "
+                                                        "read.")
+    with pytest.raises(household_actions.Refusal) as rule:  # load_pipeline can read this file: so it is not asked.
+        quick(lambda: household_actions.foreign_connector(root))
+    assert (rule.value.code, rule.value.sentence) == ("not-allowed", household_actions.SHORT_FORMS)
+    refused(quick(lambda: web.get("/_bookbot/banks")), 422, "check-failed")
+    refused(web.post("jobs/refresh", {"step": "everyday-card"}), 422, "check-failed")
+    before = (root / BOOK / "rules/categorize.yaml").read_bytes()
+    for action, given in (("rules.add", {"payee": "Shop A", "account": "Expenses:Gifts"}),
+                          ("plan.apply", {"rules": [{"payee": "Shop A", "category": "Expenses:Gifts"}]})):
+        got = refused(web.post("preview", {"action": action, "input": given}), 403, "not-allowed")
+        assert got["error"] == household_actions.SHORT_FORMS
+    assert (root / BOOK / "rules/categorize.yaml").read_bytes() == before
+
+
+@pytest.mark.parametrize("when", ["before", "after", "both"])
+@pytest.mark.parametrize("text", [bomb("rules: *a19"), bomb('rules:\n  - {id: r, payee_exact: "Shop", to: *a19}'),
+                                  "rules: [", "rules: 2026-13-45\n"])
+def test_an_undo_of_rules_with_an_alias_says_the_plain_sentence_at_once(root, when, text):
+    rel = f"{BOOK}/rules/categorize.yaml"
+    path = root / rel
+    plain = 'rules:\n  - {id: shop, payee_exact: "Shop A", to: Expenses:Gifts}\n'
+    for number, old in enumerate((when != "after", when != "before")):
+        path.write_text((text if old else plain) + f"# {number}\n", encoding="utf-8", newline="\n")
+        commit_all(root, f"rules {number}")
+    said = quick(lambda: household_actions._undone_rules(root, rel, lambda a: a))
+    assert said == ["The rules for new lines go back to how they were before the last change."]
+
+
+def doubled(tail: str, levels: int = 25) -> str:
+    """Lists of two times the list before: 2 ** 25 values in less than a thousand characters."""
+    lines = [f"a{n}: &a{n} [*a{n - 1}, *a{n - 1}]" for n in range(1, levels)]
+    return "\n".join(["a0: &a0 [x, x]", *lines, tail]) + "\n"
+
+
+A_RULE = {"rules.add": {"payee": "Corner Shop", "account": "Expenses:Groceries"},
+          "plan.apply": {"rules": [{"payee": "Corner Shop", "category": "Expenses:Groceries"}]}}
+RULE_BOMBS = {"an id": doubled("rules:\n  - {id: *a24, payee_exact: SHOP, to: Expenses:Groceries}"),
+              "a target": doubled("rules:\n  - {id: shop, payee_exact: SHOP, to: *a24}"),
+              "all rules": doubled("rules: *a24"), "another key": doubled("rules: []")}
+
+
+@pytest.mark.parametrize("action", A_RULE)
+@pytest.mark.parametrize("name", RULE_BOMBS)
+def test_rules_with_an_alias_are_refused_at_once(web, root, action, name):
+    path = root / BOOK / "rules/categorize.yaml"
+    path.write_text(RULE_BOMBS[name], encoding="utf-8", newline="\n")
+    commit_all(root)
+    web.own("prefs")  # The session, and the ledger of now.
+    head, before, headers = git(root, "rev-parse", "HEAD"), files(root, ".git", ".ingest"), web.headers()
+    got = refused(quick(lambda: web.post("preview", {"action": action, "input": A_RULE[action]}, **headers)), 403,
+                  "not-allowed")
+    assert got["error"] == household_actions.RULES_SHORT_FORMS
+    assert git(root, "rev-parse", "HEAD") == head and files(root, ".git", ".ingest") == before
+
+
+@pytest.mark.parametrize("action", A_RULE)
+def test_each_file_with_rules_is_looked_at_before_a_rule_is_added(root, action):
+    """books.yaml can name more than one file. A new rule goes to the first one, and the others count too."""
+    path = root / "books.yaml"
+    old = path.read_text(encoding="utf-8")
+    first = f"      - {BOOK}/rules/categorize.yaml\n"
+    text = old.replace(first, first + f"      - {BOOK}/rules/more.yaml\n")
+    assert text != old
+    path.write_text(text, encoding="utf-8", newline="\n")
+    more = root / BOOK / "rules/more.yaml"
+    more.write_text("rules: []\n", encoding="utf-8", newline="\n")
+    commit_all(root)
+    config._load.cache_clear()  # A process reads books.yaml one time.
+    web = Browser(root)
+    assert web.preview(action, **A_RULE[action])["sentences"]
+    for broken, status, code, said in (
+            (RULE_BOMBS["an id"], 403, "not-allowed", household_actions.RULES_SHORT_FORMS),
+            ("rules: [", 422, "check-failed", household_actions.RULES_UNREAD),
+            ("rules: " + "[" * 5000, 422, "check-failed", household_actions.RULES_UNREAD)):
+        more.write_text(broken, encoding="utf-8", newline="\n")
+        got = refused(web.post("preview", {"action": action, "input": A_RULE[action]}), status, code)
+        assert got["error"] == said
+
+
+@pytest.mark.parametrize("action", A_RULE)
+def test_rules_that_get_an_alias_after_the_preview_are_not_read_by_the_save(web, root, action):
+    seen = web.preview(action, **A_RULE[action])
+    path = root / BOOK / "rules/categorize.yaml"
+    path.write_text(RULE_BOMBS["an id"], encoding="utf-8", newline="\n")
+    refused(quick(lambda: web.commit(seen["preview_id"])), 403, "not-allowed")
+    assert path.read_text(encoding="utf-8") == RULE_BOMBS["an id"] and not web.app.house.gate.locked()
+
+
+def test_a_refresh_does_not_read_rules_with_an_alias(web, root):
+    path = root / BOOK / "rules/categorize.yaml"
+    path.write_text(RULE_BOMBS["an id"], encoding="utf-8", newline="\n")
+    commit_all(root)
+    got = quick(lambda: web.job(web.post("jobs/refresh", {"step": "everyday-card"}).get_json()["job"]))
+    assert got["state"] == "failed" and household_actions.RULES_SHORT_FORMS in json.dumps(got)
+
+
+PAGE_BOMBS = {"an id": doubled("pages:\n  - {id: *a24, name: Travel, panels: [{kind: kpi_total, title: Trips, "
+                               "accounts: [Expenses]}]}"),
+              "a tag": doubled("pages:\n  - {id: travel, name: Travel, panels: [{kind: kpi_total, title: Trips, "
+                               "accounts: [Expenses], tag: *a24}]}"),
+              "all pages": doubled("pages: *a24")}
+
+
+@pytest.mark.parametrize("name", PAGE_BOMBS)
+def test_custom_pages_with_an_alias_do_not_stop_the_server_and_the_help_page_recovers(web, root, name):
+    path = root / BOOK / custom.FILE_NAME
+    path.write_text(PAGE_BOMBS[name], encoding="utf-8", newline="\n")
+    pages = root / BOOK / "dashboards.tsx"
+    pages.write_text("export default (((", encoding="utf-8", newline="\n")
+    commit_all(root)
+    web.headers()
+    web.own("categories")  # The ledger of now.
+    assert quick(lambda: web.get("/")).status_code == 302
+    assert quick(lambda: web.own("prefs"))["home"]["id"] == "overview"
+    assert 'data-action="pages.reset"' in help_text(web)
+    seen = quick(lambda: web.preview("pages.reset"))
+    assert "The standard pages of bookbot will take the place" in seen["sentences"][0]
+    assert any("your own pages could not be read" in w for w in seen["warnings"])
+    assert web.commit(seen["preview_id"]).status_code == 200
+    assert pages.read_text(encoding="utf-8") == DASHBOARDS.read_text(encoding="utf-8")
+    assert path.read_text(encoding="utf-8") == PAGE_BOMBS[name]
+
+
+def test_plain_rules_and_banks_are_read_as_before(web, root):
+    rel = f"{BOOK}/rules/categorize.yaml"
+    web.do("rules.add", payee="Shop A & B", account="Expenses:Gifts")  # An "&" in a text is no anchor.
+    assert household_actions._undone_rules(root, rel, lambda a: a) == [
+        'The rule for new lines from "Shop A & B" goes away. It sends them to Expenses:Gifts.']
+    assert household_actions.foreign_connector(root) is False
+    assert [b["id"] for b in web.own("banks")["banks"]] == ["everyday-card"]
+    assert household_actions.plain_yaml('a: "*x"\nb: "&y"\n') == {"a": "*x", "b": "&y"}
+
+
+# What the pages of the dashboards need of the server
+
+
+def test_an_entry_says_what_the_bank_wrote_and_why_it_cannot_change(web, root):
+    accounts = root / BOOK / "accounts.beancount"
+    text = accounts.read_text(encoding="utf-8")
+    accounts.write_text(text + "\n2025-01-01 open Assets:Broker\n2025-01-01 open Expenses:Abroad\n", encoding="utf-8",
+                        newline="\n")
+    path = root / YEAR
+    path.write_text(path.read_text(encoding="utf-8") + """
+2026-12-10 * "Corner Shop" "Milk"
+  import-id: "csv:a/1"
+  bank-payee: "CORNER SHOP 0042"
+  Expenses:Groceries  3.50 USD
+  Assets:Bank:Checking
+
+2026-12-10 * "Corner Shop" "By hand"
+  import-id: "csv:a/2"
+  Expenses:Groceries   5.00 USD
+  Expenses:Dining     -1.00 USD
+  Assets:Bank:Checking
+
+2026-12-10 * "Broker" ""
+  import-id: "csv:a/3"
+  Assets:Broker  1 SHARE {10.00 USD}
+  Liabilities:CreditCard  -10.00 USD
+
+2026-12-10 * "Hotel" ""
+  import-id: "csv:a/4"
+  Expenses:Abroad  10.00 EUR
+  Assets:Broker
+
+2026-12-10 * "Move" ""
+  import-id: "csv:a/5"
+  Assets:Bank:Savings  10.00 USD
+  Assets:Bank:Checking
+""", encoding="utf-8", newline="\n")
+    commit_all(root)
+    want = {1: "", 2: "both ways", 3: "investment", 4: "another currency", 5: "two of your own accounts"}
+    for number, words in want.items():
+        got = web.own(f"entry?import_id=csv:a/{number}")["entry"]
+        assert (words in got["problem"]) if words else got["problem"] == "", (number, got["problem"])
+        data = {"edits": [{"import_id": f"csv:a/{number}", "was": {"date": got["date"], "amount": got["amount"]},
+                           "category": "Expenses:Gifts"}]}
+        status = web.post("preview", {"action": "plan.apply", "input": data}).status_code
+        assert status == (200 if number == 1 else 403), number  # plan.apply says the same.
+    got = web.own("entry?import_id=csv:a/1")["entry"]
+    assert got["bank_text"] == "CORNER SHOP 0042" and got["payee"] == "Corner Shop"
+    assert first_line(web)["bank_text"] == ""  # An entry with no import-id did not come from a bank.
+
+
+def test_the_names_are_of_every_account(web, root):
+    path = root / BOOK / prefs.FILE_NAME
+    path.write_text(path.read_text(encoding="utf-8").replace("accounts: []", "accounts:\n- account: "
+                                                             "Assets:Bank:Checking\n  name: Our bank"),
+                    encoding="utf-8", newline="\n")
+    accounts = root / BOOK / "accounts.beancount"
+    text = accounts.read_text(encoding="utf-8")
+    accounts.write_text(text + "\n2025-01-01 open Expenses:Old-Hobby USD\n2025-02-01 close Expenses:Old-Hobby\n",
+                        encoding="utf-8", newline="\n")
+    got = web.own("categories")
+    assert got["names"]["Assets:Bank:Checking"] == "Our bank" and got["names"]["Expenses:Old-Hobby"] == "Old hobby"
+    assert "Expenses:Old-Hobby" not in {c["account"] for c in got["categories"]}
+
+
+def test_undo_of_the_pages_takes_the_commit_that_it_is_for(web, root):
+    page = root / BOOK / "dashboards.tsx"
+    page.write_text(page.read_text(encoding="utf-8") + "// mine\n", encoding="utf-8", newline="\n")
+    commit_all(root)
+    done = web.do("pages.reset")
+    assert git(root, "rev-parse", "HEAD").startswith(done["commit"]) and done["commit"]
+    old = git(root, "rev-parse", "HEAD^").strip()
+    got = refused(web.post("preview", {"action": "changes.undo", "input": {"expect": old}}), 409,
+                  "changed-since-preview")
+    assert "nothing was taken back" in got["error"]
+    refused(web.post("preview", {"action": "changes.undo", "input": {"expect": "no hash"}}), 403, "not-allowed")
+    web.do("changes.undo", expect=done["commit"])
+    assert page.read_text(encoding="utf-8").endswith("// mine\n")
+
+
+def test_a_plan_that_is_refused_says_why_and_not_that_a_check_failed(web, root):
+    item = first_line(web)
+    was = {"date": item["date"], "amount": item["amount"]}
+    edit = {"tx_id": item["tx_id"], "was": was}
+    cent = {"category": "Expenses:Gifts", "amount": "0.01"}
+    for row, code, words in (
+            ({**edit, "splits": [cent, {**cent, "category": "Expenses:Dining"}]}, "not-allowed", "do not add up"),
+            ({**edit, "category": "Expenses:Nothing"}, "not-allowed", "no such category"),
+            ({**edit, "was": {**was, "amount": "1.00"}, "category": "Expenses:Gifts"}, "changed-since-preview",
+             "Load the page again")):
+        answer = web.post("preview", {"action": "plan.apply", "input": {"edits": [row]}})
+        got = refused(answer, answer.status_code, code)
+        assert words in got["error"], got
+    got = web.post("preview", {"action": "plan.apply", "input": {"categories": [{"account": "Assets:Pets"}]}})
+    assert "cannot be a category" in refused(got, 403, "not-allowed")["error"]
+
+
+def test_the_words_of_an_undo_that_is_taken_back():
+    words = household_actions.change_words
+    assert words("Put it back: bookbot plan.apply: changed 1 entry") == "Put back: Saved your changes"
+    assert words('Revert "Put it back: bookbot cash.add: added 1 cash entry"') == "Took back: Put back: Recorded cash"

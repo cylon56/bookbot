@@ -23,7 +23,9 @@ How to talk
 
 How to work
 - Use the bookbot tools for every job: review_list and review_decide (sort waiting transactions), tx_find, tx_edit
-  and tx_add (find, fix, split or add one), accounts_add, rules_add, history_list and changes_undo, dashboards_list
+  and tx_add (find, fix, split or add one), plan_apply (up to 15 such changes in one preview and one save: new
+  categories, edits, splits, cash and rules), cash_add (cash that was spent, what became of a withdrawal, or the cash
+  in the wallet as it was counted), accounts_add, rules_add, history_list and changes_undo, dashboards_list
   and dashboards_save (dashboard pages), mapping_list and mapping_set (which bank account or category goes where),
   connectors_peek and sources_add (add a new bank or card), inbox_status (the last day of each bank in the books,
   the recent months with no transactions, and the files that wait in inbox/).
@@ -86,7 +88,10 @@ def review_waiting() -> str:
             "Then wait for me.\n"
             "4. Save only what I approve, in one batch: review_decide with dry_run true, tell me the preview in plain "
             "words, with each line that starts with Note: (a warning), then dry_run false with commit true. I type the "
-            "word in the confirmation box.\n"
+            "word in the confirmation box. When a line needs more than a category (a split, a better name, a new "
+            "category or a rule), use plan_apply for the whole batch, at most 15 rows: each edit names its line by "
+            "import_id (or tx_id) and says in `was` the date and the amount that you saw. It saves by itself, with no "
+            "commit.\n"
             "5. After each batch, call review_list again before the next batch: a change gives the lines below it a "
             "new tx_id.\n"
             "6. If I sorted the same shop the same way before, offer a rule (rules_add), with a preview first.")
@@ -99,9 +104,11 @@ def edit_transaction(query: str = "") -> str:
             "1. Find it with tx_find. If more than one fits, show a short table and ask which.\n"
             "2. To change its category or note, or to split it, call tx_edit with dry_run true. For a split, the parts "
             "must add up to the total: say the parts and the total first.\n"
-            "3. A cash purchase that is in no statement: tx_add with dry_run true.\n"
-            "4. Tell me the preview in plain words. When I say yes, the same call with dry_run false and commit true. "
-            "I type the word in the confirmation box.\n"
+            "3. A cash purchase that is in no statement: cash_add with dry_run true. It also says what became of cash "
+            "from the bank (settle: wallet, spent or untracked), and sets the wallet to the cash that I counted.\n"
+            "4. Tell me the preview in plain words, with its warnings. When I say yes, the same call with dry_run "
+            "false and commit true. I type the word in the confirmation box. For many changes at once: plan_apply (at "
+            "most 15 rows, each edit with `was`; it saves by itself, with no commit).\n"
             "5. A transaction in a closed month cannot change: say so plainly.")
 
 
@@ -198,9 +205,9 @@ then on.
 **Dry run (preview).** A test run that shows exactly what a change would do and changes nothing. Every change in
 bookbot starts with one.
 
-**Confirmation box.** After a preview, your Claude app shows a box that asks you to type a word, such as DECIDE or
-REFRESH. Only you can type it, and only in that box: never in the chat. Type it only if you asked for the change and
-the preview looks right. Press Escape or Cancel to change nothing.
+**Confirmation box.** After a preview, your Claude app shows a box that asks you to type a word, such as DECIDE,
+APPLY, CASH or REFRESH. Only you can type it, and only in that box: never in the chat. Type it only if you asked for
+the change and the preview looks right. Press Escape or Cancel to change nothing.
 
 **Locked (closed) month or year.** A period you have finished, for example after your tax return. Its transactions
 cannot change, so the numbers you relied on stay the same.
@@ -211,10 +218,11 @@ first, like every change.
 **Import.** Reading a statement file from your bank or card (CSV or OFX) into the books. Put the file in the inbox
 folder of your books; a preview shows the new transactions before anything is saved.
 
-**Dashboards.** Charts of your money in your web browser: net worth, spending by category, income and expenses.
-Open them with a double-click on "My Books (Dashboards)", or with `bookbot fava` in a terminal. They need at least
-one transaction. Claude can build a page of your own (a custom page): you say what to show, it shows a preview of
-the numbers, and nothing is saved until you type DASHBOARD.
+**Dashboards.** Your money in your web browser: what came in, what went out and what is left, where it went, and all
+transactions. Open them with a double-click on "My Books (Dashboards)", or with `bookbot open` in a terminal: there
+you can also sort, split and rename transactions yourself, with a preview and an Undo. They need at least one
+transaction. Claude can build a page of your own (a custom page): you say what to show, it shows a preview of the
+numbers, and nothing is saved until you type DASHBOARD.
 
 **Check.** bookbot checks that the books add up and that no closed month changed. "All checks passed" means they
 are fine.

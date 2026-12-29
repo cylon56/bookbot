@@ -48,7 +48,7 @@ from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import yaml
 from beancount.core import convert, data, position, prices
@@ -83,15 +83,27 @@ KINDS = ("kpi_total", "monthly_trend", "category_breakdown", "yoy_comparison", "
 WINDOWS = ("this_month", "last_month", "ytd", "last_12_months", "all_time")
 MAX_PAGES = 20
 MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-# The pages of the starter dashboards: (id, name, what it shows). A custom page may not take one of their ids or names.
-STARTER = (
-    ("overview", "Overview", "net worth, spending this month, income, savings rate and what waits"),
-    ("net-worth", "Net worth", "assets, liabilities and net worth by month, and each account"),
-    ("spending", "Spending", "spending by category and month, this year against last year, the largest expenses"),
-    ("income-and-expenses", "Income and expenses", "income, expenses and the savings rate by month"),
-    ("cash-and-cards", "Cash and cards", "cash, cards and loans, and the date of the last entry of each"),
+# The pages of the starter dashboards, in the order of the tabs: (id, name, what it shows).
+TABS = (
+    ("overview", "Overview", "what came in, what went out, what is left and what waits, this month"),
+    ("money-flow", "Money flow", "where the money of a month or a year came from, and where it went"),
+    ("transactions", "Transactions", "every transaction, with a search and filters"),
     ("review", "Review", "the lines that wait for a decision"),
+    ("cash-and-cards", "Cash and cards", "cash, cards and loans, and the date of the last entry of each"),
+    ("more-charts", "More charts", "net worth, spending by category, and income and expenses by month"),
 )
+# Three pages of bookbot 0.6 are parts of More charts now. Their addresses still work: a bookmark, a link in the main
+# file and `view.home` lead to those charts (kit/link.tsx MOVED).
+MOVED = (
+    ("net-worth", "Net worth", "a part of More charts: assets, liabilities and net worth by month, and each account"),
+    ("spending", "Spending", "a part of More charts: spending by category and month, and the largest expenses"),
+    ("income-and-expenses", "Income and expenses", "a part of More charts: income, expenses and the savings rate"),
+)
+# Each address that leads to a page of bookbot. A new custom page may not take one of these ids or names.
+STARTER = (*TABS, *MOVED)
+# The starter pages that bookbot 0.6 did not have. A custom page of that time can have one of these ids or names. It
+# still loads, with " (custom)" after its name (free_name), and only a new page like that is refused (_save_plan).
+NEW_STARTER = frozenset({"money-flow", "transactions", "more-charts"})
 RESERVED_IDS = frozenset({p[0] for p in STARTER} | {"data", "custom", "index", "kit"})
 
 
@@ -104,6 +116,16 @@ def fava_slug(name: str) -> str:
 
 
 RESERVED_SLUGS = frozenset(fava_slug(p[1]) for p in STARTER)
+
+
+def free_name(name: str, taken: set[str]) -> str:
+    """The name of a custom page of a file, with " (custom)" after it when its link is taken (kit: customPages)."""
+    out, n = name, 1
+    while fava_slug(out) in taken:
+        out, n = f"{name} (custom{f' {n}' if n > 1 else ''})", n + 1
+    return out
+
+
 KIND_WORDS = {"kpi_total": "a total", "monthly_trend": "a monthly trend", "category_breakdown": "a breakdown by "
               "category", "yoy_comparison": "this year against last year", "top_expenses": "the largest items"}
 HEADER = ("# Custom dashboard pages of this book (bookbot dashboards.save and dashboards.remove write this file).\n"
@@ -122,6 +144,35 @@ def _text(value, what: str, limit: int, required: bool) -> str:
     if any(f in text for f in FENCE):
         raise ValueError(f"the {what} may not hold <<< or >>> (they mark the preview in the confirmation question)")
     return text
+
+
+class ShortForm(yaml.YAMLError):
+    """A YAML text has an anchor (&) or an alias (*)."""
+
+
+class _PlainLoader(yaml.SafeLoader):
+    """The safe loader of YAML that also refuses anchors and aliases. An alias stands for the whole value of its
+    anchor, so a few lines of aliases of aliases are billions of values for whoever goes through them."""
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        if getattr(event, "anchor", None) is not None:  # Of an anchor, and of an alias too.
+            raise ShortForm("it uses the short forms & and * of YAML (anchors and aliases), which bookbot does not "
+                            "read here")
+        return super().compose_node(parent, index)
+
+
+def plain_yaml(text: str) -> Any:
+    """The data of a YAML text with no anchor and no alias. yaml.YAMLError, ValueError or RecursionError for a text
+    that is not usable; ShortForm for an anchor or an alias."""
+    return yaml.load(text, Loader=_PlainLoader)  # noqa: S506  A SafeLoader.
+
+
+def _said(value: Any) -> str:
+    """A wrong value of a spec in an error: the start of a text or a number, and only the type of anything else. The
+    text of a list can be endless."""
+    plain = value is None or isinstance(value, (str, int, float))
+    return repr(str(value)[:60]) if plain else f"a {type(value).__name__}"
 
 
 def q(text: str) -> str:
@@ -169,7 +220,7 @@ class CustomPanel(BaseModel):
     def _tag(cls, v):
         v = "" if v is None else v
         if not isinstance(v, str) or (v and not TAG.fullmatch(v)):
-            raise ValueError(f"a tag is 1 to 40 letters, digits, '_' or '-', with no '#': not {v!r}")
+            raise ValueError(f"a tag is 1 to 40 letters, digits, '_' or '-', with no '#': not {_said(v)}")
         return v
 
     @field_validator("limit", mode="before")
@@ -184,7 +235,7 @@ class CustomPanel(BaseModel):
     def _accounts(cls, v: list[str]) -> list[str]:
         for name in v:
             if not account_ok(name):
-                raise ValueError(f"{str(name)[:80]!r} is not an account: give a root (Assets, Liabilities, Income, "
+                raise ValueError(f"{name[:80]!r} is not an account: give a root (Assets, Liabilities, Income, "
                                  "Expenses, Equity) or a full account name such as Expenses:Travel")
         if len(set(v)) != len(v):
             raise ValueError("an account is in the list twice")
@@ -192,8 +243,8 @@ class CustomPanel(BaseModel):
         if roots & set(CREDIT_ROOTS) and roots & set(DEBIT_ROOTS):
             raise ValueError("a panel cannot mix Income, Liabilities or Equity with Assets or Expenses: they count "
                              "with opposite signs (money earned and money spent are both positive here), so their "
-                             "amounts would add together instead of netting. Make two panels, or use the Overview or "
-                             "Net worth page")
+                             "amounts would add together instead of netting. Make two panels, or use the page "
+                             "Overview or More charts")
         return v
 
     def ignored(self) -> list[str]:
@@ -201,6 +252,10 @@ class CustomPanel(BaseModel):
         fields = type(self).model_fields
         return [k for k, kinds in USED_BY.items() if self.kind not in kinds and k in self.model_fields_set
                 and getattr(self, k) != fields[k].default]
+
+
+TAKEN_ID = "{id!r} is the id of a starter page or a part of the starter dashboards: choose another"
+TAKEN_NAME = "{name!r} reads as the name of a starter page in a Fava link ({slug}): choose another"
 
 
 class CustomPage(BaseModel):
@@ -214,9 +269,9 @@ class CustomPage(BaseModel):
     def _id(cls, v):
         if not isinstance(v, str) or not SLUG.fullmatch(v):
             raise ValueError(f"a page id is 1 to 41 lowercase letters, digits and '-', starting with a letter or a "
-                             f"digit (for example travel-and-subscriptions): not {str(v)[:60]!r}")
-        if v in RESERVED_IDS:
-            raise ValueError(f"{v!r} is the id of a starter page or a part of the starter dashboards: choose another")
+                             f"digit (for example travel-and-subscriptions): not {_said(v)}")
+        if v in RESERVED_IDS - NEW_STARTER:
+            raise ValueError(TAKEN_ID.format(id=v))
         return v
 
     @field_validator("name", mode="before")
@@ -227,8 +282,8 @@ class CustomPage(BaseModel):
         if not re.search(r"[a-z0-9]", slug):
             raise ValueError(f"{name!r} has no ASCII letter or digit: Fava builds the link of a dashboard from the "
                              "ASCII letters and digits of its name. Add some (for example \"Travel 2026\")")
-        if slug in RESERVED_SLUGS:
-            raise ValueError(f"{name!r} reads as the name of a starter page in a Fava link ({slug}): choose another")
+        if slug in RESERVED_SLUGS - NEW_STARTER:
+            raise ValueError(TAKEN_NAME.format(name=name, slug=slug))
         return name
 
 
@@ -247,6 +302,15 @@ class CustomDashboards(BaseModel):
         return self
 
 
+def with_free_names(spec: CustomDashboards) -> CustomDashboards:
+    """The pages of a file as Fava shows them: each with a name that no starter page has (free_name)."""
+    taken = set(RESERVED_SLUGS) | {fava_slug(p.name) for p in spec.pages} - NEW_STARTER
+    if not any(fava_slug(p.name) in RESERVED_SLUGS for p in spec.pages):
+        return spec
+    return CustomDashboards(pages=[p if fava_slug(p.name) not in RESERVED_SLUGS else
+                                   p.model_copy(update={"name": free_name(p.name, taken)}) for p in spec.pages])
+
+
 def errors_of(e: ValidationError) -> str:
     return "; ".join(f"{'.'.join(map(str, err['loc'])) or 'spec'}: {err['msg']}".replace("Value error, ", "")
                      for err in e.errors()[:5])
@@ -255,15 +319,17 @@ def errors_of(e: ValidationError) -> str:
 def parse_spec(text: str, where: str) -> CustomDashboards:
     """The spec of a custom-dashboards.yaml text. OpError that names the file and the problems."""
     try:
-        raw = yaml.safe_load(text) if text.strip() else {}
-    except yaml.YAMLError as e:
+        raw = plain_yaml(text) if text.strip() else {}
+    except ShortForm as e:
+        raise OpError(f"{where} cannot be read: {e}") from None
+    except (yaml.YAMLError, ValueError, RecursionError) as e:
         raise OpError(f"{where} is not valid YAML: {' '.join(str(e).split())[:200]}") from None
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
         raise OpError(f"{where} must be a mapping with a `pages` list")
     try:
-        return CustomDashboards.model_validate(raw)
+        return with_free_names(CustomDashboards.model_validate(raw))
     except ValidationError as e:
         raise OpError(f"{where} is not a valid custom dashboards file: {errors_of(e)}") from None
 
@@ -702,7 +768,13 @@ def _slot_state(path: Path, spec: CustomDashboards) -> tuple[bool, bool, str]:
         current = embedded(core.read_exact(path))
     except NoSlot as e:
         return False, not spec.pages, str(e)
-    return True, current == payload(spec), ""
+    if current != payload(spec):
+        try:  # A page with the name of a new starter page: the browser shows it with the name of the spec.
+            pages = with_free_names(CustomDashboards.model_validate({"pages": json.loads(current)}))
+        except (ValueError, RecursionError):  # A ValidationError is a ValueError.
+            return True, False, ""
+        return True, pages == spec, ""
+    return True, True, ""
 
 
 def refresh_hint(rel_tsx: str) -> str:
@@ -724,7 +796,7 @@ def dashboards_list(inp: ListIn) -> ListOut:
     spec = load_spec(path, ledger.root)
     slot, in_sync, why = _slot_state(tsx, spec)
     rel_tsx, rel = core.rel_path(ledger.root, tsx), core.rel_path(ledger.root, path)
-    pages = [PageInfo(id=i, name=n, kind="starter", description=d) for i, n, d in STARTER]
+    pages = [PageInfo(id=i, name=n, kind="starter", description=d) for i, n, d in TABS]
     pages += [PageInfo(id=p.id, name=p.name, kind="custom", panels=len(p.panels), description=describe(p))
               for p in spec.pages]
     warnings = []
@@ -746,7 +818,7 @@ def dashboards_list(inp: ListIn) -> ListOut:
         for p in spec.pages:
             previews += [f"{q(p.name)}: {evaluate_panel(x, facts).line}" for x in p.panels]
     n = len(spec.pages)
-    summary = (f"{len(STARTER)} starter pages and {n} custom page{'s' if n != 1 else ''} in the book "
+    summary = (f"{len(TABS)} starter pages and {n} custom page{'s' if n != 1 else ''} in the book "
                f"{ledger.book.id}." + (" Fava shows them." if on and tsx.is_file() and (slot and in_sync or not n)
                                        else ""))
     return ListOut(ok=True, book=ledger.book.id, dashboards_file=rel_tsx, custom_file=rel, turned_on=on, slot=slot,
@@ -826,7 +898,7 @@ def _plan(ledger: Ledger, new: CustomDashboards, *, head: str, done: str, previe
 
     def validate() -> list[str]:
         try:
-            back = CustomDashboards.model_validate(yaml.safe_load(text))
+            back = CustomDashboards.model_validate(plain_yaml(text))
         except (yaml.YAMLError, ValidationError, TypeError) as e:
             return [f"the new {rel} does not read back: {' '.join(str(e).split())[:200]}"]
         if back != new:
@@ -856,6 +928,13 @@ def _save_plan(ledger: Ledger, inp: SaveIn) -> Plan:
     path = spec_file(ledger)
     old = load_spec(path, ledger.root)
     before = next((p for p in old.pages if p.id == page.id), None)
+    slug = fava_slug(page.name)
+    if before is None and page.id in NEW_STARTER:
+        raise OpError("the page cannot be saved: " + TAKEN_ID.format(id=page.id))
+    if slug in NEW_STARTER:
+        if before is None or before.name != free_name(page.name, {slug}):
+            raise OpError("the page cannot be saved: " + TAKEN_NAME.format(name=page.name, slug=slug))
+        page = page.model_copy(update={"name": before.name})  # A page from before the starter page had this name.
     pages = [page if p.id == page.id else p for p in old.pages] if before else [*old.pages, page]
     try:
         new = CustomDashboards(pages=pages)
@@ -915,7 +994,8 @@ def dashboards_save(inp: SaveIn) -> dict:
 
     It writes custom-dashboards.yaml and the one custom-page line of dashboards.tsx (never any other line). The dry
     run computes the numbers of each panel in Python and shows them. A page with the id of a custom page replaces
-    it; the ids and names of the starter pages are refused. Every account must be a root or an account name."""
+    it; a new page with the id or the name of a starter page is refused. Every account must be a root or an account
+    name."""
     return core.run_plan(inp, "dashboards.save", lambda ledger: _save_plan(ledger, inp))
 
 

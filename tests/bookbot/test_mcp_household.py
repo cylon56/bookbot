@@ -3,6 +3,7 @@ prompts and glossary, `bookbot mcp lock-household`, and `bookbot mcp token renew
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,21 @@ def test_the_instructions_speak_plain_english_and_name_the_bounded_tools():
     for tool in ("review_list", "review_decide", "tx_find", "tx_edit", "tx_add", "accounts_add", "rules_add",
                  "changes_undo", "history_list"):
         assert tool in INSTRUCTIONS
+
+
+def test_the_guide_and_the_skills_name_the_plan_and_the_cash_tools(home):
+    """And they say what is special about them: plan_apply has no commit and takes `was`, and at most 15 rows."""
+    _, kinds = household_server(home)
+    assert kinds["plan_apply"] == kinds["cash_add"] == "confirm"
+    assert not {"plan_apply", "cash_add"} & set(household.READ_TOOLS)
+    skills = {n: " ".join((home / f".claude/skills/books-{n}/SKILL.md").read_text(encoding="utf-8").split())
+              for n in ("household", "edit", "review")}
+    for text in (INSTRUCTIONS, guide.edit_transaction(), *skills.values()):
+        assert "plan_apply" in text and "cash_add" in text and "15" in text
+    for text in (guide.edit_transaction(), guide.review_waiting(), skills["edit"], skills["review"]):
+        assert "`was`" in text and re.search(r"no `?commit", text)
+    assert "APPLY" in guide.GLOSSARY and "CASH" in guide.GLOSSARY and "bookbot open" in guide.GLOSSARY
+    assert "`plan_apply` takes `commit`; those three commit by themselves" in skills["household"]
 
 
 def test_seven_prompts_and_a_glossary_resource(home):

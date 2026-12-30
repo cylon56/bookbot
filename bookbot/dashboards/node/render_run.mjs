@@ -42,8 +42,16 @@ const answerOf = async (url, init) => {
     const data = own[pathname.slice("/_bookbot/".length)];
     return new Response(JSON.stringify(data ?? { ok: false }), { status: data ? 200 : 404 });
   }
-  const res = await realFetch(url, init);
-  return new Response(await res.arrayBuffer(), { status: res.status, headers: res.headers });
+  // A network error ("fetch failed": Fava closed an idle connection) gets two more tries. A reply with an error does not.
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await realFetch(url, init);
+      return new Response(await res.arrayBuffer(), { status: res.status, headers: res.headers });
+    } catch (e) {
+      if (tries >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
+    }
+  }
 };
 globalThis.fetch = async (url, init = {}) => {
   if (init.method && init.method.toUpperCase() !== "GET") throw new Error(`the render check does not send ${init.method}`);
@@ -63,19 +71,8 @@ const rt = globalThis.__reactRt;
 const HOSTILE = ["<img src=x onerror=1>", `"><script>`];
 
 // ---- The ledger object, as fava-dashboards builds it ----
-// A network error ("fetch failed": Fava closed an idle connection) gets two more tries. A reply with an error does not.
-const getResponse = async (url) => {
-  for (let tries = 0; ; tries++) {
-    try {
-      return await fetch(url);
-    } catch (e) {
-      if (tries >= 2) throw e;
-      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
-    }
-  }
-};
 const getJson = async (url) => {
-  const res = await getResponse(url);
+  const res = await fetch(url);
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.success) throw new Error(`Fava: ${body.error || res.status}`);
   return body.data;

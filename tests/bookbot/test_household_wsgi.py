@@ -47,12 +47,24 @@ def commit_all(root: Path, message: str = "a change") -> None:
     git(root, "commit", "-q", "-m", message)
 
 
-def make_books(folder: Path, demo: bool = True) -> Path:
+def new_books(folder: Path, demo: bool) -> None:
     assert init(folder, household=True, demo=demo, demo_end=END if demo else None, year=None if demo else 2026)["ok"]
     git(folder, "init", "-q")
     for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")):
         git(folder, "config", key, value)
     commit_all(folder, "start")
+
+
+def make_books(folder: Path, demo: bool = True) -> Path:
+    """New books in tmp_path / "home". They are made one time in a run of pytest, next to the folders of the tests, and
+    each test gets a copy of its own: on Windows, init and the start of git again and again take most of the time."""
+    template = folder.parents[1] / f"template-household-{'demo' if demo else 'empty'}"
+    done = template.with_name(f"{template.name}.done")
+    if not done.exists():  # After a template that failed, init refuses its folder: no test gets a half of one.
+        new_books(template, demo)
+        done.touch()
+    shutil.copytree(template, folder, symlinks=True)
+    assert git(folder, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     load_operations(folder)
     return folder
 

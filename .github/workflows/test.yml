@@ -139,8 +139,9 @@ jobs:
       # One process for all of it takes more than an hour, and this job has 30 minutes. So four processes share the
       # tests: each takes one of every four, so that the slow files are in all of them. Most of the time goes into the
       # start of git, thousands of times. The git.exe on the PATH is a small program that starts the real one: here the
-      # real one comes first, and git does not look after each commit if it has to clean up. (The steps below this one
-      # use Git as a household has it.) With -rs the log lists each skip with its reason.
+      # real one comes first, and git does not look after each commit if it has to clean up. And git does not wait for
+      # the disk (core.fsync): on Windows it does that for each object, and here no test needs its files after a power
+      # cut. (The steps below this one use Git as a household has it.) With -rs the log lists each skip with its reason.
       - name: Run the Windows tests (cp1252)
         shell: python
         run: |
@@ -237,14 +238,17 @@ jobs:
               codes[part] = run.wait()
 
           sys.stdout.reconfigure(errors="replace")
-          subprocess.run(["git", "config", "--global", "maintenance.auto", "false"], check=True)
+          settings = {"maintenance.auto": "false", "core.fsync": "none"}
+          for key, value in settings.items():
+              subprocess.run(["git", "config", "--global", key, value], check=True)
           codes = [1] * WORKERS
           threads = [threading.Thread(target=one, args=(part,)) for part in range(WORKERS)]
           for thread in threads:
               thread.start()
           for thread in threads:
               thread.join()
-          subprocess.run(["git", "config", "--global", "--unset", "maintenance.auto"], check=True)
+          for key in settings:
+              subprocess.run(["git", "config", "--global", "--unset", key], check=True)
           print("The exit codes of the four parts:", codes)
           sys.exit(1 if any(codes) else 0)
       # The real Windows path end to end: bookbot init, check.all, and the five promises of the MCP server over stdio

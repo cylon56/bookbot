@@ -1,11 +1,13 @@
 """The jobs of the household server: connect a bank, check it, confirm, a file that was dropped, and what is left when a
 job fails or the server stops. The bank is made up (test_simplefin_connect.Bank), and it counts its requests."""
 
+import copy
 import datetime as dt
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,7 +19,8 @@ import yaml
 
 from bookbot.fava import connections, household_actions, household_jobs
 from bookbot.pipeline import autocheck, runlock
-from bookbot.write.lock import ledger_lock
+from bookbot.testing import no_gpg_env
+from bookbot.write.lock import HELD_ENV, ledger_lock
 
 
 def _load(name: str):
@@ -110,6 +113,56 @@ def home(tmp_path, monkeypatch):
     return Home(bank_of.make_home(tmp_path / "home"), bank, ring)
 
 
+class Kept:
+    """A home as it is now: its files, its bank, its keyring and its answers. `again` makes it in the folder of a test,
+    with a server that starts there. Nothing of one test is in another one."""
+
+    def __init__(self, home: Home, folder: Path) -> None:
+        self.folder = Path(shutil.copytree(home.root, folder, symlinks=True))
+        self.bank, self.ring, self.answers = copy.deepcopy(vars(home.bank)), dict(home.ring), tuple(home.answers)
+
+    def again(self, folder: Path, monkeypatch) -> Home:
+        bank, ring = bank_of.plug_in(monkeypatch)
+        vars(bank).update(copy.deepcopy(self.bank))
+        ring.update(self.ring)
+        shutil.copytree(self.folder, folder, symlinks=True)
+        assert git(folder, "status", "--porcelain") == ""
+        home = Home(folder, bank, ring)
+        home.answers.extend(self.answers)
+        return home
+
+
+def keep_homes(folder: Path) -> dict[str, Kept]:
+    """A home whose bank was connected on the page, and the same one after its first check."""
+    with pytest.MonkeyPatch.context() as patch:
+        for key, value in no_gpg_env().items():
+            patch.setenv(key, value)
+        patch.delenv(HELD_ENV, raising=False)
+        bank, ring = bank_of.plug_in(patch)
+        home = Home(bank_of.make_home(folder / "home"), bank, ring)
+        home.connect()
+        connected = Kept(home, folder / "connected")
+        home.check()
+        return {"connected": connected, "checked": Kept(home, folder / "checked")}
+
+
+@pytest.fixture(scope="module")
+def kept(tmp_path_factory):
+    return keep_homes(tmp_path_factory.mktemp("kept"))
+
+
+@pytest.fixture
+def connected(kept, tmp_path, monkeypatch):
+    """`home` after home.connect(), for a test of what comes later."""
+    return kept["connected"].again(tmp_path / "home", monkeypatch)
+
+
+@pytest.fixture
+def checked(kept, tmp_path, monkeypatch):
+    """`home` after home.connect() and home.check(), for a test of what comes later."""
+    return kept["checked"].again(tmp_path / "home", monkeypatch)
+
+
 # Connect, check, confirm
 
 
@@ -163,9 +216,8 @@ def test_who_does_not_confirm_has_used_one_check_and_at_the_limit_there_is_none(
                                          ("lapsed", "subscription"), ("timeout", "did not answer"),
                                          ("crash", "did not answer"), ("broken", "did not answer"),
                                          ("echo", "not one that bookbot can keep")])
-def test_each_way_to_fail_has_its_words_and_no_secret(home, fails, said):
-    home.connect()
-    home.check()
+def test_each_way_to_fail_has_its_words_and_no_secret(checked, fails, said):
+    home = checked
     before, head = files(home.root, ".git", ".ingest"), git(home.root, "rev-parse", "HEAD")
     home.bank.fails = fails
     got = home.look()
@@ -999,8 +1051,8 @@ def test_the_page_reads_no_connector_that_is_not_of_bookbot_and_no_alias(home, m
 
 @pytest.mark.parametrize("name", [household_jobs.CHECKS, "autocheck.json", "update.json"])
 @pytest.mark.parametrize("text", ["", "[]", "null", "{", '{"app": "bookbot"}', "[" * 100_000, '{"runs": 1}'])
-def test_a_state_file_that_is_damaged_stops_no_page(home, name, text):
-    home.connect()
+def test_a_state_file_that_is_damaged_stops_no_page(connected, name, text):
+    home = connected
     (home.root / ".ingest" / name).write_text(text, encoding="utf-8", newline="\n")
     assert home.get("connections")["ok"] and home.get("banks")["ok"] and home.get("update")["ok"]
 
@@ -1016,17 +1068,15 @@ STEPS = '{"status": "ok", "started": "2026-12-29T01:00:00", "steps": %s}'
     STEPS % '{"id": "bank"}', STEPS % "5", '{"status": 5, "started": 5, "steps": [{"id": "bank"}]}',
     f'{{"status": {DEEP}, "started": {DEEP}, "steps": [{{"id": "bank"}}]}}', "[" * 200_000,
     '{"steps": ' * 200_000, "[]", "5", '"x"', "null", "{", ""])
-def test_a_damaged_status_file_stops_no_page(home, text):
-    home.connect()
-    home.check()
+def test_a_damaged_status_file_stops_no_page(checked, text):
+    home = checked
     (home.root / ".ingest/status.json").write_text(text, encoding="utf-8", newline="\n")
     assert [b["id"] for b in home.get("connections")["banks"]] == ["bank"]
     assert [b["id"] for b in home.get("banks")["banks"]] == ["bank"]
 
 
-def test_a_status_file_that_cannot_be_read_stops_no_page(home):
-    home.connect()
-    home.check()
+def test_a_status_file_that_cannot_be_read_stops_no_page(checked):
+    home = checked
     path = home.root / ".ingest/status.json"
     path.unlink(missing_ok=True)
     path.mkdir()  # On each system, reading it is an error of the system and not of the text.
@@ -1035,9 +1085,8 @@ def test_a_status_file_that_cannot_be_read_stops_no_page(home):
 
 
 @pytest.mark.parametrize("odd", [DEEP, "5", "{}", "null", '"x"', "-7"], ids=lambda x: x[:4])
-def test_a_state_file_with_an_odd_value_in_the_right_form_stops_no_page(home, odd):
-    home.connect()
-    home.check()
+def test_a_state_file_with_an_odd_value_in_the_right_form_stops_no_page(checked, odd):
+    home = checked
     state, day = home.root / ".ingest", TODAY.isoformat()
 
     def rows(name: str, head: dict, *forms: dict) -> list[tuple[str, dict]]:

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -100,9 +101,9 @@ def commit_all(repo: Path, message: str) -> None:
     git(repo, "commit", "-q", "-m", message)
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    root = copy_repo(FIXTURE, tmp_path / "repo")
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    root = copy_repo(FIXTURE, tmp_path_factory.mktemp("template") / "repo")
     ledger = root / "biz/ledger"
     append(ledger / "accounts.beancount", OPENS.replace("open Expenses:Hobbies USD", "open Expenses:Hobbies"))
     append(ledger / "2025.beancount", LINES)
@@ -115,6 +116,14 @@ def repo(tmp_path, monkeypatch):
                        ("core.autocrlf", "false")):
         git(root, "config", key, value)
     commit_all(root, "init")
+    return root
+
+
+@pytest.fixture
+def repo(template, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    shutil.copytree(template, root, symlinks=True)
+    assert git(root, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     monkeypatch.chdir(root)
     monkeypatch.setattr(core, "today", lambda: dt.date.fromisoformat(TODAY))
     catalog.load_operations(root)

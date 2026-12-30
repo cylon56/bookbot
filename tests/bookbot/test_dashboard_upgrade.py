@@ -4,6 +4,7 @@ A file that its owner edited stays, until pages.reset."""
 
 import base64
 import lzma
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -239,17 +240,27 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """A book in git before its first commit: all of it is staged."""
+    root = tmp_path_factory.mktemp("template") / "home"
+    assert init(root, year=2026, household=True)["ok"]
+    git(root, "init", "-q")
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")):
+        git(root, "config", key, value)
+    git(root, "add", "-A")
+    return root
+
+
 @pytest.fixture
-def make(tmp_path):
+def make(template, tmp_path):
     def books(text: str) -> Path:
         """A book in git whose dashboards.tsx has this text."""
         root = tmp_path / "home"
-        assert init(root, year=2026, household=True)["ok"]
+        shutil.copytree(template, root, symlinks=True)
         write(tsx(root), text)
-        git(root, "init", "-q")
-        for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")):
-            git(root, "config", key, value)
         commit_all(root, "start")
+        assert git(root, "status", "--porcelain") == ""
         load_operations(root)
         return root
 

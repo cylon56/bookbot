@@ -113,13 +113,25 @@ def git(root: Path, *args: str) -> str:
                           errors="replace", check=True).stdout
 
 
-def make_home(folder: Path) -> Path:
+def new_home(folder: Path) -> None:
     assert init(folder, household=True, year=dt.date.today().year)["ok"]
     git(folder, "init", "-q")
     for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")):
         git(folder, "config", key, value)
     git(folder, "add", "-A")
     git(folder, "commit", "-q", "-m", "start")
+
+
+def make_home(folder: Path) -> Path:
+    """A new household in tmp_path / "home": a copy of the one that is made one time in a run of pytest, as in
+    test_household_wsgi.make_books."""
+    template = folder.parents[1] / "template-home"
+    done = template.with_name("template-home.done")
+    if not done.exists():
+        new_home(template)
+        done.touch()
+    shutil.copytree(template, folder, symlinks=True)
+    assert git(folder, "status", "--porcelain") == ""
     return folder
 
 

@@ -3,6 +3,7 @@ undo works, and after every ending that file has the same bytes. The preview say
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,21 +45,32 @@ def add(repo: Path, text: str, message: str = "a change") -> None:
     commit_all(repo, message)
 
 
-@pytest.fixture
-def repo(tmp_path):
-    root = copy_repo(FIXTURE, tmp_path / "repo")
-    load_operations(root)
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    root = copy_repo(FIXTURE, tmp_path_factory.mktemp("template") / "repo")
     write(root / ".gitignore", b".ingest/\n*.picklecache\n")
     for name in SETUP:
         write(root / name, b"{}\n")
     git(root, "init", "-q")
-    empty_excludes = tmp_path / "empty-excludes"
-    empty_excludes.write_bytes(b"")
     git(root, "config", "user.name", "t")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "core.autocrlf", "false")
+    empty_excludes = root.with_name("empty-excludes")
+    empty_excludes.write_bytes(b"")
+    git(root, "-c", f"core.excludesfile={empty_excludes}", "add", "-A")
+    git(root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start")
+    return root
+
+
+@pytest.fixture
+def repo(template, tmp_path):
+    root = tmp_path / "repo"
+    shutil.copytree(template, root, symlinks=True)
+    load_operations(root)
+    empty_excludes = tmp_path / "empty-excludes"
+    empty_excludes.write_bytes(b"")
     git(root, "config", "core.excludesfile", str(empty_excludes))
-    commit_all(root, "start")
+    assert git(root, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     return root
 
 

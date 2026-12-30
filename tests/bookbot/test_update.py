@@ -27,13 +27,21 @@ SHA = "a" * 40
 SOURCE = str(Path(bookbot.__file__).resolve().parents[1])
 
 
-@pytest.fixture
-def root(tmp_path):
-    folder = tmp_path / "home" / "books"
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("template") / "books"
     assert init(folder, household=True, year=dt.date.today().year)["ok"]
     for args in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"],
-                 ["add", "-A"], ["commit", "-q", "-m", "start"]):
+                 ["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "start"]):
         subprocess.run(["git", "-C", str(folder), *args], check=True)
+    return folder
+
+
+@pytest.fixture
+def root(template, tmp_path):
+    folder = tmp_path / "home" / "books"
+    shutil.copytree(template, folder, symlinks=True)
+    assert subprocess.check_output(["git", "-C", str(folder), "status", "--porcelain"]) == b""
     return folder
 
 
@@ -93,8 +101,12 @@ def test_the_install_is_of_that_commit_beside_this_version_and_out_of_appdata(tm
     folder = update.place(NEW, tmp_path)
     env = update.install_env(folder, tmp_path)
     assert folder == tmp_path / ".bookbot/versions" / NEW and env["UV_LINK_MODE"] == "copy"
+    plain = Path("C:/Users/example")  # tmp_path itself is in AppData on Windows. This home is not.
+    there = update.install_env(update.place(NEW, plain), plain)
     for key in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_PYTHON_INSTALL_DIR"):
-        assert Path(env[key]).is_relative_to(tmp_path / ".bookbot") and "AppData" not in env[key]
+        assert Path(env[key]).is_relative_to(tmp_path / ".bookbot")
+        assert "AppData" not in Path(env[key]).relative_to(tmp_path).parts
+        assert Path(there[key]).is_relative_to(plain / ".bookbot") and "AppData" not in there[key]
 
 
 def test_a_dry_run_is_the_default_and_installs_nothing(root, tmp_path, capsys):

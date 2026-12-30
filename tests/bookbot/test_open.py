@@ -5,6 +5,7 @@ import http.client
 import http.server
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -21,13 +22,22 @@ from bookbot.fava.household_wsgi import LOG_NAME, folder_id
 from bookbot.starter import init
 
 
-@pytest.fixture
-def root(tmp_path):
-    folder = tmp_path / "books"
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("template") / "books"
     assert init(folder, year=2026, household=True)["ok"]
     for args in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"],
-                 ["config", "core.autocrlf", "false"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+                 ["config", "core.autocrlf", "false"], ["add", "-A"],
+                 ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "start"]):
         subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+    return folder
+
+
+@pytest.fixture
+def root(template, tmp_path):
+    folder = tmp_path / "books"
+    shutil.copytree(template, folder, symlinks=True)
+    assert subprocess.check_output(["git", "-C", str(folder), "status", "--porcelain"]) == b""
     return folder.resolve()
 
 
@@ -35,6 +45,14 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def two_free_ports() -> int:
+    """A port that is free, and the next one is free too. Windows keeps blocks of ports for itself (Hyper-V): nothing
+    can have them, and the port that the system gives can be the last one before such a block."""
+    start = free_port()
+    return next(port for port in (*range(start, 65535), *range(20000, start))
+                if not launch.in_use(port) and not launch.in_use(port + 1))
 
 
 class FakeServer:
@@ -300,7 +318,7 @@ def test_the_books_open_again_at_once_on_the_same_port(root):
 
 def test_a_port_that_is_lost_after_the_plan(root, monkeypatch, capsys):
     """Another program takes the port between the look and the bind: the next free one, or an error (--strict-port)."""
-    plan = launch.fava_plan(root, port=free_port(), household=True, taken=lambda p: False)
+    plan = launch.fava_plan(root, port=two_free_ports(), household=True, taken=lambda p: False)
     real, tried = household_wsgi.make_server, []
 
     def make_server(app):

@@ -3,6 +3,7 @@ is invented."""
 
 import datetime as dt
 import re
+import shutil
 import subprocess
 from decimal import Decimal
 from pathlib import Path
@@ -46,10 +47,9 @@ def append(path: Path, text: str) -> None:
     path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8", newline="\n")
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    """A book with no cash account and no untracked category yet. Today is 2025-12-17."""
-    root = copy_repo(FIXTURE, tmp_path / "repo")
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    root = copy_repo(FIXTURE, tmp_path_factory.mktemp("template") / "repo")
     ledger = root / "biz/ledger"
     append(ledger / "accounts.beancount", OPENS)
     append(ledger / "2025.beancount", LINES)
@@ -61,6 +61,15 @@ def repo(tmp_path, monkeypatch):
         git(root, "config", key, value)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+@pytest.fixture
+def repo(template, tmp_path, monkeypatch):
+    """A book with no cash account and no untracked category yet. Today is 2025-12-17."""
+    root = tmp_path / "repo"
+    shutil.copytree(template, root, symlinks=True)
+    assert git(root, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     monkeypatch.chdir(root)
     monkeypatch.setattr(core, "today", lambda: dt.date(2025, 12, 17))
     catalog.load_operations(root)

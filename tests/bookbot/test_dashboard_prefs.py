@@ -1,6 +1,7 @@
 """dashboard-prefs.yaml (bookbot.dashboards.prefs): a closed schema with plain names and named colors; a file that
 cannot be used gives the defaults and is never written over; a save keeps what it does not know."""
 
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -22,16 +23,24 @@ def git(root: Path, *args: str) -> str:
                           errors="replace", check=True).stdout
 
 
-@pytest.fixture
-def root(tmp_path):
-    folder = tmp_path / "home"
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("template") / "home"
     assert init(folder, year=2026, household=True)["ok"]
     git(folder, "init", "-q")
     git(folder, "config", "user.name", "t")
     git(folder, "config", "user.email", "t@example.com")
     git(folder, "config", "core.autocrlf", "false")
     git(folder, "add", "-A")
-    git(folder, "commit", "-q", "-m", "start")
+    git(folder, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start")
+    return folder
+
+
+@pytest.fixture
+def root(template, tmp_path):
+    folder = tmp_path / "home"
+    shutil.copytree(template, folder, symlinks=True)
+    assert git(folder, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     return folder
 
 

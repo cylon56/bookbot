@@ -91,8 +91,13 @@ class Keys:
         self.press()
 
 
-def focused(page):
-    return page.evaluate("() => document.activeElement.outerHTML")
+def focused_opener(page):
+    """The tag, the place and the text of the button that has the focus. The rest of data-opener is the id of the entry,
+    which comes from its postings: after a split it is another one, as soon as the page has the new numbers."""
+    tag, opener, text = page.evaluate("""() => { const e = document.activeElement;
+        return [e.tagName, e.dataset.opener || "", e.textContent.trim()]; }""")
+    place = re.match(r"row \d+ (?=\S)", opener)
+    return tag, place and place[0], text
 
 
 def test_a_split_with_the_keyboard_alone(book, serve, new_page):
@@ -101,7 +106,8 @@ def test_a_split_with_the_keyboard_alone(book, serve, new_page):
     books.go(page, server, "transactions", q="Larkspur Market")
     keys = Keys(page)
     keys.to(r"^BUTTON [A-Z][a-z]{2} \d+, \d{4}$")
-    opener = focused(page)
+    opener = focused_opener(page)
+    assert opener[:2] == ("BUTTON", "row 0 ") and re.fullmatch(r"[A-Z][a-z]{2} \d+, \d{4}", opener[2]), opener
     keys.press()
     books.dialog(page).get_by_role("button", name="Split bill").wait_for()
     keys.to("^BUTTON Split bill")
@@ -115,7 +121,7 @@ def test_a_split_with_the_keyboard_alone(book, serve, new_page):
     keys.save()
     books.message(page, "Saved.")
     page.wait_for_function("() => document.activeElement.matches('[data-opener]')")
-    assert focused(page) == opener
+    assert focused_opener(page) == opener
     entry = books.newest(root, "Larkspur Market")
     assert sorted(p.account for p in entry.postings) == ["Expenses:Dining", "Expenses:Groceries",
                                                          "Liabilities:CreditCard"]

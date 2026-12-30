@@ -42,12 +42,15 @@ def at(hour: int, minute: int = 0, day: dt.date = TODAY) -> dt.datetime:
     return dt.datetime.combine(day, dt.time(hour, minute)).astimezone()
 
 
+@pytest.fixture(scope="module")
+def kept(tmp_path_factory):
+    return jobs.keep_homes(tmp_path_factory.mktemp("kept"))["checked"]
+
+
 @pytest.fixture
-def home(tmp_path, monkeypatch):
-    bank, ring = bank_of.plug_in(monkeypatch)
-    it = jobs.Home(bank_of.make_home(tmp_path / "home"), bank, ring)
-    it.connect()
-    it.check()
+def home(kept, tmp_path, monkeypatch):
+    """A home whose bank was connected and checked, with a server that just started."""
+    it = kept.again(tmp_path / "home", monkeypatch)
     it.bank.asked.clear()
     # The checks of the person were on the day before: a bank is due one time on a day.
     path = it.root / ".ingest" / household_jobs.CHECKS

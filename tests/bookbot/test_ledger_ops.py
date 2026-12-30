@@ -5,6 +5,7 @@ posting, runs check.all after the write (every file goes back when it fails) and
 
 import datetime as dt
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -79,11 +80,9 @@ def append(path: Path, text: str) -> None:
     path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8", newline="\n")
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    """The fixture repo (2024 locked) with categories, waiting lines in 2025, March 2025 closed and a rules file, in
-    git."""
-    root = copy_repo(FIXTURE, tmp_path / "repo")
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    root = copy_repo(FIXTURE, tmp_path_factory.mktemp("template") / "repo")
     ledger = root / "biz" / "ledger"
     append(ledger / "accounts.beancount", OPENS)
     append(ledger / "2025.beancount", WAITING)
@@ -95,6 +94,16 @@ def repo(tmp_path, monkeypatch):
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "commit.gpgsign", "false")
     commit_all(root, "init")
+    return root
+
+
+@pytest.fixture
+def repo(template, tmp_path, monkeypatch):
+    """The fixture repo (2024 locked) with categories, waiting lines in 2025, March 2025 closed and a rules file, in
+    git."""
+    root = tmp_path / "repo"
+    shutil.copytree(template, root, symlinks=True)
+    assert git(root, "status", "--porcelain") == ""  # And the index knows the files of the copy.
     monkeypatch.chdir(root)
     monkeypatch.setattr(core, "today", lambda: dt.date.fromisoformat(TODAY))
     catalog.load_operations(root)

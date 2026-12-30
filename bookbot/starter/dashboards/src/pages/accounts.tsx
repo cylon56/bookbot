@@ -18,9 +18,9 @@ import {
 async function cashAndCards(ledger, settings) {
   const all = (await accountBalances(ledger)).filter((a) => cashLike(a, ledger.ccy) && Math.abs(a.value) >= 0.005);
   const order = (by) => (a, b) => settings.order(a.account) - settings.order(b.account) || by(a, b);
+  const own = (a) => a.account.startsWith(`${ASSETS}:`) && !isTransfer(a.account);
   return {
-    cash: all.filter((a) => a.account.startsWith(`${ASSETS}:`) && !isTransfer(a.account))
-      .sort(order((a, b) => b.value - a.value)),
+    cash: all.filter(own).sort(order((a, b) => b.value - a.value)),
     cards: all.filter((a) => a.account.startsWith(`${LIABILITIES}:`)).sort(order((a, b) => a.value - b.value)),
     way: all.filter((a) => isTransfer(a.account)),
   };
@@ -75,8 +75,8 @@ function StartBalance({ ledger, row }) {
   const purse = !!found && row.account === found.cash.account;
   const name = found ? found.name(row.account) : "it";
   const cents = parseCents(amount);
-  const equity = Object.keys(ledger.accounts || {}).find((a) => /^Equity:(.*:)?Opening/.test(a))
-    || "Equity:Opening-Balances";
+  const opening = Object.keys(ledger.accounts || {}).find((a) => /^Equity:(.*:)?Opening/.test(a));
+  const equity = opening || "Equity:Opening-Balances";
   const look = () => {
     const start = (card ? -cents : cents) - row.cents;
     return saving.look({ action: "tx.add", input: {
@@ -84,20 +84,21 @@ function StartBalance({ ledger, row }) {
       postings: [{ account: row.account, amount: centsText(start) },
                  { account: equity, amount: centsText(-start) }] } });
   };
+  const bankAsk = card ? "How much do you owe on it now?" : "How much is in it now?";
+  const count = "Count your cash today. If you spent cash that is not in your books yet, add that first.";
+  const take = "Take the number that your bank shows today, with all of its lines in your books.";
+  const had = `bookbot works out what ${name} had on ${dateName(row.first)}, the first day in your books.`;
   return (
     <div className="bb-box">
       <label className="bb-label">
         <span>
-          {purse ? "How much cash is in your wallet now?" : card ? "How much do you owe on it now?"
-            : "How much is in it now?"}
+          {purse ? "How much cash is in your wallet now?" : bankAsk}
         </span>
         <Amount sign={money(ledger.ccy).sign} example="1,250.00" value={amount} wrong={!!amount && cents === null}
                 set={setAmount} />
       </label>
       <p className="bb-muted">
-        {`${purse ? "Count your cash today. If you spent cash that is not in your books yet, add that first."
-          : "Take the number that your bank shows today, with all of its lines in your books."} bookbot works out what `
-          + `${name} had on ${dateName(row.first)}, the first day in your books.`}
+        {`${purse ? count : take} ${had}`}
       </p>
       <Problem text={saving.error} />
       <div className="bb-row bb-actions">
@@ -115,12 +116,12 @@ export function AddStarts({ missing }) {
   const store = useStore();
   const name = store.settings ? store.settings.name : String;
   const open = (row) => () => openView(`Starting balance: ${name(row.account)}`, StartBalance, { row });
+  const lack = `${plural(missing.length, "account has", "accounts have")} no starting balance yet.`;
   return (
     <div className="bb-stack">
       <p><strong>Add your starting balances</strong></p>
       <p>
-        {`Your net worth shows here when your books know what was in each account at the start. `
-          + `${plural(missing.length, "account has", "accounts have")} no starting balance yet.`}
+        {`Your net worth shows here when your books know what was in each account at the start. ${lack}`}
       </p>
       <ul className="bb-list">
         {missing.map((row) => (
@@ -213,8 +214,10 @@ function accountTable(ledger, settings, all, sign, header, none) {
 // A balance with no starting balance behind it is only what came and went: say so under each list and chart of them.
 async function startsNote({ ledger, settings }) {
   const { missing } = await startingBalances(ledger);
-  return { over: null, under: missing.length ? `No starting balance yet: ${missing.map((r) => settings.name(r.account))
-    .join(", ")}. The numbers here say only what came and went there.` : null };
+  if (!missing.length) return { over: null, under: null };
+  const names = missing.map((r) => settings.name(r.account)).join(", ");
+  const under = `No starting balance yet: ${names}. The numbers here say only what came and went there.`;
+  return { over: null, under };
 }
 
 const cashTable = unless(panel({

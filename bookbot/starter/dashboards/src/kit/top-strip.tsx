@@ -30,8 +30,8 @@ export function bankWords(banks) {
   const never = banks.find((b) => !b.last_refresh);
   const oldest = never || banks.find((b) => b.last_refresh === days[0]);
   const late = never || dayDiff(days[0], newest) > 1;
-  return `Banks checked ${ageWords(newest)}.`
-    + (late ? ` ${oldest.name}: ${never ? "not checked yet" : ageWords(days[0])}.` : "");
+  const other = late ? ` ${oldest.name}: ${never ? "not checked yet" : ageWords(days[0])}.` : "";
+  return `Banks checked ${ageWords(newest)}.${other}`;
 }
 
 const takenBack = (last) => last.what.startsWith("Took back: ");

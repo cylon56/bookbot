@@ -16,7 +16,9 @@ const cards = panel({
     const last = (list) => (n ? list[n - 1] : 0);
     const back = n > 12 ? n - 13 : 0;
     const change = last(nw.net) - (nw.net[back] ?? 0);
-    const since = n > 12 ? "in 12 months" : n > 1 ? `since ${monthName(nw.months[0])}` : n ? `First month: ${monthName(nw.months[0])}` : "No balances yet";
+    const first = n ? monthName(nw.months[0]) : "";
+    const since = n > 12 ? "in 12 months" : n > 1 ? `since ${first}` : n ? `First month: ${first}` : "No balances yet";
+    const missing = `Not counted: ${nw.missing.join(", ")}.`;
     return (
       <div>
         <Cards>
@@ -29,8 +31,7 @@ const cards = panel({
         </Cards>
         {nw.missing.length ? (
           <Note>
-            {`Not counted: ${nw.missing.join(", ")}. These have no price in ${ledger.ccy} (add a price entry to `
-              + "count them)."}
+            {`${missing} These have no price in ${ledger.ccy} (add a price entry to count them).`}
           </Note>
         ) : null}
       </div>
@@ -51,7 +52,8 @@ const chart = panel({
       series: [
         { name: "What you own", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
         { name: "What you owe", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
-        { name: "Net worth", type: "line", data: nw.net, smooth: true, symbol: "circle", symbolSize: 5, lineStyle: { width: 3, color: NEUTRAL }, itemStyle: { color: NEUTRAL } },
+        { name: "Net worth", type: "line", data: nw.net, smooth: true, symbol: "circle", symbolSize: 5,
+          lineStyle: { width: 3, color: NEUTRAL }, itemStyle: { color: NEUTRAL } },
       ],
     });
   },
@@ -70,7 +72,8 @@ const accounts = panel({
       missing: x.missing.join(", ") }))
       .filter((r) => Math.abs(r.now) >= 0.005 || Math.abs(r.then || 0) >= 0.005 || r.missing);
     for (const x of b) {
-      if (!a.some((y) => y.account === x.account) && Math.abs(x.value) >= 0.005) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
+      const gone = !a.some((y) => y.account === x.account) && Math.abs(x.value) >= 0.005;
+      if (gone) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
     }
     if (!rows.length) return emptyTable("No accounts with a balance yet.");
     rows.sort((x, y) => Math.abs(y.now) - Math.abs(x.now));

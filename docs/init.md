@@ -34,7 +34,7 @@ move to Windows later.
 | `books.yaml` | The facts of the repo: the book, its main file, its locks file, the snapshot file. |
 | `sources.yaml` | The refresh pipeline. It has no step yet, and one example `csv` step in comments. |
 | `books/<name>/main.beancount` | Options, plugins and includes, the line that turns on the dashboards, and the lines that make them the first page of Fava and link each of them in its sidebar. Never an entry of the books. |
-| `books/<name>/dashboards.tsx` | The starter dashboards of Fava (fava-dashboards 2.x): Overview, Net worth, Spending, Income and expenses, Cash and cards, Review. Yours to edit. See `docs/dashboards.md`. |
+| `books/<name>/dashboards.tsx` | The starter dashboards of Fava (fava-dashboards 2.x): Overview, Money flow, Transactions, To sort, Accounts, More charts, Data & Connections, Settings. Yours to edit. See `docs/dashboards.md`. |
 | `books/<name>/dashboard-prefs.yaml` | With `--household`: how the dashboards look (names, groups of categories, the first page). See `docs/dashboards.md`. |
 | `books/<name>/accounts.beancount` | Open entries and commodities. |
 | `books/<name>/prices.beancount` | Prices. |

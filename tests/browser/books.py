@@ -288,7 +288,8 @@ class Server:
         env = {**os.environ, **git_env(), RING_ENV: str(ring), BANK_ENV: str(self.bank.port if self.bank else 0),
                "PYTHONUNBUFFERED": "1"}
         env.pop("BOOKBOT_SERVER_LOG", None)
-        self.log = open(self.root.parent / f"{self.root.name}-server.log", "a", encoding="utf-8")  # noqa: SIM115
+        self.log = open(self.root.parent / f"{self.root.name}-server.log", "a", encoding="utf-8",  # noqa: SIM115
+                        newline="\n")
         self.process = subprocess.Popen(
             [sys.executable, "-P", str(Path(__file__).resolve()), "serve", "--root", str(self.root), f"--{self.mode}",
              "--strict-port", "--no-browser", "--port", str(self.port)],

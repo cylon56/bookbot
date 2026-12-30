@@ -18,8 +18,8 @@ export function filtered(rows, f, name = (a) => a) {
   const found = rows.filter((t) => {
     if (words.length) {
       const text = plain([t.payee, t.narration, t.bankText, ...t.categories.map(name)].join(" "));
-      const amount = cents !== null && (Math.abs(t.amount) === cents
-          || t.postings.some((p) => Math.abs(p.cents || 0) === cents));
+      const part = () => t.postings.some((p) => Math.abs(p.cents || 0) === cents);
+      const amount = cents !== null && (Math.abs(t.amount) === cents || part());
       if (!amount && !words.every((w) => text.includes(w))) return false;
     }
     if (f.category && !t.categories.includes(f.category)) return false;
@@ -32,8 +32,9 @@ export function filtered(rows, f, name = (a) => a) {
     if (f.show === "split" && !t.split) return false;
     return true;
   });
-  return f.order === "largest" ? found.map((t, i) => [t, i])
-    .sort((a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1]).map(([t]) => t) : found;
+  if (f.order !== "largest") return found;
+  const larger = (a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1];
+  return found.map((t, i) => [t, i]).sort(larger).map(([t]) => t);
 }
 
 const FILTERS = ["q", "category", "paid", "store", "from", "to", "side", "show", "order"];
@@ -84,9 +85,13 @@ function List({ ledger, settings }) {
   const f = Object.fromEntries(FILTERS.map((k) => [k, address[k] || ""]));
   const shown = filtered(rows, f, settings.name);
   const m = money(ledger.ccy);
-  const accounts = (key) => [...new Set(rows.flatMap((t) => t[key]))].map((a) => [a, settings.name(a)])
-    .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1));
+  const byName = (a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1);
+  const accounts = (key) => {
+    const used = [...new Set(rows.flatMap((t) => t[key]))];
+    return used.map((a) => [a, settings.name(a)]).sort(byName);
+  };
   const total = (kind) => shown.filter((t) => t.kind === kind).reduce((s, t) => s + t.amount, 0);
+  const sums = `Money in: ${m.cents(total("in"))}. Money out: ${m.size(total("out"))}.`;
   const stores = [...new Set(rows.map((t) => t.name))].sort();
   const on = FILTERS.some((k) => k !== "order" && f[k]);
   const filter = filterWords(ledger);
@@ -113,8 +118,7 @@ function List({ ledger, settings }) {
       {filter ? <Note>{filter}</Note> : null}
       <div className="bb-row">
         <p role="status">
-          {`${plural(shown.length, "transaction")}. Money in: ${m.cents(total("in"))}. `
-            + `Money out: ${m.size(total("out"))}.`}
+          {`${plural(shown.length, "transaction")}. ${sums}`}
         </p>
         {on ? (
           <button type="button" className="bb-button"
@@ -123,8 +127,11 @@ function List({ ledger, settings }) {
           </button>
         ) : null}
       </div>
-      {shown.length ? <TxTable key={JSON.stringify(f)} ledger={ledger} rows={shown} />
-        : <Empty>No transaction fits these filters.</Empty>}
+      {shown.length ? <TxTable key={JSON.stringify(f)} ledger={ledger} rows={shown} /> : (
+        <Empty>
+          No transaction fits these filters.
+        </Empty>
+      )}
     </div>
   );
 }

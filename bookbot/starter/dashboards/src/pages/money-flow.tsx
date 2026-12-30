@@ -65,8 +65,8 @@ export function picture(rows, settings) {
       else waitingOut += r.cents;
       continue;
     }
-    const item = { id: `account ${r.account}`, account: r.account, name: name(r.account), cents: isIn ? -r.cents
-        : r.cents };
+    const cents = isIn ? -r.cents : r.cents;
+    const item = { id: `account ${r.account}`, account: r.account, name: name(r.account), cents };
     if (!item.cents) continue;
     if (item.cents < 0) (isIn ? back : refunds).push({ ...item, cents: -item.cents });
     else if (isIn) income.push(item);
@@ -81,8 +81,10 @@ export function picture(rows, settings) {
     const members = spent.filter((c) => settings.group(c.account).id === g.id).sort(bySize);
     return { id: `group ${g.id}`, name: g.name, color: groupColor(g.color), members, cents: add(members) };
   }).filter((g) => g.members.length).sort(bySize);
-  const more = (id, title, members, color) => (members.length
-    ? [{ id, name: title, color, members: members.sort(bySize), cents: add(members) }] : []);
+  const more = (id, title, members, color) => {
+    if (!members.length) return [];
+    return [{ id, name: title, color, members: members.sort(bySize), cents: add(members) }];
+  };
 
   const sources = [
     ...income.sort(bySize).map((c) => ({ ...c, color: GOOD })),
@@ -159,8 +161,11 @@ export function sankeyChart(shown, m, open, half = false) {
   // With a third column for the groups, what has no parts goes on to the last one: no band then crosses a name.
   const last = shown.targets.some((t) => t.members && t.members.length > 1) && !half ? { depth: 3 } : {};
   const ends = (n) => (targets.has(n.id) && !(n.members && n.members.length > 1) ? last : {});
-  const place = (n) => (n.id === HUB ? (half ? { show: false } : { position: "top" })
-    : sources.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 });
+  const place = (n) => {
+    if (n.id === HUB) return half ? { show: false } : { position: "top" };
+    return sources.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 };
+  };
+  const band = (x) => `${byId.get(x.source).name} → ${byId.get(x.target).name}  ${m.cents(x.value)}`;
   const tip = (text) => {
     const el = document.createElement("span");
     el.textContent = text;
@@ -170,8 +175,7 @@ export function sankeyChart(shown, m, open, half = false) {
     animation: false,
     tooltip: {
       textStyle: { fontSize: 15 },
-      formatter: ({ dataType, data }) => tip(dataType === "edge"
-        ? `${byId.get(data.source).name} → ${byId.get(data.target).name}  ${m.cents(data.value)}` : words(data.name)),
+      formatter: ({ dataType, data }) => tip(dataType === "edge" ? band(data) : words(data.name)),
     },
     series: [{
       type: "sankey", animation: false, layoutIterations: 0, nodeAlign: "left", draggable: false,
@@ -204,9 +208,10 @@ export function openNode(node, period, settings) {
     return;
   }
   const wanted = (node.members || [node]).map((x) => (x.waiting ? x.id : x.account));
-  openPostings(title, period, (p, t) => (waits(p, t)
-    ? wanted.includes(side(p, true) ? "waiting in" : "waiting out") && (side(p, true) || side(p, false))
-    : wanted.includes(p.account)));
+  openPostings(title, period, (p, t) => {
+    if (!waits(p, t)) return wanted.includes(p.account);
+    return wanted.includes(side(p, true) ? "waiting in" : "waiting out") && (side(p, true) || side(p, false));
+  });
 }
 
 // The same numbers as a table: each source, each group with its categories, and what is left.
@@ -274,8 +279,8 @@ function Periods({ ledger, period }) {
 export function periodIn(ledger, address) {
   const [first, now] = [monthOf(ledger.dateFirst), thisMonth(ledger)];
   const id = String(address.period || "");
-  const good = /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(id) && id >= first.slice(0, id.length)
-      && id <= now.slice(0, id.length);
+  const whole = /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(id);
+  const good = whole && id >= first.slice(0, id.length) && id <= now.slice(0, id.length);
   return periodOf(good ? id : now);
 }
 
@@ -297,9 +302,11 @@ function Flow({ ledger, settings }) {
       <Periods ledger={ledger} period={wanted} />
       {filter ? <Note>{filter}</Note> : null}
       {!shown ? <Empty>One moment…</Empty>
-        : !flow.rows.length && !flow.unpriced
-          ? <Empty>{`Nothing came in and nothing went out in ${period.name}.`}</Empty>
-        : <Shown shown={shown} flow={flow} period={period} settings={settings} m={m} open={open} asList={asList}
+        : !flow.rows.length && !flow.unpriced ? (
+          <Empty>
+            {`Nothing came in and nothing went out in ${period.name}.`}
+          </Empty>
+        ) : <Shown shown={shown} flow={flow} period={period} settings={settings} m={m} open={open} asList={asList}
                  setAsList={setAsList} ledger={ledger} />}
     </div>
   );
@@ -342,12 +349,20 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
   const half = useNarrow(FOUR);
   const { nodes } = sankeyOf(shown);
   const right = half ? shown.targets.length : nodes.length - shown.sources.length - 1;
-  const size = half ? { height: Math.max(320, 48 * right) }
-    : { height: Math.max(400, 44 * Math.max(right, shown.sources.length)), minWidth: 900 };
+  const most = Math.max(right, shown.sources.length);
+  const size = half ? { height: Math.max(320, 48 * right) } : { height: Math.max(400, 44 * most), minWidth: 900 };
   const chart = React.useMemo(() => sankeyChart(shown, m, open, half), [flow, settings, half]);
   const waits = shown.waits + flow.unpricedWaits;
-  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) =>
-    (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting), { sort: true });
+  const load = async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting);
+  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, load, { sort: true });
+  const noTaxes = settings.taxes || !cards.taxes;
+  const outWords = noTaxes ? taxWords(settings.taxes) : `Taxes not counted: ${m.cents(cards.taxes)} more`;
+  const beyond = cards.left < 0;
+  const leftWords = noTaxes ? "Came in less went out" : "After the taxes too";
+  const leftNode = beyond ? { id: "beyond", name: "Beyond money in" } : { id: "left", name: "Left over" };
+  const lines = `${plural(waits, "line waits", "lines wait")}. Say what ${waits === 1 ? "it is" : "these are"}`;
+  const notSorted = `Not sorted yet: ${plural(shown.waits, "line")}, together ${m.cents(0)}`;
+  const unpriced = `${plural(flow.unpriced, "posting is", "postings are")} not in the picture`;
   return (
     <React.Fragment>
       <Cards>
@@ -355,23 +370,18 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
               onOpen={() => openPostings(`Came in, ${period.name}`, period,
                   (p) => p.account.startsWith(`${INCOME}:`))} />
         <Card label="Went out" value={m.cents(cards.wentOut)} color={NEUTRAL}
-              note={settings.taxes || !cards.taxes ? taxWords(settings.taxes)
-                  : `Taxes not counted: ${m.cents(cards.taxes)} more`}
+              note={outWords}
               onOpen={() => openPostings(`Went out, ${period.name}`, period,
                                          (p) => p.account.startsWith(`${EXPENSES}:`)
                                              && (settings.taxes || !isTax(p.account)))} />
-        <Card label={cards.left < 0 ? "Beyond money in" : "Left over"} value={m.size(cards.left)}
-            color={signColor(cards.left)}
-              note={cards.left < 0 ? "More went out than came in" : settings.taxes || !cards.taxes
-                  ? "Came in less went out"
-                : "After the taxes too"}
-              onOpen={() => open({ id: cards.left < 0 ? "beyond" : "left", name: cards.left < 0 ? "Beyond money in"
-                  : "Left over" })} />
+        <Card label={leftNode.name} value={m.size(cards.left)}
+              color={signColor(cards.left)}
+              note={beyond ? "More went out than came in" : leftWords}
+              onOpen={() => open(leftNode)} />
         <Card label="Not sorted yet" value={m.cents(Math.abs(cards.waiting.in) + Math.abs(cards.waiting.out))}
               color={waits ? ATTENTION : GOOD}
-              note={waits ? `${plural(waits, "line waits", "lines wait")}. Say what ${
-                waits === 1 ? "it is" : "these are"}, and the picture is right` : "All of it is sorted"}
-                  onOpen={openWaiting} />
+              note={waits ? `${lines}, and the picture is right` : "All of it is sorted"}
+              onOpen={openWaiting} />
       </Cards>
       {shown.total ? (
         <div className="bb-row">
@@ -380,7 +390,8 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
         </div>
       ) : null}
       {!shown.total ? null : asList ? <FlowList shown={shown} m={m} open={open} /> : half ? (
-        <HalfPicture shown={shown} period={period} m={m} open={open} chart={chart} size={size} />
+        <HalfPicture shown={shown} period={period} m={m} open={open}
+                     chart={chart} size={size} />
       ) : (
         <div className="bb-scroll" tabIndex={0} role="group" aria-label="The picture, in a box of its own">
           <div role="img" style={size}
@@ -392,21 +403,23 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
       )}
       <div>
         {refunds.filter((r) => !r.waiting).map((r) => (
-          <Note key={r.id}>{`${r.name}: ${m.cents(r.cents)} more came back than went out.`}</Note>
+          <Note key={r.id}>
+            {`${r.name}: ${m.cents(r.cents)} more came back than went out.`}
+          </Note>
         ))}
         {back.filter((r) => !r.waiting).map((r) => (
-          <Note key={r.id}>{`${r.name}: ${m.cents(r.cents)} more went back than came in.`}</Note>
+          <Note key={r.id}>
+            {`${r.name}: ${m.cents(r.cents)} more went back than came in.`}
+          </Note>
         ))}
         {shown.waits && !cards.waiting.in && !cards.waiting.out ? (
           <Note>
-            {`Not sorted yet: ${plural(shown.waits, "line")}, together ${m.cents(0)}, so the picture does not show `
-              + `${shown.waits === 1 ? "it" : "them"}.`}
+            {`${notSorted}, so the picture does not show ${shown.waits === 1 ? "it" : "them"}.`}
           </Note>
         ) : null}
         {flow.unpriced ? (
           <Note>
-            {`${plural(flow.unpriced, "posting is", "postings are")} not in the picture: there is no price in `
-              + `${ledger.ccy} for ${flow.unpriced === 1 ? "it" : "them"}.`}
+            {`${unpriced}: there is no price in ${ledger.ccy} for ${flow.unpriced === 1 ? "it" : "them"}.`}
           </Note>
         ) : null}
       </div>
@@ -416,8 +429,10 @@ function Shown({ shown, flow, period, settings, m, open, asList, setAsList, ledg
 
 const flow = panel({
   title: "Where the money came from, and where it went",
-  load: async ({ ledger, settings }) => ((await newestEntry(ledger))
-    ? <Flow ledger={ledger} settings={settings} /> : <Empty>{NOTHING_YET}</Empty>),
+  load: async ({ ledger, settings }) => {
+    if (!(await newestEntry(ledger))) return <Empty>{NOTHING_YET}</Empty>;
+    return <Flow ledger={ledger} settings={settings} />;
+  },
 });
 
 export default { name: "Money flow", panels: [flow] };

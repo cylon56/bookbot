@@ -262,7 +262,7 @@ def two_books(root):
 
     conf = yaml.safe_load((root / "books.yaml").read_text(encoding="utf-8"))
     conf["books"]["biz"] = {**conf["books"]["personal"], "entity": "Biz"}
-    (root / "books.yaml").write_text(yaml.safe_dump(conf), encoding="utf-8")
+    (root / "books.yaml").write_text(yaml.safe_dump(conf), encoding="utf-8", newline="\n")
     config._load.cache_clear()  # load_books keeps a books.yaml per process.
 
 
@@ -303,14 +303,15 @@ def test_the_slug_is_url_encoded_and_the_main_folder_is_searched_too(tmp_path):
     root = tmp_path / "b"
     assert init(root, year=2026, name="home")["ok"]
     main = root / "books/home/main.beancount"
-    main.write_text(main.read_text(encoding="utf-8").replace('"The home book"', '"Café books"'), encoding="utf-8")
+    main.write_text(main.read_text(encoding="utf-8").replace('"The home book"', '"Café books"'), encoding="utf-8",
+                    newline="\n")
     (main.parent / "years/2026.beancount").write_text('2026-01-05 * "Shop"\n  Expenses:Food  1 USD\n'
-                                                       "  Assets:Cash\n", encoding="utf-8")
+                                                       "  Assets:Cash\n", encoding="utf-8", newline="\n")
     import yaml
 
     conf = yaml.safe_load((root / "books.yaml").read_text(encoding="utf-8"))
     conf["books"]["home"]["ledger_dir"] = "elsewhere"  # The transactions are next to the main file only.
-    (root / "books.yaml").write_text(yaml.safe_dump(conf), encoding="utf-8")
+    (root / "books.yaml").write_text(yaml.safe_dump(conf), encoding="utf-8", newline="\n")
     config._load.cache_clear()  # load_books keeps a books.yaml per process.
     plan = launch.fava_plan(root, fava="fava", taken=lambda p: False)
     assert not plan["empty"] and plan["url"] == "http://127.0.0.1:5077/caf%C3%A9-books/extension/FavaDashboards/"
@@ -452,9 +453,9 @@ def test_replace_writes_nothing_when_one_file_is_not_a_launcher_of_bookbot(root,
         (dest / n).write_bytes((dest / n).read_bytes() + b"# old\n")
     target = dest / names[1]
     if kind == "no marker":
-        target.write_text("my own launcher\n", encoding="utf-8")
+        target.write_text("my own launcher\n", encoding="utf-8", newline="\n")
     elif kind == "marker without backticks":
-        target.write_text("Written by bookbot shortcut\n", encoding="utf-8")
+        target.write_text("Written by bookbot shortcut\n", encoding="utf-8", newline="\n")
     elif kind == "folder":
         target.unlink()
         target.mkdir()
@@ -483,11 +484,11 @@ def test_replace_removes_the_older_launchers_of_bookbot_and_no_other_file(root, 
     dest = tmp_path / "Desktop"
     dest.mkdir()
     dash, summary, claude = (dest / n for n in (*launch.OLDER["linux"], launch.NAMES["linux"][1]))
-    dash.write_text(OLD_TEXT, encoding="utf-8")
-    summary.write_text("my own file with that name\n", encoding="utf-8")
-    claude.write_text(OLD_TEXT, encoding="utf-8")
+    dash.write_text(OLD_TEXT, encoding="utf-8", newline="\n")
+    summary.write_text("my own file with that name\n", encoding="utf-8", newline="\n")
+    claude.write_text(OLD_TEXT, encoding="utf-8", newline="\n")
     other = dest / "notes.desktop"
-    other.write_text(OLD_TEXT, encoding="utf-8")  # It has the marker, and it is not a name of a launcher.
+    other.write_text(OLD_TEXT, encoding="utf-8", newline="\n")  # It has the marker, and it is not a name of a launcher.
     argv = ["--root", str(root), "--dest", str(dest), "--platform", "linux"]
     assert launch.shortcut_main([*argv, "--no-dry-run"], which=which) == 0  # With no --replace: nothing goes.
     assert "--replace removes them" in capsys.readouterr().out and dash.exists() and claude.exists()
@@ -503,7 +504,7 @@ def test_a_link_or_a_folder_with_an_older_name_is_not_removed(root, tmp_path):
     dest.mkdir()
     (dest / launch.OLDER["darwin"][0]).mkdir()
     target = tmp_path / "elsewhere"
-    target.write_text(OLD_TEXT, encoding="utf-8")
+    target.write_text(OLD_TEXT, encoding="utf-8", newline="\n")
     try:
         (dest / launch.OLDER["darwin"][1]).symlink_to(target)
     except OSError:  # This Windows does not let the test make a link. The folder is still there.
@@ -519,7 +520,7 @@ def test_a_failure_brings_the_older_launchers_back(root, tmp_path, monkeypatch):
     dest.mkdir()
     one, two = (dest / n for n in launch.OLDER["linux"])
     for path in (one, two):
-        path.write_text(OLD_TEXT, encoding="utf-8")
+        path.write_text(OLD_TEXT, encoding="utf-8", newline="\n")
     plan = launch.shortcut_plan(root, dest, "linux", which=which)
     real = Path.unlink
 

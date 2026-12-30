@@ -2,11 +2,11 @@
 
 <!-- mcp-name: io.github.cylon56/bookbot -->
 
-[v0.6.1](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
+[v0.7.0](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
 
 **Your money, in plain text, on your own computer.**
 
-Turn bank downloads into double-entry books that you can read in a text editor. See where your money went in six
+Turn bank downloads into double-entry books that you can read in a text editor. See where your money went in eight
 dashboards. Let Claude help with the odd transactions, or run the whole thing locally without AI. **You keep the
 pen.**
 
@@ -20,8 +20,8 @@ uses is tested in CI on Windows, awaiting real-world hand-testing). WSL is an un
 
 <p align="center"><img src="docs/img/dashboard-overview.png" alt="The Overview dashboard of the demo book in Fava: net worth, this month's spending, income, savings rate, transactions to decide; net worth by month; income and expenses by month; spending by category; the largest expenses" width="880"></p>
 
-The demo book in Fava (pictures of v0.6.1): two years of invented, fixed transactions. December shows $958 of
-spending, through the newest entry. Is that typical?
+The demo book in Fava (pictures of v0.6.1, from before the new pages of v0.7.0): two years of invented, fixed
+transactions. December shows $958 of spending, through the newest entry. Is that typical?
 
 <details>
 <summary>How does spending compare with last year?</summary>
@@ -35,8 +35,9 @@ so far is $1,808 below the same months of 2024.
 
 `bookbot init` adds eight pages to each new book: Overview, Money flow, Transactions, To sort, Accounts, More charts,
 Data & Connections, and Settings ([docs/dashboards.md](docs/dashboards.md)). With `bookbot open` you can also sort,
-rename and split transactions in the browser, connect a bank, add a bank file and check for new lines: a preview in
-plain sentences, one click to save, and Undo.
+rename and split transactions in the browser, add cash, and bring in new lines from your banks: a preview in plain
+sentences, one click to save, and Undo. You can add a new bank connection or bank file there too. That one changes
+`sources.yaml`, which no Undo takes back, and its preview says so before you save.
 
 ## Why bookbot
 
@@ -47,8 +48,11 @@ plain sentences, one click to save, and Undo.
   that no rule knows gets the flag `!`. bookbot does not guess.
 - **Change models without moving your books.** bookbot calls no AI model. It speaks MCP, an open standard. Use
   Claude, OpenCode, Codex, a local model on Ollama, or no AI at all.
-- **You approve each change.** An import, an edit, a rule or an undo shows a preview first. Then you type its word
-  (`REFRESH`, `DECIDE`, ...) in a form from the bookbot server, which your AI app shows to you, not to the model. Never type it in the chat. A client with no form gets a refusal.
+- **You approve each change.** An import, an edit, a rule or an undo shows a preview first. In the browser you then
+  click to save. With an AI app you type its word (`REFRESH`, `DECIDE`, ...) in a form from the bookbot server, which
+  the app shows to you, not to the model. Never type it in the chat. A client with no form gets a refusal. On the
+  command line `--no-dry-run` makes the write, and three commands need their word too (`--confirm APPLY`, `CASH` or
+  `CONNECT`). The automatic morning check adds new lines without asking each time. It is off until you turn it on.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
@@ -103,13 +107,13 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile && exec zsh -l
 **3. Start the setup.** Copy this whole line, paste it in Terminal, press Return:
 
 ```
-mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.6.1/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.7.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 In Windows PowerShell, the start of the line differs. The books go in `C:\Users\<you>\books`, outside OneDrive:
 
 ```
-mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.6.1/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.7.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 That is the only line you paste to start. The first time, Claude Code asks you to pick colors (any choice is fine)
@@ -156,7 +160,7 @@ Git Bash; in PowerShell, one line per command, `;` for `&&`):
 
 ```
 uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.7.0"
 bookbot doctor           # checks the setup and says what to fix
 ```
 
@@ -200,7 +204,7 @@ first. Use port 5077: port 5000, Fava's default, is often taken by AirPlay on a 
 To pin the version in a uv project (set `requires-python = ">=3.11.5"` in its `pyproject.toml`):
 
 ```
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.6.1"
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.7.0"
 uv run bookbot init .
 ```
 
@@ -217,9 +221,9 @@ uv run bookbot init .
   and `lock-household` (and `--unlock`); and a household from `init --household` to a committed import, imported
   again with no new line; the server of the household pages, with a save and its undo, the connection of a bank with a
   made-up SimpleFIN server, the task at sign-in, and `bookbot update`. Not run on Windows CI: the real SimpleFIN
-  service, `scripts/windows/setup-bookbot.cmd`, and what needs Node (the build of the pages and the tests of their
-  code). Native Windows support
-  stays provisional in v0.6.1, until a person has used it on a physical Windows PC.
+  service, `scripts/windows/setup-bookbot.cmd`, the tests of the pages in a real browser (Linux and macOS run them),
+  and what needs Node (the build of the pages and the tests of their code). Native Windows support stays provisional
+  in v0.7.0, until a person has used it on a physical Windows PC.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 
@@ -266,7 +270,7 @@ has a test for your client.
 
 In this sample card import, 7 new charges arrive. Rules place 6. The seventh, `$38.99 at NEW HOBBY SHOP`, matches
 no rule. bookbot posts it to `Expenses:Uncategorized` with the flag `!`. Both sides are there, so the books balance.
-The line waits on the **Review** dashboard, and `periods.lock` refuses its month until you decide.
+The line waits on the **To sort** dashboard, and `periods.lock` refuses its month until you decide.
 
 <p align="center"><img src="docs/img/control.svg" alt="Terminal: a test run of a sample card import on a copy would add 7 transactions with 1 waiting for a decision; an edit of the locked year 2024 makes check.all fail; git checkout undoes it" width="880"></p>
 

@@ -284,14 +284,19 @@ class Pages:
         self.count = 0
 
     def run(self, script: str, base: str = "http://127.0.0.1:1/x", **given):
-        """The value that the script gives to answer(). It can use all that the driver exports."""
+        """The value that the script gives to answer(). It can use all that the driver exports. With server=True the
+        script has the time zone of this process, where the server runs, as a browser on the same computer has. Else it
+        is UTC (render_env), so that the pages do not depend on the machine."""
+        env = {k: v for k, v in self.env.items() if k != "TZ"} if given.get("server") else self.env
+        if given.get("server") and "TZ" in os.environ:
+            env["TZ"] = os.environ["TZ"]
         self.count += 1
         path = self.tmp / f"script{self.count}.mjs"
         names = "kit, data, flow, list, config, mount, ledgerNow, panelOf, answer, input, textOf"
         path.write_text(f'import * as page from "./driver.mjs";\nconst {{ {names} }} = page;\n{script}',
                         encoding="utf-8", newline="\n")
         done = subprocess.run([self.node, str(path), self.bundle.as_uri(), base, json.dumps(given)], cwd=self.tmp,
-                              capture_output=True, text=True, timeout=300, env=self.env, check=False, encoding="utf-8",
+                              capture_output=True, text=True, timeout=300, env=env, check=False, encoding="utf-8",
                               errors="replace")
         assert done.returncode == 0, done.stderr[-3000:]
         return json.loads(done.stdout)

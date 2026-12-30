@@ -49,7 +49,9 @@ function Chooser() {
     <div className="bb-row" role="group" aria-label="Jump to the charts of">
       <span>All the charts are on this page, one below the other. Jump to:</span>
       {PARTS.map((p) => (
-        <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>{p.name}</button>
+        <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>
+          {p.name}
+        </button>
       ))}
     </div>
   );

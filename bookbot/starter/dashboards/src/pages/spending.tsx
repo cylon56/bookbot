@@ -30,6 +30,7 @@ const cards = panel({
     const avg = before.length ? sum(before) / before.length : null;
     const diff = lastYtd.length ? sum(ytd) - sum(lastYtd) : null;
     const words = taxWords(settings.taxes);
+    const same = `Same months of ${Number(year) - 1}: ${m.short(sum(lastYtd))}. ${words}`;
     return (
       <Cards>
         <Card label={`Spent in ${monthShort(now)}`} value={m.short(t[now].spending)} color={NEUTRAL} note={words} />
@@ -40,8 +41,7 @@ const cards = panel({
             note={`Jan to ${monthShort(now)}. ${words}`} />
         <Card label="Against last year" value={diff == null ? "–" : m.signed(diff)}
             color={signColor(diff, { goodWhen: "down" })}
-              note={diff == null ? "No data for last year"
-                  : `Same months of ${Number(year) - 1}: ${m.short(sum(lastYtd))}. ${words}`} />
+              note={diff == null ? "No data for last year" : same} />
       </Cards>
     );
   },
@@ -66,7 +66,8 @@ const byMonth = panel({
       itemStyle: { color: name === "Other" ? MUTED : PALETTE[i % PALETTE.length] },
       data: months.map((month) => {
         const c = spendingByCategory(rows, [month], settings.taxes);
-        return c.filter((x) => (name === "Other" ? !top.includes(x.category) : x.category === name)).reduce((s, x) => s + x.value, 0);
+        const mine = c.filter((x) => (name === "Other" ? !top.includes(x.category) : x.category === name));
+        return mine.reduce((s, x) => s + x.value, 0);
       }),
     }));
     return monthChart({ months, labels: months.map(monthShort), axis: m.axis, tooltip: m.short, series });
@@ -89,6 +90,7 @@ const yearVsYear = panel({
     if (!thisYear.length) return emptyChart(`No spending in ${year} yet.`);
     const last = new Map(spendingByCategory(rows, lastYtd, settings.taxes).map((c) => [c.category, c.value]));
     const shown = thisYear.slice(0, TOP_CATEGORIES).reverse();
+    const names = shown.map((c) => settings.name(`${EXPENSES}:${c.category}`));
     const span = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
     return {
       grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
@@ -96,9 +98,10 @@ const yearVsYear = panel({
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short,
           textStyle: { fontSize: 15 } },
       xAxis: { type: "value", axisLabel: { ...AXIS, formatter: m.axis, hideOverlap: true }, splitLine: SPLIT_LINE },
-      yAxis: { type: "category", data: shown.map((c) => settings.name(`${EXPENSES}:${c.category}`)), axisLabel: AXIS },
+      yAxis: { type: "category", data: names, axisLabel: AXIS },
       series: [
-        { name: `${year}${span}`, type: "bar", data: shown.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
+        { name: `${year}${span}`, type: "bar", data: shown.map((c) => c.value),
+          itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
         { name: `${year - 1}${span}`, type: "bar", data: shown.map((c) => last.get(c.category) || 0),
             itemStyle: { color: MUTED, borderRadius: [0, 3, 3, 0] } },
       ],

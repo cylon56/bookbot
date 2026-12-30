@@ -41,17 +41,18 @@ export function changesOf(found, first, now) {
       return { account: a.account, ...(a.name.trim() ? { name: a.name.trim() } : {}),
                ...(place == null ? {} : { order: place }), ...(a.hidden ? { hidden: true } : {}) };
     });
+    const others = found.prefs.accounts.filter((a) => !known.has(a.account));
     out.accounts = [...rows.filter((r) => Object.keys(r).length > 1),
-                    ...found.prefs.accounts.filter((a) => !known.has(a.account))
-                      .map(({ order, ...a }) => ({ ...a, ...(order == null ? {} : { order }) }))];
+                    ...others.map(({ order, ...a }) => ({ ...a, ...(order == null ? {} : { order }) }))];
   }
   if (differs(first.categories, now.categories)) {
     const known = new Set(now.categories.map((c) => c.account));
+    const others = found.prefs.categories.filter((c) => !known.has(c.account));
+    const grouped = (c) => now.groups.some((g) => g.id === c.group);
     out.categories = [...now.categories.filter((c) => c.name.trim() || c.group !== OTHER)
       .map((c) => ({ account: c.account, ...(c.name.trim() ? { name: c.name.trim() } : {}),
                      ...(c.group !== OTHER ? { group: c.group } : {}) })),
-                      ...found.prefs.categories.filter((c) => !known.has(c.account))
-                        .map((c) => (now.groups.some((g) => g.id === c.group) ? c : { ...c, group: "" }))];
+                      ...others.map((c) => (grouped(c) ? c : { ...c, group: "" }))];
   }
   if (differs(first.groups, now.groups)) {
     out.groups = now.groups.map((g) => ({ id: g.id, name: g.name.trim(), color: g.color }));
@@ -75,8 +76,10 @@ function Names({ found }) {
     say("Saved. Your pages use it now.", saved.commit);
     saving.back();
   } });
-  const row = (list, i, values) => setForm({ ...form, [list]: form[list].map((x, n) => (n === i ? { ...x, ...values }
-    : x)) });
+  const row = (list, i, values) => {
+    const rows = form[list].map((x, n) => (n === i ? { ...x, ...values } : x));
+    setForm({ ...form, [list]: rows });
+  };
   const move = (i, by) => {
     const accounts = [...form.accounts];
     const [one] = accounts.splice(i, 1);
@@ -153,8 +156,8 @@ function Names({ found }) {
             </label>
             <label className="bb-label">
               <span>{`Group of ${c.shown}`}</span>
-              <select className="bb-field" value={c.group} onChange={(e) => row("categories", i, { group: e.target
-                .value })}>
+              <select className="bb-field" value={c.group}
+                      onChange={(e) => row("categories", i, { group: e.target.value })}>
                 {form.groups.map((g) => <option key={g.id} value={g.id}>{g.name || "New group"}</option>)}
               </select>
             </label>
@@ -182,8 +185,10 @@ function Names({ found }) {
 
 const names = panel({
   title: "Names and groups",
-  load: async ({ settings }) => ((await session()) !== "household" || !settings.prefs ? <Empty>{NOBODY}</Empty>
-    : <Names found={settings} />),
+  load: async ({ settings }) => {
+    if ((await session()) !== "household" || !settings.prefs) return <Empty>{NOBODY}</Empty>;
+    return <Names found={settings} />;
+  },
 });
 
 // ---- Recent changes ----
@@ -222,8 +227,14 @@ function Changes({ got }) {
   const [newest] = got.changes;
   return (
     <div className="bb-stack">
-      {can && got.can_undo && newest ? <UndoNewest key={newest.commit} change={newest} />
-        : can && newest ? <p className="bb-muted">The newest change cannot be taken back here.</p> : null}
+      {can && got.can_undo && newest ? (
+        <UndoNewest key={newest.commit}
+                    change={newest} />
+      ) : can && newest ? (
+        <p className="bb-muted">
+          The newest change cannot be taken back here.
+        </p>
+      ) : null}
       <Table {...table([
         { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v), phone: "plain" },
         { field: "what", headerName: "What changed", phone: "name",
@@ -288,6 +299,7 @@ function Updates({ news, daily }) {
     const done = await saveNow("prefs.save", { automation: { update_check: on } });
     say(on ? "bookbot looks for a new version once a day." : "bookbot does not look on its own any more.", done.commit);
   });
+  const looked = seen.day ? ` bookbot last looked on ${dateName(seen.day)}.` : "";
   return (
     <div className="bb-stack">
       {seen.ready ? (
@@ -297,7 +309,7 @@ function Updates({ news, daily }) {
           <ol>{seen.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
         </div>
       ) : (
-        <p>{`You use version ${seen.running}.${seen.day ? ` bookbot last looked on ${dateName(seen.day)}.` : ""}`}</p>
+        <p>{`You use version ${seen.running}.${looked}`}</p>
       )}
       {can ? (
         <React.Fragment>

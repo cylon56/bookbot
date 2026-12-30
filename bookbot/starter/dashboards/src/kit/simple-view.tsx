@@ -42,10 +42,11 @@ export function ViewChoices() {
   const found = store.settings;
   if (!found) return <p className="bb-muted">One moment…</p>;
   if (!canSave(store)) {
+    const taxes = found.taxes ? "includes" : "leaves out";
+    const menu = found.simple ? "hidden" : "there";
     return (
       <p className="bb-muted">
-        {`Spending ${found.taxes ? "includes" : "leaves out"} taxes. The accounting menu is `
-          + `${found.simple ? "hidden" : "there"}.`}
+        {`Spending ${taxes} taxes. The accounting menu is ${menu}.`}
       </p>
     );
   }

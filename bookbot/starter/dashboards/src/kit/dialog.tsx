@@ -33,8 +33,8 @@ const active = () => (typeof document === "undefined" ? null : document.activeEl
 function focusOn(target) {
   if (!target) return;
   const { element, key } = target;
-  const found = element && element.isConnected ? element
-    : key ? [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key) : null;
+  const sameKey = () => [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key);
+  const found = element && element.isConnected ? element : key ? sameKey() : null;
   if (found && typeof found.focus === "function") found.focus();
 }
 const targetNow = () => {
@@ -118,7 +118,9 @@ export function useUnsaved(is) {
 // ---- The message after a save ----
 
 // text: what was done. commit: the change that Undo takes back, and only while it is the newest one.
-export const say = (text, commit = "", undo = "Undo") => change({ toast: { text, commit, undo, busy: false } });
+export const say = (text, commit = "", undo = "Undo") => {
+  change({ toast: { text, commit, undo, busy: false } });
+};
 
 function Toast({ toast }) {
   const store = useStore();
@@ -138,7 +140,8 @@ function Toast({ toast }) {
     <div className="bb bb-toast">
       <span>{toast.text}</span>
       {toast.commit && canSave(store) ? (
-        <button type="button" className="bb-button bb-main" aria-disabled={toast.busy} onClick={press}>
+        <button type="button" className="bb-button bb-main" aria-disabled={toast.busy}
+                onClick={press}>
           {toast.undo}
         </button>
       ) : null}
@@ -182,7 +185,8 @@ function Dialog({ views, toast, asking, ledger }) {
     if (shown.asking && box.current && !box.current.open) box.current.showModal();
   };
   return (
-    <dialog ref={box} className="bb bb-dialog" aria-labelledby="bb-dialog-title" onCancel={cancel} onClose={closed}>
+    <dialog ref={box} className="bb bb-dialog" aria-labelledby="bb-dialog-title"
+            onCancel={cancel} onClose={closed}>
       <div className="bb-dialog-head">
         {views.length > 1 ? <button type="button" className="bb-button" onClick={goBack}>Back</button> : null}
         <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>

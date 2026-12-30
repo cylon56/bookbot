@@ -288,10 +288,9 @@ function topExpenses(panel) {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
       if (!now) return emptyTable(NO_DATA);
-      const top = rows.slice()
-        .sort((a, b) => b.value - a.value || -order(a.date, b.date) || order(a.account, b.account)
-          || order(a.payee || a.narration, b.payee || b.narration))
-        .slice(0, panel.limit);
+      const bySize = (a, b) => b.value - a.value || -order(a.date, b.date);
+      const byName = (a, b) => order(a.account, b.account) || order(a.payee || a.narration, b.payee || b.narration);
+      const top = rows.slice().sort((a, b) => bySize(a, b) || byName(a, b)).slice(0, panel.limit);
       if (!top.length) {
         return emptyTable(`No entries in ${windowLabel(panel.window, now)}.` + (note ? ` ${note}.` : ""));
       }

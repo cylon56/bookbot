@@ -13,7 +13,9 @@ import connections from "./connections";
 import settings from "./settings";
 import { customPages } from "./custom";
 
-const starter = [overview, moneyFlow, transactions, toSort, accounts, moreCharts, connections, settings];
+const starter = [
+  overview, moneyFlow, transactions, toSort, accounts, moreCharts, connections, settings,
+];
 
 // Two pages have another name now (RENAMED of bookbot.dashboards.custom). An old link leads to the page of today.
 const RENAMED = { review: "to-sort", "cash-and-cards": "accounts" };
@@ -21,8 +23,9 @@ const RENAMED = { review: "to-sort", "cash-and-cards": "accounts" };
 function renamedAddress(href) {
   const url = new URL(href, window.location.href);
   const page = url.searchParams.get("dashboard") || "";
-  if (url.origin !== new URL(window.location.href).origin || !/\/extension\/FavaDashboards\/?$/.test(url.pathname)
-      || !Object.hasOwn(RENAMED, page)) return href;
+  const same = url.origin === new URL(window.location.href).origin;
+  const ours = same && /\/extension\/FavaDashboards\/?$/.test(url.pathname);
+  if (!ours || !Object.hasOwn(RENAMED, page)) return href;
   url.searchParams.set("dashboard", RENAMED[page]);
   return url.href;
 }

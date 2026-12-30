@@ -78,13 +78,16 @@ function Banks({ all, ledger }) {
   const store = useStore();
   const busy = !!store.job && store.job.state === "running";
   const can = canSave(store);
+  const wait = `${plural(all.waits, "line waits", "lines wait")} for you`;
+  const one = all.wrong_place === 1;
+  const files = `${plural(all.wrong_place, "file")} in the folder for bank files (inbox)`;
+  const noBank = `${files} ${one ? "belongs" : "belong"} to no bank yet.`;
   return (
     <div className="bb-stack">
       <JobBox />
       {all.waits ? (
         <div className="bb-row">
-          <span>{`${plural(all.waits, "line waits", "lines wait")} for you to say what ${
-            all.waits === 1 ? "it is" : "they are"}.`}</span>
+          <span>{`${wait} to say what ${all.waits === 1 ? "it is" : "they are"}.`}</span>
           <a className="bb-button" href={dashboardUrl(ledger, "To sort")}>Open the lines that wait</a>
         </div>
       ) : null}
@@ -96,13 +99,13 @@ function Banks({ all, ledger }) {
         </div>
       ) : null}
       {all.banks.length ? (
-        <ul className="bb-list bb-stack">{all.banks.map((b) => <Bank key={b.id} bank={b} all={all} />)}</ul>
+        <ul className="bb-list bb-stack">
+          {all.banks.map((b) => <Bank key={b.id} bank={b} all={all} />)}
+        </ul>
       ) : <Empty>No bank is set up yet. Connect one, or add a file of your bank.</Empty>}
       {all.wrong_place ? (
         <p className="bb-warn">
-          {`${plural(all.wrong_place, "file")} in the folder for bank files (inbox) ${
-            all.wrong_place === 1 ? "belongs" : "belong"} to no bank yet. Add ${
-            all.wrong_place === 1 ? "it" : "them"} here with “Add a bank file”.`}
+          {`${noBank} Add ${one ? "it" : "them"} here with “Add a bank file”.`}
         </p>
       ) : null}
     </div>
@@ -175,14 +178,14 @@ function Automatic({ automatic }) {
     setBusy(false);
   };
   const good = /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const [on, off] = [`The morning check is on, at ${automatic.time}.`, "The morning check is off."];
   return (
     <div className="bb-stack">
       {can ? (
         <React.Fragment>
           <label className="bb-check">
             <input type="checkbox" checked={automatic.on} disabled={busy}
-                   onChange={(e) => save(e.target.checked, automatic.time, e.target.checked
-                     ? `The morning check is on, at ${automatic.time}.` : "The morning check is off.")} />
+                   onChange={(e) => save(e.target.checked, automatic.time, e.target.checked ? on : off)} />
             <span>Check my banks each morning</span>
           </label>
           <div className="bb-row">
@@ -196,7 +199,7 @@ function Automatic({ automatic }) {
             </button>
           </div>
         </React.Fragment>
-      ) : <p>{automatic.on ? `The morning check is on, at ${automatic.time}.` : "The morning check is off."}</p>}
+      ) : <p>{automatic.on ? on : off}</p>}
       <p className="bb-muted">
         It runs once a day while your books are open in the background: at this time, or as soon as the computer is
         awake after it. It adds new lines and sorts them with your rules. It never changes a line that is in your books.

@@ -13,9 +13,10 @@ export function partWords(part) {
   if (!part.new) return "Nothing new.";
   const into = part.accounts.length ? `, on ${part.accounts.join(" and ")}` : "";
   const sorted = part.new - part.waits;
-  return `${plural(part.new, "new line")}${into}. `
-    + (sorted > 0 ? `Your rules sort ${sorted}. ` : "")
-    + (part.waits ? `${part.waits} will wait for you to say what ${part.waits === 1 ? "it is" : "they are"}.` : "");
+  const rules = sorted > 0 ? `Your rules sort ${sorted}. ` : "";
+  const them = part.waits === 1 ? "it is" : "they are";
+  const waits = part.waits ? `${part.waits} will wait for you to say what ${them}.` : "";
+  return `${plural(part.new, "new line")}${into}. ${rules}${waits}`;
 }
 
 function Parts({ parts }) {
@@ -23,7 +24,10 @@ function Parts({ parts }) {
   return (
     <ul>
       {parts.map((p) => (
-        <li key={p.id}><strong>{p.name}</strong>{`: ${p.state === "failed" ? "not checked. " : ""}${partWords(p)}`}</li>
+        <li key={p.id}>
+          <strong>{p.name}</strong>
+          {`: ${p.state === "failed" ? "not checked. " : ""}${partWords(p)}`}
+        </li>
       ))}
     </ul>
   );
@@ -68,8 +72,7 @@ export function JobBox() {
         ) : null}
       </div>
       {!running && job.state === "failed" ? <Problem text={job.sentences.join(" ")} /> : null}
-      {running && job.parts.length < 2 ? null
-        : running || job.parts.length > 1 || asks ? <Parts parts={job.parts} /> : null}
+      {job.parts.length > 1 || asks ? <Parts parts={job.parts} /> : null}
       {running ? <p className="bb-muted">You can go to another page. The check goes on.</p> : (
         <div className="bb-row">
           {asks && lines ? (

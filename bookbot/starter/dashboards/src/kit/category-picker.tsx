@@ -72,8 +72,8 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
     const box = shelf.current;
     if (!box || !box.querySelectorAll) return;
     box.style.maxHeight = "";
-    const ends = [...box.querySelectorAll(".bb-option")].map((e) => e.offsetTop + e.offsetHeight - box.offsetTop)
-      .filter((y) => y <= box.clientHeight);
+    const endOf = (e) => e.offsetTop + e.offsetHeight - box.offsetTop;
+    const ends = [...box.querySelectorAll(".bb-option")].map(endOf).filter((y) => y <= box.clientHeight);
     if (box.scrollHeight > box.clientHeight && ends.length) box.style.maxHeight = `${ends[ends.length - 1] + 1}px`;
   }, [open, adding, text]);
 
@@ -173,7 +173,9 @@ export function Picker({ label, value, onChange, hint = null, found, made, nameO
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={() => setAdding(true)}>+ New category</button>
             {options.length > 4 ? (
-              <span className="bb-muted">{`${options.length} categories: scroll the list, or search.`}</span>
+              <span className="bb-muted">
+                {`${options.length} categories: scroll the list, or search.`}
+              </span>
             ) : null}
           </div>
         </div>
@@ -216,7 +218,9 @@ function NewCategory({ start, all, found, income, refund, choose, add, stop }) {
       {near ? (
         <div className="bb-warn" role="status">
           <p>{`You have “${near.name}” already.`}</p>
-          <button type="button" className="bb-button" onClick={() => choose(near.account)}>{`Use ${near.name}`}</button>
+          <button type="button" className="bb-button" onClick={() => choose(near.account)}>
+            {`Use ${near.name}`}
+          </button>
         </div>
       ) : null}
       {name.trim() && !account ? <p className="bb-warn">Use some letters from A to Z or digits in the name.</p> : null}
@@ -261,7 +265,8 @@ export function SplitEditor({ rows, setRows, total, m, title, stop, pick, what =
       <legend>{title}</legend>
       {rows.map((r, i) => (
         <div key={i} className="bb-box bb-part" onFocus={() => setCurrent(i)}>
-          <Picker label={`Part ${i + 1}`} value={r.category} onChange={(category) => set(i, { category })} {...pick} />
+          <Picker label={`Part ${i + 1}`} value={r.category}
+                  onChange={(category) => set(i, { category })} {...pick} />
           <div className="bb-row">
             <label className="bb-label bb-grow">
               <span>{`${what} of part ${i + 1}`}</span>
@@ -304,7 +309,8 @@ export function CashQuestion({ value, onChange, notCash, children = null }) {
       <legend>What happened to this cash?</legend>
       <div className="bb-row">
         {ANSWERS.map(([id, text]) => (
-          <button key={id} type="button" className="bb-button" aria-pressed={value === id} onClick={() => onChange(id)}>
+          <button key={id} type="button" className="bb-button" aria-pressed={value === id}
+                  onClick={() => onChange(id)}>
             {text}
           </button>
         ))}

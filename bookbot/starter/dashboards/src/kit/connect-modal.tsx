@@ -22,8 +22,10 @@ export const openConnect = ({ step = "", again = false, renew = false } = {}) =>
            { step, start: !renew && (step || again) ? "ask" : "" });
 
 // The name of a bank account as a name to start with: only what a name may hold.
-export const firstName = (text) => String(text).replace(/[^\p{L}\p{N} .,'&()+/-]/gu, " ").replace(/\s+/g, " ").trim()
-  .slice(0, 60);
+export const firstName = (text) => {
+  const plain = String(text).replace(/[^\p{L}\p{N} .,'&()+/-]/gu, " ");
+  return plain.replace(/\s+/g, " ").trim().slice(0, 60);
+};
 
 // The answer of bookbot (an offer) as a row of the form. The amount of a card is what is owed, so it has no minus.
 // given: the amount comes from what the bank says today, less its lines since the first day.
@@ -177,11 +179,11 @@ function Accounts({ ledger, step, offer, again }) {
   } });
   useUnsaved(touched);
   if (!rows.length) {
+    const nothingNew = "It shows no account that is new. If you added one at SimpleFIN just now, ask again.";
     return (
       <div className="bb-box">
         <p>
-          {`${step ? "Your bank is connected. " : ""}It shows no account that is new. If you added one at SimpleFIN `
-            + "just now, ask again."}
+          {step ? `Your bank is connected. ${nothingNew}` : nothingNew}
         </p>
         <div className="bb-row bb-actions">
           <button type="button" className="bb-button" onClick={again}>Ask again</button>
@@ -201,8 +203,12 @@ function Accounts({ ledger, step, offer, again }) {
   const on = rows.filter((r) => r.on);
   const wrong = on.find((r) => r.amount.trim() && centsOf(r.amount) === null);
   const twice = on.find((r) => r.account && on.some((x) => x !== r && x.account === r.account));
-  const why = !on.length ? "Choose at least one account." : wrong ? `The amount of ${wrong.title} is no amount.`
-    : twice ? "Two accounts go to the same place. Choose another one for one of them." : "";
+  const problem = () => {
+    if (!on.length) return "Choose at least one account.";
+    if (wrong) return `The amount of ${wrong.title} is no amount.`;
+    return twice ? "Two accounts go to the same place. Choose another one for one of them." : "";
+  };
+  const why = problem();
   const look = () => saving.look({ action: "simplefin.connect", input: connectInput(step, rows, used) });
   return (
     <div className="bb-stack">
@@ -243,6 +249,10 @@ function Account({ row, m, day, choices, used, change }) {
     );
   }
   if (!row.on) return <div className="bb-box">{box}</div>;
+  const date = used.has(row.account) ? "" : dateName(day);
+  const ask = `What ${owed ? "did you owe on it" : "was in it"} on ${date}?`;
+  const start = `Starting balance on ${date}`;
+  const given = `Starting balance from your bank (${date}): change it if needed, or leave as is`;
   return (
     <div className="bb-box">
       {box}
@@ -265,17 +275,17 @@ function Account({ row, m, day, choices, used, change }) {
         </select>
       </label>
       {used.has(row.account) ? (
-        <p className="bb-muted">This account has lines in your books already, so it needs no starting balance.</p>
+        <p className="bb-muted">
+          This account has lines in your books already, so it needs no starting balance.
+        </p>
       ) : (
         <React.Fragment>
           <p>
-            {cents === null ? `What ${owed ? "did you owe on it" : "was in it"} on ${dateName(day)}?`
-              : `On ${dateName(day)} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
+            {cents === null ? ask : `On ${date} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
           </p>
           <label className="bb-label">
             <span>
-              {row.given ? `Starting balance from your bank (${dateName(day)}): change it if needed, or leave as is`
-                : `Starting balance on ${dateName(day)}`}
+              {row.given ? given : start}
             </span>
             <Amount sign={m.sign} value={row.amount} wrong={!!row.amount.trim() && cents === null}
                     set={(amount) => change({ amount })} />

@@ -100,7 +100,7 @@ def test_no_request_but_a_get_reaches_fava(book, serve, new_page, watch, tmp_pat
           return [answer.status, (await answer.text()).slice(0, 300)];
         }""", [method, path.replace("BOOK", slug), json.dumps(panel)])
         assert got[0] in (401, 403), (method, path, got)
-    for path in ("editor/", "import/", "api/source?filename=x", "api/extract?filename=x&importer=y",
+    for path in ("editor/", "import/", "api/source?filename=x", "api/extract?filename=x&importer=y", "api/imports",
                  "%65ditor/", "x/..//editor/"):  # A GET that shows a source file or runs an importer.
         assert ask(server, "GET", f"/{slug}/{path}", {"Host": f"{books.HOST}:{server.port}"})[0] == 403, path
     assert not trap.exists() and state(root) == before

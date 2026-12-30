@@ -37,6 +37,9 @@ const cards = panel({
     const period = periodOf(now);
     const paidTaxes = expenses - spending;
     const age = daysSince(newest);
+    const outWords = usualOut == null ? "No earlier month yet" : `${m.short(usualOut)} in a usual month`;
+    const noTaxes = settings.taxes || Math.abs(paidTaxes) < 0.005;
+    const leftWords = noTaxes ? "Came in less went out" : `After ${m.short(paidTaxes)} of taxes too`;
     return (
       <div>
         {warning}
@@ -46,16 +49,14 @@ const cards = panel({
                 onOpen={() => openPostings(`Came in, ${period.name}`, period, isIncome,
                                            { address: { from: period.from, to: period.to, side: "in" } })} />
           <Card label={`Went out, ${monthShort(now)}`} value={m.short(spending)} color={NEUTRAL}
-                note={`${taxWords(settings.taxes)}. ${usualOut == null ? "No earlier month yet"
-                  : `${m.short(usualOut)} in a usual month`}`}
+                note={`${taxWords(settings.taxes)}. ${outWords}`}
                 onOpen={() => openPostings(`Went out, ${period.name}`, period,
                                            (p) => isSpending(p.account, settings.taxes),
                                            { address: { from: period.from, to: period.to, side: "out" },
                                              note: `${taxWords(settings.taxes)}.` })} />
           <Card label={left < 0 ? "Spent more than came in" : "Left over"} value={m.short(Math.abs(left))}
                 color={signColor(left)}
-                note={settings.taxes || Math.abs(paidTaxes) < 0.005 ? "Came in less went out"
-                  : `After ${m.short(paidTaxes)} of taxes too`}
+                note={leftWords}
                 onOpen={() => openPostings(`All that came in and went out, ${period.name}`, period,
                                            (p) => isFlow(p.account),
                                            { address: { from: period.from, to: period.to } })} />
@@ -130,8 +131,8 @@ const byCategory = panel({
     const usual = new Map([...by(before)].map(([c, v]) => [c, v / before.length]));
     // The categories of this month and the usual ones, by the larger of the two amounts.
     const size = (c) => Math.max(current.get(c) || 0, usual.get(c) || 0);
-    const shown = [...new Set([...current.keys(), ...usual.keys()])].filter((c) => size(c) > 0.5)
-      .sort((a, b) => size(b) - size(a)).slice(0, 8).reverse();
+    const names = [...new Set([...current.keys(), ...usual.keys()])].filter((c) => size(c) > 0.5);
+    const shown = names.sort((a, b) => size(b) - size(a)).slice(0, 8).reverse();
     if (!shown.length) return emptyChart(`No spending in ${monthName(now)}.`);
     const name = (c) => settings.name(`${EXPENSES}:${c}`);
     return {

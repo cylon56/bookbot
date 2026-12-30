@@ -6,7 +6,11 @@ const cache = new Map();
 function numberFormat(ccy, digits, compact) {
   const key = `${ccy}|${digits}|${compact}`;
   if (!cache.has(key)) {
-    const options = { maximumFractionDigits: digits, minimumFractionDigits: compact ? 0 : digits, ...(compact ? { notation: "compact" } : {}) };
+    const options = {
+      maximumFractionDigits: digits,
+      minimumFractionDigits: compact ? 0 : digits,
+      ...(compact ? { notation: "compact" } : {}),
+    };
     let format;
     try {
       const f = new Intl.NumberFormat(undefined, { style: "currency", currency: ccy, ...options });
@@ -25,8 +29,8 @@ const clean = (v) => (v == null || !isFinite(v) || Math.abs(v) < 0.005 ? 0 : v);
 // What a person sees beside a field for an amount: "$", or the code of a currency that has no sign.
 function signOf(ccy) {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: ccy }).formatToParts(0)
-      .find((p) => p.type === "currency").value;
+    const style = new Intl.NumberFormat(undefined, { style: "currency", currency: ccy });
+    return style.formatToParts(0).find((p) => p.type === "currency").value;
   } catch (e) {
     return ccy;
   }

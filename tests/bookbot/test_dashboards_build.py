@@ -13,6 +13,7 @@ from typing import NoReturn
 import pytest
 
 from bookbot.dashboards import build, render
+from bookbot.starter import DASHBOARDS
 
 KIT = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo" / "kit"
 IMPORT_RE = re.compile(r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
@@ -289,6 +290,14 @@ def test_a_header_can_hold_the_stamp(outside_repo, tmp_path):
     version, said, body = build.read_stamp(text)
     assert text.startswith("// pages/index.tsx\n// bookbot-dashboards ") and version == __version__
     assert said == build.body_hash(body) and body.startswith("// pages/index.tsx")
+
+
+def test_no_line_of_the_starter_bundle_is_longer_than_120():
+    """esbuild puts a long expression of a source on one line. So the sources keep them short: the owner of a book reads
+    and edits this file."""
+    lines = DASHBOARDS.read_text(encoding="utf-8").splitlines()
+    assert len(lines) > 1000
+    assert [(n, len(line)) for n, line in enumerate(lines, 1) if len(line) > 120] == []
 
 
 # The hooks and the chart of a react panel in the render check

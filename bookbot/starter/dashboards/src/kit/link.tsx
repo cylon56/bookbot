@@ -66,7 +66,10 @@ function subscribe(listener) {
 // The values of the address: { q: "milk", from: "2026-11-01" }. The page is drawn again when they change.
 export function useAddress() {
   const text = React.useSyncExternalStore(subscribe, query);
-  return React.useMemo(() => Object.fromEntries([...new URLSearchParams(text)].map(([k, v]) => [k, read(v)])), [text]);
+  return React.useMemo(() => {
+    const pairs = [...new URLSearchParams(text)];
+    return Object.fromEntries(pairs.map(([k, v]) => [k, read(v)]));
+  }, [text]);
 }
 
 // Change some values of the address. An empty one goes away. replace: no new step for the Back button (while a person
@@ -90,8 +93,9 @@ export const MOVED = { "net-worth": "net-worth", spending: "spending", "income-a
 export function movedAddress(href) {
   const url = new URL(href, window.location.href);
   const part = url.searchParams.get("dashboard");
-  if (url.origin !== new URL(window.location.href).origin || !/\/extension\/FavaDashboards\/?$/.test(url.pathname)
-      || !Object.hasOwn(MOVED, part || "")) return href;
+  const same = url.origin === new URL(window.location.href).origin;
+  const ours = same && /\/extension\/FavaDashboards\/?$/.test(url.pathname);
+  if (!ours || !Object.hasOwn(MOVED, part || "")) return href;
   url.searchParams.set("dashboard", "more-charts");
   url.searchParams.set("chart", MOVED[part]);
   return url.href;

@@ -19,8 +19,8 @@ const newKey = () => `page-${Date.now().toString(36)}-${Math.random().toString(3
 // new, plan.apply makes both in one change. parts: the parts of a split, or null.
 export function cashPlan({ cents, where, category, parts, when, key, made, wallet }) {
   const used = parts ? parts.map((p) => p.category) : [category];
-  const what = used.length === 1 ? { category: used[0] }
-    : { splits: parts.map((p) => ({ category: p.category, amount: centsText(p.cents) })) };
+  const splits = () => parts.map((p) => ({ category: p.category, amount: centsText(p.cents) }));
+  const what = used.length === 1 ? { category: used[0] } : { splits: splits() };
   const row = { key, amount: centsText(cents), payee: where.trim(), date: when, cash_account: wallet, ...what };
   const fresh = made.filter((c) => used.includes(c.account));
   if (!fresh.length) return { action: "cash.add", input: row };
@@ -40,7 +40,9 @@ function Submit({ saving, ready, look }) {
             Look it over
           </button>
         ) : (
-          <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>
+          <button type="button" className="bb-button" onClick={() => session({ again: true })}>
+            Try again
+          </button>
         )}
       </div>
     </React.Fragment>
@@ -74,16 +76,17 @@ function AddCash({ ledger }) {
   const nameOf = (account) => names.get(account) || found.name(account);
   const pick = { found, made, nameOf, income: false, refund: false, spending: true,
                  onMade: (c) => setMade([...made, c]) };
-  const why = amount && !cents ? "The amount is not a number like 12.50."
-    : rows && total ? splitProblem(rows, total) : "";
+  const problem = rows && total ? splitProblem(rows, total) : "";
+  const why = amount && !cents ? "The amount is not a number like 12.50." : problem;
   const ready = total > 0 && where.trim() && /^\d{4}-\d{2}-\d{2}$/.test(when) && (rows ? !why : category);
   // How this store was sorted before, when the person has typed its name.
   const ask = () => {
     if (where.trim()) storeHistory({ payee: where.trim() }).then(setHistory, () => setHistory(null));
   };
   const top = history && !history.mixed && history.history.find((h) => h.account.startsWith("Expenses:"));
-  const hint = top && !rows && top.account !== category
-    ? { account: top.account, name: nameOf(top.account), reason: "As the last time" } : null;
+  const hint = top && !rows && top.account !== category ? {
+    account: top.account, name: nameOf(top.account), reason: "As the last time",
+  } : null;
   const split = () => {
     const last = lastSplit(where).filter((a) => found.categories.some((c) => c.account === a));
     const start = last.length > 1 ? last : [category, ""];
@@ -142,6 +145,7 @@ function CountWallet({ ledger }) {
   const { account, untracked } = found.cash;
   const look = () => saving.look({ action: "cash.add", input: {
     counted: centsText(cents), date: today(), cash_account: account, untracked } });
+  const goes = `The difference to your books goes to “${found.name(untracked)}”.`;
   return (
     <div className="bb-box">
       <label className="bb-label">
@@ -150,8 +154,7 @@ function CountWallet({ ledger }) {
                 set={setAmount} />
       </label>
       <p className="bb-muted">
-        {`Count the cash in your wallet, today, ${dateName(today())}. The difference to your books goes to `
-          + `“${found.name(untracked)}”.`}
+        {`Count the cash in your wallet, today, ${dateName(today())}. ${goes}`}
       </p>
       <Submit saving={saving} ready={cents !== null} look={look} />
     </div>

@@ -170,8 +170,10 @@ function settingsOf(got, lists) {
     asked: !!prefs,
     simple: prefs ? prefs.view.simple !== false : false,
     taxes: prefs ? prefs.view.spending_includes_taxes !== false : true,
-    name: (account) => (/(^|:)Uncategorized$/.test(account) ? "Not sorted yet" : names.get(account)
-        || (account === cash.untracked ? "Cash, not tracked" : plainName(account))),
+    name: (account) => {
+      if (/(^|:)Uncategorized$/.test(account)) return "Not sorted yet";
+      return names.get(account) || (account === cash.untracked ? "Cash, not tracked" : plainName(account));
+    },
     groups,
     group: (account) => known.get(byAccount.get(account)) || known.get(OTHER.id) || OTHER,
     categories: (lists && lists.categories) || [],

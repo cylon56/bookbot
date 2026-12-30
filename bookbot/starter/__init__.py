@@ -22,8 +22,8 @@ It writes these files. It refuses when one of them exists, and then it writes no
   books.yaml, sources.yaml            the facts of the repo and the refresh pipeline (no step yet)
   books/<name>/main.beancount         options, plugins and includes, and the lines that turn on the dashboards, make
                                       them the first page of Fava and link each of them in its sidebar
-  books/<name>/dashboards.tsx         the starter Fava dashboards (fava-dashboards 2.x): overview, net worth,
-                                      spending, income and expenses, cash and cards, review
+  books/<name>/dashboards.tsx         the starter Fava dashboards (fava-dashboards 2.x): overview, money flow,
+                                      transactions, to sort, accounts, more charts, data & connections, settings
   books/<name>/dashboard-prefs.yaml   with --household: how the dashboards look (names, groups, the first page)
   books/<name>/accounts.beancount     open entries and commodities
   books/<name>/prices.beancount       prices

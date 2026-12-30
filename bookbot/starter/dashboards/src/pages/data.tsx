@@ -104,8 +104,9 @@ export const priceTable = once(async (ledger) => {
     const p = r.p;
     if (!p || typeof p.number !== "number" || !p.number) continue;
     const month = ym(r.y, r.m);
-    if (p.currency === ccy && r.currency !== ccy) direct.set(`${r.currency}|${month}`, [r.currency, month, p.number]);
-    else if (r.currency === ccy && p.currency !== ccy) inverse.set(`${p.currency}|${month}`, [p.currency, month, 1 / p.number]);
+    const [of, into] = [r.currency, p.currency];
+    if (into === ccy && of !== ccy) direct.set(`${of}|${month}`, [of, month, p.number]);
+    else if (of === ccy && into !== ccy) inverse.set(`${into}|${month}`, [into, month, 1 / p.number]);
   }
   const table = new Map();
   for (const [key, item] of [...inverse, ...direct]) table.set(key, item); // A direct price wins.
@@ -233,8 +234,8 @@ export const startingBalances = once(async (ledger) => {
     wholeBook(`SELECT account, payee, count(*) AS n WHERE ${BALANCE_ACCOUNTS}
       AND (has_account('^Equity:(.*:)?Opening') OR payee = 'Cash count') GROUP BY account, payee`),
   ]);
-  const known = new Set(named.filter((r) => r.payee !== "Cash count" || r.account.startsWith(`${ASSETS}:Cash`))
-    .map((r) => r.account));
+  const starts = (r) => r.payee !== "Cash count" || r.account.startsWith(`${ASSETS}:Cash`);
+  const known = new Set(named.filter(starts).map((r) => r.account));
   const equity = new Map(first.map((r) => [r.account, String(r.day)]));
   const accounts = new Map();
   for (const r of rows) {
@@ -246,8 +247,8 @@ export const startingBalances = once(async (ledger) => {
   const out = { missing: [], other: [], used: new Set(accounts.keys()) };
   for (const a of [...accounts.values()].sort((x, y) => (x.account < y.account ? -1 : 1))) {
     const empty = Object.values(a.units).every((n) => Math.abs(n) < 0.005);
-    if (isTransfer(a.account) || known.has(a.account) || (equity.get(a.account) || "9999") <= a.first
-        || (a.closed && empty)) continue;
+    const started = known.has(a.account) || (equity.get(a.account) || "9999") <= a.first;
+    if (isTransfer(a.account) || started || (a.closed && empty)) continue;
     if (cashLike(a, ledger.ccy)) {
       out.missing.push({ account: a.account, first: a.first, cents: toCents(a.units[ledger.ccy] || 0) });
     } else out.other.push(a.account);
@@ -263,8 +264,8 @@ export const flowRows = once(async (ledger) => {
   const ccy = ledger.ccy;
   const rows = await cachedQuery(ledger, `SELECT year, month, account, sum(convert(position, ${str(ccy)}, date)) AS v
     WHERE account ~ '^(${INCOME}|${EXPENSES}):' GROUP BY year, month, account`);
-  return rows.map((r) => ({ month: ym(r.year, r.month), account: r.account, value: amountIn(r.v, ccy) }))
-    .filter((r) => Math.abs(r.value) >= 0.005);
+  const flows = rows.map((r) => ({ month: ym(r.year, r.month), account: r.account, value: amountIn(r.v, ccy) }));
+  return flows.filter((r) => Math.abs(r.value) >= 0.005);
 });
 
 // The totals of each month of a list: { month: { income, expenses, spending } }, all positive when normal. expenses is
@@ -317,8 +318,8 @@ export const transactions = once(async (ledger, from = "", to = "") => {
                                    number: r.number, currency: r.currency || "" });
   }
   const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  return [...byId.values()].map(oneTransaction)
-    .sort((a, b) => order(b.date, a.date) || order(b.file, a.file) || b.line - a.line);
+  const newestFirst = (a, b) => order(b.date, a.date) || order(b.file, a.file) || b.line - a.line;
+  return [...byId.values()].map(oneTransaction).sort(newestFirst);
 });
 
 const sumOf = (postings) => postings.reduce((s, p) => s + (p.cents || 0), 0);
@@ -347,13 +348,16 @@ function oneTransaction(e) {
 export function withPart(rows, wanted) {
   return rows.map((t) => {
     const found = t.postings.filter((p) => wanted(p, t));
-    return found.length ? { ...t, part: found.every((p) => isFlow(p.account)) ? -sumOf(found) : sumOf(found) } : null;
+    if (!found.length) return null;
+    return { ...t, part: found.every((p) => isFlow(p.account)) ? -sumOf(found) : sumOf(found) };
   }).filter(Boolean);
 }
 
 // Open the dialog with the transactions of some days that have such a posting.
-export const openPostings = (title, { from = "", to = "" }, wanted, more = {}) =>
-  openList(title, async (ledger) => withPart(await transactions(ledger, from, to), wanted), more);
+export const openPostings = (title, { from = "", to = "" }, wanted, more = {}) => {
+  const load = async (ledger) => withPart(await transactions(ledger, from, to), wanted);
+  return openList(title, load, more);
+};
 
 // Open the dialog with the transactions of one account.
 export const openAccount = (account, name) =>
@@ -367,16 +371,19 @@ export function periodOf(id) {
 }
 
 // The words for the time filter of Fava, when the address has one: the numbers are of those days only.
-export const filterWords = (ledger) =>
-  (ledger.filterFirst && ledger.filterLast ? `Only ${dateName(String(ledger.filterFirst))} to `
-    + `${dateName(String(ledger.filterLast))}, as the address of this page says.` : "");
+export const filterWords = (ledger) => {
+  if (!ledger.filterFirst || !ledger.filterLast) return "";
+  const [first, last] = [ledger.filterFirst, ledger.filterLast].map((day) => dateName(String(day)));
+  return `Only ${first} to ${last}, as the address of this page says.`;
+};
 
 // The single expense postings of one month, the largest first (spending only). [{ entry, date, payee, narration,
 // account, amount, tx }]: tx is the whole transaction. Two postings of one transaction are two rows.
 export const largestExpenses = once(async (ledger, month, limit, withTaxes) => {
   const { from, to } = periodOf(month);
-  const rows = (await transactions(ledger, from, to)).slice().reverse().flatMap((tx) => tx.postings
-    .filter((p) => p.cents !== null && isSpending(p.account, withTaxes))
+  const spent = (tx) => tx.postings.filter((p) => p.cents !== null && isSpending(p.account, withTaxes));
+  const oldestFirst = (await transactions(ledger, from, to)).slice().reverse();
+  const rows = oldestFirst.flatMap((tx) => spent(tx)
     .map((p) => ({ entry: tx.entry, date: tx.date, payee: tx.payee, narration: tx.narration, account: p.account,
                    cents: p.cents, amount: p.cents / 100, tx })));
   return rows.sort((a, b) => b.cents - a.cents).slice(0, limit);

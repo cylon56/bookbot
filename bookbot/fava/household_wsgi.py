@@ -130,7 +130,8 @@ def blocked(parts: list[str]) -> bool:
     page, *rest = [p.strip().casefold() for p in parts[1:3]] or [""]
     if page in ("editor", "import"):
         return True
-    return page == "api" and bool(rest) and rest[0].startswith(("source", "extract"))
+    # api/imports only lists the files of the import folders, but for that it runs each importer of the books.
+    return page == "api" and bool(rest) and rest[0].startswith(("source", "extract", "imports"))
 
 
 def folder_id(root: Path | str, book: str = "") -> str:

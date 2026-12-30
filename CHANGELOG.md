@@ -3,29 +3,26 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
-## Unreleased
+## 0.7.0 (2026-12-29)
 
-A household can now do its everyday bookkeeping in the browser: see where the money went, open any transaction, sort,
-rename or split it, and take the change back with one click. Fava itself stays read-only, and the pages save only
-through bookbot, on this computer. No new dependency. The lock digests, the month digests of the snapshot, the
-`REFRESH RESULT:` line and the run log text did not change, and neither did the import-id of any line: a file that 0.6.1
-imported adds no line.
+0.7.0 lets a household do its everyday bookkeeping in the browser: see where the money went, open any transaction,
+sort, rename or split it, and take the change back, while Fava itself stays read-only and no dependency is new. The
+lock digests, the month digests of the snapshot, the import-ids, the `REFRESH RESULT:` line and the run log text did
+NOT change: a file that 0.6.1 imported adds no line.
 
-Changes that a repo must act on:
+### Changes that a repo must act on
 
 - **The starter pages are other ones now.** Overview, Money flow, Transactions, To sort, Accounts, More charts, Data &
-  Connections, Settings. To sort
-  was Review, and Accounts was Cash and cards. Net worth, Spending and Income and expenses are parts of More charts. The
-  old addresses lead to the new places.
-  `bookbot fava --household` (or `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody
-  edited, in one commit, with your custom pages. It leaves a file that you edited: docs/dashboards.md says how to
-  refresh it.
+  Connections, Settings. To sort was Review, and Accounts was Cash and cards. Net worth, Spending and Income and
+  expenses are parts of More charts. The old addresses lead to the new places. `bookbot fava --household` (or
+  `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody edited, in one commit, with your
+  custom pages. It leaves a file that you edited: docs/dashboards.md says how to refresh it.
 - **A new custom page may not be called "Money flow", "Transactions", "To sort", "Accounts", "More charts", "Data &
   Connections" or "Settings".** One that you have already still works, with " (custom)" after its name.
 - **A book of an older bookbot lacks the first page and the sidebar links of Fava.** `bookbot doctor` gives the lines
   to add to the main file of a household book.
 - **`bookbot fava --read-only` serves another program in front of Fava.** It answers GET only, and not for the editor,
-  the import page or the text of the source files.
+  the import page, the importers or the text of the source files.
 - **`plan` and `cash` are namespaces of bookbot now.** A plugin of either name does not load.
 - **New confirm words, `APPLY`, `CASH` and `CONNECT`, for the new write tools `plan_apply`, `cash_add` and
   `simplefin_connect`.** A host whose MCP server keeps a hand-written `TOOL_KINDS` table adds them as `confirm`. On the
@@ -35,7 +32,7 @@ Changes that a repo must act on:
 - **Render your schedule again** (`schedule.render`) when you use the morning check of the pages: its commands say
   `--scheduled` now, so a scheduled refresh does nothing on a day that had its morning check.
 
-The pages in the browser:
+### The pages in the browser
 
 - `bookbot open` opens your books in the browser, and starts them in the background when they do not run.
   `bookbot fava --household` is the same server in a terminal, and `--strict-port` makes a port that is taken an error.
@@ -83,7 +80,7 @@ The pages in the browser:
 - `http://127.0.0.1:5077/_bookbot/help` opens also when the pages, the settings or the books are broken. It undoes the
   last change and puts the standard pages back.
 
-Commands and tools:
+### Commands and tools
 
 - `plan.apply` (MCP `plan_apply`, word APPLY) makes many changes in one write and one commit: new categories, edits,
   splits, cash and rules. All of them or none. It has no `commit`: a real run always commits. Each edit says in `was`
@@ -108,7 +105,15 @@ Commands and tools:
 - `--json-file PATH` and `--json -` give the input of an operation, as UTF-8. On a terminal, an operation without
   `--json` prints plain sentences.
 
-Fixed:
+### Windows
+
+- **Native Windows stays provisional.** CI on Windows runs the household commands, the server of the pages over HTTP,
+  the task at sign-in, and an update and the way back. Nobody has signed any of it off on a physical Windows PC yet.
+- `scripts/windows/setup-bookbot.cmd` does not run in CI.
+- No page installs an update in this release, on any system: that waits for the check on a physical Windows PC. The
+  page Settings says when a new version is ready and shows the steps, and `bookbot update` installs it.
+
+### Fixed
 
 - SimpleFIN: a request names bookbot (`User-Agent`), so fewer sites block it. When a site blocks it, the message says
   so, and that the token is probably still good. Before, every refusal read as a stolen token.
@@ -117,14 +122,13 @@ Fixed:
 - Two saved answers of SimpleFIN of the same second were read in the wrong order.
 - With no Git, bookbot says that Git is missing, and how to get it, not that the folder is no git repo. On Windows it
   also finds Git where its installer puts it, and a background run opens no console window.
-
 - A household server that was killed in the middle of a save (a power cut) left a changed file with no commit, and then
   every later save was refused. The next start takes that file back, as it did for a refresh already.
 - A stop at the moment when bookbot gives a file back to an editor that saved it too could lose the text of the editor.
 - After a power cut in the middle of "Add a bank file", the copy of the file stayed in `inbox/` until the second start.
 - A status file of the refresh that cannot be read made the page Data & Connections and the strip fail.
 
-Security:
+### Security
 
 - The journal and the account pages of Fava write names and notes as they are. So a store whose name is HTML could run
   a script on the page, and on the household server that script could press Save. The household and the read-only server
@@ -142,7 +146,7 @@ Security:
   it cannot use.
 - A book does not start a SimpleFIN connection with the access that another book of the repo uses.
 
-For contributors:
+### For contributors
 
 - `uv run python scripts/browser_check.py` runs `tests/browser/` in a real Chromium, with axe: the jobs of a household
   from the bookmark to the restart, each page and dialog on six books in two sizes, light and dark, at 100% and 200%

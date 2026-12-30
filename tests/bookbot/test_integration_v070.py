@@ -1,6 +1,8 @@
 """What holds only when the parts of 0.7.0 are together: the pages save with the real plan.apply and cash.add over HTTP,
 Undo takes a save back and puts it back, the names of the preferences file agree, and CI runs what is new."""
 
+import ast
+import datetime as dt
 import http.client
 import importlib.util
 import json
@@ -8,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -862,12 +865,44 @@ answer(out);
     assert "The last check did not work" not in got["after"] and "Last good check: today." in got["after"]
 
 
+@pytest.fixture
+def zone(request):
+    """This process in another time zone. "another day": one where it is not the day of UTC now. Each hour has one."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows: a process cannot change its own time zone")
+    late = dt.datetime.now(dt.UTC).hour >= 11
+    name = ("Pacific/Kiritimati" if late else "Etc/GMT+12") if request.param == "another day" else request.param
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", name)
+        time.tzset()
+        yield request.param
+    time.tzset()
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("zone", ["another day", "America/New_York", "UTC"], indirect=True)
+@pytest.mark.parametrize("journey, more", [
+    (test_a_person_connects_a_bank_and_adds_its_lines_with_clicks_only, {}),
+    (test_a_check_goes_on_when_the_page_is_loaded_again_and_a_failure_is_said, {}),
+    (test_connect_it_again_is_of_that_bank_and_the_old_problem_goes_away, {"banks": 1}),
+    (test_connect_it_again_is_of_that_bank_and_the_old_problem_goes_away, {"banks": 2}),
+], ids=["connect", "check", "again-1", "again-2"])
+def test_a_check_of_today_is_today_in_each_time_zone(zone, pages, home, journey, more):
+    """The server and the page are on one computer, so they have the same day, also in the hours when UTC has another
+    one (after 19:00 in New York). The journeys say "Last good check: today."."""
+    assert home.jobs.TODAY == dt.datetime.now().astimezone().date()
+    if zone == "another day":
+        assert home.jobs.TODAY != dt.datetime.now(dt.UTC).date()
+    assert pages.run("answer(kit.today());", server=True) == home.jobs.TODAY.isoformat()
+    journey(pages, home, **more)
+
+
 @pytest.mark.node
 def test_at_the_limit_the_button_is_off_and_says_when_it_works_again(pages, home):
     jobs = home.jobs
     jobs.Home(home.root, home.bank, None).connect()
     usage = home.root / ".ingest/simplefin/bank-usage.json"
-    usage.write_text(json.dumps({"day": str(jobs.TODAY), "count": 6}), encoding="utf-8")
+    usage.write_text(json.dumps({"day": str(jobs.TODAY), "count": 6}), encoding="utf-8", newline="\n")
     got = pages.run(BANKS + """
 const banks = await panel("Your banks and files");
 answer({ text: banks.text(), off: banks.one("Check now: My banks").props.disabled });
@@ -1123,6 +1158,24 @@ def test_the_help_lists_open():
     assert done.returncode == 0 and re.search(r"^ *open +Open your books in the browser", done.stdout, re.M)
 
 
+@pytest.mark.parametrize("name, start", [
+    ("README.md", "`bookbot init` adds eight pages to each new book:"),
+    ("SECURITY.md", "- **Checks, one commit, undo.**"),
+    ("docs/dashboards.md", "- **Last change** is the newest commit of your books,"),
+], ids=["readme", "security", "dashboards"])
+def test_each_promise_of_undo_says_what_it_does_not_take_back(name, start):
+    """A new bank is in sources.yaml, which no undo changes. The paragraph (or the list item) that promises Undo says
+    so itself: the same words in another part of the file do not count."""
+    blocks = re.split(r"\n\s*\n|\n(?=- )", (ROOT / name).read_text(encoding="utf-8"))
+    [promise] = [text for text in (" ".join(block.split()) for block in blocks) if text.startswith(start)]
+    before, new_bank, exception = promise.partition("new bank connection or bank file")
+    assert re.search(r"\bundo\b", before, re.I), promise
+    assert new_bank, f"{name} promises Undo and does not name the exception: {promise}"
+    assert "changes `sources.yaml`" in exception, promise
+    assert re.search(r"\bno undo (takes back|touches)\b|\bhas no undo\b", exception, re.I), promise
+    assert re.search(r"\bpreview says so before (you|the) save\b", exception), promise
+
+
 # CI
 
 NEW_ON_WINDOWS = """
@@ -1163,6 +1216,35 @@ def test_the_browser_suite_runs_by_its_script_only():
     pins = re.findall(r"^([a-z][\w-]*)==(\S+) \\\n((?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+)", needs, re.M)
     assert {"playwright", "axe-playwright-python"} <= {name for name, _, _ in pins}
     assert len(pins) == len([line for line in needs.splitlines() if line and line[0] not in " #"])
+
+
+def text_writes(tree: ast.AST):
+    """(the call, its keywords) of each write_text, and of each open for writing text."""
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+        given = {k.arg: k.value for k in call.keywords}
+        modes = [v.value for v in [*call.args, given.get("mode")] if isinstance(v, ast.Constant)]
+        writes = [m for m in modes if isinstance(m, str) and re.fullmatch(r"(?=.*[wax+])[rwaxt+]{1,3}", m)]
+        if name == "write_text" or (name in ("open", "fdopen") and writes):
+            yield call, given
+
+
+def test_each_new_text_file_of_the_tests_has_lf_line_ends():
+    """Python writes CRLF on Windows when nobody says newline="\\n"."""
+    paths = [*(TESTS / f"{name}.py" for name in (*NEW_ON_WINDOWS, "test_launch")),
+             *sorted((ROOT / "tests/browser").glob("*.py")), ROOT / "scripts/browser_check.py"]
+    found, wrong = 0, []
+    for path in paths:
+        for call, given in text_writes(ast.parse(path.read_text(encoding="utf-8"))):
+            found += 1
+            if ast.unparse(given.get("newline", ast.Constant(None))) != repr("\n"):
+                wrong.append(f"{path.relative_to(ROOT).as_posix()}:{call.lineno}")
+    assert wrong == [] and found > 100
+    seen = [ast.unparse(call) for call, _ in text_writes(ast.parse(
+        "p.write_text('x')\nopen(p, 'a')\nopen(p, mode='w')\np.open('x')\nopen(p)\nopen(p, 'rb')\nopen(p, 'wb')"))]
+    assert seen == ["p.write_text('x')", "open(p, 'a')", "open(p, mode='w')", "p.open('x')"]
 
 
 @pytest.mark.parametrize("name", ["test_money_flow.py", "test_split_math.py"])

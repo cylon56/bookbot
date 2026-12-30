@@ -3,7 +3,7 @@
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
 // While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
 // next line tells that: the version, and a hash of all that follows it.
-// bookbot-dashboards 0.6.1 sha256:694a4dee9b04eccf423737e4b88c715efacd3f7dcad61560db18bfd1fb80b4bf
+// bookbot-dashboards 0.7.0 sha256:c1704eb6d6e3201ca9d4fe2382c90fe3520b7f3117d1e9a30c7b9c89ad476ad9
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 
@@ -247,7 +247,11 @@ var cache = /* @__PURE__ */ new Map();
 function numberFormat(ccy, digits, compact) {
   const key = `${ccy}|${digits}|${compact}`;
   if (!cache.has(key)) {
-    const options = { maximumFractionDigits: digits, minimumFractionDigits: compact ? 0 : digits, ...compact ? { notation: "compact" } : {} };
+    const options = {
+      maximumFractionDigits: digits,
+      minimumFractionDigits: compact ? 0 : digits,
+      ...compact ? { notation: "compact" } : {}
+    };
     let format;
     try {
       const f = new Intl.NumberFormat(void 0, { style: "currency", currency: ccy, ...options });
@@ -263,7 +267,8 @@ function numberFormat(ccy, digits, compact) {
 var clean = (v) => v == null || !isFinite(v) || Math.abs(v) < 5e-3 ? 0 : v;
 function signOf(ccy) {
   try {
-    return new Intl.NumberFormat(void 0, { style: "currency", currency: ccy }).formatToParts(0).find((p) => p.type === "currency").value;
+    const style = new Intl.NumberFormat(void 0, { style: "currency", currency: ccy });
+    return style.formatToParts(0).find((p) => p.type === "currency").value;
   } catch (e) {
     return ccy;
   }
@@ -480,7 +485,10 @@ function subscribe(listener) {
 }
 function useAddress() {
   const text2 = React.useSyncExternalStore(subscribe, query);
-  return React.useMemo(() => Object.fromEntries([...new URLSearchParams(text2)].map(([k, v]) => [k, read(v)])), [text2]);
+  return React.useMemo(() => {
+    const pairs = [...new URLSearchParams(text2)];
+    return Object.fromEntries(pairs.map(([k, v]) => [k, read(v)]));
+  }, [text2]);
 }
 function setAddress(values, { replace = false } = {}) {
   const url = new URL(window.location.href);
@@ -496,7 +504,9 @@ var MOVED = { "net-worth": "net-worth", spending: "spending", "income-and-expens
 function movedAddress(href) {
   const url = new URL(href, window.location.href);
   const part = url.searchParams.get("dashboard");
-  if (url.origin !== new URL(window.location.href).origin || !/\/extension\/FavaDashboards\/?$/.test(url.pathname) || !Object.hasOwn(MOVED, part || "")) return href;
+  const same2 = url.origin === new URL(window.location.href).origin;
+  const ours = same2 && /\/extension\/FavaDashboards\/?$/.test(url.pathname);
+  if (!ours || !Object.hasOwn(MOVED, part || "")) return href;
   url.searchParams.set("dashboard", "more-charts");
   url.searchParams.set("chart", MOVED[part]);
   return url.href;
@@ -648,7 +658,10 @@ function settingsOf(got, lists) {
     asked: !!prefs,
     simple: prefs ? prefs.view.simple !== false : false,
     taxes: prefs ? prefs.view.spending_includes_taxes !== false : true,
-    name: (account) => /(^|:)Uncategorized$/.test(account) ? "Not sorted yet" : names2.get(account) || (account === cash.untracked ? "Cash, not tracked" : plainName(account)),
+    name: (account) => {
+      if (/(^|:)Uncategorized$/.test(account)) return "Not sorted yet";
+      return names2.get(account) || (account === cash.untracked ? "Cash, not tracked" : plainName(account));
+    },
     groups,
     group: (account) => known.get(byAccount.get(account)) || known.get(OTHER.id) || OTHER,
     categories: lists && lists.categories || [],
@@ -836,7 +849,8 @@ var active = () => typeof document === "undefined" ? null : document.activeEleme
 function focusOn(target) {
   if (!target) return;
   const { element, key } = target;
-  const found2 = element && element.isConnected ? element : key ? [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key) : null;
+  const sameKey = () => [...document.querySelectorAll("[data-opener]")].find((el) => el.dataset.opener === key);
+  const found2 = element && element.isConnected ? element : key ? sameKey() : null;
   if (found2 && typeof found2.focus === "function") found2.focus();
 }
 var targetNow = () => {
@@ -900,7 +914,9 @@ function useUnsaved(is) {
     };
   }, [is]);
 }
-var say = (text2, commit2 = "", undo = "Undo") => change2({ toast: { text: text2, commit: commit2, undo, busy: false } });
+var say = (text2, commit2 = "", undo = "Undo") => {
+  change2({ toast: { text: text2, commit: commit2, undo, busy: false } });
+};
 function Toast({ toast }) {
   const store = useStore();
   const press = async () => {
@@ -917,7 +933,12 @@ function Toast({ toast }) {
   };
   return <div className="bb bb-toast">
       <span>{toast.text}</span>
-      {toast.commit && canSave(store) ? <button type="button" className="bb-button bb-main" aria-disabled={toast.busy} onClick={press}>
+      {toast.commit && canSave(store) ? <button
+    type="button"
+    className="bb-button bb-main"
+    aria-disabled={toast.busy}
+    onClick={press}
+  >
           {toast.undo}
         </button> : null}
       <button type="button" className="bb-button" onClick={() => change2({ toast: null })}>OK</button>
@@ -951,7 +972,13 @@ function Dialog({ views, toast, asking, ledger }) {
     closeAll();
     if (shown.asking && box.current && !box.current.open) box.current.showModal();
   };
-  return <dialog ref={box} className="bb bb-dialog" aria-labelledby="bb-dialog-title" onCancel={cancel} onClose={closed}>
+  return <dialog
+    ref={box}
+    className="bb bb-dialog"
+    aria-labelledby="bb-dialog-title"
+    onCancel={cancel}
+    onClose={closed}
+  >
       <div className="bb-dialog-head">
         {views.length > 1 ? <button type="button" className="bb-button" onClick={goBack}>Back</button> : null}
         <h2 id="bb-dialog-title" tabIndex={-1} ref={title}>
@@ -1037,8 +1064,10 @@ function ViewChoices() {
   const found2 = store.settings;
   if (!found2) return <p className="bb-muted">One moment…</p>;
   if (!canSave(store)) {
+    const taxes2 = found2.taxes ? "includes" : "leaves out";
+    const menu = found2.simple ? "hidden" : "there";
     return <p className="bb-muted">
-        {`Spending ${found2.taxes ? "includes" : "leaves out"} taxes. The accounting menu is ${found2.simple ? "hidden" : "there"}.`}
+        {`Spending ${taxes2} taxes. The accounting menu is ${menu}.`}
       </p>;
   }
   const save = async (view, text2) => {
@@ -1083,6 +1112,8 @@ function ViewChoices() {
 // src/kit/panel.tsx
 import React5 from "react";
 import { EChartsPanel } from "fava-dashboards";
+var wentWrong = (error) => <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>;
+var oneMoment = () => <p className="bb-muted">One moment…</p>;
 function panel({ title, kind = "view", width = "100%", height = "auto", load, ...rest }) {
   function Panel(props) {
     const simple = useSimple();
@@ -1096,7 +1127,7 @@ function panel({ title, kind = "view", width = "100%", height = "auto", load, ..
       applySimpleView(simple);
     }, [simple]);
     return <div className="bb bb-full">
-        {error ? <p role="alert">{`Something went wrong here: ${error.message || error}`}</p> : !done ? <p className="bb-muted">One moment…</p> : <Content kind={kind} value={value} title={title} />}
+        {error ? wentWrong(error) : !done ? oneMoment() : <Content kind={kind} value={value} title={title} />}
         <DialogHost ledger={props.ledger} />
       </div>;
   }
@@ -1107,7 +1138,10 @@ function panel({ title, kind = "view", width = "100%", height = "auto", load, ..
 function unless(inside, guard) {
   const { spec: Inside } = inside;
   function Panel(props) {
-    const { value, error, done } = useLoaded(props.ledger, (ledger, settings2) => guard({ ...props, ledger, settings: settings2 }));
+    const { value, error, done } = useLoaded(
+      props.ledger,
+      (ledger, settings2) => guard({ ...props, ledger, settings: settings2 })
+    );
     if (done && !error && !value.over) {
       return <div className="bb bb-column">
           <Inside {...props} />
@@ -1115,7 +1149,7 @@ function unless(inside, guard) {
         </div>;
     }
     return <div className="bb bb-full">
-        {error ? <p role="alert">{`Something went wrong here: ${error.message || error}`}</p> : done ? value.over : <p className="bb-muted">One moment…</p>}
+        {error ? wentWrong(error) : done ? value.over : oneMoment()}
         <DialogHost ledger={props.ledger} />
       </div>;
   }
@@ -1136,14 +1170,20 @@ function Chart({ value, title }) {
   const names2 = legendOf(value);
   return <div className="bb-chart">
       {names2.length ? <ul className="bb-legend" aria-label="What each color is">
-          {names2.map((s) => <li key={s.name}><span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />{s.name}</li>)}
+          {names2.map((s) => <li key={s.name}>
+              <span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />
+              {s.name}
+            </li>)}
         </ul> : null}
       <div role="img" aria-label={title}><EChartsPanel spec={spec} /></div>
     </div>;
 }
 var PHONE = 640;
 function useNarrow(width = PHONE) {
-  const media = React5.useMemo(() => typeof window === "undefined" || !window.matchMedia ? null : window.matchMedia(`(max-width: ${width}px)`), [width]);
+  const media = React5.useMemo(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return null;
+    return window.matchMedia(`(max-width: ${width}px)`);
+  }, [width]);
   const subscribe5 = React5.useCallback((listener) => {
     if (!media || !media.addEventListener) return () => {
     };
@@ -1173,7 +1213,10 @@ function emptyChart(message = "No entries yet.") {
 }
 var Note = ({ children }) => <p className="bb-note">{children}</p>;
 var BankText = ({ children }) => <span data-bank-text="1">{children}</span>;
-var table = (columns, rows, { message = "No entries yet.", open = null } = {}) => ({ columns, rows: rows.map((r, i) => ({ ...r, id: i })), message, open });
+var table = (columns, rows, { message = "No entries yet.", open = null } = {}) => {
+  const numbered = rows.map((r, i) => ({ ...r, id: i }));
+  return { columns, rows: numbered, message, open };
+};
 var emptyTable = (message = "No entries yet.") => table([], [], { message });
 function Table({ columns, rows, message, open, caption = "" }) {
   const narrow = useNarrow();
@@ -1324,7 +1367,8 @@ function Picker({
     const box = shelf.current;
     if (!box || !box.querySelectorAll) return;
     box.style.maxHeight = "";
-    const ends = [...box.querySelectorAll(".bb-option")].map((e) => e.offsetTop + e.offsetHeight - box.offsetTop).filter((y) => y <= box.clientHeight);
+    const endOf = (e) => e.offsetTop + e.offsetHeight - box.offsetTop;
+    const ends = [...box.querySelectorAll(".bb-option")].map(endOf).filter((y) => y <= box.clientHeight);
     if (box.scrollHeight > box.clientHeight && ends.length) box.style.maxHeight = `${ends[ends.length - 1] + 1}px`;
   }, [open, adding, text2]);
   React6.useEffect(() => {
@@ -1441,7 +1485,9 @@ function Picker({
           </div>
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={() => setAdding(true)}>+ New category</button>
-            {options.length > 4 ? <span className="bb-muted">{`${options.length} categories: scroll the list, or search.`}</span> : null}
+            {options.length > 4 ? <span className="bb-muted">
+                {`${options.length} categories: scroll the list, or search.`}
+              </span> : null}
           </div>
         </div> : null}
       {open && adding ? <div ref={list3}>
@@ -1485,7 +1531,9 @@ function NewCategory({ start, all, found: found2, income, refund, choose: choose
         </label> : null}
       {near ? <div className="bb-warn" role="status">
           <p>{`You have \u201C${near.name}\u201D already.`}</p>
-          <button type="button" className="bb-button" onClick={() => choose2(near.account)}>{`Use ${near.name}`}</button>
+          <button type="button" className="bb-button" onClick={() => choose2(near.account)}>
+            {`Use ${near.name}`}
+          </button>
         </div> : null}
       {name.trim() && !account ? <p className="bb-warn">Use some letters from A to Z or digits in the name.</p> : null}
       <div className="bb-row">
@@ -1529,7 +1577,12 @@ function SplitEditor({ rows, setRows, total, m, title, stop, pick, what = "Amoun
   return <fieldset className="bb-box" ref={top}>
       <legend>{title}</legend>
       {rows.map((r, i) => <div key={i} className="bb-box bb-part" onFocus={() => setCurrent(i)}>
-          <Picker label={`Part ${i + 1}`} value={r.category} onChange={(category2) => set(i, { category: category2 })} {...pick} />
+          <Picker
+    label={`Part ${i + 1}`}
+    value={r.category}
+    onChange={(category2) => set(i, { category: category2 })}
+    {...pick}
+  />
           <div className="bb-row">
             <label className="bb-label bb-grow">
               <span>{`${what} of part ${i + 1}`}</span>
@@ -1571,7 +1624,13 @@ function CashQuestion({ value, onChange, notCash, children = null }) {
   return <fieldset className="bb-box">
       <legend>What happened to this cash?</legend>
       <div className="bb-row">
-        {ANSWERS.map(([id, text2]) => <button key={id} type="button" className="bb-button" aria-pressed={value === id} onClick={() => onChange(id)}>
+        {ANSWERS.map(([id, text2]) => <button
+    key={id}
+    type="button"
+    className="bb-button"
+    aria-pressed={value === id}
+    onClick={() => onChange(id)}
+  >
             {text2}
           </button>)}
         <button type="button" className="bb-button" onClick={notCash}>This was not cash</button>
@@ -1595,7 +1654,9 @@ function ListView({ ledger, load, more }) {
   const total = rows.reduce((s, t) => s + amountOf(t), 0);
   return <React7.Fragment>
       {more.note ? <p>{more.note}</p> : null}
-      <p>{rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.` : "No transactions here."}</p>
+      <p>
+        {rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.` : "No transactions here."}
+      </p>
       {rows.length ? <TxTable ledger={ledger} rows={rows} /> : null}
       <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
       {more.sort && rows.length ? <div className="bb-row bb-actions">
@@ -1685,7 +1746,8 @@ function TxView({ ledger, rows, index }) {
     const { asked: before } = got;
     (async () => {
       const found3 = await settings();
-      const old = { found: found3, detail: before ? got.detail : detailOf(rows[index], found3.name), asked: before, error: "" };
+      const now2 = before ? got.detail : detailOf(rows[index], found3.name);
+      const old = { found: found3, detail: now2, asked: before, error: "" };
       if (await session() === "none") return old;
       try {
         return { found: found3, detail: await ask2(rows[index], before), asked: true, error: "" };
@@ -1743,7 +1805,14 @@ function TxView({ ledger, rows, index }) {
           <p><strong>This one can&rsquo;t be changed here</strong></p>
           <p>{detail.problem}</p>
         </div> : null}
-      {asked && !detail.problem ? <Editor key={form} ledger={ledger} detail={detail} found={found2} typed={typed} ways={ways} /> : <div className="bb-row">{ways}</div>}
+      {asked && !detail.problem ? <Editor
+    key={form}
+    ledger={ledger}
+    detail={detail}
+    found={found2}
+    typed={typed}
+    ways={ways}
+  /> : <div className="bb-row">{ways}</div>}
     </React7.Fragment>;
 }
 TxView.bankTitle = true;
@@ -1773,7 +1842,9 @@ function Facts({ ledger, t, detail }) {
       <dl className="bb-facts">
         <dt>Date</dt><dd>{dateName(detail.date)}</dd>
         <dt>Name</dt><dd><BankText>{nameIn(detail)}</BankText></dd>
-        {detail.payee && detail.narration ? <React7.Fragment><dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd></React7.Fragment> : null}
+        {detail.payee && detail.narration ? <React7.Fragment>
+            <dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd>
+          </React7.Fragment> : null}
         <dt>{income ? "Paid into" : "Paid with"}</dt><dd>{side ? side.name : "Not known"}</dd>
         <dt>What the bank wrote</dt>
         <dd>
@@ -1832,7 +1903,9 @@ function planOf(detail, {
   if (wanted.length && (detail.waiting || !sameParts(now, wanted))) {
     if (wanted.length === 1 && others2.length < 2) change3.category = wanted[0].category;
     else change3.splits = wanted.map((p) => ({ category: p.category, amount: centsText(p.cents) }));
-    if (settle && change3.category && (settle !== "spent" || category2.startsWith("Expenses:"))) change3.settle = settle;
+    if (settle && change3.category) {
+      if (settle !== "spent" || category2.startsWith("Expenses:")) change3.settle = settle;
+    }
   }
   if (name.trim() && name.trim() !== detail.payee) change3.payee = name.trim();
   const input = {};
@@ -1848,7 +1921,9 @@ function planOf(detail, {
 }
 function groupsOf(found2, made) {
   const saved2 = new Map((found2.prefs && found2.prefs.categories || []).map((c) => [c.account, c]));
-  const told = made.filter((c) => (c.group !== "everything-else" || c.name !== found2.name(c.account)) && !(saved2.get(c.account)?.group === c.group && saved2.get(c.account).name === c.name));
+  const says = (c) => c.group !== "everything-else" || c.name !== found2.name(c.account);
+  const same2 = (c) => saved2.get(c.account)?.group === c.group && saved2.get(c.account).name === c.name;
+  const told = made.filter((c) => says(c) && !same2(c));
   if (!told.length || !found2.prefs) return null;
   const accounts2 = new Set(told.map((c) => c.account));
   return { categories: [
@@ -1948,7 +2023,8 @@ function Warning({ text: text2 }) {
       </p>
     </div>;
 }
-var ENTRY = new RegExp("^(Goes away|Comes back|This will change back|To this|The details of this will change back): (\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$", "s");
+var HEADS = ["Goes away", "Comes back", "This will change back", "To this", "The details of this will change back"];
+var ENTRY = new RegExp(`^(${HEADS.join("|")}): (\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$`, "s");
 var LEG = /^(.+) (-?\d+(?:\.\d{1,2})?) (\S+)$/;
 function entryWords(text2) {
   const [, what, day, waits, name, legs] = ENTRY.exec(text2) || [];
@@ -1963,7 +2039,12 @@ function entryWords(text2) {
   const [from, to] = [rows.filter((r) => r.cents < 0), rows.filter((r) => r.cents > 0)];
   const all = (side) => side.map((r) => `${r.name} ${m.size(r.cents)}`).join(", ");
   const total = (side) => m.size(side.reduce((s, r) => s + r.cents, 0));
-  const moved = !from.length || !to.length ? "" : from.length === 1 ? `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : `${all(to)}`}` : to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  const words = () => {
+    if (!from.length || !to.length) return "";
+    if (from.length === 1) return `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : all(to)}`;
+    return to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  };
+  const moved = words();
   if (!moved) return null;
   return { before: `${what}: `, name, after: `, ${dateName(day)}: ${moved}.${waits ? " It waits for you." : ""}` };
 }
@@ -1999,7 +2080,12 @@ function LookOver({
       {stage.seen.warnings.map((w, i) => <Warning key={i} text={w} />)}
       <Problem text={error} />
       <div className="bb-row bb-actions">
-        {canSave(store) ? <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={saving.save}>
+        {canSave(store) ? <button
+    type="button"
+    className="bb-button bb-main"
+    aria-disabled={working}
+    onClick={saving.save}
+  >
             {save}
           </button> : null}
         <button type="button" className="bb-button" onClick={onBack}>{back2}</button>
@@ -2038,9 +2124,15 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
     storeHistory(id).then(setHistory, () => setHistory(null));
   }, []);
   const parts = rows ? splitParts(rows, total) : null;
-  const cash = notCash || rows ? "" : category2 === found2.cash.account ? "wallet" : category2 === found2.cash.untracked ? "untracked" : category2 || asking ? "spent" : "";
+  const settleOf = () => {
+    if (category2 === found2.cash.account) return "wallet";
+    if (category2 === found2.cash.untracked) return "untracked";
+    return category2 || asking ? "spent" : "";
+  };
+  const cash = notCash || rows ? "" : settleOf();
   const input = planOf(detail, { name, category: category2, parts, always, onlyHere, settle: cash, made });
-  const touched = name !== first.name || category2 !== first.category || always || JSON.stringify(rows) !== JSON.stringify(first.rows);
+  const newRows = JSON.stringify(rows) !== JSON.stringify(first.rows);
+  const touched = name !== first.name || category2 !== first.category || always || newRows;
   typed.current = touched || !!saving.stage;
   useUnsaved(touched);
   if (!canSave(store) && !touched) return <div className="bb-row">{ways}</div>;
@@ -2048,11 +2140,16 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
   const nameOf2 = (account) => names2.get(account) || found2.name(account);
   const m = money(detail.currency || ledger.ccy);
   const chosen2 = (rows ? rows.map((r) => r.category) : [category2]).filter(Boolean);
-  const refund = toCents(detail.amount) > 0 && (chosen2.length ? chosen2 : others2.map((p) => p.account)).some((a) => a.startsWith("Expenses:"));
+  const goesTo = chosen2.length ? chosen2 : others2.map((p) => p.account);
+  const refund = toCents(detail.amount) > 0 && goesTo.some((a) => a.startsWith("Expenses:"));
   const why = rows ? splitProblem(rows, total) : "";
   const top = history && !history.mixed && history.history[0];
   const times = history ? history.history.reduce((s, h) => s + h.count, 0) : 0;
-  const hint = top && !rows && top.account !== category2 ? { account: top.account, name: nameOf2(top.account), reason: `${top.count} of ${plural(times, "time")}` } : null;
+  const hint = top && !rows && top.account !== category2 ? {
+    account: top.account,
+    name: nameOf2(top.account),
+    reason: `${top.count} of ${plural(times, "time")}`
+  } : null;
   const canRule = !rows && !!category2 && !!detail.bank_text && !category2.startsWith("Assets:Cash");
   const look = () => {
     const wanted = made.filter((c) => (parts || [{ category: category2 }]).some((p) => p.category === c.account));
@@ -2060,14 +2157,16 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
   };
   if (saving.stage) return <LookOver saving={saving} names={[detail.payee, detail.narration, detail.bank_text]} />;
   const split = () => {
-    const last = lastSplit(detail.bank_text || detail.payee).filter((a) => [...found2.categories, ...found2.transfers].some((c) => c.account === a));
+    const known = new Set([...found2.categories, ...found2.transfers].map((c) => c.account));
+    const last = lastSplit(detail.bank_text || detail.payee).filter((a) => known.has(a));
     const start = last.length > 1 ? last : [category2, ""];
     setRows(start.map((c) => ({ category: c, text: "", touched: false })));
     setAlways(false);
   };
   const answer = (how2) => {
     setAsking(how2 === "spent");
-    setCategory(how2 === "wallet" ? found2.cash.account : how2 === "untracked" ? found2.cash.untracked : cash === "spent" ? category2 : "");
+    const kept2 = cash === "spent" ? category2 : "";
+    setCategory(how2 === "wallet" ? found2.cash.account : how2 === "untracked" ? found2.cash.untracked : kept2);
   };
   const pick = {
     found: found2,
@@ -2093,8 +2192,21 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
       setRows(null);
     }}
   /> : <React7.Fragment>
-          {notCash ? <Picker label="Category" value={category2} onChange={setCategory} hint={hint} {...pick} /> : <CashQuestion value={cash} onChange={answer} notCash={() => setNotCash(true)}>
-              <Picker label="What was it for?" value={category2} onChange={setCategory} hint={hint} {...pick} spending />
+          {notCash ? <Picker
+    label="Category"
+    value={category2}
+    onChange={setCategory}
+    hint={hint}
+    {...pick}
+  /> : <CashQuestion value={cash} onChange={answer} notCash={() => setNotCash(true)}>
+              <Picker
+    label="What was it for?"
+    value={category2}
+    onChange={setCategory}
+    hint={hint}
+    {...pick}
+    spending
+  />
             </CashQuestion>}
           <div className="bb-row">
             <button type="button" className="bb-button" onClick={split}>Split bill</button>
@@ -2118,7 +2230,9 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
                 <input type="radio" name="bb-where" checked={onlyHere} onChange={() => setOnlyHere(true)} />
                 <span>{`Only on this card (${nameOf2(detail.account)})`}</span>
               </label>
-              {history && history.mixed ? <p className="bb-warn">This store sells many kinds of things, so one category will often be wrong.</p> : null}
+              {history && history.mixed ? <p className="bb-warn">
+                  This store sells many kinds of things, so one category will often be wrong.
+                </p> : null}
             </div> : null}
         </div> : null}
       <Problem text={saving.error} />
@@ -2132,7 +2246,9 @@ function Editor({ ledger, detail, found: found2, typed, ways }) {
     onClick={look}
   >
             Look it over
-          </button> : <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>}
+          </button> : <button type="button" className="bb-button" onClick={() => session({ again: true })}>
+            Try again
+          </button>}
         {rows && why ? <span className="bb-muted">{why}</span> : null}
       </div>
     </div>;
@@ -2146,7 +2262,8 @@ var openWallet = () => openView("Cash in your wallet", CountWallet);
 var newKey = () => `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 function cashPlan({ cents, where, category: category2, parts, when, key, made, wallet: wallet2 }) {
   const used = parts ? parts.map((p) => p.category) : [category2];
-  const what = used.length === 1 ? { category: used[0] } : { splits: parts.map((p) => ({ category: p.category, amount: centsText(p.cents) })) };
+  const splits = () => parts.map((p) => ({ category: p.category, amount: centsText(p.cents) }));
+  const what = used.length === 1 ? { category: used[0] } : { splits: splits() };
   const row = { key, amount: centsText(cents), payee: where.trim(), date: when, cash_account: wallet2, ...what };
   const fresh = made.filter((c) => used.includes(c.account));
   if (!fresh.length) return { action: "cash.add", input: row };
@@ -2165,7 +2282,9 @@ function Submit({ saving, ready, look }) {
     onClick={look}
   >
             Look it over
-          </button> : <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>}
+          </button> : <button type="button" className="bb-button" onClick={() => session({ again: true })}>
+            Try again
+          </button>}
       </div>
     </React8.Fragment>;
 }
@@ -2202,13 +2321,18 @@ function AddCash({ ledger }) {
     spending: true,
     onMade: (c) => setMade([...made, c])
   };
-  const why = amount && !cents ? "The amount is not a number like 12.50." : rows && total ? splitProblem(rows, total) : "";
+  const problem = rows && total ? splitProblem(rows, total) : "";
+  const why = amount && !cents ? "The amount is not a number like 12.50." : problem;
   const ready = total > 0 && where.trim() && /^\d{4}-\d{2}-\d{2}$/.test(when) && (rows ? !why : category2);
   const ask3 = () => {
     if (where.trim()) storeHistory({ payee: where.trim() }).then(setHistory, () => setHistory(null));
   };
   const top = history && !history.mixed && history.history.find((h) => h.account.startsWith("Expenses:"));
-  const hint = top && !rows && top.account !== category2 ? { account: top.account, name: nameOf2(top.account), reason: "As the last time" } : null;
+  const hint = top && !rows && top.account !== category2 ? {
+    account: top.account,
+    name: nameOf2(top.account),
+    reason: "As the last time"
+  } : null;
   const split = () => {
     const last = lastSplit(where).filter((a) => found2.categories.some((c) => c.account === a));
     const start = last.length > 1 ? last : [category2, ""];
@@ -2284,6 +2408,7 @@ function CountWallet({ ledger }) {
     cash_account: account,
     untracked
   } });
+  const goes = `The difference to your books goes to \u201C${found2.name(untracked)}\u201D.`;
   return <div className="bb-box">
       <label className="bb-label">
         <span>How much do you have now?</span>
@@ -2296,7 +2421,7 @@ function CountWallet({ ledger }) {
   />
       </label>
       <p className="bb-muted">
-        {`Count the cash in your wallet, today, ${dateName(today())}. The difference to your books goes to \u201C${found2.name(untracked)}\u201D.`}
+        {`Count the cash in your wallet, today, ${dateName(today())}. ${goes}`}
       </p>
       <Submit saving={saving} ready={cents !== null} look={look} />
     </div>;
@@ -2310,12 +2435,18 @@ function partWords(part) {
   if (!part.new) return "Nothing new.";
   const into = part.accounts.length ? `, on ${part.accounts.join(" and ")}` : "";
   const sorted = part.new - part.waits;
-  return `${plural(part.new, "new line")}${into}. ` + (sorted > 0 ? `Your rules sort ${sorted}. ` : "") + (part.waits ? `${part.waits} will wait for you to say what ${part.waits === 1 ? "it is" : "they are"}.` : "");
+  const rules = sorted > 0 ? `Your rules sort ${sorted}. ` : "";
+  const them = part.waits === 1 ? "it is" : "they are";
+  const waits = part.waits ? `${part.waits} will wait for you to say what ${them}.` : "";
+  return `${plural(part.new, "new line")}${into}. ${rules}${waits}`;
 }
 function Parts({ parts }) {
   if (!parts.length) return null;
   return <ul>
-      {parts.map((p) => <li key={p.id}><strong>{p.name}</strong>{`: ${p.state === "failed" ? "not checked. " : ""}${partWords(p)}`}</li>)}
+      {parts.map((p) => <li key={p.id}>
+          <strong>{p.name}</strong>
+          {`: ${p.state === "failed" ? "not checked. " : ""}${partWords(p)}`}
+        </li>)}
     </ul>;
 }
 async function answered(asked, show, nobody) {
@@ -2351,7 +2482,7 @@ function JobBox() {
           </React9.Fragment> : null}
       </div>
       {!running && job.state === "failed" ? <Problem text={job.sentences.join(" ")} /> : null}
-      {running && job.parts.length < 2 ? null : running || job.parts.length > 1 || asks ? <Parts parts={job.parts} /> : null}
+      {job.parts.length > 1 || asks ? <Parts parts={job.parts} /> : null}
       {running ? <p className="bb-muted">You can go to another page. The check goes on.</p> : <div className="bb-row">
           {asks && lines ? <button type="button" className="bb-button bb-main" onClick={confirm}>
               {`Confirm: add ${plural(lines, "line")}`}
@@ -2376,7 +2507,10 @@ var openConnect = ({ step = "", again = false, renew = false } = {}) => openView
   Connect,
   { step, start: !renew && (step || again) ? "ask" : "" }
 );
-var firstName = (text2) => String(text2).replace(/[^\p{L}\p{N} .,'&()+/-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+var firstName = (text2) => {
+  const plain3 = String(text2).replace(/[^\p{L}\p{N} .,'&()+/-]/gu, " ");
+  return plain3.replace(/\s+/g, " ").trim().slice(0, 60);
+};
 function rowOf(offer) {
   const cents = offer.balance === "" ? null : parseCents(offer.balance.replace("-", ""));
   const less = offer.balance.startsWith("-");
@@ -2538,9 +2672,10 @@ function Accounts({ ledger, step, offer, again }) {
   } });
   useUnsaved(touched);
   if (!rows.length) {
+    const nothingNew = "It shows no account that is new. If you added one at SimpleFIN just now, ask again.";
     return <div className="bb-box">
         <p>
-          {`${step ? "Your bank is connected. " : ""}It shows no account that is new. If you added one at SimpleFIN just now, ask again.`}
+          {step ? `Your bank is connected. ${nothingNew}` : nothingNew}
         </p>
         <div className="bb-row bb-actions">
           <button type="button" className="bb-button" onClick={again}>Ask again</button>
@@ -2559,7 +2694,12 @@ function Accounts({ ledger, step, offer, again }) {
   const on = rows.filter((r) => r.on);
   const wrong = on.find((r) => r.amount.trim() && centsOf(r.amount) === null);
   const twice = on.find((r) => r.account && on.some((x) => x !== r && x.account === r.account));
-  const why = !on.length ? "Choose at least one account." : wrong ? `The amount of ${wrong.title} is no amount.` : twice ? "Two accounts go to the same place. Choose another one for one of them." : "";
+  const problem = () => {
+    if (!on.length) return "Choose at least one account.";
+    if (wrong) return `The amount of ${wrong.title} is no amount.`;
+    return twice ? "Two accounts go to the same place. Choose another one for one of them." : "";
+  };
+  const why = problem();
   const look = () => saving.look({ action: "simplefin.connect", input: connectInput(step, rows, used) });
   return <div className="bb-stack">
       <p>{`Your bank shows ${plural(rows.length, "account")}. Choose the ones for your books.`}</p>
@@ -2608,6 +2748,10 @@ function Account({ row, m, day, choices: choices2, used, change: change3 }) {
       </div>;
   }
   if (!row.on) return <div className="bb-box">{box}</div>;
+  const date = used.has(row.account) ? "" : dateName(day);
+  const ask3 = `What ${owed ? "did you owe on it" : "was in it"} on ${date}?`;
+  const start = `Starting balance on ${date}`;
+  const given = `Starting balance from your bank (${date}): change it if needed, or leave as is`;
   return <div className="bb-box">
       {box}
       <label className="bb-label">
@@ -2633,13 +2777,15 @@ function Account({ row, m, day, choices: choices2, used, change: change3 }) {
           {choices2.map((c) => <option key={c.account} value={c.account}>{c.name}</option>)}
         </select>
       </label>
-      {used.has(row.account) ? <p className="bb-muted">This account has lines in your books already, so it needs no starting balance.</p> : <React10.Fragment>
+      {used.has(row.account) ? <p className="bb-muted">
+          This account has lines in your books already, so it needs no starting balance.
+        </p> : <React10.Fragment>
           <p>
-            {cents === null ? `What ${owed ? "did you owe on it" : "was in it"} on ${dateName(day)}?` : `On ${dateName(day)} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
+            {cents === null ? ask3 : `On ${date} you ${owed ? "owed" : "had"} ${m.cents(cents)}. Right?`}
           </p>
           <label className="bb-label">
             <span>
-              {row.given ? `Starting balance from your bank (${dateName(day)}): change it if needed, or leave as is` : `Starting balance on ${dateName(day)}`}
+              {row.given ? given : start}
             </span>
             <Amount
     sign={m.sign}
@@ -2668,7 +2814,10 @@ function whyNot(name, size) {
   return size > MOST ? "This file has more than 20 MB. Download fewer days in one file." : "";
 }
 var typeOf = (name) => name.split(".").pop().toLowerCase();
-var openFile = ({ banks: banks2, accounts: accounts2, step = "" }) => openView("Add a bank file", AddFile, { banks: banks2, accounts: accounts2, step });
+var openFile = ({ banks: banks2, accounts: accounts2, step = "" }) => {
+  const values = { banks: banks2, accounts: accounts2, step };
+  return openView("Add a bank file", AddFile, values);
+};
 function Drop({ take, working }) {
   const [over, setOver] = React11.useState(false);
   const chosen2 = (list3) => {
@@ -2736,7 +2885,10 @@ var KINDS2 = [
   ["Liabilities:CreditCard", "Credit card"]
 ];
 var HAVE = "have";
-var kindOfFile = (presets) => presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p)) ? "Liabilities:CreditCard" : "";
+var kindOfFile = (presets) => {
+  const card = presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p));
+  return card ? "Liabilities:CreditCard" : "";
+};
 function OfWhom({ got, banks: banks2, accounts: accounts2, step }) {
   const { file, upload_id: uploadId } = got;
   const known = banks2.filter((b) => ofKind(b, file.kind));
@@ -2855,7 +3007,8 @@ function bankWords(banks2) {
   const never = banks2.find((b) => !b.last_refresh);
   const oldest = never || banks2.find((b) => b.last_refresh === days[0]);
   const late = never || dayDiff(days[0], newest) > 1;
-  return `Banks checked ${ageWords(newest)}.` + (late ? ` ${oldest.name}: ${never ? "not checked yet" : ageWords(days[0])}.` : "");
+  const other = late ? ` ${oldest.name}: ${never ? "not checked yet" : ageWords(days[0])}.` : "";
+  return `Banks checked ${ageWords(newest)}.${other}`;
 }
 var takenBack = (last) => last.what.startsWith("Took back: ");
 var undoWord = (last) => takenBack(last) ? "Put it back" : "Undo";
@@ -3002,8 +3155,9 @@ var priceTable = once(async (ledger) => {
     const p = r.p;
     if (!p || typeof p.number !== "number" || !p.number) continue;
     const month = ym(r.y, r.m);
-    if (p.currency === ccy && r.currency !== ccy) direct.set(`${r.currency}|${month}`, [r.currency, month, p.number]);
-    else if (r.currency === ccy && p.currency !== ccy) inverse.set(`${p.currency}|${month}`, [p.currency, month, 1 / p.number]);
+    const [of, into] = [r.currency, p.currency];
+    if (into === ccy && of !== ccy) direct.set(`${of}|${month}`, [of, month, p.number]);
+    else if (of === ccy && into !== ccy) inverse.set(`${into}|${month}`, [into, month, 1 / p.number]);
   }
   const table2 = /* @__PURE__ */ new Map();
   for (const [key, item] of [...inverse, ...direct]) table2.set(key, item);
@@ -3103,7 +3257,8 @@ var startingBalances = once(async (ledger) => {
     wholeBook(`SELECT account, payee, count(*) AS n WHERE ${BALANCE_ACCOUNTS}
       AND (has_account('^Equity:(.*:)?Opening') OR payee = 'Cash count') GROUP BY account, payee`)
   ]);
-  const known = new Set(named.filter((r) => r.payee !== "Cash count" || r.account.startsWith(`${ASSETS}:Cash`)).map((r) => r.account));
+  const starts = (r) => r.payee !== "Cash count" || r.account.startsWith(`${ASSETS}:Cash`);
+  const known = new Set(named.filter(starts).map((r) => r.account));
   const equity = new Map(first.map((r) => [r.account, String(r.day)]));
   const accounts2 = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -3115,7 +3270,8 @@ var startingBalances = once(async (ledger) => {
   const out = { missing: [], other: [], used: new Set(accounts2.keys()) };
   for (const a of [...accounts2.values()].sort((x, y) => x.account < y.account ? -1 : 1)) {
     const empty = Object.values(a.units).every((n) => Math.abs(n) < 5e-3);
-    if (isTransfer(a.account) || known.has(a.account) || (equity.get(a.account) || "9999") <= a.first || a.closed && empty) continue;
+    const started = known.has(a.account) || (equity.get(a.account) || "9999") <= a.first;
+    if (isTransfer(a.account) || started || a.closed && empty) continue;
     if (cashLike(a, ledger.ccy)) {
       out.missing.push({ account: a.account, first: a.first, cents: toCents(a.units[ledger.ccy] || 0) });
     } else out.other.push(a.account);
@@ -3126,7 +3282,8 @@ var flowRows = once(async (ledger) => {
   const ccy = ledger.ccy;
   const rows = await cachedQuery(ledger, `SELECT year, month, account, sum(convert(position, ${str(ccy)}, date)) AS v
     WHERE account ~ '^(${INCOME}|${EXPENSES}):' GROUP BY year, month, account`);
-  return rows.map((r) => ({ month: ym(r.year, r.month), account: r.account, value: amountIn(r.v, ccy) })).filter((r) => Math.abs(r.value) >= 5e-3);
+  const flows = rows.map((r) => ({ month: ym(r.year, r.month), account: r.account, value: amountIn(r.v, ccy) }));
+  return flows.filter((r) => Math.abs(r.value) >= 5e-3);
 });
 function monthTotals(rows, months, withTaxes) {
   const out = Object.fromEntries(months.map((m) => [m, { income: 0, expenses: 0, spending: 0 }]));
@@ -3169,7 +3326,8 @@ var transactions = once(async (ledger, from = "", to = "") => {
     });
   }
   const order2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  return [...byId.values()].map(oneTransaction).sort((a, b) => order2(b.date, a.date) || order2(b.file, a.file) || b.line - a.line);
+  const newestFirst = (a, b) => order2(b.date, a.date) || order2(b.file, a.file) || b.line - a.line;
+  return [...byId.values()].map(oneTransaction).sort(newestFirst);
 });
 var sumOf = (postings) => postings.reduce((s, p) => s + (p.cents || 0), 0);
 function oneTransaction(e) {
@@ -3203,10 +3361,14 @@ function oneTransaction(e) {
 function withPart(rows, wanted) {
   return rows.map((t) => {
     const found2 = t.postings.filter((p) => wanted(p, t));
-    return found2.length ? { ...t, part: found2.every((p) => isFlow(p.account)) ? -sumOf(found2) : sumOf(found2) } : null;
+    if (!found2.length) return null;
+    return { ...t, part: found2.every((p) => isFlow(p.account)) ? -sumOf(found2) : sumOf(found2) };
   }).filter(Boolean);
 }
-var openPostings = (title, { from = "", to = "" }, wanted, more = {}) => openList(title, async (ledger) => withPart(await transactions(ledger, from, to), wanted), more);
+var openPostings = (title, { from = "", to = "" }, wanted, more = {}) => {
+  const load = async (ledger) => withPart(await transactions(ledger, from, to), wanted);
+  return openList(title, load, more);
+};
 var openAccount = (account, name) => openPostings(name, {}, (p) => p.account === account, { account });
 function periodOf(id) {
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(id);
@@ -3217,10 +3379,16 @@ function periodOf(id) {
     name: month ? monthName(id) : id
   };
 }
-var filterWords = (ledger) => ledger.filterFirst && ledger.filterLast ? `Only ${dateName(String(ledger.filterFirst))} to ${dateName(String(ledger.filterLast))}, as the address of this page says.` : "";
+var filterWords = (ledger) => {
+  if (!ledger.filterFirst || !ledger.filterLast) return "";
+  const [first, last] = [ledger.filterFirst, ledger.filterLast].map((day) => dateName(String(day)));
+  return `Only ${first} to ${last}, as the address of this page says.`;
+};
 var largestExpenses = once(async (ledger, month, limit, withTaxes) => {
   const { from, to } = periodOf(month);
-  const rows = (await transactions(ledger, from, to)).slice().reverse().flatMap((tx) => tx.postings.filter((p) => p.cents !== null && isSpending(p.account, withTaxes)).map((p) => ({
+  const spent = (tx) => tx.postings.filter((p) => p.cents !== null && isSpending(p.account, withTaxes));
+  const oldestFirst = (await transactions(ledger, from, to)).slice().reverse();
+  const rows = oldestFirst.flatMap((tx) => spent(tx).map((p) => ({
     entry: tx.entry,
     date: tx.date,
     payee: tx.payee,
@@ -3268,6 +3436,9 @@ var cards = panel({
     const period = periodOf(now);
     const paidTaxes = expenses - spending;
     const age = daysSince(newest);
+    const outWords = usualOut == null ? "No earlier month yet" : `${m.short(usualOut)} in a usual month`;
+    const noTaxes = settings2.taxes || Math.abs(paidTaxes) < 5e-3;
+    const leftWords = noTaxes ? "Came in less went out" : `After ${m.short(paidTaxes)} of taxes too`;
     return <div>
         {warning}
         <Cards>
@@ -3287,7 +3458,7 @@ var cards = panel({
       label={`Went out, ${monthShort(now)}`}
       value={m.short(spending)}
       color={NEUTRAL}
-      note={`${taxWords(settings2.taxes)}. ${usualOut == null ? "No earlier month yet" : `${m.short(usualOut)} in a usual month`}`}
+      note={`${taxWords(settings2.taxes)}. ${outWords}`}
       onOpen={() => openPostings(
         `Went out, ${period.name}`,
         period,
@@ -3302,7 +3473,7 @@ var cards = panel({
       label={left < 0 ? "Spent more than came in" : "Left over"}
       value={m.short(Math.abs(left))}
       color={signColor(left)}
-      note={settings2.taxes || Math.abs(paidTaxes) < 5e-3 ? "Came in less went out" : `After ${m.short(paidTaxes)} of taxes too`}
+      note={leftWords}
       onOpen={() => openPostings(
         `All that came in and went out, ${period.name}`,
         period,
@@ -3393,7 +3564,8 @@ var byCategory = panel({
     const current = by([now]);
     const usual = new Map([...by(before)].map(([c, v]) => [c, v / before.length]));
     const size = (c) => Math.max(current.get(c) || 0, usual.get(c) || 0);
-    const shown2 = [.../* @__PURE__ */ new Set([...current.keys(), ...usual.keys()])].filter((c) => size(c) > 0.5).sort((a, b) => size(b) - size(a)).slice(0, 8).reverse();
+    const names2 = [.../* @__PURE__ */ new Set([...current.keys(), ...usual.keys()])].filter((c) => size(c) > 0.5);
+    const shown2 = names2.sort((a, b) => size(b) - size(a)).slice(0, 8).reverse();
     if (!shown2.length) return emptyChart(`No spending in ${monthName(now)}.`);
     const name = (c) => settings2.name(`${EXPENSES}:${c}`);
     return {
@@ -3519,7 +3691,8 @@ function picture(rows, settings2) {
       else waitingOut += r.cents;
       continue;
     }
-    const item = { id: `account ${r.account}`, account: r.account, name: name(r.account), cents: isIn ? -r.cents : r.cents };
+    const cents = isIn ? -r.cents : r.cents;
+    const item = { id: `account ${r.account}`, account: r.account, name: name(r.account), cents };
     if (!item.cents) continue;
     if (item.cents < 0) (isIn ? back2 : refunds).push({ ...item, cents: -item.cents });
     else if (isIn) income.push(item);
@@ -3532,7 +3705,10 @@ function picture(rows, settings2) {
     const members = spent.filter((c) => settings2.group(c.account).id === g.id).sort(bySize);
     return { id: `group ${g.id}`, name: g.name, color: groupColor(g.color), members, cents: add(members) };
   }).filter((g) => g.members.length).sort(bySize);
-  const more = (id, title, members, color) => members.length ? [{ id, name: title, color, members: members.sort(bySize), cents: add(members) }] : [];
+  const more = (id, title, members, color) => {
+    if (!members.length) return [];
+    return [{ id, name: title, color, members: members.sort(bySize), cents: add(members) }];
+  };
   const sources2 = [
     ...income.sort(bySize).map((c) => ({ ...c, color: GOOD })),
     ...waitingIn > 0 ? [{
@@ -3610,7 +3786,11 @@ function sankeyChart(shown2, m, open, half = false) {
   };
   const last = shown2.targets.some((t) => t.members && t.members.length > 1) && !half ? { depth: 3 } : {};
   const ends = (n) => targets.has(n.id) && !(n.members && n.members.length > 1) ? last : {};
-  const place = (n) => n.id === HUB ? half ? { show: false } : { position: "top" } : sources2.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 };
+  const place = (n) => {
+    if (n.id === HUB) return half ? { show: false } : { position: "top" };
+    return sources2.has(n.id) ? { position: "left", width: 230 } : { width: half ? 190 : 230 };
+  };
+  const band = (x) => `${byId.get(x.source).name} \u2192 ${byId.get(x.target).name}  ${m.cents(x.value)}`;
   const tip = (text2) => {
     const el = document.createElement("span");
     el.textContent = text2;
@@ -3620,7 +3800,7 @@ function sankeyChart(shown2, m, open, half = false) {
     animation: false,
     tooltip: {
       textStyle: { fontSize: 15 },
-      formatter: ({ dataType, data }) => tip(dataType === "edge" ? `${byId.get(data.source).name} \u2192 ${byId.get(data.target).name}  ${m.cents(data.value)}` : words(data.name))
+      formatter: ({ dataType, data }) => tip(dataType === "edge" ? band(data) : words(data.name))
     },
     series: [{
       type: "sankey",
@@ -3673,7 +3853,10 @@ function openNode(node, period, settings2) {
     return;
   }
   const wanted = (node.members || [node]).map((x) => x.waiting ? x.id : x.account);
-  openPostings(title, period, (p, t) => waits(p, t) ? wanted.includes(side(p, true) ? "waiting in" : "waiting out") && (side(p, true) || side(p, false)) : wanted.includes(p.account));
+  openPostings(title, period, (p, t) => {
+    if (!waits(p, t)) return wanted.includes(p.account);
+    return wanted.includes(side(p, true) ? "waiting in" : "waiting out") && (side(p, true) || side(p, false));
+  });
 }
 function listOf(shown2) {
   const line = (n, level = 0) => ({ node: n, name: n.name, cents: n.cents, level });
@@ -3733,7 +3916,8 @@ function Periods({ ledger, period }) {
 function periodIn(ledger, address) {
   const [first, now] = [monthOf(ledger.dateFirst), thisMonth(ledger)];
   const id = String(address.period || "");
-  const good = /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(id) && id >= first.slice(0, id.length) && id <= now.slice(0, id.length);
+  const whole = /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(id);
+  const good = whole && id >= first.slice(0, id.length) && id <= now.slice(0, id.length);
   return periodOf(good ? id : now);
 }
 function Flow({ ledger, settings: settings2 }) {
@@ -3754,7 +3938,9 @@ function Flow({ ledger, settings: settings2 }) {
   return <div className="bb-stack">
       <Periods ledger={ledger} period={wanted} />
       {filter ? <Note>{filter}</Note> : null}
-      {!shown2 ? <Empty>One moment…</Empty> : !flow2.rows.length && !flow2.unpriced ? <Empty>{`Nothing came in and nothing went out in ${period.name}.`}</Empty> : <Shown
+      {!shown2 ? <Empty>One moment…</Empty> : !flow2.rows.length && !flow2.unpriced ? <Empty>
+            {`Nothing came in and nothing went out in ${period.name}.`}
+          </Empty> : <Shown
     shown={shown2}
     flow={flow2}
     period={period}
@@ -3800,10 +3986,20 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
   const half = useNarrow(FOUR);
   const { nodes } = sankeyOf(shown2);
   const right = half ? shown2.targets.length : nodes.length - shown2.sources.length - 1;
-  const size = half ? { height: Math.max(320, 48 * right) } : { height: Math.max(400, 44 * Math.max(right, shown2.sources.length)), minWidth: 900 };
+  const most = Math.max(right, shown2.sources.length);
+  const size = half ? { height: Math.max(320, 48 * right) } : { height: Math.max(400, 44 * most), minWidth: 900 };
   const chart3 = React13.useMemo(() => sankeyChart(shown2, m, open, half), [flow2, settings2, half]);
   const waits = shown2.waits + flow2.unpricedWaits;
-  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting), { sort: true });
+  const load = async (fresh) => (await transactions(fresh, period.from, period.to)).filter((t) => t.waiting);
+  const openWaiting = () => openList(`Not sorted yet, ${period.name}`, load, { sort: true });
+  const noTaxes = settings2.taxes || !cards6.taxes;
+  const outWords = noTaxes ? taxWords(settings2.taxes) : `Taxes not counted: ${m.cents(cards6.taxes)} more`;
+  const beyond = cards6.left < 0;
+  const leftWords = noTaxes ? "Came in less went out" : "After the taxes too";
+  const leftNode = beyond ? { id: "beyond", name: "Beyond money in" } : { id: "left", name: "Left over" };
+  const lines = `${plural(waits, "line waits", "lines wait")}. Say what ${waits === 1 ? "it is" : "these are"}`;
+  const notSorted = `Not sorted yet: ${plural(shown2.waits, "line")}, together ${m.cents(0)}`;
+  const unpriced = `${plural(flow2.unpriced, "posting is", "postings are")} not in the picture`;
   return <React13.Fragment>
       <Cards>
         <Card
@@ -3821,7 +4017,7 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
     label="Went out"
     value={m.cents(cards6.wentOut)}
     color={NEUTRAL}
-    note={settings2.taxes || !cards6.taxes ? taxWords(settings2.taxes) : `Taxes not counted: ${m.cents(cards6.taxes)} more`}
+    note={outWords}
     onOpen={() => openPostings(
       `Went out, ${period.name}`,
       period,
@@ -3829,17 +4025,17 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
     )}
   />
         <Card
-    label={cards6.left < 0 ? "Beyond money in" : "Left over"}
+    label={leftNode.name}
     value={m.size(cards6.left)}
     color={signColor(cards6.left)}
-    note={cards6.left < 0 ? "More went out than came in" : settings2.taxes || !cards6.taxes ? "Came in less went out" : "After the taxes too"}
-    onOpen={() => open({ id: cards6.left < 0 ? "beyond" : "left", name: cards6.left < 0 ? "Beyond money in" : "Left over" })}
+    note={beyond ? "More went out than came in" : leftWords}
+    onOpen={() => open(leftNode)}
   />
         <Card
     label="Not sorted yet"
     value={m.cents(Math.abs(cards6.waiting.in) + Math.abs(cards6.waiting.out))}
     color={waits ? ATTENTION : GOOD}
-    note={waits ? `${plural(waits, "line waits", "lines wait")}. Say what ${waits === 1 ? "it is" : "these are"}, and the picture is right` : "All of it is sorted"}
+    note={waits ? `${lines}, and the picture is right` : "All of it is sorted"}
     onOpen={openWaiting}
   />
       </Cards>
@@ -3851,7 +4047,14 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
     onClick={() => setAsList(!asList)}
   >Show as a list</button>
         </div> : null}
-      {!shown2.total ? null : asList ? <FlowList shown={shown2} m={m} open={open} /> : half ? <HalfPicture shown={shown2} period={period} m={m} open={open} chart={chart3} size={size} /> : <div className="bb-scroll" tabIndex={0} role="group" aria-label="The picture, in a box of its own">
+      {!shown2.total ? null : asList ? <FlowList shown={shown2} m={m} open={open} /> : half ? <HalfPicture
+    shown={shown2}
+    period={period}
+    m={m}
+    open={open}
+    chart={chart3}
+    size={size}
+  /> : <div className="bb-scroll" tabIndex={0} role="group" aria-label="The picture, in a box of its own">
           <div
     role="img"
     style={size}
@@ -3861,20 +4064,27 @@ function Shown({ shown: shown2, flow: flow2, period, settings: settings2, m, ope
           </div>
         </div>}
       <div>
-        {refunds.filter((r) => !r.waiting).map((r) => <Note key={r.id}>{`${r.name}: ${m.cents(r.cents)} more came back than went out.`}</Note>)}
-        {back2.filter((r) => !r.waiting).map((r) => <Note key={r.id}>{`${r.name}: ${m.cents(r.cents)} more went back than came in.`}</Note>)}
+        {refunds.filter((r) => !r.waiting).map((r) => <Note key={r.id}>
+            {`${r.name}: ${m.cents(r.cents)} more came back than went out.`}
+          </Note>)}
+        {back2.filter((r) => !r.waiting).map((r) => <Note key={r.id}>
+            {`${r.name}: ${m.cents(r.cents)} more went back than came in.`}
+          </Note>)}
         {shown2.waits && !cards6.waiting.in && !cards6.waiting.out ? <Note>
-            {`Not sorted yet: ${plural(shown2.waits, "line")}, together ${m.cents(0)}, so the picture does not show ${shown2.waits === 1 ? "it" : "them"}.`}
+            {`${notSorted}, so the picture does not show ${shown2.waits === 1 ? "it" : "them"}.`}
           </Note> : null}
         {flow2.unpriced ? <Note>
-            {`${plural(flow2.unpriced, "posting is", "postings are")} not in the picture: there is no price in ${ledger.ccy} for ${flow2.unpriced === 1 ? "it" : "them"}.`}
+            {`${unpriced}: there is no price in ${ledger.ccy} for ${flow2.unpriced === 1 ? "it" : "them"}.`}
           </Note> : null}
       </div>
     </React13.Fragment>;
 }
 var flow = panel({
   title: "Where the money came from, and where it went",
-  load: async ({ ledger, settings: settings2 }) => await newestEntry(ledger) ? <Flow ledger={ledger} settings={settings2} /> : <Empty>{NOTHING_YET}</Empty>
+  load: async ({ ledger, settings: settings2 }) => {
+    if (!await newestEntry(ledger)) return <Empty>{NOTHING_YET}</Empty>;
+    return <Flow ledger={ledger} settings={settings2} />;
+  }
 });
 var money_flow_default = { name: "Money flow", panels: [flow] };
 
@@ -3888,7 +4098,8 @@ function filtered(rows, f, name = (a) => a) {
   const found2 = rows.filter((t) => {
     if (words.length) {
       const text2 = plain2([t.payee, t.narration, t.bankText, ...t.categories.map(name)].join(" "));
-      const amount = cents !== null && (Math.abs(t.amount) === cents || t.postings.some((p) => Math.abs(p.cents || 0) === cents));
+      const part = () => t.postings.some((p) => Math.abs(p.cents || 0) === cents);
+      const amount = cents !== null && (Math.abs(t.amount) === cents || part());
       if (!amount && !words.every((w) => text2.includes(w))) return false;
     }
     if (f.category && !t.categories.includes(f.category)) return false;
@@ -3901,7 +4112,9 @@ function filtered(rows, f, name = (a) => a) {
     if (f.show === "split" && !t.split) return false;
     return true;
   });
-  return f.order === "largest" ? found2.map((t, i) => [t, i]).sort((a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1]).map(([t]) => t) : found2;
+  if (f.order !== "largest") return found2;
+  const larger = (a, b) => Math.abs(b[0].amount) - Math.abs(a[0].amount) || a[1] - b[1];
+  return found2.map((t, i) => [t, i]).sort(larger).map(([t]) => t);
 }
 var FILTERS = ["q", "category", "paid", "store", "from", "to", "side", "show", "order"];
 function Typed({ label, value, set, wide = false, ...rest }) {
@@ -3942,8 +4155,13 @@ function List({ ledger, settings: settings2 }) {
   const f = Object.fromEntries(FILTERS.map((k) => [k, address[k] || ""]));
   const shown2 = filtered(rows, f, settings2.name);
   const m = money(ledger.ccy);
-  const accounts2 = (key) => [...new Set(rows.flatMap((t) => t[key]))].map((a) => [a, settings2.name(a)]).sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1);
+  const byName = (a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1;
+  const accounts2 = (key) => {
+    const used = [...new Set(rows.flatMap((t) => t[key]))];
+    return used.map((a) => [a, settings2.name(a)]).sort(byName);
+  };
   const total = (kind) => shown2.filter((t) => t.kind === kind).reduce((s, t) => s + t.amount, 0);
+  const sums = `Money in: ${m.cents(total("in"))}. Money out: ${m.size(total("out"))}.`;
   const stores = [...new Set(rows.map((t) => t.name))].sort();
   const on = FILTERS.some((k) => k !== "order" && f[k]);
   const filter = filterWords(ledger);
@@ -3995,7 +4213,7 @@ function List({ ledger, settings: settings2 }) {
       {filter ? <Note>{filter}</Note> : null}
       <div className="bb-row">
         <p role="status">
-          {`${plural(shown2.length, "transaction")}. Money in: ${m.cents(total("in"))}. Money out: ${m.size(total("out"))}.`}
+          {`${plural(shown2.length, "transaction")}. ${sums}`}
         </p>
         {on ? <button
     type="button"
@@ -4005,7 +4223,9 @@ function List({ ledger, settings: settings2 }) {
             Show all
           </button> : null}
       </div>
-      {shown2.length ? <TxTable key={JSON.stringify(f)} ledger={ledger} rows={shown2} /> : <Empty>No transaction fits these filters.</Empty>}
+      {shown2.length ? <TxTable key={JSON.stringify(f)} ledger={ledger} rows={shown2} /> : <Empty>
+          No transaction fits these filters.
+        </Empty>}
     </div>;
 }
 var list = panel({
@@ -4111,7 +4331,10 @@ function shareOf(cents, parts) {
   return out.filter((p) => p.cents);
 }
 var totalOf = (e, choice) => choice.percent ? WHOLE : sizeOf(e);
-var partsOf = (e, choice) => choice.percent ? shareOf(sizeOf(e), splitParts(choice.rows, WHOLE)) : splitParts(choice.rows, sizeOf(e));
+var partsOf = (e, choice) => {
+  if (choice.percent) return shareOf(sizeOf(e), splitParts(choice.rows, WHOLE));
+  return splitParts(choice.rows, sizeOf(e));
+};
 function isReady(e, choice) {
   if (e.problem || !choice || choice.skip) return false;
   if (choice.rows) return !splitProblem(choice.rows, totalOf(e, choice));
@@ -4135,7 +4358,8 @@ function editOf(e, choice, transfers) {
     was: { date: e.date, amount: e.amount },
     waiting: true
   };
-  const parts = choice.rows ? partsOf(e, choice) : [{ category: choice.move ? wayOf(e, choice, transfers) : choice.category, cents: sizeOf(e) }];
+  const category2 = choice.move ? wayOf(e, choice, transfers) : choice.category;
+  const parts = choice.rows ? partsOf(e, choice) : [{ category: category2, cents: sizeOf(e) }];
   if (parts.length > 1 || e.postings.length > 2) {
     return { ...edit, splits: parts.map((p) => ({ category: p.category, amount: centsText(p.cents) })) };
   }
@@ -4149,7 +4373,8 @@ function batchOf(lines, choices2, found2, made, most = MOST2) {
   for (const e of ready) {
     const edit = editOf(e, choices2.get(e.key), found2.transfers);
     const wanted = edit.settle ? [] : edit.splits ? edit.splits.map((p) => p.category) : [edit.category];
-    const more = [...new Set(wanted)].filter((a) => !known.has(a) && !fresh.has(a) && (made.some((c) => c.account === a) || a.startsWith(TRANSFERS)));
+    const opens = (a) => made.some((c) => c.account === a) || a.startsWith(TRANSFERS);
+    const more = [...new Set(wanted)].filter((a) => !known.has(a) && !fresh.has(a) && opens(a));
     if (edits.length + 1 + fresh.size + more.length > most) break;
     more.forEach((a) => fresh.add(a));
     edits.push(edit);
@@ -4174,27 +4399,36 @@ function byStore(lines, stores) {
     name: nameIn2(g.lines[g.lines.length - 1]),
     cents: sumCents(g.lines.map((e) => toCents(e.amount) || 0))
   }));
-  return all.sort((a, b) => b.lines.length - a.lines.length || Math.abs(b.cents) - Math.abs(a.cents) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const bySize2 = (a, b) => b.lines.length - a.lines.length || Math.abs(b.cents) - Math.abs(a.cents);
+  const byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  return all.sort((a, b) => bySize2(a, b) || byName(a, b));
 }
 function choiceFor(e, account, cash) {
   if (!e.withdrawal) return { category: account };
-  const settle = account === cash.account ? "wallet" : account === cash.untracked ? "untracked" : account.startsWith("Expenses:") ? "spent" : "";
+  const spent = account.startsWith("Expenses:") ? "spent" : "";
+  const settle = account === cash.account ? "wallet" : account === cash.untracked ? "untracked" : spent;
   return settle ? { category: account, settle } : { category: account, notCash: true };
 }
 function sureOf(groups, choices2) {
-  return groups.map((g) => ({ ...g, lines: g.says && g.says.sure ? g.lines.filter((e) => !e.problem && !choices2.has(e.key)) : [] })).filter((g) => g.lines.length);
+  const free = (g) => g.lines.filter((e) => !e.problem && !choices2.has(e.key));
+  return groups.map((g) => ({ ...g, lines: g.says && g.says.sure ? free(g) : [] })).filter((g) => g.lines.length);
 }
 var sameFor = (lines, choices2) => {
   const all = lines.map((e) => choices2.get(e.key));
   return all.every((c) => c && JSON.stringify(c) === JSON.stringify(all[0])) ? all[0] : null;
 };
-var kindOf = (account) => account.startsWith(`${LIABILITIES}:`) ? "card" : account.startsWith(`${ASSETS}:`) && !/^Assets:(Transfers:|Cash(:|$))/.test(account) ? "bank" : "";
+var kindOf = (account) => {
+  if (account.startsWith(`${LIABILITIES}:`)) return "card";
+  return account.startsWith(`${ASSETS}:`) && !/^Assets:(Transfers:|Cash(:|$))/.test(account) ? "bank" : "";
+};
 function movesOf(lines, found2) {
   const own = new Set(lines.map((e) => e.account));
   const kinds = new Set([...own].map(kindOf));
   const [kind] = kinds;
   if (kinds.size !== 1 || !kind) return [];
-  const options = (wanted) => found2.accounts.filter((a) => a.kind === wanted && !own.has(a.account) && !found2.hidden(a.account)).sort((a, b) => found2.order(a.account) - found2.order(b.account));
+  const others2 = found2.accounts.filter((a) => !own.has(a.account) && !found2.hidden(a.account));
+  const byOrder = (a, b) => found2.order(a.account) - found2.order(b.account);
+  const options = (wanted) => others2.filter((a) => a.kind === wanted).sort(byOrder);
   const pays = kind === "card" || lines.some((e) => !(toCents(e.amount) > 0));
   return [
     ...pays ? [{
@@ -4214,6 +4448,12 @@ function MoveBox({ lines, way, choice, m, found: found2 }) {
   const what = `The other side${lines.length > 1 ? ` of ${lonely.length} of these ${lines.length} lines` : ""}`;
   const amount = lonely.length === 1 ? m.size(sizeOf(lonely[0])) : "the same amount";
   if (!way.options.length) return <p className="bb-warn">Your books have no other account for this.</p>;
+  const missing = `${what} is not there: ${name} has no line of ${amount} near that day.`;
+  const sideWords = () => {
+    if (lines.length > 1) return `The other sides are there, on ${name}.`;
+    const too = side.waiting ? " It waits too: say the same for it." : "";
+    return `The other side is there: ${name}, ${dateName(side.date)}.${too}`;
+  };
   return <div className="bb-pick">
       <label className="bb-label">
         <span>{way.ask}</span>
@@ -4223,10 +4463,10 @@ function MoveBox({ lines, way, choice, m, found: found2 }) {
         </select>
       </label>
       {lonely.length ? <p className="bb-warn" role="status">
-          {`${what} is not there: ${name} has no line of ${amount} near that day. The money counts as on its way until that line comes in.`}
+          {`${missing} The money counts as on its way until that line comes in.`}
         </p> : null}
       {side ? <p className="bb-muted">
-          {lines.length > 1 ? `The other sides are there, on ${name}.` : `The other side is there: ${name}, ${dateName(side.date)}.${side.waiting ? " It waits too: say the same for it." : ""}`}
+          {sideWords()}
         </p> : null}
     </div>;
 }
@@ -4250,12 +4490,17 @@ function Controls({ lines, says, m, label }) {
       kept.made = [...kept.made, c];
     }
   };
-  const hint = says && says.account && !(choice && choice.category === says.account) ? { account: says.account, name: nameOf2(says.account), reason: `${says.count} of ${plural(says.times, "time")}` } : null;
+  const hint = says && says.account && !(choice && choice.category === says.account) ? {
+    account: says.account,
+    name: nameOf2(says.account),
+    reason: `${says.count} of ${plural(says.times, "time")}`
+  } : null;
   const sizes = new Set(lines.map(sizeOf));
   const percent = sizes.size > 1;
   const [size] = sizes;
   const split = () => {
-    const last = lastSplit(lines[0].bank_text || lines[0].payee).filter((a) => [...found2.categories, ...found2.transfers].some((c) => c.account === a));
+    const known = new Set([...found2.categories, ...found2.transfers].map((c) => c.account));
+    const last = lastSplit(lines[0].bank_text || lines[0].payee).filter((a) => known.has(a));
     const start = last.length > 1 ? last : [choice && choice.category || "", ""];
     set({ rows: start.map((category2) => ({ category: category2, text: "", touched: false })), percent });
   };
@@ -4274,6 +4519,7 @@ function Controls({ lines, says, m, label }) {
   const shares = { cents: (c) => `${c / 100}%`, size: (c) => `${Math.abs(c) / 100}%` };
   let fields;
   if (choice && choice.rows) {
+    const one = `${comesIn ? "Refund of" : "Split"} ${m.cents(size)}${lines.length > 1 ? ", each line" : ""}`;
     fields = <SplitEditor
       rows={choice.rows}
       setRows={(rows) => set({ ...choice, rows })}
@@ -4282,21 +4528,32 @@ function Controls({ lines, says, m, label }) {
       m={choice.percent ? shares : m}
       what={choice.percent ? "Percent" : "Amount"}
       stop={() => set(null)}
-      title={choice.percent ? `Split each of the ${lines.length} lines the same way` : `${comesIn ? "Refund of" : "Split"} ${m.cents(size)}${lines.length > 1 ? ", each line" : ""}`}
+      title={choice.percent ? `Split each of the ${lines.length} lines the same way` : one}
     />;
   } else if (way) fields = <MoveBox lines={lines} way={way} choice={choice} m={m} found={found2} />;
   else if (cash) {
-    const answer = (settle) => set({ settle, category: settle === "wallet" ? found2.cash.account : settle === "untracked" ? found2.cash.untracked : "" });
-    fields = <CashQuestion value={choice && choice.settle || ""} onChange={answer} notCash={() => set({ notCash: true })}>
-        {picker({ label: "What was it for?", spending: true, hint: hint && hint.account.startsWith("Expenses:") ? hint : null, onChange: (category2) => set({ settle: "spent", category: category2 }) })}
+    const { account, untracked } = found2.cash;
+    const goesTo = (settle) => settle === "wallet" ? account : settle === "untracked" ? untracked : "";
+    const answer = (settle) => set({ settle, category: goesTo(settle) });
+    const spent = hint && hint.account.startsWith("Expenses:") ? hint : null;
+    const onChange = (category2) => set({ settle: "spent", category: category2 });
+    fields = <CashQuestion
+      value={choice && choice.settle || ""}
+      onChange={answer}
+      notCash={() => set({ notCash: true })}
+    >
+        {picker({ label: "What was it for?", spending: true, hint: spent, onChange })}
       </CashQuestion>;
   } else {
-    fields = picker({ onChange: (category2) => set({ category: category2, ...lines.some((e) => e.withdrawal) ? { notCash: true } : {} }) });
+    const notCash = lines.some((e) => e.withdrawal) ? { notCash: true } : {};
+    fields = picker({ onChange: (category2) => set({ category: category2, ...notCash }) });
   }
   return <div className="bb-pick" role="group" aria-label={label}>
       {fields}
       <div className="bb-row">
-        {cash || choice && choice.rows ? null : <button type="button" className="bb-button" onClick={split}>Split</button>}
+        {cash || choice && choice.rows ? null : <button type="button" className="bb-button" onClick={split}>
+            Split
+          </button>}
         <button type="button" className="bb-button" onClick={() => set({ skip: true })}>Skip</button>
         {moves.map((x) => <button
     key={x.move}
@@ -4353,7 +4610,9 @@ function Line({ lines, index, m, says, alone }) {
         <span>{amountIn2(e, m)}</span>
         {isReady(e, kept.choices.get(e.key)) ? <span className="bb-pill">Ready</span> : null}
       </div>
-      {e.problem ? <p className="bb-warn">{`This one can\u2019t be changed here. ${e.problem}`}</p> : can ? <Controls lines={[e]} says={says} m={m} label={`${nameIn2(e)}, ${dateName(e.date)}`} /> : null}
+      {e.problem ? <p className="bb-warn">
+          {`This one can\u2019t be changed here. ${e.problem}`}
+        </p> : can ? <Controls lines={[e]} says={says} m={m} label={`${nameIn2(e)}, ${dateName(e.date)}`} /> : null}
     </div>;
 }
 function More({ most, all, set }) {
@@ -4369,7 +4628,12 @@ function Group({ group, m }) {
   const { lines, says, name } = group;
   const can = canSave(useStore());
   const free = lines.filter((e) => !e.problem);
-  const suggestion = says && says.mixed ? "This store sells many kinds of things, so there is no suggestion." : says && says.account && !can ? `Before: ${says.name}, ${says.count} of ${plural(says.times, "time")}.` : "";
+  const suggest = () => {
+    if (says && says.mixed) return "This store sells many kinds of things, so there is no suggestion.";
+    if (!says || !says.account || can) return "";
+    return `Before: ${says.name}, ${says.count} of ${plural(says.times, "time")}.`;
+  };
+  const suggestion = suggest();
   return <section className="bb-box bb-group" aria-label={name}>
       <div className="bb-row">
         <h3 className="bb-grow"><BankText>{name}</BankText></h3>
@@ -4377,13 +4641,24 @@ function Group({ group, m }) {
       </div>
       {suggestion ? <p className="bb-muted">{suggestion}</p> : null}
       {lines.length === 1 ? <Line lines={lines} index={0} m={m} says={says} alone /> : <React15.Fragment>
-          {can && free.length ? <Controls lines={free} says={says} m={m} label={`All ${free.length} lines of ${name}`} /> : null}
+          {can && free.length ? <Controls
+    lines={free}
+    says={says}
+    m={m}
+    label={`All ${free.length} lines of ${name}`}
+  /> : null}
           <div className="bb-row">
             <button type="button" className="bb-button" aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? "Hide the lines" : `Show the ${lines.length} lines`}
             </button>
           </div>
-          {open ? lines.slice(0, most).map((e, i) => <Line key={e.key} lines={lines} index={i} m={m} says={says} />) : null}
+          {open ? lines.slice(0, most).map((e, i) => <Line
+    key={e.key}
+    lines={lines}
+    index={i}
+    m={m}
+    says={says}
+  />) : null}
           {open ? <More most={most} all={lines.length} set={setMost} /> : null}
         </React15.Fragment>}
     </section>;
@@ -4396,9 +4671,10 @@ function Sure({ groups, nameOf: nameOf2, cash }) {
     for (const g of sure) for (const e of g.lines) kept.choices.set(e.key, choiceFor(e, g.says.account, cash));
     changed();
   };
+  const whose = sure.length === 1 ? "its lines" : "their lines";
   return <div className="bb-box">
       <p>
-        {`bookbot knows ${plural(sure.length, "store")} here well: each time before, ${sure.length === 1 ? "its lines" : "their lines"} went to one category.`}
+        {`bookbot knows ${plural(sure.length, "store")} here well: each time before, ${whose} went to one category.`}
       </p>
       <ul className="bb-list">
         {sure.slice(0, PAGE3).map((g) => <li key={g.id}>
@@ -4438,9 +4714,11 @@ function Gone() {
     kept.gone = 0;
     changed();
   };
+  const lines = `${plural(kept.gone, "line does", "lines do")} not wait any more`;
+  const sorted = `somebody sorted ${kept.gone === 1 ? "it" : "them"} in the meantime`;
   return <div className="bb-warn" role="status">
       <p>
-        {`${plural(kept.gone, "line does", "lines do")} not wait any more: somebody sorted ${kept.gone === 1 ? "it" : "them"} in the meantime, so your choice there went away. Your other choices are still here.`}
+        {`${lines}: ${sorted}, so your choice there went away. Your other choices are still here.`}
       </p>
       <button type="button" className="bb-button" onClick={ok}>OK</button>
     </div>;
@@ -4502,9 +4780,11 @@ function Batch({ ledger }) {
       viewDone();
     },
     refused: (e) => {
-      setBad(e.rows.map((r) => ({ line: sent.current.taken[Number(r.row.replace("edit ", "")) - 1], why: r.error })).filter((r) => r.line));
+      const lineOf = (r) => sent.current.taken[Number(r.row.replace("edit ", "")) - 1];
+      setBad(e.rows.map((r) => ({ line: lineOf(r), why: r.error })).filter((r) => r.line));
       if (e.code !== "changed-since-preview") return;
-      setNote("Something changed in your books in the meantime, so nothing was saved yet. This is what is left to save.");
+      const changedNow = "Something changed in your books in the meantime, so nothing was saved yet.";
+      setNote(`${changedNow} This is what is left to save.`);
       tries.current += 1;
       if (!e.preview && tries.current < 3) saved();
     }
@@ -4521,9 +4801,9 @@ function Batch({ ledger }) {
       return move && !otherSide(e, other);
     }).length;
     const { first, said: said2 = [] } = groupStep(found2, made);
-    saving.look({ action: "plan.apply", input: batch.input, first, said: [...said2, ...alone ? [
-      `${plural(alone, "payment")} between your accounts ${alone === 1 ? "has" : "have"} no other side yet: the money counts as on its way.`
-    ] : []] });
+    const lonely = `${plural(alone, "payment")} between your accounts ${alone === 1 ? "has" : "have"}`;
+    const onWay = alone ? [`${lonely} no other side yet: the money counts as on its way.`] : [];
+    saving.look({ action: "plan.apply", input: batch.input, first, said: [...said2, ...onWay] });
   };
   React15.useEffect(() => {
     if (got && got.lines) look();
@@ -4549,15 +4829,26 @@ function Batch({ ledger }) {
       {rest ? <p>
           {`One save takes ${MOST2} at most. These are the first ${taken.length}, and the other ${rest} stay ready.`}
         </p> : null}
-      {input && saving.stage ? <LookOver saving={saving} onBack={viewDone} names={taken.flatMap((e) => [e.payee, e.narration, e.bank_text])} /> : null}
+      {input && saving.stage ? <LookOver
+    saving={saving}
+    onBack={viewDone}
+    names={taken.flatMap((e) => [e.payee, e.narration, e.bank_text])}
+  /> : null}
       {input && !saving.stage && !saving.error ? <Empty>One moment…</Empty> : null}
       {input && !saving.stage && saving.error ? <div className="bb-warn" role="alert">
           <p>{bad.length ? "bookbot cannot save all of these, so it saved nothing:" : saving.error}</p>
           <ul>
-            {bad.map((r) => <li key={r.line.key}><BankText>{nameIn2(r.line)}</BankText>{`, ${dateName(r.line.date)}: ${r.why}`}</li>)}
+            {bad.map((r) => <li key={r.line.key}>
+                <BankText>{nameIn2(r.line)}</BankText>
+                {`, ${dateName(r.line.date)}: ${r.why}`}
+              </li>)}
           </ul>
           <div className="bb-row bb-actions">
-            {bad.length ? <button type="button" className="bb-button bb-main" onClick={leave}>Leave these out</button> : <button type="button" className="bb-button bb-main" onClick={look}>Try again</button>}
+            {bad.length ? <button type="button" className="bb-button bb-main" onClick={leave}>
+                Leave these out
+              </button> : <button type="button" className="bb-button bb-main" onClick={look}>
+                Try again
+              </button>}
             <button type="button" className="bb-button" onClick={viewDone}>Go back</button>
           </div>
         </div> : null}
@@ -4586,8 +4877,18 @@ var cards2 = panel({
       color={oldest ? ATTENTION : MUTED}
       note={oldest ? "The line that has waited longest" : "None"}
     />
-        {out ? <Card label="Not sorted: money out" value={m.size(out)} color={ATTENTION} note="On the waiting lines" /> : null}
-        {into ? <Card label="Not sorted: money in" value={m.size(into)} color={ATTENTION} note="On the waiting lines" /> : null}
+        {out ? <Card
+      label="Not sorted: money out"
+      value={m.size(out)}
+      color={ATTENTION}
+      note="On the waiting lines"
+    /> : null}
+        {into ? <Card
+      label="Not sorted: money in"
+      value={m.size(into)}
+      color={ATTENTION}
+      note="On the waiting lines"
+    /> : null}
       </Cards>;
   }
 });
@@ -4596,7 +4897,8 @@ var list2 = panel({
   title: "The lines that wait for you",
   load: async ({ ledger }) => {
     const { lines, stores, why } = await loadLines();
-    if (lines) return lines.length ? <Lines ledger={ledger} lines={lines} stores={stores} /> : <div><Gone /><Empty>{NOTHING}</Empty></div>;
+    if (lines && lines.length) return <Lines ledger={ledger} lines={lines} stores={stores} />;
+    if (lines) return <div><Gone /><Empty>{NOTHING}</Empty></div>;
     const rows = await waitingLines(ledger);
     const filter = filterWords(ledger);
     return <div className="bb-stack">
@@ -4614,8 +4916,9 @@ import React16 from "react";
 async function cashAndCards(ledger, settings2) {
   const all = (await accountBalances(ledger)).filter((a) => cashLike(a, ledger.ccy) && Math.abs(a.value) >= 5e-3);
   const order2 = (by) => (a, b) => settings2.order(a.account) - settings2.order(b.account) || by(a, b);
+  const own = (a) => a.account.startsWith(`${ASSETS}:`) && !isTransfer(a.account);
   return {
-    cash: all.filter((a) => a.account.startsWith(`${ASSETS}:`) && !isTransfer(a.account)).sort(order2((a, b) => b.value - a.value)),
+    cash: all.filter(own).sort(order2((a, b) => b.value - a.value)),
     cards: all.filter((a) => a.account.startsWith(`${LIABILITIES}:`)).sort(order2((a, b) => a.value - b.value)),
     way: all.filter((a) => isTransfer(a.account))
   };
@@ -4664,7 +4967,8 @@ function StartBalance({ ledger, row }) {
   const purse = !!found2 && row.account === found2.cash.account;
   const name = found2 ? found2.name(row.account) : "it";
   const cents = parseCents(amount);
-  const equity = Object.keys(ledger.accounts || {}).find((a) => /^Equity:(.*:)?Opening/.test(a)) || "Equity:Opening-Balances";
+  const opening = Object.keys(ledger.accounts || {}).find((a) => /^Equity:(.*:)?Opening/.test(a));
+  const equity = opening || "Equity:Opening-Balances";
   const look = () => {
     const start = (card ? -cents : cents) - row.cents;
     return saving.look({ action: "tx.add", input: {
@@ -4677,10 +4981,14 @@ function StartBalance({ ledger, row }) {
       ]
     } });
   };
+  const bankAsk = card ? "How much do you owe on it now?" : "How much is in it now?";
+  const count2 = "Count your cash today. If you spent cash that is not in your books yet, add that first.";
+  const take = "Take the number that your bank shows today, with all of its lines in your books.";
+  const had = `bookbot works out what ${name} had on ${dateName(row.first)}, the first day in your books.`;
   return <div className="bb-box">
       <label className="bb-label">
         <span>
-          {purse ? "How much cash is in your wallet now?" : card ? "How much do you owe on it now?" : "How much is in it now?"}
+          {purse ? "How much cash is in your wallet now?" : bankAsk}
         </span>
         <Amount
     sign={money(ledger.ccy).sign}
@@ -4691,7 +4999,7 @@ function StartBalance({ ledger, row }) {
   />
       </label>
       <p className="bb-muted">
-        {`${purse ? "Count your cash today. If you spent cash that is not in your books yet, add that first." : "Take the number that your bank shows today, with all of its lines in your books."} bookbot works out what ${name} had on ${dateName(row.first)}, the first day in your books.`}
+        {`${purse ? count2 : take} ${had}`}
       </p>
       <Problem text={saving.error} />
       <div className="bb-row bb-actions">
@@ -4711,10 +5019,11 @@ function AddStarts({ missing }) {
   const store = useStore();
   const name = store.settings ? store.settings.name : String;
   const open = (row) => () => openView(`Starting balance: ${name(row.account)}`, StartBalance, { row });
+  const lack = `${plural(missing.length, "account has", "accounts have")} no starting balance yet.`;
   return <div className="bb-stack">
       <p><strong>Add your starting balances</strong></p>
       <p>
-        {`Your net worth shows here when your books know what was in each account at the start. ${plural(missing.length, "account has", "accounts have")} no starting balance yet.`}
+        {`Your net worth shows here when your books know what was in each account at the start. ${lack}`}
       </p>
       <ul className="bb-list">
         {missing.map((row) => <li key={row.account} className="bb-row">
@@ -4815,7 +5124,10 @@ function accountTable(ledger, settings2, all, sign, header, none) {
 }
 async function startsNote({ ledger, settings: settings2 }) {
   const { missing } = await startingBalances(ledger);
-  return { over: null, under: missing.length ? `No starting balance yet: ${missing.map((r) => settings2.name(r.account)).join(", ")}. The numbers here say only what came and went there.` : null };
+  if (!missing.length) return { over: null, under: null };
+  const names2 = missing.map((r) => settings2.name(r.account)).join(", ");
+  const under = `No starting balance yet: ${names2}. The numbers here say only what came and went there.`;
+  return { over: null, under };
 }
 var cashTable = unless(panel({
   title: "Bank accounts and cash",
@@ -4931,7 +5243,8 @@ var cards3 = panel({
     const sum3 = (key) => months.reduce((s, x) => s + t[x][key], 0);
     const income = sum3("income");
     const saved2 = income - sum3("expenses");
-    const span2 = months.length ? `${monthShort(months[0])} to ${monthShort(months[months.length - 1])}` : "No months yet";
+    const [start, end2] = [months[0], months[months.length - 1]];
+    const span2 = months.length ? `${monthShort(start)} to ${monthShort(end2)}` : "No months yet";
     return <Cards>
         <Card label="Income" value={m.short(income)} color={GOOD} note={span2} />
         <Card label="Expenses" value={m.short(sum3("spending"))} color={BAD} note={taxWords(settings2.taxes)} />
@@ -4960,7 +5273,8 @@ var chart = panel({
     if (!rows.length) return emptyChart("No income or expenses yet.");
     const months = recentMonths(ledger, rows, 24);
     const t = monthTotals(rows, months, settings2.taxes);
-    const rate = months.map((x) => t[x].income > 0 ? Math.round(1e3 * (t[x].income - t[x].expenses) / t[x].income) / 10 : null);
+    const rateOf = ({ income, expenses }) => Math.round(1e3 * (income - expenses) / income) / 10;
+    const rate = months.map((x) => t[x].income > 0 ? rateOf(t[x]) : null);
     return {
       grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
       names: true,
@@ -4971,7 +5285,13 @@ var chart = panel({
         { type: "value", axisLabel: { ...AXIS, formatter: "{value}%" }, splitLine: { show: false } }
       ],
       series: [
-        { name: "Income", type: "bar", data: months.map((x) => t[x].income), itemStyle: { color: GOOD, borderRadius: [3, 3, 0, 0] }, tooltip: { valueFormatter: m.short } },
+        {
+          name: "Income",
+          type: "bar",
+          data: months.map((x) => t[x].income),
+          itemStyle: { color: GOOD, borderRadius: [3, 3, 0, 0] },
+          tooltip: { valueFormatter: m.short }
+        },
         {
           name: `Expenses (${taxWords(settings2.taxes).toLowerCase()})`,
           type: "bar",
@@ -5007,9 +5327,11 @@ var sources = panel({
     const months = new Set(recentMonths(ledger, rows, 12));
     const sums = /* @__PURE__ */ new Map();
     for (const r of rows) {
-      if (months.has(r.month) && r.account.startsWith(`${INCOME}:`)) sums.set(r.account, (sums.get(r.account) || 0) - r.value);
+      if (!months.has(r.month) || !r.account.startsWith(`${INCOME}:`)) continue;
+      sums.set(r.account, (sums.get(r.account) || 0) - r.value);
     }
-    const list3 = [...sums].map(([account, value]) => ({ account, value })).filter((x) => x.value > 0.5).sort((a, b) => b.value - a.value);
+    const all = [...sums].map(([account, value]) => ({ account, value })).filter((x) => x.value > 0.5);
+    const list3 = all.sort((a, b) => b.value - a.value);
     if (!list3.length) return emptyChart("No income in the last 12 months.");
     const top = list3.slice(0, 7);
     const rest = list3.slice(7).reduce((s, x) => s + x.value, 0);
@@ -5059,7 +5381,8 @@ var byMonth = panel({
       { field: "rate", headerName: "Rate", align: "right", valueFormatter: (v) => v == null ? "\u2013" : pct(v), color }
     ], months.map((x) => {
       const { income, expenses, spending } = t[x];
-      return { month: x, income, spending, saved: income - expenses, rate: income > 0 ? (income - expenses) / income : null };
+      const saved2 = income - expenses;
+      return { month: x, income, spending, saved: saved2, rate: income > 0 ? saved2 / income : null };
     }));
   }
 });
@@ -5075,7 +5398,9 @@ var cards4 = panel({
     const last = (list3) => n ? list3[n - 1] : 0;
     const back2 = n > 12 ? n - 13 : 0;
     const change3 = last(nw.net) - (nw.net[back2] ?? 0);
-    const since = n > 12 ? "in 12 months" : n > 1 ? `since ${monthName(nw.months[0])}` : n ? `First month: ${monthName(nw.months[0])}` : "No balances yet";
+    const first = n ? monthName(nw.months[0]) : "";
+    const since = n > 12 ? "in 12 months" : n > 1 ? `since ${first}` : n ? `First month: ${first}` : "No balances yet";
+    const missing = `Not counted: ${nw.missing.join(", ")}.`;
     return <div>
         <Cards>
           <Card
@@ -5094,7 +5419,7 @@ var cards4 = panel({
           <Card label="Change" value={m.signed(change3)} color={signColor(change3)} note={since} />
         </Cards>
         {nw.missing.length ? <Note>
-            {`Not counted: ${nw.missing.join(", ")}. These have no price in ${ledger.ccy} (add a price entry to count them).`}
+            {`${missing} These have no price in ${ledger.ccy} (add a price entry to count them).`}
           </Note> : null}
       </div>;
   }
@@ -5115,7 +5440,16 @@ var chart2 = panel({
       series: [
         { name: "What you own", type: "bar", stack: "balance", data: nw.assets, itemStyle: { color: GOOD } },
         { name: "What you owe", type: "bar", stack: "balance", data: nw.liabilities, itemStyle: { color: BAD } },
-        { name: "Net worth", type: "line", data: nw.net, smooth: true, symbol: "circle", symbolSize: 5, lineStyle: { width: 3, color: NEUTRAL }, itemStyle: { color: NEUTRAL } }
+        {
+          name: "Net worth",
+          type: "line",
+          data: nw.net,
+          smooth: true,
+          symbol: "circle",
+          symbolSize: 5,
+          lineStyle: { width: 3, color: NEUTRAL },
+          itemStyle: { color: NEUTRAL }
+        }
       ]
     });
   }
@@ -5136,7 +5470,8 @@ var accounts = panel({
       missing: x.missing.join(", ")
     })).filter((r) => Math.abs(r.now) >= 5e-3 || Math.abs(r.then || 0) >= 5e-3 || r.missing);
     for (const x of b) {
-      if (!a.some((y) => y.account === x.account) && Math.abs(x.value) >= 5e-3) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
+      const gone = !a.some((y) => y.account === x.account) && Math.abs(x.value) >= 5e-3;
+      if (gone) rows.push({ account: x.account, now: 0, then: x.value, missing: "" });
     }
     if (!rows.length) return emptyTable("No accounts with a balance yet.");
     rows.sort((x, y) => Math.abs(y.now) - Math.abs(x.now));
@@ -5191,6 +5526,7 @@ var cards5 = panel({
     const avg = before.length ? sum3(before) / before.length : null;
     const diff = lastYtd.length ? sum3(ytd) - sum3(lastYtd) : null;
     const words = taxWords(settings2.taxes);
+    const same2 = `Same months of ${Number(year) - 1}: ${m.short(sum3(lastYtd))}. ${words}`;
     return <Cards>
         <Card label={`Spent in ${monthShort(now)}`} value={m.short(t[now].spending)} color={NEUTRAL} note={words} />
         <Card
@@ -5209,7 +5545,7 @@ var cards5 = panel({
       label="Against last year"
       value={diff == null ? "\u2013" : m.signed(diff)}
       color={signColor(diff, { goodWhen: "down" })}
-      note={diff == null ? "No data for last year" : `Same months of ${Number(year) - 1}: ${m.short(sum3(lastYtd))}. ${words}`}
+      note={diff == null ? "No data for last year" : same2}
     />
       </Cards>;
   }
@@ -5235,7 +5571,8 @@ var byMonth2 = panel({
       itemStyle: { color: name === "Other" ? MUTED : PALETTE[i % PALETTE.length] },
       data: months.map((month) => {
         const c = spendingByCategory(rows, [month], settings2.taxes);
-        return c.filter((x) => name === "Other" ? !top.includes(x.category) : x.category === name).reduce((s, x) => s + x.value, 0);
+        const mine = c.filter((x) => name === "Other" ? !top.includes(x.category) : x.category === name);
+        return mine.reduce((s, x) => s + x.value, 0);
       })
     }));
     return monthChart({ months, labels: months.map(monthShort), axis: m.axis, tooltip: m.short, series });
@@ -5257,6 +5594,7 @@ var yearVsYear = panel({
     if (!thisYear.length) return emptyChart(`No spending in ${year} yet.`);
     const last = new Map(spendingByCategory(rows, lastYtd, settings2.taxes).map((c) => [c.category, c.value]));
     const shown2 = thisYear.slice(0, TOP_CATEGORIES).reverse();
+    const names2 = shown2.map((c) => settings2.name(`${EXPENSES}:${c.category}`));
     const span2 = now.endsWith("-12") ? "" : ` (Jan to ${monthShort(now).slice(0, 3)})`;
     return {
       grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
@@ -5268,9 +5606,14 @@ var yearVsYear = panel({
         textStyle: { fontSize: 15 }
       },
       xAxis: { type: "value", axisLabel: { ...AXIS, formatter: m.axis, hideOverlap: true }, splitLine: SPLIT_LINE },
-      yAxis: { type: "category", data: shown2.map((c) => settings2.name(`${EXPENSES}:${c.category}`)), axisLabel: AXIS },
+      yAxis: { type: "category", data: names2, axisLabel: AXIS },
       series: [
-        { name: `${year}${span2}`, type: "bar", data: shown2.map((c) => c.value), itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } },
+        {
+          name: `${year}${span2}`,
+          type: "bar",
+          data: shown2.map((c) => c.value),
+          itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] }
+        },
         {
           name: `${year - 1}${span2}`,
           type: "bar",
@@ -5331,7 +5674,9 @@ function Chooser() {
   };
   return <div className="bb-row" role="group" aria-label="Jump to the charts of">
       <span>All the charts are on this page, one below the other. Jump to:</span>
-      {PARTS.map((p) => <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>{p.name}</button>)}
+      {PARTS.map((p) => <button key={p.id} type="button" className="bb-button bb-jump" onClick={() => go(p.id)}>
+          {p.name}
+        </button>)}
     </div>;
 }
 var chooser = panel({ title: "Find a chart", load: async () => <Chooser /> });
@@ -5410,10 +5755,14 @@ function Banks({ all, ledger }) {
   const store = useStore();
   const busy = !!store.job && store.job.state === "running";
   const can = canSave(store);
+  const wait = `${plural(all.waits, "line waits", "lines wait")} for you`;
+  const one = all.wrong_place === 1;
+  const files = `${plural(all.wrong_place, "file")} in the folder for bank files (inbox)`;
+  const noBank = `${files} ${one ? "belongs" : "belong"} to no bank yet.`;
   return <div className="bb-stack">
       <JobBox />
       {all.waits ? <div className="bb-row">
-          <span>{`${plural(all.waits, "line waits", "lines wait")} for you to say what ${all.waits === 1 ? "it is" : "they are"}.`}</span>
+          <span>{`${wait} to say what ${all.waits === 1 ? "it is" : "they are"}.`}</span>
           <a className="bb-button" href={dashboardUrl(ledger, "To sort")}>Open the lines that wait</a>
         </div> : null}
       {can && all.banks.length > 1 ? <div className="bb-row">
@@ -5421,9 +5770,11 @@ function Banks({ all, ledger }) {
             Check all now
           </button>
         </div> : null}
-      {all.banks.length ? <ul className="bb-list bb-stack">{all.banks.map((b) => <Bank key={b.id} bank={b} all={all} />)}</ul> : <Empty>No bank is set up yet. Connect one, or add a file of your bank.</Empty>}
+      {all.banks.length ? <ul className="bb-list bb-stack">
+          {all.banks.map((b) => <Bank key={b.id} bank={b} all={all} />)}
+        </ul> : <Empty>No bank is set up yet. Connect one, or add a file of your bank.</Empty>}
       {all.wrong_place ? <p className="bb-warn">
-          {`${plural(all.wrong_place, "file")} in the folder for bank files (inbox) ${all.wrong_place === 1 ? "belongs" : "belong"} to no bank yet. Add ${all.wrong_place === 1 ? "it" : "them"} here with \u201CAdd a bank file\u201D.`}
+          {`${noBank} Add ${one ? "it" : "them"} here with \u201CAdd a bank file\u201D.`}
         </p> : null}
     </div>;
 }
@@ -5472,11 +5823,11 @@ function Automatic({ automatic: automatic2 }) {
   const can = canSave(useStore());
   const [time, setTime] = React18.useState(automatic2.time);
   const [busy, setBusy] = React18.useState(false);
-  const save = async (on, when, words) => {
+  const save = async (on2, when, words) => {
     if (busy) return;
     setBusy(true);
     try {
-      const done = await saveNow("prefs.save", { automation: { morning_check: on, time: when } });
+      const done = await saveNow("prefs.save", { automation: { morning_check: on2, time: when } });
       say(words, done.commit);
     } catch (e) {
       say(e.message);
@@ -5484,6 +5835,7 @@ function Automatic({ automatic: automatic2 }) {
     setBusy(false);
   };
   const good = /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const [on, off] = [`The morning check is on, at ${automatic2.time}.`, "The morning check is off."];
   return <div className="bb-stack">
       {can ? <React18.Fragment>
           <label className="bb-check">
@@ -5491,7 +5843,7 @@ function Automatic({ automatic: automatic2 }) {
     type="checkbox"
     checked={automatic2.on}
     disabled={busy}
-    onChange={(e) => save(e.target.checked, automatic2.time, e.target.checked ? `The morning check is on, at ${automatic2.time}.` : "The morning check is off.")}
+    onChange={(e) => save(e.target.checked, automatic2.time, e.target.checked ? on : off)}
   />
             <span>Check my banks each morning</span>
           </label>
@@ -5509,7 +5861,7 @@ function Automatic({ automatic: automatic2 }) {
               Save the time
             </button>
           </div>
-        </React18.Fragment> : <p>{automatic2.on ? `The morning check is on, at ${automatic2.time}.` : "The morning check is off."}</p>}
+        </React18.Fragment> : <p>{automatic2.on ? on : off}</p>}
       <p className="bb-muted">
         It runs once a day while your books are open in the background: at this time, or as soon as the computer is
         awake after it. It adds new lines and sorts them with your rules. It never changes a line that is in your books.
@@ -5585,20 +5937,23 @@ function changesOf(found2, first, now) {
         ...a.hidden ? { hidden: true } : {}
       };
     });
+    const others2 = found2.prefs.accounts.filter((a) => !known.has(a.account));
     out.accounts = [
       ...rows.filter((r) => Object.keys(r).length > 1),
-      ...found2.prefs.accounts.filter((a) => !known.has(a.account)).map(({ order: order2, ...a }) => ({ ...a, ...order2 == null ? {} : { order: order2 } }))
+      ...others2.map(({ order: order2, ...a }) => ({ ...a, ...order2 == null ? {} : { order: order2 } }))
     ];
   }
   if (differs(first.categories, now.categories)) {
     const known = new Set(now.categories.map((c) => c.account));
+    const others2 = found2.prefs.categories.filter((c) => !known.has(c.account));
+    const grouped = (c) => now.groups.some((g) => g.id === c.group);
     out.categories = [
       ...now.categories.filter((c) => c.name.trim() || c.group !== OTHER2).map((c) => ({
         account: c.account,
         ...c.name.trim() ? { name: c.name.trim() } : {},
         ...c.group !== OTHER2 ? { group: c.group } : {}
       })),
-      ...found2.prefs.categories.filter((c) => !known.has(c.account)).map((c) => now.groups.some((g) => g.id === c.group) ? c : { ...c, group: "" })
+      ...others2.map((c) => grouped(c) ? c : { ...c, group: "" })
     ];
   }
   if (differs(first.groups, now.groups)) {
@@ -5621,7 +5976,10 @@ function Names({ found: found2 }) {
     say("Saved. Your pages use it now.", saved2.commit);
     saving.back();
   } });
-  const row = (list3, i, values) => setForm({ ...form, [list3]: form[list3].map((x, n) => n === i ? { ...x, ...values } : x) });
+  const row = (list3, i, values) => {
+    const rows = form[list3].map((x, n) => n === i ? { ...x, ...values } : x);
+    setForm({ ...form, [list3]: rows });
+  };
   const move = (i, by) => {
     const accounts2 = [...form.accounts];
     const [one] = accounts2.splice(i, 1);
@@ -5726,7 +6084,11 @@ function Names({ found: found2 }) {
             </label>
             <label className="bb-label">
               <span>{`Group of ${c.shown}`}</span>
-              <select className="bb-field" value={c.group} onChange={(e) => row("categories", i, { group: e.target.value })}>
+              <select
+    className="bb-field"
+    value={c.group}
+    onChange={(e) => row("categories", i, { group: e.target.value })}
+  >
                 {form.groups.map((g) => <option key={g.id} value={g.id}>{g.name || "New group"}</option>)}
               </select>
             </label>
@@ -5760,7 +6122,10 @@ function Names({ found: found2 }) {
 }
 var names = panel({
   title: "Names and groups",
-  load: async ({ settings: settings2 }) => await session() !== "household" || !settings2.prefs ? <Empty>{NOBODY2}</Empty> : <Names found={settings2} />
+  load: async ({ settings: settings2 }) => {
+    if (await session() !== "household" || !settings2.prefs) return <Empty>{NOBODY2}</Empty>;
+    return <Names found={settings2} />;
+  }
 });
 function UndoNewest({ change: change3 }) {
   const [busy, setBusy] = React19.useState(false);
@@ -5795,7 +6160,12 @@ function Changes({ got }) {
   const can = canSave(useStore());
   const [newest] = got.changes;
   return <div className="bb-stack">
-      {can && got.can_undo && newest ? <UndoNewest key={newest.commit} change={newest} /> : can && newest ? <p className="bb-muted">The newest change cannot be taken back here.</p> : null}
+      {can && got.can_undo && newest ? <UndoNewest
+    key={newest.commit}
+    change={newest}
+  /> : can && newest ? <p className="bb-muted">
+          The newest change cannot be taken back here.
+        </p> : null}
       <Table {...table([
     { field: "date", headerName: "Day", minWidth: 110, valueFormatter: (v) => dateName(v), phone: "plain" },
     {
@@ -5851,12 +6221,13 @@ function Updates({ news, daily }) {
     const done = await saveNow("prefs.save", { automation: { update_check: on } });
     say(on ? "bookbot looks for a new version once a day." : "bookbot does not look on its own any more.", done.commit);
   });
+  const looked = seen.day ? ` bookbot last looked on ${dateName(seen.day)}.` : "";
   return <div className="bb-stack">
       {seen.ready ? <div className="bb-box">
           <h3>{`Version ${seen.latest} is ready`}</h3>
           <p>{`You use version ${seen.running}. To get the new one:`}</p>
           <ol>{seen.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
-        </div> : <p>{`You use version ${seen.running}.${seen.day ? ` bookbot last looked on ${dateName(seen.day)}.` : ""}`}</p>}
+        </div> : <p>{`You use version ${seen.running}.${looked}`}</p>}
       {can ? <React19.Fragment>
           <div className="bb-row">
             <button type="button" className="bb-button" aria-disabled={busy} onClick={look}>
@@ -6173,7 +6544,9 @@ function topExpenses(panel2) {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel2);
       if (!now) return emptyTable(NO_DATA);
-      const top = rows.slice().sort((a, b) => b.value - a.value || -order(a.date, b.date) || order(a.account, b.account) || order(a.payee || a.narration, b.payee || b.narration)).slice(0, panel2.limit);
+      const bySize2 = (a, b) => b.value - a.value || -order(a.date, b.date);
+      const byName = (a, b) => order(a.account, b.account) || order(a.payee || a.narration, b.payee || b.narration);
+      const top = rows.slice().sort((a, b) => bySize2(a, b) || byName(a, b)).slice(0, panel2.limit);
       if (!top.length) {
         return emptyTable(`No entries in ${windowLabel(panel2.window, now)}.` + (note ? ` ${note}.` : ""));
       }
@@ -6220,12 +6593,23 @@ function customPages(taken = []) {
 }
 
 // src/pages/index.tsx
-var starter = [overview_default, money_flow_default, transactions_default, to_sort_default, accounts_default, more_charts_default, connections_default, settings_default];
+var starter = [
+  overview_default,
+  money_flow_default,
+  transactions_default,
+  to_sort_default,
+  accounts_default,
+  more_charts_default,
+  connections_default,
+  settings_default
+];
 var RENAMED = { review: "to-sort", "cash-and-cards": "accounts" };
 function renamedAddress(href) {
   const url = new URL(href, window.location.href);
   const page2 = url.searchParams.get("dashboard") || "";
-  if (url.origin !== new URL(window.location.href).origin || !/\/extension\/FavaDashboards\/?$/.test(url.pathname) || !Object.hasOwn(RENAMED, page2)) return href;
+  const same2 = url.origin === new URL(window.location.href).origin;
+  const ours = same2 && /\/extension\/FavaDashboards\/?$/.test(url.pathname);
+  if (!ours || !Object.hasOwn(RENAMED, page2)) return href;
   url.searchParams.set("dashboard", RENAMED[page2]);
   return url.href;
 }

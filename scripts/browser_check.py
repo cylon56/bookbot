@@ -88,7 +88,7 @@ def install(home: Path) -> str:
     for step in steps:
         if run(*step).returncode:
             return "Playwright and axe could not be installed"
-    (home / "done").write_text("", encoding="utf-8")
+    (home / "done").write_text("", encoding="utf-8", newline="\n")
     return ""
 
 

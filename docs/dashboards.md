@@ -214,8 +214,10 @@ so, and keeps your other choices.
 
 - **Help** opens the page `/_bookbot/help`: how your books are, the last change, and the way back to the standard pages.
 - **Banks checked** says how old the last good check is. A bank that was not checked with the others has its name there.
-- **Last change** is the newest commit of your books, and Undo takes back that one. One that you made on these pages
-  goes back with one press. For any other one, such as an import, bookbot first shows what goes back.
+- **Last change** is the newest commit of your books, and Undo takes back that one: an edit, a sorted line, cash, a
+  preference or an import. One that you made on these pages goes back with one press. For any other one, such as an
+  import, bookbot first shows what goes back. A new bank connection or bank file source has no Undo, because it changes
+  `sources.yaml`. The preview says so before you save.
 - With `bookbot fava --read-only`, the strip shows only when the banks were checked.
 
 ### Money flow

@@ -245,8 +245,10 @@ together:
   runs again under the ledger lock. When something changed, nothing is written. The preview names each account, amount
   and day. What is too long to show in full is refused, never cut.
 - **Checks, one commit, undo.** A write runs `check.all`. When it fails, or git refuses the commit, each file goes back.
-  A write that works is one git commit, and the pages can undo it. A file that somebody else saves in the meantime is
-  not lost: it stays, or its copy is in `kept/` of the state folder.
+  A write that works is one git commit. The pages can undo the last one when it changed data only: an edit, a sorted
+  line, cash, a preference or an import. A new bank connection or bank file source changes `sources.yaml`, which no undo
+  touches, and its preview says so before the save. A file that somebody else saves in the meantime is not lost: it
+  stays, or its copy is in `kept/` of the state folder.
 - **A stop in the middle leaves no half.** A server that is told to stop ends the save first. For a server that is
   killed (a power cut), there is a note in the state folder of each file that it was about to write. The next start of
   the household server takes those files back to the last commit. A file that has another text by then, and any file

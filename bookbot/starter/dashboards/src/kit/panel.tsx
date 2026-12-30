@@ -9,6 +9,9 @@ import { applySimpleView, useSimple } from "./simple-view";
 
 // ---- Panels ----
 
+const wentWrong = (error) => <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>;
+const oneMoment = () => <p className="bb-muted">One moment…</p>;
+
 // A panel of a page. load({ ledger, settings, panel, variables }) gives its content, by the kind:
 //   view    React elements
 //   chart   the options of ECharts (onClick too)
@@ -25,9 +28,7 @@ export function panel({ title, kind = "view", width = "100%", height = "auto", l
     }, [simple]);
     return (
       <div className="bb bb-full">
-        {error ? <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>
-          : !done ? <p className="bb-muted">One moment…</p>
-          : <Content kind={kind} value={value} title={title} />}
+        {error ? wentWrong(error) : !done ? oneMoment() : <Content kind={kind} value={value} title={title} />}
         <DialogHost ledger={props.ledger} />
       </div>
     );
@@ -44,7 +45,10 @@ export function panel({ title, kind = "view", width = "100%", height = "auto", l
 export function unless(inside, guard) {
   const { spec: Inside } = inside;
   function Panel(props) {
-    const { value, error, done } = useLoaded(props.ledger, (ledger, settings) => guard({ ...props, ledger, settings }));
+    const { value, error, done } = useLoaded(
+      props.ledger,
+      (ledger, settings) => guard({ ...props, ledger, settings }),
+    );
     if (done && !error && !value.over) {
       return (
         <div className="bb bb-column">
@@ -55,8 +59,7 @@ export function unless(inside, guard) {
     }
     return (
       <div className="bb bb-full">
-        {error ? <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>
-          : done ? value.over : <p className="bb-muted">One moment…</p>}
+        {error ? wentWrong(error) : done ? value.over : oneMoment()}
         <DialogHost ledger={props.ledger} />
       </div>
     );
@@ -87,7 +90,10 @@ function Chart({ value, title }) {
       {names.length ? (
         <ul className="bb-legend" aria-label="What each color is">
           {names.map((s) => (
-            <li key={s.name}><span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />{s.name}</li>
+            <li key={s.name}>
+              <span className="bb-swatch" aria-hidden="true" style={onColor(s.color)} />
+              {s.name}
+            </li>
           ))}
         </ul>
       ) : null}
@@ -99,8 +105,10 @@ function Chart({ value, title }) {
 // True while the window is at most this wide: a phone, or a large zoom.
 export const PHONE = 640;
 export function useNarrow(width = PHONE) {
-  const media = React.useMemo(() => (typeof window === "undefined" || !window.matchMedia ? null
-    : window.matchMedia(`(max-width: ${width}px)`)), [width]);
+  const media = React.useMemo(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return null;
+    return window.matchMedia(`(max-width: ${width}px)`);
+  }, [width]);
   const subscribe = React.useCallback((listener) => {
     if (!media || !media.addEventListener) return () => {};
     media.addEventListener("change", listener);
@@ -152,8 +160,10 @@ export const BankText = ({ children }) => <span data-bank-text="1">{children}</s
 // On a phone a row has two cells: the name on the left with the other values below it, and the amount on the right.
 // phone: "name" (else the first column), "amount" (else the last one on the right), or "plain" for a value that needs
 // no name of its column (a day, a category).
-export const table = (columns, rows, { message = "No entries yet.", open = null } = {}) =>
-  ({ columns, rows: rows.map((r, i) => ({ ...r, id: i })), message, open });
+export const table = (columns, rows, { message = "No entries yet.", open = null } = {}) => {
+  const numbered = rows.map((r, i) => ({ ...r, id: i }));
+  return { columns, rows: numbered, message, open };
+};
 
 export const emptyTable = (message = "No entries yet.") => table([], [], { message });
 

@@ -43,8 +43,9 @@ function ListView({ ledger, load, more }) {
   return (
     <React.Fragment>
       {more.note ? <p>{more.note}</p> : null}
-      <p>{rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.`
-          : "No transactions here."}</p>
+      <p>
+        {rows.length ? `${plural(rows.length, "transaction")}, together ${m.cents(total)}.` : "No transactions here."}
+      </p>
       {rows.length ? <TxTable ledger={ledger} rows={rows} /> : null}
       <Expert href={more.account ? accountUrl(ledger, more.account) : ""}>Open the account (accounting view)</Expert>
       {more.sort && rows.length ? (
@@ -138,7 +139,8 @@ function TxView({ ledger, rows, index }) {
     const { asked: before } = got;
     (async () => {
       const found = await settings();
-      const old = { found, detail: before ? got.detail : detailOf(rows[index], found.name), asked: before, error: "" };
+      const now = before ? got.detail : detailOf(rows[index], found.name);
+      const old = { found, detail: now, asked: before, error: "" };
       if ((await session()) === "none") return old;
       try {
         return { found, detail: await ask(rows[index], before), asked: true, error: "" };
@@ -198,7 +200,8 @@ function TxView({ ledger, rows, index }) {
         </div>
       ) : null}
       {asked && !detail.problem ? (
-        <Editor key={form} ledger={ledger} detail={detail} found={found} typed={typed} ways={ways} />
+        <Editor key={form} ledger={ledger} detail={detail} found={found}
+                typed={typed} ways={ways} />
       ) : <div className="bb-row">{ways}</div>}
     </React.Fragment>
   );
@@ -233,7 +236,9 @@ function Facts({ ledger, t, detail }) {
         <dt>Date</dt><dd>{dateName(detail.date)}</dd>
         <dt>Name</dt><dd><BankText>{nameIn(detail)}</BankText></dd>
         {detail.payee && detail.narration ? (
-          <React.Fragment><dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd></React.Fragment>
+          <React.Fragment>
+            <dt>Note</dt><dd><BankText>{detail.narration}</BankText></dd>
+          </React.Fragment>
         ) : null}
         <dt>{income ? "Paid into" : "Paid with"}</dt><dd>{side ? side.name : "Not known"}</dd>
         <dt>What the bank wrote</dt>
@@ -301,7 +306,9 @@ export function planOf(detail, { name = "", category = "", parts = null, always 
   if (wanted.length && (detail.waiting || !sameParts(now, wanted))) {
     if (wanted.length === 1 && others.length < 2) change.category = wanted[0].category;
     else change.splits = wanted.map((p) => ({ category: p.category, amount: centsText(p.cents) }));
-    if (settle && change.category && (settle !== "spent" || category.startsWith("Expenses:"))) change.settle = settle;
+    if (settle && change.category) {
+      if (settle !== "spent" || category.startsWith("Expenses:")) change.settle = settle;
+    }
   }
   if (name.trim() && name.trim() !== detail.payee) change.payee = name.trim();
   const input = {};
@@ -319,8 +326,9 @@ export function planOf(detail, { name = "", category = "", parts = null, always 
 // The settings of new categories: their group, and their name when the account does not say it. null: nothing to save.
 export function groupsOf(found, made) {
   const saved = new Map(((found.prefs && found.prefs.categories) || []).map((c) => [c.account, c]));
-  const told = made.filter((c) => (c.group !== "everything-else" || c.name !== found.name(c.account))
-    && !(saved.get(c.account)?.group === c.group && saved.get(c.account).name === c.name));
+  const says = (c) => c.group !== "everything-else" || c.name !== found.name(c.account);
+  const same = (c) => saved.get(c.account)?.group === c.group && saved.get(c.account).name === c.name;
+  const told = made.filter((c) => says(c) && !same(c));
   if (!told.length || !found.prefs) return null;
   const accounts = new Set(told.map((c) => c.account));
   return { categories: [...found.prefs.categories.filter((c) => !accounts.has(c.account)),
@@ -433,8 +441,8 @@ function Warning({ text }) {
 
 // An entry in a sentence about an undo, as bookbot writes it: "Goes away: 2026-12-26 Corner Shop [Gifts 8.00 USD; Cash
 // -8.00 USD]". Here it is what a person would say: "Goes away: Corner Shop, Dec 26, 2026: $8.00 from Cash to Gifts."
-const ENTRY = new RegExp("^(Goes away|Comes back|This will change back|To this|The details of this will change back): "
-  + "(\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$", "s");
+const HEADS = ["Goes away", "Comes back", "This will change back", "To this", "The details of this will change back"];
+const ENTRY = new RegExp(`^(${HEADS.join("|")}): (\\d{4}-\\d{2}-\\d{2}) (! )?(.*) \\[([^[\\]]*)\\]$`, "s");
 const LEG = /^(.+) (-?\d+(?:\.\d{1,2})?) (\S+)$/;
 
 // The three parts of that sentence: { before, name, after }. null for any other sentence, and for an entry with an
@@ -449,9 +457,12 @@ export function entryWords(text) {
   const [from, to] = [rows.filter((r) => r.cents < 0), rows.filter((r) => r.cents > 0)];
   const all = (side) => side.map((r) => `${r.name} ${m.size(r.cents)}`).join(", ");
   const total = (side) => m.size(side.reduce((s, r) => s + r.cents, 0));
-  const moved = !from.length || !to.length ? "" : from.length === 1
-    ? `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : `${all(to)}`}`
-    : to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  const words = () => {
+    if (!from.length || !to.length) return "";
+    if (from.length === 1) return `${total(from)} from ${from[0].name} to ${to.length === 1 ? to[0].name : all(to)}`;
+    return to.length === 1 ? `${total(to)} to ${to[0].name} from ${all(from)}` : `from ${all(from)} to ${all(to)}`;
+  };
+  const moved = words();
   if (!moved) return null;
   return { before: `${what}: `, name, after: `, ${dateName(day)}: ${moved}.${waits ? " It waits for you." : ""}` };
 }
@@ -489,7 +500,8 @@ export function LookOver({ saving, title = "This will change", save = "Save", ba
       <Problem text={error} />
       <div className="bb-row bb-actions">
         {canSave(store) ? (
-          <button type="button" className="bb-button bb-main" aria-disabled={working} onClick={saving.save}>
+          <button type="button" className="bb-button bb-main" aria-disabled={working}
+                  onClick={saving.save}>
             {save}
           </button>
         ) : null}
@@ -535,12 +547,15 @@ function Editor({ ledger, detail, found, typed, ways }) {
 
   const parts = rows ? splitParts(rows, total) : null;
   // What the category says about the cash of a withdrawal. A line that nobody sorted yet says nothing.
-  const cash = notCash || rows ? ""
-    : category === found.cash.account ? "wallet" : category === found.cash.untracked ? "untracked"
-    : category || asking ? "spent" : "";
+  const settleOf = () => {
+    if (category === found.cash.account) return "wallet";
+    if (category === found.cash.untracked) return "untracked";
+    return category || asking ? "spent" : "";
+  };
+  const cash = notCash || rows ? "" : settleOf();
   const input = planOf(detail, { name, category, parts, always, onlyHere, settle: cash, made });
-  const touched = name !== first.name || category !== first.category || always
-    || JSON.stringify(rows) !== JSON.stringify(first.rows);
+  const newRows = JSON.stringify(rows) !== JSON.stringify(first.rows);
+  const touched = name !== first.name || category !== first.category || always || newRows;
   typed.current = touched || !!saving.stage;
   useUnsaved(touched);
   if (!canSave(store) && !touched) return <div className="bb-row">{ways}</div>;
@@ -549,13 +564,14 @@ function Editor({ ledger, detail, found, typed, ways }) {
   const nameOf = (account) => names.get(account) || found.name(account);
   const m = money(detail.currency || ledger.ccy);
   const chosen = (rows ? rows.map((r) => r.category) : [category]).filter(Boolean);
-  const refund = toCents(detail.amount) > 0
-    && (chosen.length ? chosen : others.map((p) => p.account)).some((a) => a.startsWith("Expenses:"));
+  const goesTo = chosen.length ? chosen : others.map((p) => p.account);
+  const refund = toCents(detail.amount) > 0 && goesTo.some((a) => a.startsWith("Expenses:"));
   const why = rows ? splitProblem(rows, total) : "";
   const top = history && !history.mixed && history.history[0];
   const times = history ? history.history.reduce((s, h) => s + h.count, 0) : 0;
-  const hint = top && !rows && top.account !== category
-    ? { account: top.account, name: nameOf(top.account), reason: `${top.count} of ${plural(times, "time")}` } : null;
+  const hint = top && !rows && top.account !== category ? {
+    account: top.account, name: nameOf(top.account), reason: `${top.count} of ${plural(times, "time")}`,
+  } : null;
   const canRule = !rows && !!category && !!detail.bank_text && !category.startsWith("Assets:Cash");
   const look = () => {
     const wanted = made.filter((c) => (parts || [{ category }]).some((p) => p.category === c.account));
@@ -564,16 +580,16 @@ function Editor({ ledger, detail, found, typed, ways }) {
   if (saving.stage) return <LookOver saving={saving} names={[detail.payee, detail.narration, detail.bank_text]} />;
 
   const split = () => {
-    const last = lastSplit(detail.bank_text || detail.payee)
-      .filter((a) => [...found.categories, ...found.transfers].some((c) => c.account === a));
+    const known = new Set([...found.categories, ...found.transfers].map((c) => c.account));
+    const last = lastSplit(detail.bank_text || detail.payee).filter((a) => known.has(a));
     const start = last.length > 1 ? last : [category, ""];
     setRows(start.map((c) => ({ category: c, text: "", touched: false })));
     setAlways(false);
   };
   const answer = (how) => {
     setAsking(how === "spent");
-    setCategory(how === "wallet" ? found.cash.account : how === "untracked" ? found.cash.untracked
-      : cash === "spent" ? category : "");
+    const kept = cash === "spent" ? category : "";
+    setCategory(how === "wallet" ? found.cash.account : how === "untracked" ? found.cash.untracked : kept);
   };
   const pick = { found, made, nameOf, income: toCents(detail.amount) > 0, refund,
       onMade: (c) => setMade([...made, c]) };
@@ -589,9 +605,13 @@ function Editor({ ledger, detail, found, typed, ways }) {
                      stop={() => { setRows(null); }} />
       ) : (
         <React.Fragment>
-          {notCash ? <Picker label="Category" value={category} onChange={setCategory} hint={hint} {...pick} /> : (
+          {notCash ? (
+            <Picker label="Category" value={category} onChange={setCategory}
+                    hint={hint} {...pick} />
+          ) : (
             <CashQuestion value={cash} onChange={answer} notCash={() => setNotCash(true)}>
-              <Picker label="What was it for?" value={category} onChange={setCategory} hint={hint} {...pick} spending />
+              <Picker label="What was it for?" value={category} onChange={setCategory}
+                      hint={hint} {...pick} spending />
             </CashQuestion>
           )}
           <div className="bb-row">
@@ -620,7 +640,9 @@ function Editor({ ledger, detail, found, typed, ways }) {
                 <span>{`Only on this card (${nameOf(detail.account)})`}</span>
               </label>
               {history && history.mixed ? (
-                <p className="bb-warn">This store sells many kinds of things, so one category will often be wrong.</p>
+                <p className="bb-warn">
+                  This store sells many kinds of things, so one category will often be wrong.
+                </p>
               ) : null}
             </div>
           ) : null}
@@ -635,7 +657,9 @@ function Editor({ ledger, detail, found, typed, ways }) {
             Look it over
           </button>
         ) : (
-          <button type="button" className="bb-button" onClick={() => session({ again: true })}>Try again</button>
+          <button type="button" className="bb-button" onClick={() => session({ again: true })}>
+            Try again
+          </button>
         )}
         {rows && why ? <span className="bb-muted">{why}</span> : null}
       </div>

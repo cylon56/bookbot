@@ -39,7 +39,7 @@ class Gate:
             time.sleep(0.02)
 
     def open(self):
-        self.go.write_text("", encoding="utf-8")
+        self.go.write_text("", encoding="utf-8", newline="\n")
 
 
 def ready_to_save(page, server, payee="BLUEFINCH", category="Dining"):

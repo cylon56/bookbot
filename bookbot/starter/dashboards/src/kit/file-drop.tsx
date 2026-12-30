@@ -26,8 +26,10 @@ export function whyNot(name, size) {
 const typeOf = (name) => name.split(".").pop().toLowerCase();
 
 // Open the dialog for a file. step: the bank that it is of, when the person pressed "Add a file" there.
-export const openFile = ({ banks, accounts, step = "" }) =>
-  openView("Add a bank file", AddFile, { banks, accounts, step });
+export const openFile = ({ banks, accounts, step = "" }) => {
+  const values = { banks, accounts, step };
+  return openView("Add a bank file", AddFile, values);
+};
 
 function Drop({ take, working }) {
   const [over, setOver] = React.useState(false);
@@ -94,8 +96,10 @@ const KINDS = [["Assets:Bank:Checking", "Checking account"], ["Assets:Bank:Savin
 const HAVE = "have";
 
 // The kind that the form of the file says by its name ("chase-card"), or "" when it says none.
-export const kindOfFile = (presets) => (presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p))
-  ? "Liabilities:CreditCard" : "");
+export const kindOfFile = (presets) => {
+  const card = presets.length && presets.every((p) => /(^|-)card(-|$)/.test(p));
+  return card ? "Liabilities:CreditCard" : "";
+};
 
 function OfWhom({ got, banks, accounts, step }) {
   const { file, upload_id: uploadId } = got;

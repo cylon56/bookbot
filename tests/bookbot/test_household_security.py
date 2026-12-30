@@ -101,7 +101,7 @@ def test_no_route_of_fava_takes_anything_but_a_get(root, mode):
     assert state(root) == before
 
 
-BLOCKED = ("editor", "import", "api/source", "api/source_slice", "api/extract")
+BLOCKED = ("editor", "import", "api/source", "api/source_slice", "api/extract", "api/imports")
 
 
 @pytest.mark.parametrize("spelling", [
@@ -123,6 +123,62 @@ def test_no_spelling_gets_past_the_blocked_pages(web, spelling, page):
                    "HTTP_HOST": f"127.0.0.1:{PORT}", "SERVER_NAME": "x", "SERVER_PORT": "1", "wsgi.url_scheme": "http",
                    "SERVER_PROTOCOL": "HTTP/1.1", "wsgi.input": NoBody()}
         assert status_of(web.app, environ) == "403 FORBIDDEN" and seen == [], (raw, seen)
+
+
+IMPORTER = """import datetime
+from pathlib import Path
+
+from beangulp import Importer
+
+
+class Bank(Importer):
+    def said(self, hook, value):
+        with open(Path(__file__).with_name("called.txt"), "a", encoding="utf-8", newline="\\n") as out:
+            out.write(hook + "\\n")
+        return value
+
+    def identify(self, filepath):
+        return self.said("identify", True)
+
+    def account(self, filepath):
+        return self.said("account", "Assets:Bank:Checking")
+
+    def date(self, filepath):
+        return self.said("date", datetime.date(2026, 12, 1))
+
+    def filename(self, filepath):
+        return self.said("filename", "statement.csv")
+
+    def extract(self, filepath, existing):
+        return self.said("extract", [])
+
+
+CONFIG = [Bank()]
+"""
+
+
+@pytest.mark.parametrize("mode", household_wsgi.MODES)
+def test_the_list_of_the_files_to_import_runs_no_importer(root, mode):
+    """Fava asks each importer of the books about each file of the import folders for `api/imports`. An importer is
+    code, so no GET reaches it, in either mode."""
+    book = root / BOOK
+    (book / "importers.py").write_text(IMPORTER, encoding="utf-8", newline="\n")
+    (book / "to-import").mkdir()
+    (book / "to-import/statement.csv").write_text("a,b\n", encoding="utf-8", newline="\n")
+    main = book / "main.beancount"
+    main.write_text(main.read_text(encoding="utf-8") + '\n2026-01-01 custom "fava-option" "import-config" '
+                    '"importers.py"\n2026-01-01 custom "fava-option" "import-dirs" "to-import"\n', encoding="utf-8",
+                    newline="\n")
+    web, called = Browser(root, mode), book / "called.txt"
+    assert web.get(f"/{SLUG}/journal/").status_code == 200
+    for page in ("api/imports", "api/imports/", "api/imports/x", "api/imports?filename=x", "api/%69mports",
+                 "api/IMPORTS", "x/../api/imports", "api//imports"):
+        answer = web.get(f"/{SLUG}/{page}")
+        assert answer.status_code == 403 and answer.get_json()["code"] == "not-allowed", page
+    assert not called.exists()
+    behind = web.app.fava.test_client().get(f"/{SLUG}/api/imports", headers=web.local)  # So the test sees a call.
+    assert behind.status_code == 200 and "statement.csv" in behind.get_data(as_text=True)
+    assert {"identify", "account"} <= set(called.read_text(encoding="utf-8").split())
 
 
 def test_the_pages_that_fava_may_show_still_open(web):

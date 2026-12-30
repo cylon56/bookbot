@@ -25,7 +25,8 @@ const cards = panel({
     const sum = (key) => months.reduce((s, x) => s + t[x][key], 0);
     const income = sum("income");
     const saved = income - sum("expenses");
-    const span = months.length ? `${monthShort(months[0])} to ${monthShort(months[months.length - 1])}` : "No months yet";
+    const [start, end] = [months[0], months[months.length - 1]];
+    const span = months.length ? `${monthShort(start)} to ${monthShort(end)}` : "No months yet";
     return (
       <Cards>
         <Card label="Income" value={m.short(income)} color={GOOD} note={span} />
@@ -50,7 +51,8 @@ const chart = panel({
     if (!rows.length) return emptyChart("No income or expenses yet.");
     const months = recentMonths(ledger, rows, 24);
     const t = monthTotals(rows, months, settings.taxes);
-    const rate = months.map((x) => (t[x].income > 0 ? Math.round((1000 * (t[x].income - t[x].expenses)) / t[x].income) / 10 : null));
+    const rateOf = ({ income, expenses }) => Math.round((1000 * (income - expenses)) / income) / 10;
+    const rate = months.map((x) => (t[x].income > 0 ? rateOf(t[x]) : null));
     return {
       grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
       names: true,
@@ -61,12 +63,15 @@ const chart = panel({
         { type: "value", axisLabel: { ...AXIS, formatter: "{value}%" }, splitLine: { show: false } },
       ],
       series: [
-        { name: "Income", type: "bar", data: months.map((x) => t[x].income), itemStyle: { color: GOOD, borderRadius: [3, 3, 0, 0] }, tooltip: { valueFormatter: m.short } },
+        { name: "Income", type: "bar", data: months.map((x) => t[x].income),
+          itemStyle: { color: GOOD, borderRadius: [3, 3, 0, 0] },
+          tooltip: { valueFormatter: m.short } },
         { name: `Expenses (${taxWords(settings.taxes).toLowerCase()})`, type: "bar",
-            data: months.map((x) => t[x].spending), itemStyle: { color: BAD, borderRadius: [3, 3, 0, 0] },
-                tooltip: { valueFormatter: m.short } },
-        { name: "Savings rate", type: "line", yAxisIndex: 1, data: rate, smooth: 0.2, symbol: "circle", symbolSize: 5, connectNulls: true,
-          lineStyle: { width: 2, color: NEUTRAL }, itemStyle: { color: NEUTRAL }, tooltip: { valueFormatter: (v) => (v == null ? "–" : `${v}%`) } },
+          data: months.map((x) => t[x].spending), itemStyle: { color: BAD, borderRadius: [3, 3, 0, 0] },
+          tooltip: { valueFormatter: m.short } },
+        { name: "Savings rate", type: "line", yAxisIndex: 1, data: rate, smooth: 0.2, symbol: "circle", symbolSize: 5,
+          connectNulls: true, lineStyle: { width: 2, color: NEUTRAL }, itemStyle: { color: NEUTRAL },
+          tooltip: { valueFormatter: (v) => (v == null ? "–" : `${v}%`) } },
       ],
     };
   },
@@ -83,9 +88,11 @@ const sources = panel({
     const months = new Set(recentMonths(ledger, rows, 12));
     const sums = new Map();
     for (const r of rows) {
-      if (months.has(r.month) && r.account.startsWith(`${INCOME}:`)) sums.set(r.account, (sums.get(r.account) || 0) - r.value);
+      if (!months.has(r.month) || !r.account.startsWith(`${INCOME}:`)) continue;
+      sums.set(r.account, (sums.get(r.account) || 0) - r.value);
     }
-    const list = [...sums].map(([account, value]) => ({ account, value })).filter((x) => x.value > 0.5).sort((a, b) => b.value - a.value);
+    const all = [...sums].map(([account, value]) => ({ account, value })).filter((x) => x.value > 0.5);
+    const list = all.sort((a, b) => b.value - a.value);
     if (!list.length) return emptyChart("No income in the last 12 months.");
     const top = list.slice(0, 7);
     const rest = list.slice(7).reduce((s, x) => s + x.value, 0);
@@ -121,8 +128,8 @@ const byMonth = panel({
       { field: "rate", headerName: "Rate", align: "right", valueFormatter: (v) => (v == null ? "–" : pct(v)), color },
     ], months.map((x) => {
       const { income, expenses, spending } = t[x];
-      return { month: x, income, spending, saved: income - expenses, rate: income > 0 ? (income - expenses) / income
-          : null };
+      const saved = income - expenses;
+      return { month: x, income, spending, saved, rate: income > 0 ? saved / income : null };
     }));
   },
 });

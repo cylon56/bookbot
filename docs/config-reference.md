@@ -1,6 +1,6 @@
 # Configuration reference
 
-This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.6 reads them. Keys added in 0.5 or 0.6
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.7 reads them. Keys added in 0.5 or later
 are noted. The source of truth is the pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If
 this page and the code do not agree, the code is right: please report the difference.
 

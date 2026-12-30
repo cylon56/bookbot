@@ -201,8 +201,7 @@ def test_the_run_lock_probe_sees_a_lock_of_another_process_and_lets_a_free_lock_
         # A status file with a pid that is gone (the run was started in the background): the lock says it runs.
         assert status.running({"running": True, "pid": 2**22 + 12345}, tmp_path) is True
     finally:
-        holder.kill()
-        holder.wait()
+        _kill_holder(holder, tmp_path)
     assert status.run_lock_held(tmp_path) is False
     assert status.running({"running": True, "pid": 2**22 + 12345}, tmp_path) is False
 
@@ -288,16 +287,31 @@ def _fake_pipeline(argv):
 
 
 def _hold_run_lock(folder: Path) -> subprocess.Popen:
-    """Another process that holds folder/run.lock (through bookbot.platform: flock, or msvcrt on Windows)."""
+    """Another process that holds folder/run.lock (through bookbot.platform: flock, or msvcrt on Windows). End it with
+    _kill_holder.
+
+    It runs in the base interpreter. In a venv on Windows, sys.executable is a launcher that starts the real python.exe
+    as its child: a kill and a wait of the launcher can return while that child still holds the lock. The code needs
+    the standard library and bookbot.platform only, so no venv."""
     code = ("import sys, time\n"
             f"sys.path.insert(0, {str(REPO)!r})\n"
             "from bookbot import platform\n"
             f"f = open({str(folder / 'run.lock')!r}, 'a+', encoding='utf-8', newline='\\n')\n"
             "platform.acquire_lock(f)\nprint('held', flush=True)\ntime.sleep(30)\n")
-    holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    holder = subprocess.Popen([python, "-c", code], stdout=subprocess.PIPE, text=True, encoding="utf-8",
                               errors="replace")
     assert holder.stdout.readline().strip() == "held"
     return holder
+
+
+def _kill_holder(holder: subprocess.Popen, folder: Path) -> None:
+    """A hard kill, as in a crash: the holder does not let the lock go, the system does. Windows may take a while for
+    that after the process ended (see platform.release_lock), so wait until the lock is free."""
+    holder.kill()
+    holder.wait()
+    holder.stdout.close()
+    _until_free(folder)
 
 
 def test_the_child_of_start_tries_again_when_a_probe_holds_the_run_lock(tmp_path, monkeypatch):
@@ -330,8 +344,7 @@ def test_start_is_busy_while_another_process_holds_the_run_lock(tmp_path):
         with pytest.raises(status.RunBusy):
             status.start(_fake_pipeline([sys.executable, "-c", "pass"]), tmp_path, "cli")
     finally:
-        holder.kill()
-        holder.wait()
+        _kill_holder(holder, tmp_path / ".ingest")
 
 
 def test_the_child_says_busy_when_another_run_takes_the_lock_first(tmp_path, monkeypatch):
@@ -339,13 +352,13 @@ def test_the_child_says_busy_when_another_run_takes_the_lock_first(tmp_path, mon
     runs nothing, and start raises RunBusy."""
     (tmp_path / ".ingest").mkdir()
     holder = _hold_run_lock(tmp_path / ".ingest")
-    monkeypatch.setattr(status, "run_lock_held", lambda folder: False)  # The check of start came first.
     try:
-        with pytest.raises(status.RunBusy):
-            status.start(_fake_pipeline([sys.executable, "-c", "open('ran', 'w')"]), tmp_path, "cli")
+        with monkeypatch.context() as mp:  # For start only: _kill_holder needs the real probe.
+            mp.setattr(status, "run_lock_held", lambda _folder: False)  # The check of start came first.
+            with pytest.raises(status.RunBusy):
+                status.start(_fake_pipeline([sys.executable, "-c", "open('ran', 'w')"]), tmp_path, "cli")
     finally:
-        holder.kill()
-        holder.wait()
+        _kill_holder(holder, tmp_path / ".ingest")
     assert not (tmp_path / "ran").exists()
 
 

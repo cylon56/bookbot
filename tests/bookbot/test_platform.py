@@ -246,6 +246,159 @@ def test_replace_on_posix_raises_a_permission_error_at_once(tmp_path, monkeypatc
     assert waits == []
 
 
+@pytest.mark.parametrize("native", [True, False])
+def test_a_replace_with_no_loss_keeps_what_was_there(tmp_path, monkeypatch, native):
+    if not native:
+        monkeypatch.setattr(platform, "_rename", lambda *a: False)
+    new, target = tmp_path / "new", tmp_path / "target"
+    new.write_bytes(b"new")
+    target.write_bytes(b"old")
+    platform.replace(platform.NoLoss(new), target)
+    assert (new.read_bytes(), target.read_bytes()) == (b"old", b"new")
+    with pytest.raises(FileExistsError):
+        platform.replace(platform.NoLoss(new, fresh=True), target)
+    assert (new.read_bytes(), target.read_bytes()) == (b"old", b"new")
+    target.unlink()
+    with pytest.raises(FileNotFoundError):
+        platform.replace(platform.NoLoss(new), target)
+    platform.replace(platform.NoLoss(new, fresh=True), target)
+    assert target.read_bytes() == b"old" and [p.name for p in tmp_path.iterdir()] == ["target"]
+
+
+def test_a_file_that_comes_while_two_files_change_places_stays(tmp_path, monkeypatch):
+    """With no call of the system for it, the name is free for a moment."""
+    new, target, create = tmp_path / "new", tmp_path / "target", platform.create
+    new.write_bytes(b"new")
+    target.write_bytes(b"old")
+    monkeypatch.setattr(platform, "_rename", lambda *a: False)
+    monkeypatch.setattr(platform, "create", lambda one, two: [target.write_bytes(b"theirs"), create(one, two)][1])
+    with pytest.raises(FileExistsError):
+        platform.replace(platform.NoLoss(new), target)
+    assert (new.read_bytes(), target.read_bytes()) == (b"old", b"theirs") and len(list(tmp_path.iterdir())) == 2
+
+    def full(one, two):
+        if one == new:
+            raise PermissionError(errno.EACCES, "in use")
+        create(one, two)
+
+    monkeypatch.setattr(platform, "create", full)
+    with pytest.raises(PermissionError):
+        platform.replace(platform.NoLoss(new), target)
+    assert (new.read_bytes(), target.read_bytes()) == (b"old", b"theirs") and len(list(tmp_path.iterdir())) == 2
+
+
+def windows_rename(monkeypatch, busy):
+    """os.rename as on Windows: it never takes the place of a file. busy(number of the call, source): another program
+    has the file open. The calls that were made, as (source, target)."""
+    calls, real = [], os.rename
+
+    def rename(src, dst):
+        calls.append((Path(src).name, Path(dst).name))
+        if busy(len(calls), Path(src)):
+            raise PermissionError(errno.EACCES, "being used by another process", str(src))
+        if os.path.lexists(dst):
+            raise FileExistsError(errno.EEXIST, "exists", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+    return calls
+
+
+@pytest.fixture
+def pair(tmp_path):
+    new, target = tmp_path / ".a.tmp", tmp_path / "a"
+    new.write_bytes(b"new")
+    target.write_bytes(b"old")
+    return new, target
+
+
+def held(pair) -> tuple:
+    """The bytes of the two files, and how many files there are."""
+    return (*(p.read_bytes() if p.exists() else None for p in pair), len(list(pair[0].parent.iterdir())))
+
+
+@pytest.mark.parametrize("tries", [1, 2, len(platform.REPLACE_DELAYS)])
+@pytest.mark.parametrize("first", [1, 2, 3])
+def test_a_swap_on_windows_tries_each_of_its_steps_again(pair, monkeypatch, first, tries):
+    """first: the step that finds the file open. The steps before it are not done a second time."""
+    calls, waits = windows_rename(monkeypatch, lambda n, _: first <= n < first + tries), []
+    platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=waits.append)
+    assert held(pair) == (b"old", b"new", 2) and waits == list(platform.REPLACE_DELAYS[:tries])
+    assert len(calls) == 3 + tries and len(set(calls)) == 3
+
+
+def test_a_swap_on_windows_that_cannot_be_done_leaves_all_as_it_was(pair, monkeypatch):
+    """The new file is open for long, and the old one for a moment when it goes back."""
+    left = [1, 1]
+    calls = windows_rename(monkeypatch, lambda n, src: src == pair[0] or src != pair[1] and left and left.pop())
+    with pytest.raises(PermissionError, match="another program has it open"):
+        platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=lambda s: None)
+    assert held(pair) == (b"new", b"old", 2) and not left and calls[-1][1] == "a"
+
+
+@pytest.mark.parametrize("step", ["the last one", "the way back"])
+def test_a_file_that_was_moved_aside_and_cannot_be_renamed_is_copied(pair, monkeypatch, step):
+    windows_rename(monkeypatch, lambda n, src: src.name.startswith(".a.tmp.")
+                   or step == "the way back" and src == pair[0])
+    if step == "the last one":
+        platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=lambda s: None)
+        assert held(pair) == (b"old", b"new", 2)
+    else:
+        with pytest.raises(PermissionError):
+            platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=lambda s: None)
+        assert held(pair) == (b"new", b"old", 2)
+
+
+def test_a_file_that_can_be_neither_renamed_nor_copied_is_named(pair, monkeypatch):
+    windows_rename(monkeypatch, lambda n, src: src.name.startswith(".a.tmp."))
+
+    def no_copy(old, new):
+        raise PermissionError(errno.EACCES, "in use")
+
+    monkeypatch.setattr(platform, "_copy", no_copy)
+    with pytest.raises(OSError, match=r"holds .*\.a\.tmp\.[0-9a-f]{8}, and it has the text") as e:
+        platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=lambda s: None)
+    aside = next(p for p in pair[0].parent.iterdir() if p not in pair)
+    assert str(aside) in str(e.value) and aside.read_bytes() == b"old" and pair[1].read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("first, want", [(1, (b"new", b"old", 2)), (2, (b"new", b"old", 2)), (3, (b"old", b"new", 2))])
+def test_a_stop_in_a_swap_leaves_no_step_half_done(pair, monkeypatch, first, want):
+    windows_rename(monkeypatch, lambda n, _: n == first)
+
+    def stop(seconds):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", sleep=stop)
+    assert held(pair) == want
+
+
+def test_a_file_that_comes_before_the_old_one_goes_back_stays(pair, monkeypatch):
+    """The new file cannot be renamed, and in that time somebody saves the file."""
+    def busy(n, src):
+        if src == pair[0]:
+            pair[1].write_bytes(b"theirs")
+        return src == pair[0]
+
+    windows_rename(monkeypatch, busy)
+    with pytest.raises(FileExistsError):
+        platform.replace(platform.NoLoss(pair[0]), pair[1], system="win32", delays=())
+    assert held(pair) == (b"old", b"theirs", 2)
+
+
+def test_each_part_of_a_replace_takes_the_system_that_it_is_given(pair, monkeypatch):
+    calls = windows_rename(monkeypatch, lambda n, _: False)
+    platform.swap(*pair, system="win32")
+    assert held(pair) == (b"old", b"new", 2) and len(calls) == 3
+    with pytest.raises(FileExistsError):
+        platform.create(*pair, system="win32")
+    pair[1].unlink()
+    platform.replace(platform.NoLoss(pair[0], fresh=True), pair[1], system="win32")
+    assert held(pair) == (None, b"old", 1) and len(calls) == 5
+    assert platform._rename(pair[1], pair[0], 1, 4, "win32") is False
+
+
 def test_the_writers_of_bookbot_replace_through_the_retry(tmp_path, monkeypatch):
     from bookbot.generated import replace_file
 
@@ -410,3 +563,48 @@ def test_bookbot_esbuild_finds_esbuild_exe_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(build.sys, "platform", "linux")
     monkeypatch.setenv(build.ESBUILD_ENV, str(tmp_path / "esbuild"))
     assert build.esbuild_command() == [str(tmp_path / "esbuild")]  # Elsewhere: as given.
+
+
+# A program that nobody looks at opens no window
+
+
+def test_a_headless_program_opens_no_window_on_windows():
+    no_window, group = 0x08000000, 0x200
+    assert platform.headless_kwargs("win32", console=False) == {"creationflags": no_window}
+    assert platform.headless_kwargs("win32", console=False, group=True) == {"creationflags": no_window | group}
+    # A process with a console shares it with the child: no window opens, and git can ask for a passphrase there.
+    assert platform.headless_kwargs("win32", console=True) == {}
+    assert platform.headless_kwargs("win32", console=True, group=True) == platform.group_kwargs("win32")
+    assert platform.headless_kwargs("linux", console=False) == {} == platform.headless_kwargs("darwin", console=False)
+    assert platform.headless_kwargs("linux", group=True) == {"start_new_session": True}
+
+
+def test_a_group_on_windows_keeps_its_value():
+    assert platform.group_kwargs("win32") == {"creationflags": 0x200}
+
+
+CONSOLE = """
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from bookbot import platform
+pathlib.Path(sys.argv[2]).write_text(str(platform.has_console()), encoding="utf-8")
+"""
+
+
+def test_whether_there_is_a_console(tmp_path):
+    """On Windows, in real processes. The python.exe of a virtual environment is a small starter: it starts the real
+    Python, and when it has no console itself, Windows gives that one a new console. So a program with no console is
+    the real python.exe, started detached, or a pythonw.exe (what `bookbot open` starts)."""
+    assert platform.has_console("linux") and platform.has_console("darwin")
+    if sys.platform != "win32":
+        assert platform.has_console("win32") is False  # No kernel32 to ask: then no window either.
+        return
+    real, quiet = Path(sys._base_executable), Path(sys.executable).with_name("pythonw.exe")
+    assert real.name.lower() == "python.exe" and quiet.is_file()
+    package = str(Path(platform.__file__).resolve().parents[1])
+    for n, (python, flags, wanted) in enumerate(((real, subprocess.DETACHED_PROCESS, "False"), (quiet, 0, "False"),
+                                                 (real, subprocess.CREATE_NO_WINDOW, "True"))):
+        out = tmp_path / f"{n}.txt"  # A file: a program with no console may have no standard output.
+        subprocess.run([str(python), "-c", CONSOLE, package, str(out)], stdin=subprocess.DEVNULL, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, creationflags=flags)
+        assert out.read_text(encoding="utf-8") == wanted, (python.name, flags)

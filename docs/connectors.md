@@ -87,7 +87,10 @@ Each run:
    `simplefin:<account id>/<line id>`.
 3. Post. A line whose `import-id` is in the book is skipped. A new line gets the account of the first rule that
    matches it. A line that no rule matches goes to `unmatched_out` or `unmatched_in` with the flag `!`, and the step
-   report lists it in `needs_decision`. A line or a balance dated more than 60 days after today is not posted.
+   report lists it in `needs_decision`. A step with the profile `staged` lists each of its lines there, because each one
+   has the flag `!`. The list has at most 50 items. `waiting_total` beside it is the true number of lines that wait, and
+   each summary uses it. The saved answer of step 1 has every line, also those that the list has no room for. A line or
+   a balance dated more than 60 days after today is not posted.
 4. Write. New entries go to the end of the file of their year. The step writes only files that match its `writes`,
    and only files that the book loads.
 
@@ -98,6 +101,16 @@ the text that you see as the payee. A narration never stands in for a payee that
 writes when the bank gives nothing (`(no description)`, `QIF entry`) never match, because lines with nothing in common
 have them. `rules.add` writes such a rule and counts the entries in the same way. Its target is an open category, or an
 open `Assets:Transfers:...` account for a card payment.
+
+With `accounts`, a rule of `rules.add` takes only the lines of those bank or card accounts. One payee can then have a
+rule for each card:
+
+```
+bookbot rules.add --payee "Corner Market" --account Expenses:Groceries --accounts Assets:Bank:Checking
+bookbot rules.add --payee "Corner Market" --account Expenses:Hobbies --accounts Liabilities:Card:Example
+```
+
+Two rules for one payee must not share an account. bookbot refuses the second one and names the first.
 
 When a run ends with a failed check or a failed commit, every file that it changed goes back and the next run reads the
 same lines. A file that had changes of yours before the run has the same bytes after it.
@@ -138,6 +151,9 @@ A real run (`--no-dry-run`; over MCP the owner types SOURCE) takes the ledger lo
 missing, writes `sources.yaml`, runs `check.all` and commits `sources.yaml` only. A failure puts the file back and
 takes away the folder that it made. Then import as usual: `pipeline.execute --only <step>`. Changing or removing a
 step, `changes.undo` of the commit, and a CSV that no preset reads stay setup tasks.
+
+In the browser, **Add a bank file** on the page Data & Connections does the same with a file that you drop there
+(`docs/dashboards.md`). You give the name and the account, and the server makes the step id and the folder.
 
 ## Data mappings: a file the owner can change
 
@@ -261,7 +277,8 @@ A dry run of the pipeline shows the lines. `bookbot pipeline.execute --only <ste
   books/personal/imports/2026.beancount; 2 lines wait for your decision (flag !); the checks pass on a copy with
   them."
 - `previews`: for each of those steps, `new`, `files`, `new_lines` (the start of the text, at most 6000 characters),
-  `waits`, `alerts`, `would_fail` and `check_errors`. `ok` is false when a step would fail.
+  `waits` (all the lines that would wait), `alerts`, `would_fail` and `check_errors`. `ok` is
+  false when a step would fail.
 - A step that fetches from the network (SimpleFIN, evm, prices) or runs a command is not run in a dry run: the summary says
   so.
 
@@ -324,7 +341,9 @@ posted.
    ```
 
    The access URL goes to the keychain at the `secret` of the step. A token works one time only. If the server
-   refuses the token (HTTP 403), someone may have claimed it first: revoke it at the server. An access URL that
+   refuses the token (HTTP 403), someone may have claimed it first: revoke it at the server. If the message says that
+   the site blocked this program, the server never saw the token: keep the token, do not make another one, and try
+   again later or from another network. An access URL that
    another tool stored already can stay where it is: `secret: keychain:SERVICE/ACCOUNT` (on macOS the service and
    the account of the item). Skip the claim then.
 3. List the accounts and copy their ids to `options.accounts`:
@@ -345,6 +364,17 @@ run on the Fava page. A real run of the pipeline does send a request: `pipeline.
 tools `pipeline_run` and `pipeline_execute`, and the Fava Refresh button when `fava: {writes: true}`) run the
 simplefin step after the person types the word `REFRESH`. That request counts toward the daily budget. Their dry run
 shows the plan only and sends nothing.
+
+### In the browser
+
+A household does the same on the page **Data & Connections** of `bookbot open`: the token, the accounts, their names and
+their starting balances (`docs/dashboards.md`). The page uses the operation `simplefin.connect`. It works from the last
+saved answer of the server and makes no request. In one commit it writes the step and its source into `sources.yaml`
+from a fixed form, the accounts into `rules/mappings.yaml`, accounts that are new in the books, and one entry for each
+starting balance. No text of the bank becomes a key, a path or an option: the mappings name an account by a digest of
+its id (`acct-...`), and the connector finds the id again in each answer. The step asks for 43 days, which is one
+request. On MCP a real run needs the word CONNECT, and on the command line `--no-dry-run --confirm CONNECT`. In a repo
+with more than one book, a connection gets accounts of its own book only: give that book with `--book`.
 
 ## Options of the simplefin connector
 
@@ -389,6 +419,11 @@ of that day posted at or before that time.
 
 A person may change an entry. Its `import-id` keeps it from coming back. To keep a deleted line out, add
 `custom "import-ignore" "<import-id>"` to the book.
+
+When you give a line another name (a new payee), bookbot keeps the text of the bank in the metadata `bank-payee`. A
+second rename does not change it. It is empty when the bank wrote no name and no description: then no rule can be made
+from the line. No `import-id` is made from it. A rule that you make from the renamed line uses the text of the bank, so
+it sorts the next import.
 
 ## Ids that change
 
@@ -453,6 +488,10 @@ affects. The mapping of the old id is still the one place that says which book a
 - `errlist` of the server becomes alerts (`SIMPLEFIN con.auth: ...`). The server asks each app to show them.
 - HTTP 402: the subscription has lapsed. HTTP 403: the access is refused. Run `simplefin.claim` with a new token.
   Both end the step as skipped.
+- HTTP 403 from a web firewall (its body is a web page, or has `error code: 10xx`): the site blocked this program
+  before the server saw the request. The access is probably still good. Do not make a new token: try again later or from
+  another network.
+- Each request says `User-Agent: bookbot/<version>`. It says nothing about you or your computer.
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
   say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
   would write". `BAD AMOUNT`: an amount that is not a plain number (NaN, Infinity, more than 15 digits before the
@@ -468,6 +507,18 @@ affects. The mapping of the old id is still the one place that says which book a
 - `bookbot simplefin.status --step bank` shows the requests of today, the last errors, the accounts that are not
   mapped, the remaps, and mapped accounts with no line for 45 days (a replaced card, or a reconnect). It reads files
   only.
+
+## A scheduled refresh and the morning check
+
+A scheduler (`schedule.render`) and the morning check of the household pages both refresh the books with nobody there.
+On one day only one of them does it:
+
+- The commands of `schedule.render` say `--scheduled`. Such a run does nothing when the morning check was today, also
+  when that check failed. (Render the files again when they are from an older bookbot.)
+- The morning check does not start on a day with another run of the pipeline: from the status file of this computer, or
+  from the run log (`pipeline.log`), which a run in the cloud shares through git.
+
+A run that you start yourself always runs.
 
 ## Replay
 

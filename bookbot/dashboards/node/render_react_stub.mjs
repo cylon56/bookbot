@@ -28,7 +28,12 @@ const useEffect = (fn, deps) => {
   const old = inst.effectDeps[i];
   if (deps && old && same(deps, old)) return;
   inst.effectDeps[i] = deps;
-  inst.effects.push(fn);
+  // As React does: what the effect of before gave back runs first (it stops a subscription or a late answer).
+  inst.effects.push(() => {
+    const clean = (inst.cleanups ??= {});
+    if (typeof clean[i] === "function") clean[i]();
+    return (clean[i] = fn());
+  });
 };
 const useMemo = (fn, deps) => {
   const [inst, i] = slot();
@@ -43,5 +48,34 @@ const useRef = (v) => {
   return (inst.memo[i] ??= { value: { current: v } }).value;
 };
 const useCallback = (fn, deps) => useMemo(() => fn, deps);
-export default { createElement, Fragment, useState, useEffect, useMemo, useRef, useCallback };
-export { useState, useEffect, useMemo, useRef, useCallback };
+const useReducer = (reducer, initial, init) => {
+  const [state, set] = useState(() => (init ? init(initial) : initial));
+  const latest = useRef(reducer);
+  latest.current = reducer;
+  const dispatch = useCallback((action) => set((s) => latest.current(s, action)), []);
+  return [state, dispatch];
+};
+let ids = 0;
+const useId = () => useState(() => `:r${(ids++).toString(36)}:`)[0];
+// The snapshot is read at each render. A store that changes makes the component render again. As React does, it refuses
+// a getSnapshot that gives another value each time: such a component would render for ever.
+const useSyncExternalStore = (subscribe, getSnapshot) => {
+  const value = getSnapshot();
+  if (!Object.is(value, getSnapshot())) throw new Error("the result of getSnapshot should be cached");
+  const [inst] = slot();
+  const shown = useRef(value);
+  shown.current = value;
+  const read = useRef(getSnapshot);
+  read.current = getSnapshot;
+  useEffect(() => {
+    const check = () => {
+      if (!Object.is(read.current(), shown.current)) inst.dirty = true;
+    };
+    check(); // The store may have changed between the render and this effect.
+    return subscribe(check);
+  }, [subscribe]);
+  return value;
+};
+const hooks = { useState, useEffect, useMemo, useRef, useCallback, useReducer, useId, useSyncExternalStore };
+export default { createElement, Fragment, ...hooks };
+export { useState, useEffect, useMemo, useRef, useCallback, useReducer, useId, useSyncExternalStore };

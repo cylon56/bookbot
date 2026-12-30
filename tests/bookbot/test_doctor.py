@@ -437,7 +437,7 @@ def test_the_git_rows_of_a_real_repo_are_in_the_report(books, monkeypatch):
 
 
 def test_with_no_git_there_are_no_git_rows_but_the_first(books, monkeypatch):
-    monkeypatch.setattr(doctor, "git_row", lambda: doctor.Row("git", "fail", "git is not installed"))
+    monkeypatch.setattr(doctor, "git_row", lambda **_: doctor.Row("git", "fail", "git is not installed"))
     assert not {"git repo", "git identity", "signing"} & set(by_check(doctor.run(books[0])))
 
 
@@ -449,6 +449,48 @@ def test_fava_with_no_fava_dashboards_is_a_warning():
     assert row.status == "warn" and "fava-dashboards is not" in row.detail and "[fava]" in row.fix
     assert doctor.dashboards_row(lambda name: True)[0].status == "ok"
     assert doctor.dashboards_row(lambda name: False) == []  # The fava row says it.
+
+
+def test_a_household_book_with_no_first_page_and_no_links_gets_the_lines_to_add(tmp_path):
+    from beancount import loader
+
+    from bookbot.config import load_books
+    from bookbot.dashboards import custom
+
+    root = tmp_path / "home"
+    assert init(root, year=2026, household=True, title='The "Lee" home')["ok"]
+    main = root / "books/personal/main.beancount"
+    whole = main.read_text(encoding="utf-8")
+    assert doctor.first_page_rows(load_books(root)) == []  # A new book has all of them.
+
+    def without(*words):
+        text = "".join(x for x in whole.splitlines(keepends=True) if not any(w in x for w in words))
+        main.write_text(text, encoding="utf-8", newline="\n")
+        return doctor.first_page_rows(load_books(root)), text
+
+    (row,), text = without("fava-option", "fava-sidebar-link")  # The main file of a book of bookbot 0.6.
+    assert row.status == "info" and "first page" in row.detail and "books/personal/main.beancount" in row.fix
+    lines = row.fix.splitlines()[1:]
+    assert len(lines) == 1 + len(custom.TABS) and 'default-page" "extension/FavaDashboards/"' in lines[0]
+    assert [line.split('"')[3] for line in lines[1:]] == [name for _, name, _ in custom.TABS]
+    main.write_text(text + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    assert loader.load_file(str(main))[1] == [] and doctor.first_page_rows(load_books(root)) == []
+    shown = doctor.text({"bookbot_version": "0", "root": "", "checks": [vars(row)]})
+    assert all(f"           {line}" in shown.splitlines() for line in lines)
+
+    (row,), _ = without("Money flow")
+    assert row.fix.count("custom ") == 1 and "?dashboard=money-flow" in row.fix and "/the-lee-home/" in row.fix
+    assert without("fava_dashboards")[0] == []  # The dashboards are off: there is nothing to lead to.
+
+
+def test_a_book_that_is_no_household_gets_no_first_page_row(books):
+    from bookbot.config import load_books
+
+    main = books[0] / "books/personal/main.beancount"
+    text = main.read_text(encoding="utf-8")
+    main.write_text("".join(x for x in text.splitlines(keepends=True) if "fava-option" not in x), encoding="utf-8",
+                    newline="\n")
+    assert doctor.first_page_rows(load_books(books[0])) == [] and "first page" not in by_check(doctor.run(books[0]))
 
 
 # The household lock
@@ -588,3 +630,26 @@ def test_doctor_never_suggests_a_command_that_deletes_work(books):
     assert "git checkout" not in fix and fix.index("git diff -- books") < fix.index("copy the books folder")
     source = Path(doctor.__file__).read_text(encoding="utf-8")
     assert "git checkout" not in source and "git reset" not in source and "git restore" not in source
+
+
+def test_a_git_that_is_missing_is_not_a_folder_with_no_repo(tmp_path):
+    git, _ = git_answers(show_toplevel=(-1, "GitNotFound"), user_name=(-1, "GitNotFound"))
+    row = doctor.repo_row(tmp_path, git)
+    assert row.status == "warn" and "Git is not installed or not found" in row.detail
+    assert "is not a git repo" not in row.detail and "git init" not in row.fix
+    assert "Git is not installed or not found" in doctor.identity_row(None, git).detail
+    git, _ = git_answers(show_toplevel=(-1, "TimeoutExpired"))
+    assert "Git is not installed" not in doctor.repo_row(tmp_path, git).detail
+
+
+def test_doctor_finds_git_where_its_windows_installer_puts_it(tmp_path, monkeypatch):
+    from bookbot import platform
+
+    place = tmp_path / "Programs/Git/cmd"
+    place.mkdir(parents=True)
+    (place / "git.exe").write_bytes(b"")
+    found = platform.find_git(system="win32", environ={"PATH": "", "LOCALAPPDATA": str(tmp_path)})
+    monkeypatch.setattr(platform, "find_git", lambda *a, **k: found)
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=10: (0, f"git version 2 from {cmd[0]}"))
+    row = doctor.git_row(platform="win32")
+    assert row.status == "ok" and str(place / "git.exe") in row.detail

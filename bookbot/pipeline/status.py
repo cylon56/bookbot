@@ -71,12 +71,14 @@ def input_date(spec: dict, today: dt.date, root: Path) -> str | None:
             value = value.get(part) if isinstance(value, dict) else None
         return str(value)[:10] if isinstance(value, (dt.date, str)) and value else None
     try:
-        r = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-shallow-repository"], capture_output=True,
-                           text=True, timeout=30, check=False, encoding="utf-8", errors="replace")
+        git, quiet = platform.git_command(root), platform.headless_kwargs()
+        r = subprocess.run([git, "-C", str(root), "rev-parse", "--is-shallow-repository"], capture_output=True,
+                           text=True, timeout=30, check=False, encoding="utf-8", errors="replace", **quiet)
         if r.returncode or r.stdout.strip() != "false":
             return None
-        r = subprocess.run(["git", "-C", str(root), "log", "--follow", "-M100%", "-n", "20", "--format=%x01%cs",
-                            "--name-status", "--", name], capture_output=True, text=True, timeout=30, check=False, encoding="utf-8", errors="replace")
+        r = subprocess.run([git, "-C", str(root), "log", "--follow", "-M100%", "-n", "20", "--format=%x01%cs",
+                            "--name-status", "--", name], capture_output=True, text=True, timeout=30, check=False,
+                           encoding="utf-8", errors="replace", **quiet)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:
@@ -98,9 +100,10 @@ def log_commit(path: Path | str, run: str) -> str:
     commit has no parent, and it seems to add each line)."""
     path = Path(path)
     try:
-        r = subprocess.run(["git", "-C", str(path.parent), "log", "-n", "1", "--format=%h %p", "-S",
-                            f'custom "ingest-run" "{run}"', "--", path.name], capture_output=True, text=True,
-                           timeout=30, check=False, encoding="utf-8", errors="replace")
+        r = subprocess.run([platform.git_command(path.parent), "-C", str(path.parent), "log", "-n", "1",
+                            "--format=%h %p", "-S", f'custom "ingest-run" "{run}"', "--", path.name],
+                           capture_output=True, text=True, timeout=30, check=False, encoding="utf-8",
+                           errors="replace", **platform.headless_kwargs())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     sha, _, parents = r.stdout.strip().partition(" ")
@@ -161,9 +164,10 @@ def state_dir(pipeline: Pipeline, root: Path) -> Path:
 def read_state(pipeline: Pipeline, root: Path) -> dict:
     path = state_dir(pipeline, root) / "status.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except ValueError:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, RecursionError):  # Not to be read, damaged, or lists in lists without an end.
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def run_lock_held(folder: Path) -> bool | None:

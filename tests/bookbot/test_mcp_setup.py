@@ -308,3 +308,12 @@ def test_a_write_that_fails_leaves_the_old_file_and_no_copy(tmp_path, monkeypatc
     with pytest.raises(OSError, match="disk full"):
         setup._write(setup.Change(path, {"a": 1}, {"a": 2}), "t")
     assert [p.name for p in tmp_path.iterdir()] == ["c.json"] and path.read_bytes() == b'{"a": 1}'
+
+
+def test_the_setup_works_with_no_git(tmp_path, monkeypatch):
+    from bookbot.mcp import setup
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for name in ("ProgramFiles", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    assert setup.in_git(tmp_path / ".mcp.json") is False

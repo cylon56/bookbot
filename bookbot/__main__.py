@@ -38,9 +38,10 @@ def main() -> int:
     work. With BOOKBOT_PLUGINS_STRICT=1 (or `bookbot --strict-plugins ...`) it is an error: one JSON line, exit 2
     (for CI and the pre-commit hook).
     `bookbot init DIR` makes a new repo (bookbot.starter), and `bookbot doctor` checks the setup (bookbot.doctor):
-    they need no books.yaml. `bookbot fava` and `bookbot shortcut` open the books with no terminal skills
-    (bookbot.launch). `bookbot export` writes the files of a CPA summary (bookbot.export), and `bookbot view` writes a
-    read-only HTML page of the books and opens it (bookbot.view). `bookbot --version` prints the version."""
+    they need no books.yaml. `bookbot fava`, `bookbot open` and `bookbot shortcut` open the books with no terminal
+    skills (bookbot.launch). `bookbot update` installs a newer version beside this one (bookbot.update). `bookbot
+    export` writes the files of a CPA summary (bookbot.export), and `bookbot view` writes a read-only HTML page of the
+    books and opens it (bookbot.view). `bookbot --version` prints the version."""
     utf8_stdio()
     if sys.argv[1:2] in (["--version"], ["version"]):  # Before any import of Beancount or of the operations.
         from bookbot import __version__
@@ -64,6 +65,14 @@ def main() -> int:
         from bookbot.launch import fava_main
 
         return fava_main(sys.argv[2:])
+    if sys.argv[1:2] == ["open"]:  # `bookbot open`: the books in the browser, started if needed (bookbot.launch).
+        from bookbot.launch import open_main
+
+        return open_main(sys.argv[2:])
+    if sys.argv[1:2] == ["update"]:  # `bookbot update`: a newer version, side by side (bookbot.update).
+        from bookbot.update import main as update_main
+
+        return update_main(sys.argv[2:])
     if sys.argv[1:2] == ["shortcut"]:  # `bookbot shortcut`: double-click launchers (bookbot.launch).
         from bookbot.launch import shortcut_main
 

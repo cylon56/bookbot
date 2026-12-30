@@ -1,0 +1,55 @@
+# How the dashboards of this book look: names, groups, the first page. Settings only, no code. See
+# docs/dashboards.md of bookbot. A save of bookbot writes this file in a fixed form, so a comment here
+# does not stay.
+version: 1
+view:
+  home: overview
+  simple: true
+  spending_includes_taxes: true
+accounts: []
+categories:
+- account: Expenses:Housing
+  group: home
+- account: Expenses:Home-Supplies
+  group: home
+- account: Expenses:Groceries
+  group: food
+- account: Expenses:Dining
+  group: food
+- account: Expenses:Transport
+  group: getting-around
+- account: Expenses:Health
+  group: health
+- account: Expenses:Travel
+  group: fun
+- account: Expenses:Subscriptions
+  group: bills
+groups:
+- id: home
+  name: Home
+  color: blue
+- id: food
+  name: Food
+  color: green
+- id: getting-around
+  name: Getting around
+  color: orange
+- id: health
+  name: Health
+  color: red
+- id: fun
+  name: Fun
+  color: purple
+- id: bills
+  name: Bills
+  color: teal
+- id: everything-else
+  name: Everything else
+  color: gray
+mixed_stores: []
+cash:
+  account: Assets:Cash
+  untracked: Expenses:Cash:Untracked
+automation:
+  morning_check: false
+  time: "07:00"

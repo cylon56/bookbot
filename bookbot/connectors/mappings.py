@@ -552,6 +552,7 @@ def _set_plan(ledger: Ledger, inp: SetIn) -> Plan:
     if clash:
         raise OpError(f"{clash[0]!r} would be mapped and ignored: unignore it (unignore_accounts) or remove its "
                       "mapping in the same call. Nothing was written")
+    ignore.sort()  # As render() writes them: the file must read back as this entry.
     try:
         new_entry = StepMappings(accounts=accounts, categories=cats, ignore_accounts=ignore)
         steps_after = {**doc.steps, sid: new_entry}

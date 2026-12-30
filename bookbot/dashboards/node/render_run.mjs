@@ -1,10 +1,15 @@
 // Render check without a browser. Run every panel of one dashboards bundle against a real Fava and print the result as JSON.
-// Usage: node render_run.mjs BUNDLE.mjs LEDGER_URL [default|oldest] [CONCURRENCY]
+// Usage: node render_run.mjs BUNDLE.mjs LEDGER_URL [default|oldest] [CONCURRENCY] [ANSWERS.json]
 // LEDGER_URL is the address of one ledger in Fava, for example http://127.0.0.1:5000/biz. The harness does what
 // fava-dashboards does in the browser: it reads the ledger data (v2_ledger), resolves the variables, calls the
 // function of each panel with { panel, ledger, variables } and gets the rows of ledger.query from the query endpoint.
 // A panel passes when its function returns, no query fails and no text of the result is a known error text.
-const [bundle, base, pass = "default", conc = "4"] = process.argv.slice(2);
+// ANSWERS.json: what bookbot answers at /_bookbot/ (route -> JSON). With no such file nobody answers there, as with
+// plain Fava.
+import { readFileSync } from "node:fs";
+
+const [bundle, base, pass = "default", conc = "4", answers = ""] = process.argv.slice(2);
+const own = answers ? JSON.parse(readFileSync(answers, "utf-8")) : {};
 const slug = new URL(base).pathname.replace(/^\/|\/$/g, "");
 globalThis.window = {
   matchMedia: () => ({ matches: false, addEventListener() {} }),
@@ -28,10 +33,34 @@ globalThis.document = {
 globalThis.MutationObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
 // The check never writes. A panel may read with GET, and any other method is refused.
+// inflight counts the answers that are not there yet, with their text: a panel is done when there is none.
 const realFetch = globalThis.fetch;
-globalThis.fetch = (url, init = {}) => {
+let inflight = 0;
+const answerOf = async (url, init) => {
+  const { origin, pathname } = new URL(url, base);
+  if (origin === new URL(base).origin && pathname.startsWith("/_bookbot/")) {
+    const data = own[pathname.slice("/_bookbot/".length)];
+    return new Response(JSON.stringify(data ?? { ok: false }), { status: data ? 200 : 404 });
+  }
+  // A network error ("fetch failed": Fava closed an idle connection) gets two more tries. A reply with an error does not.
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await realFetch(url, init);
+      return new Response(await res.arrayBuffer(), { status: res.status, headers: res.headers });
+    } catch (e) {
+      if (tries >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
+    }
+  }
+};
+globalThis.fetch = async (url, init = {}) => {
   if (init.method && init.method.toUpperCase() !== "GET") throw new Error(`the render check does not send ${init.method}`);
-  return realFetch(url, init);
+  inflight++;
+  try {
+    return await answerOf(url, init);
+  } finally {
+    inflight--;
+  }
 };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
@@ -42,37 +71,18 @@ const rt = globalThis.__reactRt;
 const HOSTILE = ["<img src=x onerror=1>", `"><script>`];
 
 // ---- The ledger object, as fava-dashboards builds it ----
-// A network error ("fetch failed": Fava closed an idle connection) gets two more tries. A reply with an error does not.
-const getResponse = async (url) => {
-  for (let tries = 0; ; tries++) {
-    try {
-      return await fetch(url);
-    } catch (e) {
-      if (tries >= 2) throw e;
-      await new Promise((r) => setTimeout(r, 200 * (tries + 1)));
-    }
-  }
-};
 const getJson = async (url) => {
-  const res = await getResponse(url);
+  const res = await fetch(url);
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.success) throw new Error(`Fava: ${body.error || res.status}`);
   return body.data;
 };
 const ledgerData = (await getJson(`${base}/extension/FavaDashboards/v2_ledger`)).ledgerData;
-let inflight = 0;
 const ledger = {
   ...ledgerData,
   urlFor: (u) => u,
-  query: async (bql) => {
-    inflight++;
-    try {
-      const data = await getJson(`${base}/extension/FavaDashboards/query?${new URLSearchParams({ bql })}`);
-      return data.result;
-    } finally {
-      inflight--;
-    }
-  },
+  query: async (bql) =>
+    (await getJson(`${base}/extension/FavaDashboards/query?${new URLSearchParams({ bql })}`)).result,
 };
 // A panel may catch a failed query and hide it. So each panel gets a wrapper that records the failures.
 // Query rows must be objects. Fava 1.31 writes a namedtuple as an array, and fava-dashboards 2.0.2 and older return
@@ -150,14 +160,17 @@ function check(result, kind, out) {
 
 // ---- React panels: render the component with its hooks, run its effects and let the queries finish ----
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Until nothing is on its way two times in a row: a panel can ask the next thing when it has an answer.
 const idle = async () => {
-  for (let i = 0; i < 1000 && inflight > 0; i++) await sleep(5);
-  await sleep(5);
+  for (let i = 0, quiet = 0; i < 6000 && quiet < 2; i++) {
+    quiet = inflight > 0 ? 0 : quiet + 1;
+    await sleep(5);
+  }
 };
 const newInst = () => ({ state: {}, effectDeps: [], memo: {}, effects: [], dirty: false, i: 0, kids: new Map(), error: null });
 async function renderInst(inst, Comp, props, depth = 0) {
   let tree;
-  for (let round = 0; round < 8; round++) {
+  for (let round = 0; round < 12; round++) {
     inst.dirty = false;
     inst.effects = [];
     inst.i = 0;
@@ -181,13 +194,28 @@ async function renderInst(inst, Comp, props, depth = 0) {
   if (inst.error) throw inst.error;
   return expand(inst, tree, "r", depth);
 }
+// What the label and the tooltip of a sankey say for each of its nodes.
+function namesOf(spec) {
+  return (Array.isArray(spec.series) ? spec.series : []).filter((s) => s && s.type === "sankey").flatMap((s) => [
+    ...s.data.map((data) => s.label.formatter({ name: data.name, data })),
+    ...s.data.map((data) => spec.tooltip.formatter({ dataType: "node", name: data.name, data })),
+    ...s.links.map((data) => spec.tooltip.formatter({ dataType: "edge", data })),
+  ]);
+}
+
 // Replace each component element of a tree by what the component returns.
 async function expand(inst, node, path, depth) {
   if (Array.isArray(node)) return Promise.all(node.map((n, i) => expand(inst, n, `${path}.${i}`, depth)));
   if (!node || typeof node !== "object" || !("type" in node)) return node;
   const children = await Promise.all((node.children || []).map((c, i) => expand(inst, c, `${path}.${i}`, depth)));
   const props = { ...node.props };
-  if (typeof node.type === "function" && depth < 6) {
+  // A chart of a react panel: its spec is what an echarts panel returns.
+  if (node.type === "EChartsPanel" && (!props.spec || typeof props.spec !== "object")) {
+    throw new Error("EChartsPanel has no spec");
+  }
+  // The names in a chart go through functions: run them as ECharts does, so that their text is checked too.
+  if (node.type === "EChartsPanel") props.names = namesOf(props.spec);
+  if (typeof node.type === "function" && depth < 12) {
     let kid = inst.kids.get(path);
     if (!kid) inst.kids.set(path, (kid = newInst()));
     return renderInst(kid, node.type, { ...props, children: children.length ? children : props.children }, depth + 1);
@@ -279,5 +307,4 @@ for (const dashboard of config.dashboards) {
   );
   result.dashboards.push({ name: dashboard.name, panels: outs });
 }
-console.log(JSON.stringify(result));
-process.exit(0);
+process.stdout.write(JSON.stringify(result), () => process.exit(0)); // The end waits until all of it is written.

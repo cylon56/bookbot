@@ -695,6 +695,19 @@ def test_a_change_of_sources_yaml_that_is_not_committed_or_staged_is_refused(hom
         run(home)
 
 
+@pytest.mark.parametrize("mark", ["--assume-unchanged", "--skip-worktree"])
+def test_a_change_of_sources_yaml_that_git_was_told_to_hide_is_refused(home, mark):
+    path = home / "sources.yaml"
+    git(home, "update-index", mark, "sources.yaml")
+    path.write_text(path.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8", newline="\n")
+    before, first = path.read_bytes(), git(home, "rev-parse", "HEAD")
+    assert git(home, "status", "--porcelain") == ""
+    for dry_run in (True, False):
+        with pytest.raises(OpError, match="changes that are not committed"):
+            run(home, dry_run=dry_run)
+    assert path.read_bytes() == before and git(home, "rev-parse", "HEAD") == first
+
+
 def test_a_sources_yaml_that_git_does_not_track_or_a_subfolder_repo_is_refused(home):
     git(home, "rm", "-q", "--cached", "sources.yaml")
     git(home, "commit", "-qm", "untrack")
@@ -716,7 +729,7 @@ def test_a_failed_check_puts_the_file_back_and_takes_the_new_folder_away(home, m
 
 def test_a_failed_commit_puts_everything_back_and_says_why(home, monkeypatch):
     old = (home / "sources.yaml").read_bytes()
-    monkeypatch.setattr(core, "commit_files", lambda root, rels, message: ("", "a check of this folder refused it"))
+    monkeypatch.setattr(core, "commit_files", lambda *a, **k: ("", "a check of this folder refused it"))
     out = run(home, folder="new", dry_run=False)
     assert not out["ok"] and out["problems"] == ["a check of this folder refused it"]
     assert (home / "sources.yaml").read_bytes() == old and not (home / "inbox/new").exists()
@@ -803,3 +816,159 @@ def test_the_question_has_bookbot_words_outside_the_marks_and_the_caller_text_in
     body = rest.split("<<<\n")[1].split("\n>>>")[0]
     assert f'New bank: "{name}"' in body and "dec.csv" in body and "42.10 USD" in body
     assert "CORNER MARKET" not in text and "PAYMENT" not in text
+
+
+def test_the_first_import_counts_every_line_that_would_wait(home):
+    rows = "".join(f"12/01/2026,12/02/2026,UNKNOWN SHOP {n},Shops,Sale,-1.00,\n" for n in range(73))
+    put(home, "inbox/card/december.csv", CHASE.splitlines(keepends=True)[0] + rows)
+    (line,) = [p for p in run(home)["previews"] if p.startswith("A first import")]
+    assert "would add 73 new lines (73 would wait to be sorted)" in line
+
+
+@pytest.mark.parametrize("all_files", [False, True])
+def test_an_interrupt_after_a_commit_of_another_program(home, monkeypatch, all_files):
+    """That HEAD moved does not say that the step was saved. With all_files the other commit takes the new text too."""
+    old = (home / "sources.yaml").read_bytes()
+
+    def stop(*a, **k):
+        (home / "note.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        git(home, "add", "-A" if all_files else "note.txt")
+        git(home, "commit", "-qm", "concurrent")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(core, "commit_files", stop)
+    with pytest.raises(KeyboardInterrupt):
+        run(home, dry_run=False)
+    assert git(home, "status", "--porcelain") == "" and git(home, "log", "-1", "--format=%s").strip() == "concurrent"
+    assert ((home / "sources.yaml").read_bytes() == old) is not all_files
+
+
+@pytest.mark.parametrize("end", [None, KeyboardInterrupt])
+def test_a_text_that_the_owner_saves_at_the_commit_is_not_in_it_and_stays(home, monkeypatch, end):
+    path, real = home / "sources.yaml", core.git
+    old, first = path.read_bytes(), git(home, "rev-parse", "HEAD")
+    theirs = old + b"# a draft: [\n"
+
+    def late(root, *args, **kw):
+        if args[0] == "commit":
+            path.write_bytes(theirs)
+            if end:
+                raise end
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(core, "git", late)
+    if end:
+        with pytest.raises(end):
+            run(home, dry_run=False)
+        assert git(home, "rev-parse", "HEAD") == first
+    else:
+        out = run(home, dry_run=False)
+        assert out["committed"] and "is not in the commit" in out["warnings"][-1]
+        assert "a draft" not in git(home, "show", "HEAD:sources.yaml") != old.decode("utf-8")
+    assert path.read_bytes() == theirs and git(home, "status", "--porcelain") == " M sources.yaml\n"
+
+
+def test_a_step_is_not_saved_on_top_of_another_commit_whatever_a_hook_writes(home, monkeypatch):
+    hook = home / ".git/hooks/commit-msg"
+    hook.write_text("#!/bin/sh\necho normalized > \"$1\"\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    real, old = core.git, (home / "sources.yaml").read_bytes()
+
+    def late(root, *args, **kw):
+        if args[0] == "commit":
+            (home / "note.txt").write_text("x\n", encoding="utf-8", newline="\n")
+            git(home, "add", "note.txt")
+            git(home, "commit", "-q", "--no-verify", "-m", "concurrent", "--", "note.txt")
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(core, "git", late)
+    out = run(home, dry_run=False)
+    assert not out["ok"] and "another program made a commit" in out["problems"][0]
+    assert git(home, "log", "-1", "--format=%s").strip() == "concurrent"
+    assert (home / "sources.yaml").read_bytes() == old and git(home, "status", "--porcelain") == ""
+
+
+def test_a_step_leaves_two_commits_of_other_programs_as_they_are(home, monkeypatch):
+    real, old = core.git, (home / "sources.yaml").read_bytes()
+
+    def other(name):
+        (home / name).write_text("x\n", encoding="utf-8", newline="\n")
+        git(home, "add", name)
+        git(home, "commit", "-q", "-m", name, "--", name)
+
+    def busy(root, *args, **kw):
+        if args[0] != "commit":
+            return real(root, *args, **kw)
+        other("one.txt")
+        out = real(root, *args, **kw)
+        other("two.txt")
+        return out
+
+    monkeypatch.setattr(core, "git", busy)
+    out = run(home, dry_run=False)
+    assert not out["ok"] and "another program made a commit" in out["problems"][0]
+    assert git(home, "log", "-2", "--format=%s").split() == ["two.txt", "one.txt"]
+    assert git(home, "show", "HEAD:one.txt") == "x\n" and git(home, "status", "--porcelain") == ""
+    assert (home / "sources.yaml").read_bytes() == old
+
+
+def test_a_hook_that_stages_every_change_puts_no_draft_in_the_commit_of_a_step(home, monkeypatch):
+    hook = home / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\ngit add -u\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    real, draft = core.git, b"books: [\n"
+
+    def late(root, *args, **kw):
+        if args[0] == "commit":
+            (home / "books.yaml").write_bytes(draft)
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(core, "git", late)
+    out = run(home, dry_run=False)
+    assert out["committed"] and git(home, "show", "--name-only", "--format=", "HEAD").split() == ["sources.yaml"]
+    assert (home / "books.yaml").read_bytes() == draft and git(home, "status", "--porcelain") == " M books.yaml\n"
+
+
+def test_a_text_that_the_owner_saves_at_the_write_of_a_step_stays(home, monkeypatch):
+    from bookbot import platform
+
+    path, real = home / "sources.yaml", platform.replace
+    theirs = path.read_bytes() + b"# mine\n"
+
+    def late(tmp, target, **kw):
+        if Path(target).name == path.name and path.read_bytes() != theirs:
+            with path.open("ab") as f:  # As an editor that writes into the file itself.
+                f.write(b"# mine\n")
+        real(tmp, target, **kw)
+
+    monkeypatch.setattr(platform, "replace", late)
+    out = run(home, dry_run=False)
+    assert not out["ok"] and not out["committed"] and path.read_bytes() == theirs
+
+
+def test_a_step_is_saved_on_the_branch_where_it_was_made(home, monkeypatch):
+    """A person goes to another branch, at the same commit, right after bookbot made the step."""
+    git(home, "branch", "other")
+    first, old, real = git(home, "rev-parse", "HEAD"), (home / "sources.yaml").read_bytes(), add_source.make_plan
+
+    def late(*args, **kw):
+        out = real(*args, **kw)
+        git(home, "checkout", "-q", "other")
+        return out
+
+    monkeypatch.setattr(add_source, "make_plan", late)
+    out = run(home, dry_run=False)
+    assert not out["ok"] and "went to another branch" in out["problems"][0]
+    assert git(home, "rev-parse", "other") == first and (home / "sources.yaml").read_bytes() == old
+    assert git(home, "status", "--porcelain") == ""
+
+
+def test_a_filter_that_changes_a_step_stops_it(home):
+    git(home, "config", "filter.mine.clean", "sed s/manual/daily/")
+    (home / ".gitattributes").write_text("sources.yaml filter=mine\n", encoding="utf-8", newline="\n")
+    git(home, "add", "-A")
+    git(home, "commit", "-q", "-m", "a filter")
+    old = (home / "sources.yaml").read_bytes()
+    out = run(home, dry_run=False)
+    assert not out["ok"] and "would not keep sources.yaml" in out["problems"][0]
+    assert (home / "sources.yaml").read_bytes() == old and git(home, "status", "--porcelain") == ""

@@ -65,6 +65,7 @@ class Report:
     checks: list[dict] = field(default_factory=list)
     alerts: list[str] = field(default_factory=list)
     needs_decision: list[dict] = field(default_factory=list)
+    waiting_total: int = 0  # The lines that wait after all the steps, also those that a step left out of its list.
     commit: str = ""
     result_line: str = ""
     not_saved: str = ""  # In plain words: why the commit that was asked for was not made (the files went back).
@@ -94,18 +95,27 @@ def summary_line(out: str) -> str:
 def step_report(step: Step, code: int, out: str, seconds: float) -> dict:
     """The result of one step. Pure. The step contract: the last JSON line of the output can have counts,
     `skipped` (true: the step did not do its work), `alerts` (a list of texts), `needs_decision` (a list of
-    {kind, text} or {id, kind, draft, basis} items for a person or an agent) and `late_lines` (a connector step: the
-    new lines dated before a balance entry of the book)."""
+    {kind, text} or {id, kind, draft, basis} items for a person or an agent), `waiting_total` (the true number of them,
+    when the step cuts its list; no such number: the list counts) and `late_lines` (a connector step: the new lines
+    dated before a balance entry of the book). The result keeps at most NEEDS_MAX items of needs_decision. waiting_total
+    is not one of the counts: those go into the run log."""
+    from bookbot.connectors.post import NEEDS_MAX
+
     data = last_json(out)
     state = "failed" if code != 0 else "skipped" if data.get("skipped") else "ok"
     alerts = sorted({redact(str(a)) for a in data.get("alerts") or []})
     needs = [d for d in data.get("needs_decision") or [] if isinstance(d, dict)]
-    counts = {k: v for k, v in data.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    total = data.get("waiting_total")
+    waiting = max(total, len(needs)) if isinstance(total, int) and not isinstance(total, bool) else len(needs)
+    counts = {k: v for k, v in data.items()
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "waiting_total"}
     error = summary_line(out) if code != 0 else ""
     message = " | ".join([error, *alerts] if error else alerts)[:400]
     late = [d for d in data.get("late_lines") or [] if isinstance(d, dict)]
     return {"id": step.id, "name": step.name, "status": state, "seconds": round(seconds), "counts": counts,
-            "message": message, "alerts": alerts, "error": error, "needs_decision": needs, "late_lines": late}
+            "message": message, "alerts": alerts, "error": error, "needs_decision": needs[:NEEDS_MAX],
+            "waiting_total": waiting,
+            "late_lines": late}
 
 
 def name_late_lines(steps: list[dict], results: list[dict]) -> list[str]:
@@ -331,9 +341,14 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         return finish(report, record(report), problem)
 
     report = Report(ok=True, run=rid, status="ok")
-    if o.commit and not gitfiles.is_repo(root):  # Nothing could be committed, and nothing could be put back.
+    why = gitfiles.problem(root)
+    if why and why != gitfiles.NOT_A_REPO:  # With no git, a failed run could not put its files back either.
+        report.ok, report.status = False, "not run: Git is not installed or not found"
+        report.not_saved = f"{why}. Nothing ran"
+        return finish(report, {}, report.status)
+    if o.commit and why:  # Nothing could be committed, and nothing could be put back.
         report.ok, report.status = False, "not run: not a git repo"
-        report.not_saved = "the books folder is not a git repo, so there is no place to save a change. Nothing ran"
+        report.not_saved = f"{why}, so there is no place to save a change. Nothing ran"
         return finish(report, {}, report.status)
     # 2. Preflight.
     for check in cfg.preflight if o.checks else []:
@@ -371,6 +386,7 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         report.steps.append(res)
         report.alerts += [a for a in res["alerts"] if a not in report.alerts]
         report.needs_decision += [{"step": step.id, **d} for d in res["needs_decision"]]
+        report.waiting_total += res["waiting_total"]
         state.data["steps"][i].update(res)
         state.write()
         say(f"{res['status']:<7} {step.id:<16} {res['seconds']:>4}s  {res['counts'] or ''}  {res['message'][:120]}")

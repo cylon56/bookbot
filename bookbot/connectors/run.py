@@ -10,9 +10,10 @@ glob, a book that does not load) does not spend the request budget twice. With n
 
 The step comes from ROOT/sources.yaml. The secret is read here, in this process: it is never in argv or in the
 environment of the runner. The output is a few plain lines and, last, the JSON step report (see
-bookbot.pipeline.runner.step_report): counts, `skipped`, `alerts`, `needs_decision` and, when there are any,
-`late_lines` (new lines dated before a balance entry of the book: bookbot.connectors.post.late_lines). Exit 0 when
-the step did its work or was skipped, 1 on an error.
+bookbot.pipeline.runner.step_report): counts, `skipped`, `alerts`, `needs_decision` (at most 50 of the lines that wait
+for a decision), `waiting_total` (the true number of them) and, when there are any, `late_lines` (new lines dated before
+a balance entry of the book: bookbot.connectors.post.late_lines). Exit 0 when the step did its work or was skipped, 1 on
+an error.
 
 It writes only files that match the `writes` of the step. It takes the ledger lock (a run of the runner holds it
 already). It does not run check.all: the runner does, and it undoes the files if a check fails.
@@ -50,7 +51,15 @@ from bookbot.connectors import (
     write_private,
 )
 from bookbot.connectors import secrets as secret_refs
-from bookbot.connectors.post import Remaps, apply_remaps, generated_files, index_book, late_line_causes, post
+from bookbot.connectors.post import (
+    NEEDS_MAX,
+    Remaps,
+    apply_remaps,
+    generated_files,
+    index_book,
+    late_line_causes,
+    post,
+)
 from bookbot.generated import write_generated
 from bookbot.pipeline.alerts import shorten
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, Step, load_pipeline
@@ -133,8 +142,12 @@ def save_snapshot(folder: Path, snap: Snapshot, now: dt.datetime, keep_days: int
 
 def newest_snapshot(folder: Path, accounts: bool = False) -> Path | None:
     """The newest snapshot of a fetch in the folder. accounts: an accounts list (accounts-*.json) counts too."""
-    files = sorted((p for p in folder.glob("*.json") if accounts or not p.name.startswith("accounts-")),
-                   key=lambda p: p.name.removeprefix("accounts-"))
+    def when(path: Path) -> tuple[str, int, str]:  # Two of one second: the second one has "-2" after its time.
+        name = path.stem.removeprefix("accounts-")
+        more = name[16:] if name[15:16] == "-" else ""
+        return name[:15], int(more) if more.isascii() and more.isdigit() else 0, name
+
+    files = sorted((p for p in folder.glob("*.json") if accounts or not p.name.startswith("accounts-")), key=when)
     return files[-1] if files else None
 
 
@@ -190,6 +203,15 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: Any, conn, opts, days
     return snap, saved
 
 
+def posting_options(conn, opts: PostingOptions, snap: Snapshot, remaps: Remaps) -> PostingOptions:
+    """The options for the lines of this snapshot. A connector may keep its accounts in the settings by a name of its
+    own (`named`, see bookbot.connectors.simplefin.account_key); then the remaps of the book count."""
+    named = getattr(conn, "named", None)
+    if named is not None:
+        opts = named(opts, snap, [ref for pair in remaps.pairs.items() for ref in pair])
+    return apply_remaps(opts, remaps)
+
+
 @dataclass
 class Fetched:
     """What fetch_step gives: the answers of the service and the records made from them. Nothing was posted."""
@@ -227,7 +249,7 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
         if not isinstance(opts, PostingOptions):
             raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
         idx = index_book(book, generated_files(root, opts))
-        opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+        opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
     else:
         idx = index_book(book, [])
     batch = conn.normalize(snap, opts)
@@ -268,7 +290,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
             if not isinstance(opts, PostingOptions):
                 raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
             idx = index_book(book, generated_files(root, opts))
-            opts = apply_remaps(opts, Remaps.of(idx, cls.source))
+            opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
             batch = conn.normalize(snap, opts)
             res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
                        today=now.date(), idx=idx)
@@ -295,7 +317,7 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     alerts += late_line_causes(res.late_lines, [b for r in failed for b in (r.data or {}).get("balance_failed", [])],
                                step.id)
     out.report = {**counts, "skipped": skipped, "alerts": [redact(a) for a in alerts],
-                  "needs_decision": res.needs_decision}
+                  "needs_decision": res.needs_decision[:NEEDS_MAX], "waiting_total": waiting_total(res)}
     if res.late_lines:
         out.report["late_lines"] = res.late_lines
     if out.would_fail is not None:
@@ -316,6 +338,23 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
     return out
 
 
+def waiting_total(res) -> int:
+    """The lines of a posting result that wait for a decision. A connector that posts itself (`post_batch`) may give a
+    result of its own with no total: then its list counts."""
+    total = getattr(res, "waiting_total", None)
+    return len(res.needs_decision) if total is None else max(int(total), len(res.needs_decision))
+
+
+NOT_BOOKED = "not in the books yet, so not in review.list"  # Where a possible duplicate is not.
+
+
+def held_back(counts: dict, waits: int) -> int:
+    """How many of the lines that wait are possible duplicates (`suspect`): the step holds them, and does not book
+    them."""
+    held = counts.get("suspect", 0)
+    return min(held, waits) if isinstance(held, int) else 0
+
+
 NEW_LINES = 6000  # Characters of new text in a dry run report.
 
 
@@ -334,7 +373,7 @@ NOT_MAPPED = re.compile(r"^NOT MAPPED: CSV account '(.+?)': \d+ rows? not read")
 def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
     """One sentence on a run of a step, in plain words. Pure."""
     counts = out.report
-    new, waits = counts.get("new", 0), len(counts.get("needs_decision") or [])
+    new, waits = counts.get("new", 0), counts.get("waiting_total", 0)
     verb = "would add" if dry_run else "added"
     head = f"{step_id} ({connector}): "
     unread = counts.get("unmapped_rows", 0)
@@ -350,8 +389,11 @@ def summary(step_id: str, connector: str, out: StepRun, dry_run: bool) -> str:
         text = head + f"{verb} {_n(new, 'new line')}"
         if out.files:
             text += f" to {', '.join(out.files)}"
-        if waits:
-            text += f"; {_n(waits, 'line waits', 'lines wait')} for your decision (flag !)"
+    held = held_back(counts, waits)
+    if waits > held:
+        text += f"; {_n(waits - held, 'line waits', 'lines wait')} for your decision (flag !)"
+    if held:
+        text += f"; {_n(held, 'possible duplicate waits', 'possible duplicates wait')} for your decision ({NOT_BOOKED})"
     known = counts.get("dupes", 0)
     if known:
         text += f"; {_n(known, 'line')} already in the book"

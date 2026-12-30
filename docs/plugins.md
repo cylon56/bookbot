@@ -106,9 +106,10 @@ hello = "bookbot_hello.plugin:PLUGIN"
 ```
 
 Name the package `bookbot-<name>` and the import package `bookbot_<name>`. A plugin name is lower case letters,
-digits and `-`. It cannot be a name that bookbot keeps for itself: `accounts api audit books bookbot changes check
-connectors core dashboards entries export fava help history init mapping mcp periods pipeline plugins report repo
-review rules schedule snapshot task tx view`, and the plugins of bookbot: `csv evm ofx prices qif simplefin`.
+digits and `-`. It cannot be a name that bookbot keeps for itself: `accounts api audit books bookbot cash changes
+check connectors core dashboards entries export fava help history inbox init mapping mcp periods pipeline plan plugins
+report repo review rules schedule snapshot sources task tx view`, and the plugins of bookbot:
+`csv evm ofx prices qif simplefin`.
 
 ### The manifest
 

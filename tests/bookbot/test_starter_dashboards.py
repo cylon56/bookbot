@@ -2,11 +2,13 @@
 sources (bookbot/starter/dashboards/src). The users of bookbot need no Node: only the maintainers rebuild."""
 
 import ast
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 from typing import NoReturn
 
 import pytest
@@ -14,11 +16,21 @@ from beancount import loader
 from beancount.core import data
 from beancount.core.compare import hash_entry
 
-from bookbot.dashboards import build
+from bookbot.dashboards import build, custom
 from bookbot.starter import DASHBOARDS, build_dashboards, init, plan
 
 IMPORT_RE = re.compile(r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
-NAMES = ["Overview", "Net worth", "Spending", "Income and expenses", "Cash and cards", "Review"]
+NAMES = [name for _, name, _ in custom.TABS]
+SRC = build_dashboards.SOURCES
+_spec = importlib.util.spec_from_file_location("page_driver", Path(__file__).with_name("test_money_flow.py"))
+assert _spec is not None and _spec.loader is not None
+driver = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(driver)
+
+
+@pytest.fixture(scope="module")
+def pages(tmp_path_factory):
+    return driver.Pages(tmp_path_factory.mktemp("pages"))
 
 
 def _no_node(why: str = "npx or esbuild is not available here") -> NoReturn:
@@ -47,6 +59,7 @@ def test_the_bundle_is_one_file_for_fava_dashboards():
     assert text.startswith("// The starter dashboards of bookbot")
     assert set(IMPORT_RE.findall(text)) == {"fava-dashboards", "react"}  # The only imports that Fava resolves.
     assert "@kit" not in text  # The kit is inlined.
+    assert build.read_stamp(text) is not None  # The version and the hash: test_dashboard_upgrade.py.
     # Preserved JSX compiles to React.createElement in the browser: React must stay imported under that name.
     assert re.search(r'^import React from "react";$', text, re.MULTILINE)
     for name in NAMES:
@@ -119,64 +132,49 @@ def test_every_panel_renders_on_the_demo_book(tmp_path):
     assert lines == []
 
 
-# The panels as the browser gets them: the data grid keeps one row for each id, and the date of a row is a link.
-PANELS = r"""
-const [bundle, base, stub] = process.argv.slice(2);
-const href = `${base}/extension/FavaDashboards/`;
-globalThis.window = { matchMedia: () => ({ matches: false }), location: { pathname: new URL(href).pathname, href } };
-globalThis.document = { getElementById: () => null };
-await import(stub);
-const config = (await import(bundle)).default;
-const getJson = async (url) => {
-  const body = await (await fetch(url)).json();
-  if (!body.success) throw new Error(body.error);
-  return body.data;
-};
-const ledgerData = (await getJson(`${href}v2_ledger`)).ledgerData;
-const query = async (bql) => (await getJson(`${href}query?${new URLSearchParams({ bql })}`)).result;
-const ledger = { ...ledgerData, urlFor: (u) => u, query };
-const cell = (column, row) => {
-  if (!column.renderCell) return "";
-  const value = row[column.field];
-  return column.renderCell({ row, value, formattedValue: value })?.props?.href || "";
-};
+# Each panel as the browser draws it: its text, and the cells of its rows.
+PANELS = """
+const ledger = await ledgerNow(input.time);
 const out = {};
 for (const d of config.dashboards) {
   for (const p of d.panels) {
-    const r = await p.spec({ panel: p, ledger, variables: {} });
-    const rows = p.kind === "table" ? r.rows.map((row) => ({ ...row, link: cell(r.columns[0], row) })) : null;
-    out[`${d.name} / ${p.title}`] = rows || (p.kind === "html" ? r : r.title?.text || "a chart");
+    const got = await mount(p.spec, { panel: p, ledger, variables: {} });
+    const rows = got.nodes().filter((n) => n.type === "tr" && n.props.onClick);
+    const cells = rows.map((r) => r.children.map((c) => textOf(c)));
+    const links = [];
+    for (let i = 0; i < (input.open || []).includes(p.title) * rows.length; i++) {
+      got.nodes().filter((n) => n.type === "tr" && n.props.onClick)[i].props.onClick();
+      await got.settle();
+      links.push(...got.nodes().filter((n) => n.type === "a").map((n) => n.props.href));
+      await got.press("Close");
+    }
+    const hrefs = got.nodes().filter((n) => n.type === "a").map((n) => n.props.href);
+    out[`${d.name} / ${p.title}`] = { text: got.text(), cells, links, hrefs };
+    got.leave();
   }
 }
-console.log(JSON.stringify({ ledgerData, out }));
+answer({ ledger, out, simple: page.classes.has("simple-books") });
 """
 
 
-def _panels(tmp_path, root) -> dict:
-    """Each panel of the book's dashboards: the rows of a table (with the link of the first cell), or its text."""
+def _panels(tmp_path, root, **given) -> dict:
+    """Each panel of the book's own dashboards.tsx, against a real Fava that is read-only and has no bookbot."""
     _esbuild_or_skip()
     pytest.importorskip("fava_dashboards")
     from bookbot.dashboards import render
 
     book = root / "books/personal"
-    npx = build.find_npx()
-    env = {**render.render_env(npx), "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"}
+    folder = tmp_path / "driver"
+    folder.mkdir()
     try:
         fava = render.FavaProcess([book / "main.beancount"], tmp_path / "panels.log")
     except render.FavaUnavailable:
         pytest.skip("fava is not installed here")
     try:
         slug = fava.slugs({"personal": book / "main.beancount"})["personal"]
-        bundled = render.bundle(npx, env, tmp_path, "panels", book / "dashboards.tsx")
-        script = tmp_path / "panels_run.mjs"
-        script.write_text(PANELS, encoding="utf-8", newline="\n")
-        done = subprocess.run([render.find_node(npx), str(script), str(bundled), f"{fava.base}/{slug}",
-                               str(render.NODE_DIR / "render_react_stub.mjs")], capture_output=True, text=True,
-                              timeout=300, env=env, check=False, encoding="utf-8", errors="replace")
+        return driver.Pages(folder, book / "dashboards.tsx").run(PANELS, f"{fava.base}/{slug}", **given)
     finally:
         fava.stop()
-    assert done.returncode == 0, done.stderr[-2000:]
-    return json.loads(done.stdout)
 
 
 SPLIT = """
@@ -207,22 +205,28 @@ def test_two_postings_of_one_transaction_are_two_rows_and_open_the_right_entry(t
     assert not errors
     ids = {e.payee: hash_entry(e) for e in entries if isinstance(e, data.Transaction)}
     market, shop = ids["Corner Market"], ids["Mystery Shop"]
-    out = _panels(tmp_path, root)["out"]
+    names = ("Overview / Largest expenses this month", "More charts / The largest expenses of the month",
+             "Food page / Top", "To sort / The lines that wait for you", "Transactions / All transactions")
+    out = _panels(tmp_path, root, open=[n.split(" / ")[1] for n in names])["out"]
 
-    def seen(name, *fields):
-        rows = out[name]
-        assert [r["id"] for r in rows] == list(range(len(rows))), name  # One id for each row: the grid shows all.
-        for r in rows:
-            assert r["link"].endswith(f"/journal/#context-{r['entry']}"), r
-        return [tuple(r[f] for f in fields) for r in rows]
+    def seen(name, *entries):
+        found = out[name]
+        assert [link.rpartition("/journal/#context-")[2] for link in found["links"]] == list(entries), name
+        return found["cells"]
 
-    lines = [("2026-03-02", 41, "Expenses:Groceries", market), ("2026-03-02", 19, "Expenses:Groceries", market),
-             ("2026-03-05", 7.5, "Expenses:Uncategorized", shop), ("2026-03-05", 5, "Expenses:Uncategorized", shop)]
-    for name in ("Overview / Largest expenses this month", "Spending / The largest expenses of the month"):
-        assert seen(name, "date", "amount", "account", "entry") == lines
-    assert seen("Food page / Top", "date", "value", "account", "entry") == lines
-    assert seen("Review / The waiting lines", "date", "amount", "categories", "entry") == [
-        ("2026-03-05", -12.5, "Expenses:Uncategorized", shop)]
+    lines = [["Mar 2, 2026", "Corner Market", "Groceries", "$41.00"], ["Mar 2, 2026", "Corner Market", "Groceries",
+             "$19.00"], ["Mar 5, 2026", "Mystery Shop", "Not sorted yet", "$7.50"],
+             ["Mar 5, 2026", "Mystery Shop", "Not sorted yet", "$5.00"]]
+    for name in names[:2]:
+        assert seen(name, market, market, shop, shop) == lines
+    assert seen(names[2], market, market, shop, shop) == [
+        ["2026-03-02", "Corner Market", "Expenses:Groceries", "$41.00"],
+        ["2026-03-02", "Corner Market", "Expenses:Groceries", "$19.00"],
+        ["2026-03-05", "Mystery Shop", "Expenses:Uncategorized", "$7.50"],
+        ["2026-03-05", "Mystery Shop", "Expenses:Uncategorized", "$5.00"]]
+    waits = ["Mar 5, 2026", "Mystery Shop", "Not sorted yet", "-$12.50"]
+    assert seen(names[3], shop) == [waits]
+    assert seen(names[4], shop, market) == [waits, ["Mar 2, 2026", "Corner Market", "Groceries", "-$60.00"]]
 
 
 @pytest.mark.node
@@ -235,21 +239,26 @@ def test_every_page_of_a_book_with_no_transaction_is_calm(tmp_path, household):
     root = tmp_path / "books"
     assert init(root, year=2026, household=household)["ok"]
     got = _panels(tmp_path, root)
-    assert got["ledgerData"]["ccy"] == "USD" and got["ledgerData"]["dateFirst"] == got["ledgerData"]["dateLast"]
+    assert got["ledger"]["ccy"] == "USD" and got["ledger"]["dateFirst"] == got["ledger"]["dateLast"]
     out = got["out"]
     month = r"[A-Z][a-z]{2} \d{4}"
     first = "No transactions yet. Import your first statement to see your numbers here."
-    said = {name: text if isinstance(text, str) else text[0]["text"] for name, text in out.items()}
+    said = {name: panel["text"] for name, panel in out.items()}
     for name, sentence in {
-        "Overview / At a glance": first, "Overview / Net worth by month": "No balances yet.",
+        "Overview / At a glance": first,
+        "Overview / Came in and went out, last 12 months": "Nothing came in or went out yet.",
         "Overview / Spending this month by category": f"No spending in {month}.",
         "Overview / Largest expenses this month": f"No spending in {month}.",
-        "Net worth / Assets, liabilities and net worth by month": "No balances yet.",
-        "Net worth / Accounts now and 12 months ago": "No accounts with a balance yet.",
-        "Spending / Spending at a glance": first, "Spending / Spending by category, last 12 months": "No spending yet.",
-        "Income and expenses / Month by month": "No income or expenses yet.",
-        "Cash and cards / Cash accounts": "No USD account with a balance yet.",
-        "Review / The waiting lines": "Nothing waits. A line shows up here when bookbot does not know its category.",
+        "Money flow / Where the money came from, and where it went": first, "Transactions / All transactions": first,
+        "More charts / What you own, what you owe and net worth by month": "No balances yet.",
+        "More charts / Accounts now and 12 months ago": "No accounts with a balance yet.",
+        "More charts / Spending at a glance": first,
+        "More charts / Spending by category, last 12 months": "No spending yet.",
+        "More charts / Month by month": "No income or expenses yet.",
+        "Accounts / Bank accounts and cash": "No USD account with a balance yet.",
+        "Accounts / Cards and loans": "Nothing owed.", "Accounts / Net worth": "No balances yet.",
+        "To sort / The lines that wait for you": "Nothing waits. A line shows up here when bookbot does not know its "
+                                                 "category.",
     }.items():
         assert re.search(sentence, said[name]), (name, said[name])
     assert {name.split(" / ")[0] for name in out} == set(NAMES)
@@ -321,3 +330,307 @@ def test_a_refresh_of_the_pages_keeps_the_custom_pages(tmp_path):
     shutil.copyfile(DASHBOARDS, file)
     dashboards_save(SaveIn(page=TOP, dry_run=False, root=str(root)))
     assert file.read_bytes() == with_pages
+
+
+# How the pages look and what they never do
+
+
+def luminance(color: str) -> float:
+    """The relative luminance of WCAG 2.2."""
+    parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in parts)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: str, b: str) -> float:
+    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.node
+def test_each_color_has_enough_contrast_in_light_and_dark(pages):
+    """WCAG 2.2 AA: 4.5 for text, 3 for the colors of charts, groups and the borders of fields."""
+    themes = pages.run("answer(kit.THEMES);")
+    assert contrast("#000000", "#ffffff") == pytest.approx(21) and set(themes) == {"light", "dark"}
+    assert (themes["light"]["GOOD"], themes["light"]["ATTENTION"]) == ("#1a7a33", "#8f5600")
+    for name, t in themes.items():
+        for ground in (t["SURFACE"], t["SOFT"]):
+            for text in ("GOOD", "BAD", "ATTENTION", "NEUTRAL", "MUTED", "INK"):
+                assert contrast(t[text], ground) >= 4.5, (name, text, ground)
+            for part, color in {**t["GROUPS"], "FIELD": t["FIELD"], "FLOW": t["FLOW"]}.items():
+                assert contrast(color, ground) >= 3, (name, part, ground)
+        assert contrast(t["ON_NEUTRAL"], t["NEUTRAL"]) >= 4.5 and contrast(t["INK"], t["FLOW"]) >= 4.5
+        assert len(set(t["GROUPS"].values())) == len(t["GROUPS"]) == 10
+    assert luminance(themes["dark"]["ON_NEUTRAL"]) < 0.02  # A pill in dark mode has dark text.
+
+
+def sources() -> dict[str, str]:
+    """The page code with no comments: path from src -> text."""
+    return {p.relative_to(SRC).as_posix(): re.sub(r"^\s*//.*|(?<=[;{},)\s])// .*", "", p.read_text(encoding="utf-8"),
+                                                  flags=re.M) for p in sorted(SRC.rglob("*.tsx"))}
+
+
+def test_text_is_at_least_15px_and_what_is_pressed_at_least_44px():
+    code = sources()
+    sizes = [(name, float(n)) for name, text in code.items() for n in re.findall(r"font-?[sS]ize: (\d+)", text)]
+    assert len(sizes) > 20 and [x for x in sizes if x[1] < 15] == []
+    style = code["kit/theme.tsx"]
+    for rule in ("bb-card", "bb-button", "bb-open", "bb-field", "bb-check", "bb-option", "headerline h3 a"):
+        [body] = re.findall(rf"^\.{rule} \{{(.*?)\}}\n", style, re.S | re.M)
+        assert "min-height: 44px" in body, rule
+    for name, text in code.items():  # A thing to press has one of these classes.
+        for tag in re.findall(r"<(?:button|a|select)\b[^>]*", text):
+            assert re.search(r'className="bb-(card|button|open|field)', tag), (name, tag)
+
+
+def test_no_name_is_ever_markup_or_a_style():
+    """Each text of the books and of the preferences is text of React. A style takes a color of the theme only."""
+    code = sources()
+    for name, text in code.items():
+        for word in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write",
+                     "eval(", "Function(", 'kind: "html"'):
+            assert word not in text, (name, word)
+    styles = [(name, s) for name, text in code.items() for s in re.findall(r"style=\{([^}]*)\}", text)]
+    assert {s for _, s in styles} == {"inColor(color)", "inColor(age > 14 ? ATTENTION : MUTED)", "onColor(s.color)",
+                                      "wide(c)", "size"}
+    theme = code["kit/theme.tsx"]
+    assert "Object.hasOwn(THEME.GROUPS, name) ? THEME.GROUPS[name] : THEME.GROUPS.gray" in theme
+    assert "color: groupColor(g.color)" in code["kit/category-picker.tsx"] and "color: groupColor(g.color)" in code[
+        "pages/money-flow.tsx"]
+
+
+def test_only_the_store_talks_to_bookbot():
+    code = sources()
+    assert [name for name, text in code.items() if "_bookbot" in text] == ["kit/store.tsx"]
+    assert [name for name, text in code.items() if re.search(r"\bfetch\(", text)] == ["kit/store.tsx"]
+    assert "commit: true" not in code["kit/tx-modal.tsx"] and "was: {" in code["kit/tx-modal.tsx"]
+    assert not any("commit: true" in text for text in code.values()) and "was: {" in code["pages/to-sort.tsx"]
+
+
+BOOKS = {
+    "deficit": """
+2026-02-01 * "Pay" ""
+  Income:Salary  -100.00 USD
+  Assets:Bank:Checking
+
+2026-02-02 * "Rent" ""
+  Expenses:Housing  900.00 USD
+  Assets:Bank:Checking
+""",
+    "abroad": """
+2026-01-01 open Expenses:Abroad
+2026-01-01 open Assets:Travel-Money
+2026-01-01 price EUR 1.10 USD
+
+2026-02-01 * "Hotel" ""
+  Expenses:Abroad  80.00 EUR
+  Assets:Travel-Money
+
+2026-02-03 * "Kiosk" ""
+  Expenses:Abroad  5.00 GBP
+  Assets:Travel-Money
+
+2026-02-04 * "Market" ""
+  Expenses:Groceries  12.00 USD
+  Assets:Bank:Checking
+""",
+    "odd-names": """
+2026-02-01 * "<script>alert('x')</script> & \\"Söhne\\" 🐈" "<img src=x onerror=1>"
+  Expenses:Groceries  12.00 USD
+  Expenses:Dining      3.00 USD
+  Assets:Bank:Checking
+
+2026-02-02 * "{b|bold}" "null and undefined are words"
+  Income:Salary  -50.00 USD
+  Assets:Bank:Checking
+""",
+}
+ODD = """<script>alert("1")</script> 'q' "Q" 🐈 {a|b}"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("asked", [False, True])
+def test_every_panel_renders_on_an_unusual_book(tmp_path, asked):
+    """An empty book, one with a deficit, one with a second currency, and one with odd names, with nobody at /_bookbot/
+    and with the answers of bookbot. (The demo has a test of its own.)"""
+    _esbuild_or_skip()
+    pytest.importorskip("fava_dashboards")
+    from bookbot.dashboards import render
+
+    books, answers = {}, {}
+    for name, text in {"empty": "", **BOOKS}.items():
+        root = tmp_path / name
+        assert init(root, name=name, year=2026, household=True, title=f"The {name} book")["ok"]
+        book = root / "books" / name
+        with open(book / "years/2026.beancount", "a", encoding="utf-8", newline="\n") as f:
+            f.write(text.replace("null and undefined are words", "words"))
+        books[name] = (book / "main.beancount", book / "dashboards.tsx")
+        if asked:
+            got = driver.answers_of(root, spending_includes_taxes=name != "deficit")
+            if name == "odd-names":  # The preferences refuse such names. The pages do not rest on that.
+                got["categories"]["names"] = dict.fromkeys(got["categories"]["names"], ODD)
+                got["prefs"]["prefs"]["groups"] = [{**g, "name": ODD, "color": "url(javascript:1)"}
+                                                   for g in got["prefs"]["prefs"]["groups"]]
+                got["prefs"]["warning"] = ODD
+            answers[name] = tmp_path / f"{name}.json"
+            answers[name].write_text(json.dumps(got), encoding="utf-8", newline="\n")
+    try:
+        lines, counts = render.check_books(books, tmp_path, answers=answers)
+    except render.FavaUnavailable:
+        pytest.skip("fava is not installed here")
+    assert lines == [] and set(counts) == set(books)
+    assert all(n == (len(NAMES), counts["empty"][1]) for n in counts.values()) and counts["empty"][1] > 20
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("simple", [True, False])
+def test_the_simple_view_links_to_no_accounting_page(pages, tmp_path, simple):
+    """In the simple view, no element of a page or a dialog leads to the journal, an account, a query or the editor."""
+    pytest.importorskip("fava_dashboards")
+    from bookbot.dashboards import render
+
+    root = tmp_path / "home"
+    assert init(root, demo=True, household=True)["ok"]
+    main = root / "books/personal/main.beancount"
+    try:
+        fava = render.FavaProcess([main], tmp_path / "fava.log")
+    except render.FavaUnavailable:
+        pytest.skip("fava is not installed here")
+    try:
+        base = f"{fava.base}/{fava.slugs({'personal': main})['personal']}"
+        got = pages.run(PANELS, base, answers=driver.answers_of(root, simple=simple), open=[
+            "Largest expenses this month", "Bank accounts and cash", "The lines that wait for you",
+            "Accounts now and 12 months ago"])
+    finally:
+        fava.stop()
+    links = [link for panel in got["out"].values() for link in [*panel["links"], *panel["hrefs"]]]
+    experts = [link for link in links if re.search(r"/(journal|account|query|editor)/", link)]
+    assert got["simple"] is simple and bool(experts) is not simple
+    assert any("/journal/#context-" in x for x in experts) is any("/account/" in x for x in experts) is not simple
+
+
+ROWS = """
+const columns = [{ field: "date", headerName: "Date" }, { field: "name", headerName: "Name" },
+                 { field: "amount", headerName: "Amount", align: "right" }];
+const rows = [["2026-07-10", "CORNER SHOP", "tx-1"], ["2026-07-09", "MIXED MART", "tx-2"]]
+  .map(([date, name, entry]) => ({ date, name, entry, amount: "-$42.00" }));
+const h = (type, props, ...children) => ({ type, props: props || {}, children });
+const spec = kit.table(columns, rows, { open: (r) => () => kit.openView(r.name, () => h("p", null, "Facts"), {}) });
+const ui = await mount(() => h("div", null, h(kit.DialogHost, {}), h(kit.Table, spec)), {});
+// The elements of the page: a button can have the focus. A press on a cell leaves it at the body of the page.
+const dom = (tag, opener) => ({ tag, isConnected: true, dataset: opener ? { opener } : {},
+  closest(q) { return q === "[data-opener]" && opener ? this : null; },
+  focus() { document.activeElement = this; } });
+const body = dom("BODY");
+const openers = ui.nodes().filter((n) => n.type === "button" && n.props["data-opener"]);
+const buttons = openers.map((n) => dom("BUTTON", n.props["data-opener"]));
+document.querySelectorAll = () => buttons;
+const lines = () => ui.nodes().filter((n) => n.type === "tr" && n.props.onClick);
+const out = [];
+for (const i of [1, 0]) {
+  for (const leave of ["Close", "Escape"]) {
+    document.activeElement = body;
+    // The event of a press on the name or the amount: it comes to the row from the cell.
+    lines()[i].props.onClick({ target: dom("TD"), currentTarget: { querySelector: (q) => (
+      q === "[data-opener]" ? buttons[i] : null) }, preventDefault() {}, stopPropagation() {} });
+    await ui.settle();
+    const title = ui.title();
+    if (leave === "Close") await ui.press("Close");
+    else ui.nodes().find((n) => n.type === "dialog").props.onCancel({ preventDefault() {} });
+    await ui.settle();
+    out.push([title, ui.dialog(), document.activeElement === buttons[i]]);
+  }
+}
+answer(out);
+"""
+
+
+@pytest.mark.node
+def test_the_focus_comes_back_to_the_row_when_another_cell_than_the_first_was_pressed(pages):
+    assert pages.run(ROWS) == [["MIXED MART", "", True]] * 2 + [["CORNER SHOP", "", True]] * 2
+
+
+def test_the_style_of_the_simple_view_hides_and_removes_nothing():
+    code = sources()["kit/simple-view.tsx"]
+    [style] = re.findall(r"const STYLE = `(.*?)`;", code, re.S)
+    assert set(re.findall(r"([a-z-]+): ([^;]+);", style)) == {("display", "none"), ("--aside-width", "0px")}
+    assert all(line.strip().startswith(("${PAGE}", "}")) for line in style.strip().splitlines())
+    assert ":has(#favaDashboardsApp)" in code and "remove(" not in code and "removeChild" not in code
+    for part in ("body > aside", "body > header input", "body > header form"):  # What Fava 1.31 has.
+        assert part in style
+
+
+FILTERS = """
+const row = (name, date, amount, more = {}) => ({ entry: name + date, name, payee: name, narration: "", bankText: "",
+  date, amount, kind: amount < 0 ? "out" : "in", waiting: false, split: false, categories: ["Expenses:Groceries"],
+  postings: [{ account: "Assets:Bank", cents: amount }], ...more });
+const rows = [row("Café Söhne", "2026-03-05", -1250), row("Corner Market", "2026-03-04", -9900, { split: true,
+  categories: ["Expenses:Groceries", "Expenses:Home-Supplies"],
+  postings: [{ account: "Liabilities:Card", cents: -9900 },
+  { account: "Expenses:Home-Supplies", cents: 1500 }] }), row("Mystery", "2026-02-01", -700, { waiting: true, bankText:
+  "MYSTERY 0042" }), row("Pay", "2026-01-31", 100000, { categories: ["Income:Salary"] })];
+answer(input.filters.map((f) => list.filtered(rows, f, kit.plainName).map((r) => r.name)));
+"""
+
+
+@pytest.mark.node
+def test_the_filters_of_the_transactions(pages):
+    every = ["Café Söhne", "Corner Market", "Mystery", "Pay"]
+    cases = [({}, every), ({"q": "cafe sohne"}, every[:1]), ({"q": "0042"}, every[2:3]), ({"q": "home supplies"},
+             every[1:2]), ({"q": "$12.50"}, every[:1]), ({"q": "15"}, every[1:2]), ({"q": "nothing"}, []),
+             ({"category": "Expenses:Home-Supplies"}, every[1:2]), ({"paid": "Liabilities:Card"}, every[1:2]),
+             ({"store": "corner market"}, every[1:2]), ({"store": "corner"}, []), ({"from": "2026-02-01"}, every[:3]),
+             ({"from": "2026-02-01", "to": "2026-03-04"}, every[1:3]), ({"from": "x"}, every),
+             ({"side": "in"}, every[3:]), ({"side": "out"}, every[:3]),
+             ({"show": "waiting"}, every[2:3]), ({"show": "split"}, every[1:2]),
+             ({"order": "largest"}, ["Pay", "Corner Market", "Café Söhne", "Mystery"]),
+             ({"q": "mystery", "show": "split"}, [])]
+    assert pages.run(FILTERS, filters=[f for f, _ in cases]) == [want for _, want in cases]
+
+
+ADDRESS = """
+const ledger = await ledgerNow();
+const p = await mount(panelOf("Transactions", "All transactions"), { ledger, variables: {} });
+const count = () => p.nodes().filter((n) => n.type === "tr" && n.props.onClick).length;
+const out = { bookmark: count(), all: 0, address: [] };
+await p.press("Show all");
+out.all = count();
+out.address.push(window.location.search);
+await p.type("Show", "waiting");
+out.waiting = count();
+out.address.push(window.location.search);
+await p.type("Search", "1.50");
+await new Promise((r) => setTimeout(r, 400));
+await p.settle();
+out.address.push(window.location.search);
+out.steps = page.steps.length;
+page.goBack(); // One step: what is typed is no step of its own.
+await p.settle();
+out.back = [count() === out.all, window.location.search];
+answer(out);
+"""
+
+
+@pytest.mark.node
+def test_the_filters_are_in_the_address(pages, tmp_path):
+    pytest.importorskip("fava_dashboards")
+    from bookbot.dashboards import render
+
+    root = tmp_path / "home"
+    assert init(root, demo=True, household=True)["ok"]
+    main = root / "books/personal/main.beancount"
+    try:
+        fava = render.FavaProcess([main], tmp_path / "fava.log")
+    except render.FavaUnavailable:
+        pytest.skip("fava is not installed here")
+    try:
+        base = f"{fava.base}/{fava.slugs({'personal': main})['personal']}"
+        page = f"{base}/extension/FavaDashboards/?dashboard=transactions"
+        got = pages.run(ADDRESS, base, href=f"{page}&show=split&category=Expenses%3AGroceries")
+    finally:
+        fava.stop()
+    assert got["bookmark"] == 1 and got["all"] == 100 and got["waiting"] == 5  # 100: the first part of a long list.
+    assert got["address"][:2] == ["?dashboard=transactions", "?dashboard=transactions&show=waiting"]
+    # The router of fava-dashboards reads a value as JSON: with no quotes, 1.50 would come back as 1.5.
+    assert got["address"][2] == "?dashboard=transactions&show=waiting&q=%221.50%22"
+    assert got["steps"] == 3 and got["back"] == [True, "?dashboard=transactions"]

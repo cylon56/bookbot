@@ -6,12 +6,17 @@ import datetime as dt
 import http.server
 import itertools
 import json
+import platform as computer
+import sys
 import threading
+import time
+import urllib.parse
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+import bookbot
 from bookbot.connectors import ConnectorError, FetchContext, Snapshot, check_options, load_connector
 from bookbot.connectors import secrets as secret_refs
 from bookbot.connectors.simplefin import (
@@ -23,6 +28,7 @@ from bookbot.connectors.simplefin import (
     Options,
     SimpleFIN,
     SimpleFINError,
+    blocked,
     check_url,
     claim,
     decode_setup_token,
@@ -441,3 +447,357 @@ def test_a_setup_token_and_an_access_url_are_masked():
         out = redact(text)
         assert token not in out and "pw-71ab0c3d5e" not in out and "***" in out
     assert redact("aHR0cHM6") == "aHR0cHM6"  # Too short to be a URL.
+
+
+# A web firewall in front of the server, and what a request says about the person.
+
+
+class _Echo(http.server.BaseHTTPRequestHandler):
+    """Answers with `answer`, and keeps the headers that really came."""
+
+    answer = (200, b"{}")
+    seen: list[dict[str, str]] = []
+
+    def _reply(self):
+        _Echo.seen.append(dict(self.headers.items()))
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        status, body = _Echo.answer
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = _reply  # noqa: N815
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def local(monkeypatch):
+    """A local server. `claim` and `fetch` reach it by the real urllib_http, although they ask for https."""
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Echo)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _Echo.seen, _Echo.answer = [], (200, b"{}")
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def http_function(req: HttpRequest) -> HttpResponse:
+        parts = urllib.parse.urlsplit(req.url)
+        return urllib_http(HttpRequest(req.method, f"{base}{parts.path}", req.headers, req.body, 5))
+
+    yield http_function
+    server.shutdown()
+    server.server_close()
+
+
+def test_each_request_names_the_program_and_nothing_about_the_person(local):
+    for req in (HttpRequest("GET", "https://x/a"), HttpRequest("POST", "https://x/a", {}, b""),
+                HttpRequest("GET", "https://x/a", {"User-agent": "someone", "Accept": "application/json"})):
+        local(req)
+    assert [h["User-Agent"] for h in _Echo.seen] == [f"bookbot/{bookbot.__version__}"] * 3
+    assert not any(k.lower() in ("from", "referer", "x-forwarded-for", "cookie") for h in _Echo.seen for k in h)
+    host = computer.node().lower()
+    assert not any(v and v in " ".join(h.values()).lower() for h in _Echo.seen for v in (
+        host if len(host) > 3 else "", f"python-urllib/{sys.version_info[0]}"))
+
+
+SECRET = "TOKEN-5d1c7a"
+CLAIM = token_for(f"https://bridge.example.org/simplefin/claim/{SECRET}")
+
+
+@pytest.mark.parametrize("body", [b"error code: 1010", b"Error code: 1020\n", b"<!DOCTYPE html><html><body>Blocked",
+                                  b"\n<html lang='en'><head><title>Attention Required!</title>",
+                                  b"<!-- x --><HTML>denied</HTML>"])
+def test_a_claim_that_a_web_firewall_blocks_says_to_keep_the_token(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "blocked this program" in text and "probably still good" in text and "do not make another" in text
+    assert "claimed before" not in text and SECRET not in text and CLAIM not in text and "Blocked" not in text
+
+
+@pytest.mark.parametrize("body", [b"Forbidden", b"", b'{"error": "claimed"}', b"error code: 10", b"error code: 10101",
+                                  b"error code: 2010"])
+def test_another_403_keeps_the_warning_about_the_token(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError, match="claimed before.*someone else may have"):
+        claim(CLAIM, HOSTS, http=local)
+
+
+def test_a_fetch_that_a_web_firewall_blocks_does_not_ask_for_a_new_token(tmp_path):
+    for body, says in ((b"error code: 1010", "do not make a new setup token"), (b"Forbidden", "simplefin.claim")):
+        http = FakeHttp(HttpResponse(403, body))
+        snap = SimpleFIN(http=http).fetch(ctx(tmp_path / says[:4]))
+        (alert,) = SimpleFIN().normalize(snap, opts()).alerts
+        assert says in alert and "1010" not in alert and "1010" not in snap.to_json()
+
+
+@pytest.mark.parametrize("status", [400, 404, 429, 500, 503])
+def test_no_message_of_a_failed_claim_has_the_token_or_the_body(local, status):
+    _Echo.answer = (status, f"no {SECRET}\nline two\n".encode() * 50)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    assert str(e.value) == f"the claim failed (HTTP {status})"
+
+
+@pytest.mark.parametrize("path", [f"/claim/{SECRET} x", f"/claim/{SECRET}\x01", f"/claim/{SECRET}\u00e9"])
+def test_a_url_that_python_refuses_gives_no_part_of_it(path):
+    """The text of http.client.InvalidURL holds the whole path."""
+    with pytest.raises(SimpleFINError) as e:
+        urllib_http(HttpRequest("GET", f"http://127.0.0.1:9{path}", {}, None, 1))
+    assert SECRET not in str(e.value) and e.value.__cause__ is None and "127.0.0.1 failed" in str(e.value)
+
+
+@pytest.mark.parametrize("body", [
+    b"<head><title>Denied</title></head><body>Blocked</body>", b"\xef\xbb\xbf\r\n<BODY class='x'>Blocked</BODY>",
+    b"<!-- a --><!-- b -->\n<title>403 Forbidden</title><center>nginx", b"<?xml version='1.0'?><head/><h1>Blocked</h1>",
+    b"<h1>Access denied</h1>"])
+def test_a_page_with_no_html_element_is_a_page_of_a_firewall_too(local, body):
+    """HTML lets a page leave out <html>, <head> and <body>."""
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Blocked", "Denied", "nginx"))
+
+
+@pytest.mark.parametrize("body", [
+    b'{"error": "no <body> given"}', b"the token is in the <head> of the letter", b"<error>claimed</error>",
+    b"<header>x</header>", b"<!-- " * 5000, b"<!-- x -->" * 5000 + b"claimed"])
+def test_an_answer_with_a_tag_in_it_is_not_a_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError, match="claimed before"):
+        claim(CLAIM, HOSTS, http=local)
+
+
+@pytest.mark.parametrize("body", [
+    b"<main><h1>403 Forbidden</h1><p>Blocked</p></main>", b"<section><p>Blocked</section>", b"<p>Blocked",
+    b"<header><h1>Blocked</h1></header>", b"<!-- x --><noscript>Blocked</noscript>",
+    b"Denied by the proxy\n<html>Blocked</html>", b"Denied <html lang='en'><head><title>x</title></head>",
+    b'{"error": "error code: 1010"}'])
+def test_a_page_that_starts_with_any_part_of_html_is_a_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Blocked", "Denied"))
+
+
+@pytest.mark.parametrize("body", [
+    b'{"error": "expected <html>"}', b'\xef\xbb\xbf \n{"error":\n"<html><head></head><body><h1>x</h1></body></html>"}',
+    b'["<!DOCTYPE html>"]', b'"<html><body>"', b"expected <html>", b"<errors><error>claimed</error></errors>"])
+def test_json_or_text_that_names_a_tag_is_an_answer_of_the_server(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError, match="claimed before") as e:
+        claim(CLAIM, HOSTS, http=local)
+    assert SECRET not in str(e.value) and "<" not in str(e.value)
+
+
+@pytest.mark.parametrize("body", [b"<html" * 200000 + b"x", b"[" + b"<html " * 200000, b"x " + b"<header " * 200000])
+def test_a_long_answer_of_half_tags_is_no_page_and_takes_no_time(body):
+    assert blocked(body) is False
+
+
+@pytest.mark.parametrize("body", [
+    b"[proxy] Access denied\n<!DOCTYPE html><html><head><title>403</title></head><body>Blocked</body></html>",
+    b"[proxy] Access denied <html><head><title>403</title></head><body>Blocked</body></html>",
+    b"{proxy} Access denied\n<!DOCTYPE html>\n<html><body>Blocked</body></html>",
+    b"<header><p>Access denied</p></header><main><p>Please try again</p></main>",
+    b"<header>Access denied<main>Please try again", b"<address>Blocked</address><p>Denied",
+    b"<blockquote>Blocked</blockquote>"])
+def test_a_page_behind_a_line_of_a_proxy_or_with_a_header_is_a_page(local, body):
+    """A bracket does not make a text JSON."""
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Blocked", "Denied", "denied", "proxy"))
+
+
+@pytest.mark.parametrize("body", [
+    b'[{"error": "claimed"}, "<html><body><p>x</p></body></html>"]', b"[proxy] the token was claimed", b"[" * 60000,
+    b'{"error": "<!DOCTYPE html><html><body>' + b"x" * 70000 + b'"}', b'{"error": "a <html><body> page",}', b"null",
+    b"<error><message>claimed</message></error>"])
+def test_json_and_text_with_a_bracket_are_an_answer_of_the_server(body):
+    assert blocked(body) is False
+
+
+XML = b'<?xml version="1.0" encoding="UTF-8"?>\n'
+
+
+@pytest.mark.parametrize("body", [
+    XML + b"<error><p>Token already claimed</p></error>", b"<error><p>Token already claimed</p></error>",
+    XML + b"<error><section>Token already claimed</section></error>",
+    b"<error>\n<section><p>Token already claimed</p></section>\n</error>", XML + b"<p>Token already claimed</p>",
+    XML + b"<!-- x --><errors><error><div><p>Token already claimed</p></div></error></errors>",
+    b"<!DOCTYPE error>\n<error>\n<main><h1>Token already claimed</h1></main></error>",
+    b"[proxy] refused\n<error>\n<div><p>Token already claimed</p></div>\n</error>",
+    b"<e:error xmlns:e='x'><body><p>Token already claimed</p></body></e:error>"])
+def test_xml_is_an_answer_of_the_server_whatever_its_elements_are_called(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "claimed before" in text and "revoke it" in text and "probably still good" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "already claimed", "<"))
+
+
+PAGE = b"<main><h1>403 Forbidden</h1><p>Blocked</p></main>"
+
+
+@pytest.mark.parametrize("body", [
+    b"[proxy] Access denied\n" + PAGE, b"[proxy] Access denied " + PAGE, b"{proxy} Access denied\r\n  " + PAGE,
+    b"403 Forbidden\n<head><title>403</title></head>\n<body>Blocked</body>", b"Denied\n<center><b>Blocked</b></center>",
+    b"403 Forbidden\n<title>Blocked</title>", b"Denied\n<h1>Blocked</h1>\n<p>Blocked",
+    b"Denied\n<div class='x'><p>Blocked</p></div>", b"Denied\n<header><p>x</p></header><main>Blocked</main>",
+    b"Denied\n<body>" + b"x" * 70000, XML + b"<!DOCTYPE html><html><body>Blocked</body></html>",
+    XML + b'<html xmlns="http://www.w3.org/1999/xhtml"><body>Blocked</body></html>',
+    b"<proxy01> says no\n<!DOCTYPE html><html><body>Blocked</body></html>", b"error code: 1010\n<error>x</error>"])
+def test_a_page_with_no_html_element_behind_a_line_of_a_proxy_is_a_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text and "revoke" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Blocked", "Denied", "denied", "proxy"))
+
+
+@pytest.mark.parametrize("body", [
+    b"the token was claimed; write it in the <main> part of the form", b"Forbidden\nsee the <head> and the <body>",
+    b"Token already claimed\n<b>Make a new one</b>", b'{"error": "a <main><h1>x</h1></main> page",}',
+    b'{"error": "[proxy] denied\\n<main><h1>x</h1></main>"}', b"Token already claimed </main>",
+    b"x\n" + b"<div " * 200000, b"x\n" + b"<div>" * 200000 + b"y", b"x" + b"</p>" * 200000])
+def test_a_refusal_that_names_a_tag_is_no_page_and_takes_no_time(body):
+    assert blocked(body) is False
+
+
+EXAMPLE = b"<main><p>Success</p></main>"
+
+
+@pytest.mark.parametrize("body", [
+    b"Token already claimed: expected '" + EXAMPLE + b"' in your application.",
+    b"Token already claimed: expected '<div><p>Success</p></div>' in your application.",
+    b'Token already claimed: expected "' + EXAMPLE + b'".', b"Token already claimed: expected " + EXAMPLE + b" here",
+    b"Token already claimed. The answer was\n" + EXAMPLE + b"\nin your application",
+    b"403 Forbidden\nToken already claimed: expected '" + EXAMPLE + b"'",
+    b"403 Forbidden: expected '" + EXAMPLE + b"' in your application",
+    b"Refused: expected '<html><body>Success</body></html>' in your application",
+    b"Refused: expected `<h2>Success</h2><p>x</p>` in your application",
+    "Refused: expected “<main><p>x</p></main>” in it".encode(), b"Put <div><p>the token</p></div> in your application",
+    b"Token already claimed: expected '" + EXAMPLE + b"' " + b"x" * 70000])
+def test_an_example_of_html_in_a_refusal_is_no_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "claimed before" in text and "revoke it" in text and "probably still good" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Success", "<"))
+
+
+@pytest.mark.parametrize("size", [100, 65535, 65536, 70000])
+@pytest.mark.parametrize("start", [
+    b"<proxy01> says no\n<!DOCTYPE html><html><body>Blocked", b"<proxy01> says no\n<html><body>Blocked",
+    b"<proxy01> says no</proxy01>\n<!DOCTYPE html><html><body>Blocked", b"403 Forbidden\n<div class='x'>Blocked"])
+def test_the_length_of_a_page_does_not_change_what_it_is(start, size):
+    end = b"</div>" if b"<div" in start else b"</body></html>"
+    body = start + b"x" * (size - len(start) - len(end)) + end
+    assert len(body) == size and blocked(body) is True
+
+
+@pytest.mark.parametrize("size", [100, 65535, 65536, 70000])
+@pytest.mark.parametrize("start, end", [
+    (b"<error>claimed ", b"</error>"), (b"<error><![CDATA[\n<!DOCTYPE html><html>", b"</html>]]></error>"),
+    (b"<error>\n<html><body>", b"</body></html></error>"), (b'{"error": "\\n<!DOCTYPE html><html>', b'"}'),
+    (XML + b"<error><p>", b"</p></error>")])
+def test_the_length_of_an_answer_does_not_make_it_a_page(start, end, size):
+    body = start + b"x" * (size - len(start) - len(end)) + end
+    assert len(body) == size and blocked(body) is False
+
+
+SIBLINGS = b"<h2>Forbidden</h2><p>Access denied</p>"
+
+
+@pytest.mark.parametrize("body", [
+    SIBLINGS, b"403 Forbidden\n" + SIBLINGS, b"403 Forbidden\n<div class=\"blocked\">Access denied</div>",
+    b"HTTP/1.1 403 Forbidden\r\nServer: x\r\n\r\n" + SIBLINGS, b"403 Forbidden " + SIBLINGS,
+    b"Forbidden\r\n<p>Denied</p>",
+    b"Error 403: Forbidden\n\n<h3>Blocked</h3>\n<ul><li>x</li></ul>", b"403 Forbidden\n<p>Blocked",
+    b"403 Forbidden\nYour request was blocked.\n" + SIBLINGS, b"[proxy] Access denied " + SIBLINGS,
+    b"403 Forbidden\n<span>Blocked</span>", b"403 Forbidden\n" + XML + b"<!DOCTYPE html><html><body>x</body></html>",
+    b"[proxy] Access denied " + PAGE + b"\nRequest 123"])
+def test_the_parts_of_a_page_after_a_status_line_are_a_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text and "revoke" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "Blocked", "Denied", "denied", "proxy"))
+
+
+@pytest.mark.parametrize("body", [
+    b"403 Forbidden", b"403 Forbidden\nToken already claimed", b"403 Forbidden\n<main> is the part for the token",
+    b"403 Forbidden\nsee the <h2> and the <p>", b"403 Forbidden\n<error><p>claimed</p></error>",
+    b"403 Forbidden\n" + XML + b"<error><p>x</p></error>", b"403 Forbidden\n" + XML + b"<p>claimed</p>",
+    b'403 Forbidden\n{"error": "' + SIBLINGS + b'"}', b"403 Forbidden\n<header>x</header>",
+    b"Denied\n" + XML + b"<p>claimed</p>"])
+def test_a_status_line_does_not_make_an_answer_of_the_server_a_page(body):
+    assert blocked(body) is False
+
+
+DOCUMENT = (b"<!DOCTYPE html>\n<html><head><title>403 Forbidden</title></head><body><h1>Access Denied</h1></body>"
+            b"</html>")
+
+
+@pytest.mark.parametrize("body", [
+    b"[firewall] Blocked: compromised IP reputation\n" + DOCUMENT, b"403 Forbidden (compromised host)\n" + DOCUMENT,
+    b"403 Forbidden (compromised host) " + DOCUMENT, b"403 Forbidden\nReason: compromised host\n\n" + DOCUMENT,
+    b"HTTP/1.1 403 Forbidden\r\nX-Reason: compromised host\r\n\r\n" + DOCUMENT,
+    b"[proxy] Denied: this address was already used by a bot\n" + DOCUMENT + b"\n<!-- a comment -->\n",
+    b"403 Forbidden (compromised host)\n<!DOCTYPE html><html><body>Blocked",
+    b"403 Forbidden (compromised host)\n<html><body>" + b"x" * 70000 + b"</body></html>"])
+def test_a_document_after_a_line_of_a_firewall_is_a_page_whatever_the_line_says(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "do not make another" in text and "claimed before" not in text and "revoke" not in text
+    assert not any(x in text for x in (SECRET, CLAIM, "compromised", "Denied"))
+
+
+@pytest.mark.parametrize("body", [
+    b"Token already claimed. The answer was\n" + DOCUMENT + b"\nin your application",
+    b"403 Forbidden\nToken compromised\n" + DOCUMENT, b"403 Forbidden\nAlready claimed. Example:\n" + DOCUMENT,
+    b"403 Forbidden (compromised): expected '" + DOCUMENT + b"' in your application",
+    b"403 Forbidden\nIt was compromised. Send\n" + DOCUMENT + b"\nin your application",
+    b"Forbidden: already claimed\n" + DOCUMENT, b"It was redeemed\n" + DOCUMENT,
+    b'{"error": "blocked: compromised host ' + DOCUMENT + b'",}'])
+def test_a_document_in_a_text_about_the_token_is_no_page(local, body):
+    _Echo.answer = (403, body)
+    with pytest.raises(SimpleFINError) as e:
+        claim(CLAIM, HOSTS, http=local)
+    text = str(e.value)
+    assert "claimed before" in text and "revoke it" in text and "probably still good" not in text
+
+
+@pytest.mark.parametrize("start", [b"403", b"HTTP", b"error", b"status code", b"403 forbidden", b"access", b"request",
+                                   b"403\n" * 4 + b"403", b"HTTP/1.1 403\n", b"403 (compromised host)\n"])
+@pytest.mark.parametrize("part", [b" ", b"\t", b"-", b":", b"()", b"403\n", b"\n", b"error  ", b"a:"])
+def test_a_status_line_of_any_length_takes_no_time(start, part):
+    """The time goes up with the length of the answer, not with its square (that is 40 seconds for one of these)."""
+    body = start + (part * 65530)[:65530 - len(start)] + b"x"
+    began = time.perf_counter()
+    blocked(body)
+    assert time.perf_counter() - began < 1
+
+
+@pytest.mark.parametrize("part", [b"<?xml ", b"<?", b"'<div>", b"the <div>", b"403 ", b"\n", b"claimed ", b"<!doctype ",
+                                  b"<proxy> ", b"access denied ", b"</x ", b"a:\n", b"error "])
+def test_a_long_answer_of_any_one_part_takes_no_time(part):
+    for start in (b"", b"403 Forbidden\n", b"HTTP/1.1 403\n", b"x "):
+        began = time.perf_counter()
+        blocked(start + part * 100000)
+        assert time.perf_counter() - began < 5

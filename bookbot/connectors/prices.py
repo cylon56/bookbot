@@ -18,7 +18,8 @@ has splits and a quote currency to get right. Use a price plugin or a `run:` ste
 
 Safety and accounting:
 - Only https, and only the host api.frankfurter.dev. A redirect to another host, or to http, is refused. A request
-  waits at most 20 seconds, and an answer over 2 MiB is refused.
+  waits at most 20 seconds, and an answer over 2 MiB is refused. It says `User-Agent: bookbot/<version>`, and nothing
+  about the person or the computer.
 - The options are checked: each currency is 3 capital letters (all of it: "USD\\n" is refused), so nothing of the
   options can change the URL or a path.
 - A rate must be a finite number above 0; anything else is left out, with an alert.
@@ -46,6 +47,7 @@ import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
+from http.client import HTTPException
 from pathlib import Path
 from typing import TypeAlias
 
@@ -57,7 +59,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from bookbot.config import Book, load_books
 from bookbot.connectors import Batch, ConnectorError, FetchContext, Snapshot, amount_of, clean_text
 from bookbot.connectors.post import Index, Result, _closed, _guard, book_loads, check_path, index_book
-from bookbot.connectors.simplefin import Http, HttpRequest, HttpResponse, current_http, urllib_http
+from bookbot.connectors.simplefin import (
+    Http,
+    HttpRequest,
+    HttpResponse,
+    current_http,
+    urllib_http,
+    with_user_agent,
+)
 from bookbot.periods.closed import last_closed_year
 from bookbot.periods.month_close import closed_months
 
@@ -189,15 +198,15 @@ def prices_http(req: HttpRequest) -> HttpResponse:
     check_url(req.url)
     host = urllib.parse.urlsplit(req.url).hostname or "?"
     opener = urllib.request.build_opener(_AllowlistRedirect())
-    r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=req.headers)
     try:
+        r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=with_user_agent(req.headers))
         with opener.open(r, timeout=min(req.timeout, TIMEOUT)) as resp:
             body = resp.read(MAX_BODY + 1)
             return HttpResponse(resp.status, body)
     except urllib.error.HTTPError as e:
         e.close()
         return HttpResponse(e.code, b"")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, HTTPException, OSError, ValueError) as e:
         raise PricesError(f"the request to {host} failed: {type(e).__name__}") from None
 
 

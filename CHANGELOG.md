@@ -3,6 +3,164 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.7.0 (2026-12-29)
+
+0.7.0 lets a household do its everyday bookkeeping in the browser: see where the money went, open any transaction,
+sort, rename or split it, and take the change back, while Fava itself stays read-only and no dependency is new. The
+lock digests, the month digests of the snapshot, the import-ids, the `REFRESH RESULT:` line and the run log text did
+NOT change: a file that 0.6.1 imported adds no line.
+
+### Changes that a repo must act on
+
+- **The starter pages are other ones now.** Overview, Money flow, Transactions, To sort, Accounts, More charts, Data &
+  Connections, Settings. To sort was Review, and Accounts was Cash and cards. Net worth, Spending and Income and
+  expenses are parts of More charts. The old addresses lead to the new places. `bookbot fava --household` (or
+  `bookbot open`) replaces a `dashboards.tsx` of 0.5.0, 0.6.0 or 0.6.1 that nobody edited, in one commit, with your
+  custom pages. It leaves a file that you edited: docs/dashboards.md says how to refresh it.
+- **A new custom page may not be called "Money flow", "Transactions", "To sort", "Accounts", "More charts", "Data &
+  Connections" or "Settings".** One that you have already still works, with " (custom)" after its name.
+- **A book of an older bookbot lacks the first page and the sidebar links of Fava.** `bookbot doctor` gives the lines
+  to add to the main file of a household book.
+- **`bookbot fava --read-only` serves another program in front of Fava.** It answers GET only, and not for the editor,
+  the import page, the importers or the text of the source files.
+- **`plan` and `cash` are namespaces of bookbot now.** A plugin of either name does not load.
+- **New confirm words, `APPLY`, `CASH` and `CONNECT`, for the new write tools `plan_apply`, `cash_add` and
+  `simplefin_connect`.** A host whose MCP server keeps a hand-written `TOOL_KINDS` table adds them as `confirm`. On the
+  command line these three need `--confirm` and their word too, together with `--no-dry-run`.
+- **`bookbot shortcut` writes one launcher, "My Books", which runs `bookbot open`.** `--claude` adds the one for Claude
+  Code. `--replace` also removes the older launchers of bookbot, and no other file.
+- **Render your schedule again** (`schedule.render`) when you use the morning check of the pages: its commands say
+  `--scheduled` now, so a scheduled refresh does nothing on a day that had its morning check.
+
+### The pages in the browser
+
+- `bookbot open` opens your books in the browser, and starts them in the background when they do not run.
+  `bookbot fava --household` is the same server in a terminal, and `--strict-port` makes a port that is taken an error.
+- **Overview** says what came in, what went out, what is left and what waits. **Money flow** shows a month or a year
+  as one picture, and as a list with the same numbers to the cent. **Transactions** has a search and filters that a
+  bookmark keeps. A press on a card, a bar or a row opens the transactions behind it.
+- The dialog of a transaction shows what the bank wrote, and changes the name, the category or the parts of a split
+  bill. It suggests the category that you gave the store before, and says why. It can make a rule for the store, for
+  any card or for one. A preview in plain sentences comes before each save, and Undo after it.
+- **To sort** has every line that waits, by store, the largest group first. A whole store or one line gets a category, a
+  split, "Payment to my card" or "Between my own accounts", or waits on. "Accept these suggestions" fills in the stores
+  that bookbot knows well. You look all of it over and save up to 200 lines in one commit, and one Undo takes it back.
+  A line that somebody sorted in the meantime is never written over, and your other choices stay.
+- **+ Add cash**, on every page, books cash that you spent. It shows an entry that looks the same, and says when the
+  money of a withdrawal would count twice. A withdrawal at the bank asks one question: in my wallet, spent on one thing,
+  or I don't remember.
+- **Accounts** has your bank accounts, cash and cards with your names and in your order. "Fix" sets the wallet to the
+  cash that you counted. A net worth shows only when each account with an entry has a starting balance, here and on More
+  charts. Until then the pages ask for the starting balances, and work them out from what your bank shows today and
+  what is in your wallet.
+- Each page begins with a strip: when your banks were checked, and your last change with Undo or "Put it back". For a
+  change that was not made on the pages, such as an import, it first shows what goes back.
+- **Data & Connections** has each bank and file that feeds your books: the last good check, the newest line, missing
+  months, the checks of today that are used, and each problem with the one thing to do. "Check now" shows what would
+  come in, and "Confirm" adds it. SimpleFIN is asked one time for both. When one bank fails, the others still come in.
+- **Connect a bank with SimpleFIN in the browser**: the token, the accounts, their names and their starting balances, in
+  one save. The token is needed once, also when a later step fails.
+- **Add a bank file** (CSV, OFX, QFX, QBO, QIF) by dropping it on the page. For a new bank or card, say what kind of
+  account it is: bookbot shows all of it first, and then saves the account, its name and the bank in one commit, or
+  nothing. A PDF and an Excel file are refused, with what to download in their place.
+- **Automatic checks**, off by default: once a day in the morning, or when the computer wakes. They only add new lines
+  and sort them with your rules, never change a line that is there, and never try again after a failure.
+- **Settings**: names, groups and order, recent changes with Undo, "Is everything OK?", and whether there is a new
+  version of bookbot.
+- `dashboard-prefs.yaml` holds the names, groups and colors of the pages, the first page, and whether taxes count as
+  spending: one setting for every page, and each total says which way it counts. `init --household` writes one.
+- The simple view hides the accounting menu of Fava. "Show accounting menu (experts)" on Overview brings it back.
+- Text has at least 15px, what you press at least 44px, and the colors meet WCAG 2.2 AA in the light and the dark
+  mode. All of it works with the keyboard alone, and on a phone and at 200% zoom nothing scrolls sideways but a wide
+  table or chart in its own box. A real browser checks this for each page and each dialog (see "For contributors").
+- On a phone each row of a table is a name with its details below it and the amount beside it, the names of a chart go
+  on as many lines as they need, and Money flow shows where the money went in a picture that fits. The buttons of a
+  dialog stay at its foot, however long the form is.
+- When a save fails, **Save** can be pressed again: the dialog keeps what you chose.
+- `http://127.0.0.1:5077/_bookbot/help` opens also when the pages, the settings or the books are broken. It undoes the
+  last change and puts the standard pages back.
+
+### Commands and tools
+
+- `plan.apply` (MCP `plan_apply`, word APPLY) makes many changes in one write and one commit: new categories, edits,
+  splits, cash and rules. All of them or none. It has no `commit`: a real run always commits. Each edit says in `was`
+  the date and the amount that you saw. At most 200 rows, and 15 on MCP. An edit can say what became of the cash of a
+  withdrawal (`settle`), and that the line still waited when you saw it (`waiting`): then a line that somebody sorted
+  since is refused. `categories` can also open a transfer account (`Assets:Transfers:...`).
+- `tx.add` takes a starting balance of 0: one bank, card or cash account against an Equity account.
+- `cash.add` (MCP `cash_add`, word CASH) books cash that you spent, says what became of a withdrawal, and sets the
+  wallet to the cash that you counted. It warns when the same money would count twice.
+- `review.list` and `tx.find` give the `import_id` and what the bank wrote (`bank_payee`), and `review.list` has pages
+  (`offset`). `review.decide` and `tx.edit` take an `import_id`, and `was`. A new name keeps the text of the bank, and
+  a rule from a line that you renamed matches that text.
+- `rules.add` takes `accounts`, so a store can have one rule for each card. `changes.undo` takes `expect`, the commit
+  that you mean, and an undo of an undo is called "Put it back".
+- `simplefin.connect` (MCP `simplefin_connect`, word CONNECT) puts the accounts of a SimpleFIN connection in the books,
+  from the last saved answer. The mappings name an account of the bank by a digest of its id.
+- `bookbot update` installs a newer release beside this one, checks your books with it, switches, and goes back when it
+  does not open them. A dry run by default, and only a release of the public repository.
+- `bookbot shortcut --sign-in` opens your books in the background when you sign in to Windows or macOS, with no window.
+  `schedule.render --format windows` (or `macos`) prints the definition.
+- `scripts/windows/setup-bookbot.cmd` prepares a new Windows computer: Git, uv, bookbot and the demo.
+- `--json-file PATH` and `--json -` give the input of an operation, as UTF-8. On a terminal, an operation without
+  `--json` prints plain sentences.
+
+### Windows
+
+- **Native Windows stays provisional.** CI on Windows runs the household commands, the server of the pages over HTTP,
+  the task at sign-in, and an update and the way back. Nobody has signed any of it off on a physical Windows PC yet.
+- `scripts/windows/setup-bookbot.cmd` does not run in CI.
+- No page installs an update in this release, on any system: that waits for the check on a physical Windows PC. The
+  page Settings says when a new version is ready and shows the steps, and `bookbot update` installs it.
+
+### Fixed
+
+- SimpleFIN: a request names bookbot (`User-Agent`), so fewer sites block it. When a site blocks it, the message says
+  so, and that the token is probably still good. Before, every refusal read as a stolen token.
+- The number of waiting lines was never more than 50. `mapping.set` refused a valid list of accounts to ignore when it
+  was not sorted.
+- Two saved answers of SimpleFIN of the same second were read in the wrong order.
+- With no Git, bookbot says that Git is missing, and how to get it, not that the folder is no git repo. On Windows it
+  also finds Git where its installer puts it, and a background run opens no console window.
+- A household server that was killed in the middle of a save (a power cut) left a changed file with no commit, and then
+  every later save was refused. The next start takes that file back, as it did for a refresh already.
+- A stop at the moment when bookbot gives a file back to an editor that saved it too could lose the text of the editor.
+- After a power cut in the middle of "Add a bank file", the copy of the file stayed in `inbox/` until the second start.
+- A status file of the refresh that cannot be read made the page Data & Connections and the strip fail.
+
+### Security
+
+- The journal and the account pages of Fava write names and notes as they are. So a store whose name is HTML could run
+  a script on the page, and on the household server that script could press Save. The household and the read-only server
+  escape each text there now, and a page of Fava runs only the script files of the server. Plain `bookbot fava` shows
+  Fava as it is: use `bookbot open`, or `bookbot fava --read-only`, for books with lines of a bank.
+- The household pages: only 127.0.0.1, the exact address, a session of this server, a value that another site cannot
+  read, a fixed list of actions, and a save of exactly what the preview showed. No page reaches a lock, a snapshot, a
+  task, a plugin or `books.yaml`. SECURITY.md says what this protects, and what it does not.
+- The setup token and the access of SimpleFIN are in no file of the books, no log, no commit and no answer of the pages.
+  No text of a bank becomes a key, a path or an option. An update from the browser is closed: the page shows the steps.
+- No name of a store, a category, an account or a bank is ever markup or a style in the pages. The server reads
+  `sources.yaml`, the rules, the mappings and `custom-dashboards.yaml` with no YAML anchors and aliases: a small file
+  cannot stand for a very large one. With a file that has them, the pages add no rule, refresh no bank that uses the
+  file, and show no custom page. A new bank file also looks at the standard rules file when `books.yaml` names one that
+  it cannot use.
+- A book does not start a SimpleFIN connection with the access that another book of the repo uses.
+
+### For contributors
+
+- `uv run python scripts/browser_check.py` runs `tests/browser/` in a real Chromium, with axe: the jobs of a household
+  from the bookmark to the restart, each page and dialog on six books in two sizes, light and dark, at 100% and 200%
+  zoom, the amounts to the cent, attacks, and stops in the middle of a save. On a phone it looks that each amount of a
+  table and each name of a chart is whole, and in each dialog that its main button is in view. It gets its tools by
+  their hashes into an environment of its own (`scripts/browser-requirements.txt`): bookbot has no new dependency, and a
+  plain `pytest` neither runs nor skips these tests. `--screenshots-dir DIR` saves a picture of each page and dialog of
+  the demo. `--smoke` runs a few tests of each kind in a minute or two.
+- CI runs all of it on Linux and macOS and keeps the pictures. **CI does not run the browser suite on Windows.** The
+  job there has a limit of 30 minutes, and it uses them for the Windows parts: the pages over HTTP, the security, the
+  launcher, the update and the scheduler, in four processes, and then a real household from the setup to an update and
+  back. The pages themselves are the same files on each system. On a Windows computer, `scripts/browser_check.py` runs
+  by hand.
+
 ## 0.6.1 (2026-12-17)
 
 0.6.1 makes the household kit of 0.6.0 ready to show to a person who has never used a terminal. An import, a rule, an

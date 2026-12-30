@@ -177,3 +177,39 @@ def test_execute_is_a_dry_run_by_default_and_refuses_an_external_engine(repo):
     (repo / "sources.yaml").write_text("pipeline: {engine: external}\nsteps:\n  - {id: a, run: [x]}\n")
     with pytest.raises(ops.OpError, match="its own command"):
         ops.run("pipeline.execute", {"root": str(repo), "dry_run": False})
+
+
+def step_out(**report) -> dict:
+    step = Pipeline.model_validate({"steps": [{"id": "s", "run": ["x"]}], "sources": []}).steps[0]
+    return runner.step_report(step, 0, json.dumps(report), 1)
+
+
+@pytest.mark.parametrize("report, waits", [
+    ({"needs_decision": [{"id": 1}, {"id": 2}]}, 2),  # A step of the owner or of a plugin: its list counts.
+    ({}, 0),
+    ({"needs_decision": [{"id": 1}], "waiting_total": 73}, 73),
+    ({"needs_decision": [{"id": 1}, {"id": 2}], "waiting_total": 1}, 2),
+    ({"needs_decision": [{"id": 1}], "waiting_total": True}, 1),
+    ({"needs_decision": [{"id": 1}], "waiting_total": "many"}, 1),
+])
+def test_a_step_result_has_the_true_number_of_waiting_lines(report, waits):
+    out = step_out(new=3, **report)
+    assert out["waiting_total"] == waits and out["counts"] == {"new": 3}  # Not a count: it stays out of the run log.
+
+
+def test_the_report_of_a_run_adds_the_waiting_lines_of_its_steps(repo):
+    from bookbot.pipeline.ops import run_summary
+
+    code = "import json; print(json.dumps({'new': %d, 'waiting_total': %d, 'needs_decision': [{'id': 'a'}]}))"
+    p = Pipeline.model_validate({"pipeline": {"log": "log.beancount"}, "sources": [], "steps": [
+        {"id": "a", "run": [sys.executable, "-c", code % (73, 73)]},
+        {"id": "b", "run": [sys.executable, "-c", code % (2, 2)]}]})
+    report = runner.run(repo, p, runner.Options(now=NOW), say=lambda _: None)
+    assert report.ok and report.waiting_total == 75 and "75 waiting for a decision" in run_summary(report)
+    assert "waiting_total" not in (repo / "log.beancount").read_text(encoding="utf-8")
+    assert report.result_line == "REFRESH RESULT: OK. Not committed."
+
+
+def test_a_long_list_of_a_step_is_counted_in_full_and_cut_at_fifty():
+    out = step_out(suspect=73, needs_decision=[{"id": n} for n in range(73)])
+    assert out["waiting_total"] == 73 and len(out["needs_decision"]) == 50

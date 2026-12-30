@@ -179,3 +179,12 @@ def test_sources_and_inbox_are_namespaces_of_bookbot(tmp_path):
     state = plugins.current(repo, reload=True).states["repo"]
     assert any("namespace 'sources'" in w for w in state.warnings), state.warnings
     assert "sources.fine" not in ops._REGISTRY  # Only the catalog of that repo has it.
+
+
+def test_no_plugin_can_take_the_names_of_plan_and_cash():
+    from bookbot import plugins
+
+    assert {"plan", "cash"} <= plugins.RESERVED
+    text = (Path(__file__).resolve().parents[2] / "docs/plugins.md").read_text(encoding="utf-8")
+    listed = text.split("bookbot keeps for itself:")[1].split("### The manifest")[0]
+    assert set(" ".join(listed.replace("`", " ").replace(",", " ").split()).split()) >= plugins.RESERVED

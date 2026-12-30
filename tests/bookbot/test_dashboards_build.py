@@ -13,6 +13,7 @@ from typing import NoReturn
 import pytest
 
 from bookbot.dashboards import build, render
+from bookbot.starter import DASHBOARDS
 
 KIT = Path(__file__).resolve().parents[1] / "fixtures" / "bookbot_repo" / "kit"
 IMPORT_RE = re.compile(r"""^\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
@@ -107,6 +108,7 @@ def test_there_is_no_default_kit(tmp_path, capsys):
 
 def test_a_local_esbuild_replaces_npx(tmp_path, monkeypatch):
     """BOOKBOT_ESBUILD names a local program: no `npx --yes`, so nothing is downloaded at run time."""
+    monkeypatch.delenv(build.ESBUILD_ENV, raising=False)  # The one of this machine, when it has one.
     assert build.esbuild_command("/x/npx") == ["/x/npx", "--yes", build.ESBUILD]
     fake = tmp_path / "esbuild"
     fake.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in --outfile=*) echo "// LOCAL" > "${a#--outfile=}";; esac; done\n')
@@ -204,3 +206,148 @@ def test_the_render_check_names_query_rows_that_are_arrays(tmp_path, rows, array
     assert any(p["cls"] == "query rows are arrays" and "fava-dashboards 2.0.3" in p["snippet"]
                for p in problems) is arrays
     assert (problems == []) is not arrays
+
+
+ASKS = """import React from "react";
+const Panel = () => {
+  const [said, set] = React.useState("One moment");
+  React.useEffect(() => {
+    fetch("/_bookbot/prefs").then(async (a) => (a.ok ? (await a.json()).name : "nobody")).then(async (name) => {
+      const more = await fetch("/_bookbot/categories");
+      set(more.ok ? `${name} NaN` : name === "nobody" ? "fine" : "NaN NaN"); // The check looks at the last render.
+    });
+    return () => { globalThis.left = true; };
+  }, []);
+  return React.createElement("p", null, said);
+};
+const Again = () => {
+  const [n, set] = React.useState(0);
+  const seen = React.useRef([]);
+  React.useEffect(() => {
+    seen.current.push(`in ${n}`);
+    set(n < 2 ? n + 1 : seen.current.join() === "in 0,out 0,in 1,out 1,in 2" ? 3 : 4);
+    return () => seen.current.push(`out ${n}`);
+  }, [Math.min(n, 2)]);
+  return React.createElement("p", null, n === 4 ? "NaN" : "right");
+};
+export default { dashboards: [{ name: "T", panels: [{ title: "Asks", kind: "react", spec: Panel },
+  { title: "Again", kind: "react", spec: Again }] }] };
+"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("answers, faults", [(None, []), ({"prefs": {"name": "x"}, "categories": {"a": 1}}, ["NaN"])])
+def test_the_render_check_gives_the_answers_of_bookbot_and_waits_for_them(tmp_path, answers, faults):
+    """With no answers, nobody is at /_bookbot/ (plain Fava). A panel that asks two things is drawn with both."""
+    import json
+
+    npx = _npx_or_skip()
+    env = render.render_env(npx)
+    source, given = tmp_path / "dashboards.tsx", tmp_path / "answers.json"
+    source.write_text(ASKS, encoding="utf-8", newline="\n")
+    given.write_text(json.dumps(answers), encoding="utf-8", newline="\n")
+    bundled = render.bundle(npx, env, tmp_path, "asks", source)
+    script = tmp_path / "run.mjs"  # The harness with a Fava that gives the ledger data only.
+    script.write_text("globalThis.fetch = async () => new Response(JSON.stringify({ success: true, data: "
+                      "{ ledgerData: { ccy: 'USD' } } }));\n"
+                      f"process.argv = [process.argv[0], 'x', {str(bundled)!r}, 'http://127.0.0.1:1/x', 'default', '1'"
+                      + (f", {str(given)!r}" if answers else "") + "];\n"
+                      f"await import({(render.NODE_DIR / 'render_run.mjs').as_uri()!r});\n", encoding="utf-8",
+                      newline="\n")
+    done = subprocess.run([render.find_node(npx), str(script)], capture_output=True, text=True, timeout=60, env=env,
+                          check=False, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-2000:]
+    panels = {p["title"]: p for p in json.loads(done.stdout)["dashboards"][0]["panels"]}
+    assert [p["cls"] for p in panels["Asks"]["problems"]] == faults and panels["Again"]["problems"] == []
+
+
+# The stamp in the header
+
+
+def test_the_hash_leaves_out_the_header_the_line_ends_and_the_custom_pages():
+    body = f'{build.START}\nvar {build.VARIABLE} = "[]";\n{build.END}\nvar x = 1;\n'
+    said = build.body_hash(body)
+    assert build.body_hash(body.replace("\n", "\r\n")) == said
+    assert build.body_hash(body.replace('"[]"', '"[{\\\"id\\\":1}]"')) == said
+    assert build.body_hash(body.replace("x = 1", "x = 2")) != said and build.body_hash(body + " ") != said
+    for keyword in ("const", "let"):  # The value of the slot is no edit. The rest of its line is one.
+        assert build.body_hash(body.replace(f"var {build.VARIABLE}", f"{keyword} {build.VARIABLE}")) != said
+    text = f"// One.\n// Two, edited.\n// bookbot-dashboards 1.2.3 sha256:{said}\n{body}"
+    assert build.read_stamp(text) == ("1.2.3", said, body)
+    assert build.read_stamp(text.replace("\n", "\r\n"))[:2] == ("1.2.3", said)
+    for none in (body, "", "// One.\n" + body, "x\n" + text, text.replace("sha256:", "sha1:"), "// a\n" * 20 + text):
+        assert build.read_stamp(none) is None
+
+
+@pytest.mark.node
+def test_a_header_can_hold_the_stamp(outside_repo, tmp_path):
+    from bookbot import __version__
+
+    _npx_or_skip()
+    kit, pages = outside_repo
+    out = build.build(pages, tmp_path / "d.tsx", kit=kit, root=tmp_path, header="// {entry}\n{stamp}\n")
+    text = out.read_text(encoding="utf-8")
+    version, said, body = build.read_stamp(text)
+    assert text.startswith("// pages/index.tsx\n// bookbot-dashboards ") and version == __version__
+    assert said == build.body_hash(body) and body.startswith("// pages/index.tsx")
+
+
+def test_no_line_of_the_starter_bundle_is_longer_than_120():
+    """esbuild puts a long expression of a source on one line. So the sources keep them short: the owner of a book reads
+    and edits this file."""
+    lines = DASHBOARDS.read_text(encoding="utf-8").splitlines()
+    assert len(lines) > 1000
+    assert [(n, len(line)) for n, line in enumerate(lines, 1) if len(line) > 120] == []
+
+
+# The hooks and the chart of a react panel in the render check
+
+
+HOOKS = """import React, { useReducer, useId, useSyncExternalStore } from "react";
+import { EChartsPanel, defineConfig } from "fava-dashboards";
+const store = { value: 1, listeners: new Set() };
+const subscribe = (f) => { store.listeners.add(f); return () => store.listeners.delete(f); };
+const set = (v) => { store.value = v; store.listeners.forEach((f) => f()); };
+const fresh = () => ({});
+const Counter = () => {
+  const [n, add] = useReducer((s, a) => s + a, 1, (x) => x * 10);
+  const [id, other] = [useId(), React.useId()];
+  const shown = useSyncExternalStore(subscribe, () => store.value);
+  React.useEffect(() => { add(5); add(1); set(7); }, []);
+  const right = n === 16 && shown === 7 && id !== other && id.length > 2;
+  return React.createElement("p", null, right ? "right" : "NaN"); // The check looks at the last render.
+};
+const Chart = () => React.createElement(EChartsPanel, { spec: { series: [{ data: [1, SERIES] }] } });
+const Empty = () => React.createElement(EChartsPanel, {});
+const Loop = () => { useSyncExternalStore(subscribe, fresh); return null; };
+export default defineConfig({ dashboards: [{ name: "T", panels: [
+  { title: "Counter", kind: "react", spec: () => React.createElement(Counter) },
+  { title: "Chart", kind: "react", spec: Chart }, { title: "Empty", kind: "react", spec: Empty },
+  { title: "Loop", kind: "react", spec: Loop }] }] });
+"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("series, fault", [("2", ""), ("NaN", "NaN")])
+def test_the_render_check_knows_the_hooks_and_the_chart_of_a_react_panel(tmp_path, series, fault):
+    npx = _npx_or_skip()
+    env = render.render_env(npx)
+    source = tmp_path / "dashboards.tsx"
+    source.write_text(HOOKS.replace("SERIES", series), encoding="utf-8", newline="\n")
+    bundled = render.bundle(npx, env, tmp_path, "hooks", source)
+    script = tmp_path / "run.mjs"  # The harness with a Fava that gives the ledger data only.
+    script.write_text("globalThis.fetch = async () => new Response(JSON.stringify({ success: true, data: "
+                      "{ ledgerData: { ccy: 'USD' } } }));\n"
+                      f"process.argv = [process.argv[0], 'x', {str(bundled)!r}, 'http://127.0.0.1:1/x'];\n"
+                      f"await import({(render.NODE_DIR / 'render_run.mjs').as_uri()!r});\n", encoding="utf-8",
+                      newline="\n")
+    done = subprocess.run([render.find_node(npx), str(script)], capture_output=True, text=True, timeout=60, env=env,
+                          check=False, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-2000:]
+    import json
+
+    panels = {p["title"]: p for p in json.loads(done.stdout)["dashboards"][0]["panels"]}
+    assert panels["Counter"]["problems"] == []
+    assert [p["cls"] for p in panels["Chart"]["problems"]] == ([fault] if fault else [])
+    assert "EChartsPanel has no spec" in panels["Empty"]["problems"][0]["snippet"]
+    assert "getSnapshot should be cached" in panels["Loop"]["problems"][0]["snippet"]

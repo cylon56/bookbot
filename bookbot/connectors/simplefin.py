@@ -22,7 +22,11 @@ Safety:
   git) and hold no credential.
 - The server allows about 24 requests a day. A local budget (`max_requests_per_day`, default 6) stops a run before it
   asks for more. Over the limit, the server can turn the access off.
+- Each request says `User-Agent: bookbot/<version>` and nothing about the person or the computer. The default of
+  Python's urllib is refused by the web firewall of some sites, before the request reaches the SimpleFIN server.
 - `errlist` of the server is shown as alerts: the server asks each app to show it.
+- simplefin.connect writes no id of the server in a file of settings: the mapping of an account has a key that bookbot
+  makes of its id (account_key). `named` puts the id back when a snapshot with that id is there.
 """
 
 from __future__ import annotations
@@ -30,21 +34,26 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
+from http.client import HTTPException
 from pathlib import Path
 from typing import Literal, TypeAlias
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
 
+from bookbot import __version__
 from bookbot.connectors import (
     CURRENCY,
     AccountInfo,
@@ -69,6 +78,63 @@ WINDOW_DAYS = 14  # The days of a daily fetch when the step does not set window.
 # refuse one later. It was 90. Change it only when the Bridge changes it.
 MAX_RANGE_DAYS = 45
 DAY = 86400  # Seconds.
+USER_AGENT = f"bookbot/{__version__}"  # The program and its version. Never a name, a system or a computer.
+# The page of a web firewall that refused the request before the server saw it: the text of an access rule ("error code:
+# 1010"), or an HTML page. A SimpleFIN server answers a program with plain text or JSON.
+FIREWALL_CODE = re.compile(rb"error code: 10\d\d(?!\d)", re.I)
+# HTML lets a page leave out its <html> and its <head>: then it starts with one of these.
+HTML_START = re.compile(rb"<(?:!doctype\s+html|html|head|body|title|meta|link|base|style|script|noscript|center|div|"
+                        rb"main|section|article|nav|aside|footer|form|table|iframe|img|hr|br|p|pre|span|font|strong|"
+                        rb"ul|ol|dl|li|blockquote|fieldset|figure|hgroup|dialog|h[1-6])(?=[\s/>])", re.I)
+# The other elements that a page can start with. A root of another name, such as <error>, is XML: an answer of a server,
+# whatever is in it.
+HTML_OTHER = frozenset(b"a abbr address audio b big button canvas details em frameset header i input label marquee "
+                       b"nobr picture search select small svg textarea tt u video".split())
+FIRST_TAG = re.compile(rb"<([a-z_][a-z0-9_:.-]*)(?=[\s/>])", re.I)
+# One of these in it: a page.
+HTML_INSIDE = re.compile(rb"</?(?:html|body|main|section|article|nav|aside|footer|div|p|center|br|hr|h[1-6])"
+                         rb"(?=[\s/>])", re.I)
+XHTML_START = re.compile(rb"<(?:!doctype\s+html|html|head|body)(?=[\s/>])", re.I)  # The root of a page that is XML.
+# A page after a line of a proxy: its tag starts a line, or the parts of a page come after it.
+HTML_LINE = re.compile(rb"^[ \t]*<(?:!doctype\s+html|html)(?=[\s/>])", re.I | re.M)
+HTML_DOCTYPE = re.compile(rb"\s*<!", re.I)
+HTML_TAG = re.compile(rb"<html(?=[\s/>])", re.I)
+HTML_PART = re.compile(rb"<(?:head|body)(?=[\s/>])|</html\s*>", re.I)
+# Such a page with no <html>: one of these blocks, closed. It starts a line and is one that only a page has (PAGE_ONLY),
+# or another element is closed in it, or it is a plain block (PLAIN_BLOCK), at the start of a line or after a denial.
+PAGE_BLOCK = re.compile(rb"(^[ \t]*)?<(head|title|body|main|header|section|article|nav|aside|footer|div|center|table|"
+                        rb"form|noscript|h[1-6]|p|ul|ol|dl|pre|blockquote|fieldset|figure)(?=[\s/>])", re.I | re.M)
+PAGE_ONLY = frozenset({b"head", b"title", b"body", b"main", b"center", b"h1"})
+PLAIN_BLOCK = frozenset(b"div p h2 h3 h4 h5 h6 ul ol dl pre table form blockquote fieldset figure noscript".split())
+CLOSED = re.compile(rb"</([a-z_][a-z0-9_:.-]*)\s*>", re.I)
+XML_START = re.compile(rb"<\?.*?\?>|<!doctype(?!\s+html[\s>])[^>]*>", re.I | re.S)
+XML_MARK = re.compile(rb"<\?xml\s|<!doctype(?!\s+html[\s>])", re.I)
+CDATA = re.compile(rb"<!\[cdata\[", re.I)
+# The first lines of an answer that say only that it is a refusal: a status line (with the headers after it), or two
+# words. What comes after them is read as if they were not there. Two repeats that take the same characters never stand
+# next to each other: a long run of spaces would then take the square of its length.
+STATUS = re.compile(rb"\s*(?:https?/\d[^\r\n<]*(?:\r?\n[a-z][\w-]*:[^\r\n<]*)*(?=[\r\n])|"
+                    rb"(?:(?:http|error|status)(?:[ \t]+(?:error|status|code))*[ \t]*(?::[ \t]*)?)?403\b"
+                    rb"(?:[^\r\n<]*(?=[\r\n])|[ \t:.()!-]*(?:(?:forbidden|access[ \t]+denied)[ \t:.()!-]*)?(?=<))|"
+                    rb"(?:access[ \t]+denied|(?:request[ \t]+)?(?:forbidden|blocked))[ \t:.!-]*(?=[\r\n<]))\s*", re.I)
+# The words of a server that knows the token. After them, a tag is an example or a part of the text.
+CLAIMED = re.compile(rb"\b(?:claimed|redeemed|compromised|already\s+(?:been\s+)?(?:used|exchanged))\b", re.I)
+# The line of a firewall can have such a word too, about a computer: "Blocked: compromised IP reputation". A text about
+# the token is never such a line, and a word other than "compromised" counts only where a firewall is named.
+ABOUT_TOKEN = re.compile(rb"\b(?:tokens?|credentials?|access\s+url|claim\s+url|setup)\b", re.I)
+FIREWALL = re.compile(rb"\b(?:firewall|proxy|waf|gateway|cdn|bots?|reputation|threat)\b", re.I)
+HTML_DOCUMENT = re.compile(rb"<(?:!doctype\s+html|html)(?=[\s/>])", re.I)
+DENIED = re.compile(rb"\b(?:denied|forbidden|blocked|refused|rejected|not\s+allowed|firewall|proxy|403)\b", re.I)
+# The end of the text before a tag that is named or quoted in a sentence, not a part of a page.
+NAMED = re.compile(rb"(?:(?:\A|[\s:;,=(\[{\\])(?:[\"'`(]|\xe2\x80[\x98\x9c\x9e]|\xc2\xab|&quot;|&\#39;)+|"
+                   rb"\b(?:expected|expects|examples?|such\s+as|like|instead\s+of|e\.g\.|write|put|use|send|the|an?|"
+                   rb"your|missing|no)[ \t]*:?)[ \t]*\Z", re.I)
+LETTERS = re.compile(rb"[a-z]{2}", re.I)
+ANY_TAG = re.compile(rb"<[^<>]*>")
+MENTION = re.compile(rb"<[a-z][a-z0-9]*[^<>]*>(?:[ \t]+[a-z]|[.,;:)])")  # "<main> is the part of the form that ..."
+PAGE_LOOK = 64 * 1024  # Bytes of a refusal that are looked at.
+JSON_CUT = re.compile(rb'[\[\s]*(?:"|\{\s*")')  # With match: the start of JSON that is longer than that.
+ACCOUNT_KEY = re.compile(r"acct-[0-9a-f]{32}")  # What account_key makes. With fullmatch.
 OPEN_MARGIN = 3600  # Seconds. A request with no end-date reaches to the server's now, a little after ours.
 
 
@@ -122,20 +188,29 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib then raises HTTPError with the 3xx status.
 
 
+def with_user_agent(headers: dict[str, str]) -> dict[str, str]:
+    """The headers of a request with the one User-Agent of bookbot (USER_AGENT)."""
+    return {**{k: v for k, v in headers.items() if k.lower() != "user-agent"}, "User-Agent": USER_AGENT}
+
+
 def urllib_http(req: HttpRequest) -> HttpResponse:
-    """Send one request with urllib. A redirect is not followed. A network error raises SimpleFINError."""
+    """Send one request with urllib. A redirect is not followed. A network error raises SimpleFINError: the host and
+    the kind of the error, never its text (the text of an InvalidURL holds the path, so a token)."""
     host = urllib.parse.urlsplit(req.url).hostname or "?"
     opener = urllib.request.build_opener(_NoRedirect())
-    r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=req.headers)
     try:
+        r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=with_user_agent(req.headers))
         with opener.open(r, timeout=req.timeout) as resp:
             body = resp.read(MAX_BODY + 1)
             if len(body) > MAX_BODY:
                 raise SimpleFINError(f"the answer of {host} is too big")
             return HttpResponse(resp.status, body)
     except urllib.error.HTTPError as e:
-        return HttpResponse(e.code, (e.read(64 * 1024) if e.fp else b"") or b"")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        try:
+            return HttpResponse(e.code, (e.read(64 * 1024) if e.fp else b"") or b"")
+        except (HTTPException, OSError):  # The status came, and the body broke off.
+            return HttpResponse(e.code, b"")
+    except (urllib.error.URLError, HTTPException, OSError, ValueError) as e:
         raise SimpleFINError(f"the request to {host} failed: {type(e).__name__}") from None
 
 
@@ -203,6 +278,161 @@ def split_access_url(access_url: str, allowed_hosts: list[str]) -> tuple[str, di
     return clean, {"Authorization": f"Basic {auth}"}
 
 
+def blocked(body: bytes) -> bool:
+    """True when the body of a refused request is the page of a web firewall, not an answer of the SimpleFIN server."""
+    if FIREWALL_CODE.search(body):
+        return True
+    cut = len(body) >= PAGE_LOOK
+    return not _is_json(body, cut) and _is_page(body[:PAGE_LOOK], cut)  # In JSON a tag is a part of a text.
+
+
+def _is_page(body: bytes, cut: bool) -> bool:
+    """An HTML page, or a part of one, alone or after the text of a proxy. cut: the body goes on after this.
+
+    Not a page: XML (an answer of a server, whatever its elements are called), and a sentence with a tag in it."""
+    body, xml = _page_start(body)
+    status = False
+    for _ in range(5):
+        m = None if xml else STATUS.match(body)
+        if m is None or not m.group() or CLAIMED.search(m.group()):
+            break
+        status = True
+        body, xml = _page_start(body[m.end():])
+        if _is_json(body, cut):
+            return False
+    if xml:
+        return bool(XHTML_START.match(body))
+    ends = [(m.start(), m.group(1).lower()) for m in CLOSED.finditer(body)]
+    if HTML_START.match(body):
+        return not status or cut or bool(ends) or MENTION.match(body) is None
+    first = FIRST_TAG.search(body)
+    mark = XML_MARK.search(body)
+    if mark is not None and (first is None or mark.start() < first.start()):
+        rest, xml = _page_start(body[mark.start():])
+        if xml:
+            return bool(XHTML_START.match(rest))
+    if first is not None:
+        name = first.group(1).lower()
+        if name not in HTML_OTHER and not HTML_START.match(body, first.start()):
+            if not HTML_LINE.search(body, 0, first.start()) and _is_root(body, first, ends, cut):
+                return False
+        elif first.start() == 0 and HTML_INSIDE.search(body, first.end()):
+            return True
+    said = CLAIMED.search(body)
+    known = said.start() if said else len(body)  # A tag after this place is no page, but for a whole document.
+    if HTML_LINE.search(body, 0, known):
+        return True
+    broken_json = body[:1] in (b"{", b'"')  # Maybe meant as JSON: a tag in the middle of a line says nothing.
+    if said and _is_document(body, ends, HTML_LINE if broken_json else HTML_DOCUMENT, status, cut):
+        return True
+    tag = next((m for m in HTML_TAG.finditer(body, 0, known) if not _is_named(body, m.start())), None)
+    if not broken_json and tag and HTML_PART.search(body, tag.end()):
+        return True
+    return _page_block(body, ends, broken_json, cut, known)
+
+
+def _is_root(body: bytes, tag: re.Match[bytes], ends: list[tuple[int, bytes]], cut: bool) -> bool:
+    """The tag, one that HTML does not have, is the root of XML. It is not when it is the name of a proxy: then a whole
+    page comes after it (or after its end), at the start of a line."""
+    end = next((place for place, name in reversed(ends) if name == tag.group(1).lower()), -1)
+    if end < 0 and not cut:
+        return False
+    page = HTML_LINE.search(body, max(end, tag.end()))
+    if page is None:
+        return True
+    between = body[tag.end():page.start()]
+    if end >= 0:
+        return False
+    if CDATA.search(between):
+        return True
+    # XML has no doctype in an element. An <html> can be in one: then other elements, or nothing, are before it.
+    text = between.partition(b">")[2]
+    return not HTML_DOCTYPE.match(page.group()) and (b"<" in text or not text.strip())
+
+
+def _is_document(body: bytes, ends: list[tuple[int, bytes]], start: re.Pattern[bytes], status: bool,
+                 cut: bool) -> bool:
+    """A line of a firewall that has a word of CLAIMED, then a whole HTML document, and nothing after it. Not a text
+    about the token, and not an example that a sentence names."""
+    page = start.search(body)
+    if page is None:
+        return False
+    before = body[:page.start()].rstrip()
+    said = CLAIMED.findall(before)
+    if not said or not (status or DENIED.search(before)) or _is_named(before, len(before)):
+        return False
+    if ABOUT_TOKEN.search(before) or not FIREWALL.search(before) and any(x.lower() != b"compromised" for x in said):
+        return False
+    end = next((place for place, name in reversed(ends) if name == b"html"), -1)
+    if end < page.end():  # HTML lets a page leave the last tag out. A sentence does not name a doctype.
+        return cut or HTML_DOCTYPE.match(page.group().lstrip()) is not None
+    return not ANY_TAG.sub(b" ", body[end:]).strip()
+
+
+def _is_named(body: bytes, at: int) -> bool:
+    return NAMED.search(body[max(0, at - 32):at]) is not None
+
+
+def _page_block(body: bytes, ends: list[tuple[int, bytes]], line_only: bool, cut: bool, known: int) -> bool:
+    """The body has a block of a page after another text (PAGE_BLOCK). ends: where each closing tag is, and its name."""
+    closed: dict[bytes, list[int]] = {}
+    for place, name in ends:
+        closed.setdefault(name, []).append(place)
+    places = [place for place, _ in ends]
+    no = DENIED.search(body)
+    after = 0  # The end of the line with the last example in a sentence: a tag before it is a part of it.
+    seen = set()
+    for m in PAGE_BLOCK.finditer(body, 0, known):
+        name, at_line = m.group(2).lower(), m.group(1) is not None
+        if line_only and not at_line or (name, at_line) in seen or m.start() < after:
+            continue
+        mine = closed.get(name, [])
+        close = mine[-1] if mine else -1
+        denied = no is not None and no.start() < m.start()
+        if not at_line:
+            line = body[close:].partition(b"\n")[0] if close >= m.end() and not denied else b""
+            if _is_named(body, m.start()) or LETTERS.search(ANY_TAG.sub(b" ", line)):  # The sentence goes on after it.
+                n = bisect_left(mine, m.end())
+                after = body.find(b"\n", mine[n] if n < len(mine) else m.end())
+                if after < 0:
+                    break
+                continue
+        seen.add((name, at_line))
+        end = close if close >= 0 or not cut else len(body)
+        if end >= m.end() and (at_line and name in PAGE_ONLY or bisect_left(places, end) > bisect_left(places, m.end())
+                               or close >= 0 and name in PLAIN_BLOCK and (at_line or denied)):
+            return True
+    return False
+
+
+def _is_json(body: bytes, cut: bool) -> bool:
+    """The body is JSON. "[proxy] Access denied" starts as JSON does, and it is not. cut: the body goes on after
+    PAGE_LOOK, and only its start is looked at."""
+    start = body[:PAGE_LOOK].removeprefix(b"\xef\xbb\xbf").lstrip()
+    try:
+        json.loads(start.decode("utf-8", "replace"))
+        return True
+    except RecursionError:  # Thousands of brackets.
+        return False
+    except ValueError:
+        return cut and bool(JSON_CUT.match(start))
+
+
+def _page_start(body: bytes) -> tuple[bytes, bool]:
+    """(the body from its first tag that is not a comment, whether it says that it is XML: a declaration, or a doctype
+    that is not the one of HTML)."""
+    body, xml = body.removeprefix(b"\xef\xbb\xbf").lstrip(), False
+    for _ in range(22):
+        start = XML_START.match(body)
+        if start is not None:
+            body, xml = body[start.end():].lstrip(), True
+        elif body.startswith(b"<!--"):
+            body = body.partition(b"-->")[2].lstrip()
+        else:
+            break
+    return body, xml
+
+
 def claim(setup_token: str, allowed_hosts: list[str], http: Http | None = None, timeout: float = 30) -> str:
     """Exchange a setup token for the access URL: one POST to the claim URL. A token works one time only."""
     url = decode_setup_token(setup_token)
@@ -210,6 +440,10 @@ def claim(setup_token: str, allowed_hosts: list[str], http: Http | None = None, 
     if parts.username or parts.password:
         raise SimpleFINError("the claim URL has credentials in it. It is not a setup token of SimpleFIN")
     resp = (http or current_http())(HttpRequest("POST", url, {"Content-Length": "0"}, b"", timeout))
+    if resp.status == 403 and blocked(resp.body):
+        raise SimpleFINError("the site blocked this program before the SimpleFIN server saw the token (HTTP 403, from "
+                             "a web firewall). The token is probably still good: keep it, and do not make another one. "
+                             "Try again later or from another network, and update bookbot if there is a newer version")
     if resp.status == 403:
         raise SimpleFINError("the server refused the token (HTTP 403): it was claimed before, or it does not exist. "
                              "If you did not claim it, someone else may have: revoke it at the server and make a "
@@ -238,9 +472,10 @@ class Budget:
         self.limit, self.today = limit, today
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = {}
-        self.used = int(data.get("count", 0)) if data.get("day") == str(today) else 0
+        count = data.get("count") if isinstance(data, dict) and data.get("day") == str(today) else 0
+        self.used = max(0, count) if isinstance(count, int) else 0
 
     def left(self) -> int:
         return max(0, self.limit - self.used)
@@ -251,6 +486,47 @@ class Budget:
                                  "Try again tomorrow")
         self.used += n
         write_generated(self.path, json.dumps({"day": str(self.today), "count": self.used}) + "\n")
+
+
+# The accounts of simplefin.connect.
+
+
+def account_key(ref: str) -> str:
+    """The name of an account of the server in the files of the books: made of its id, and with no text of it."""
+    return "acct-" + hashlib.sha256(f"simplefin account\0{ref}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def refs_of(snap: Snapshot) -> list[str]:
+    """The ids of the accounts in the good answers of a snapshot."""
+    bodies = [r.get("body") for r in snap.responses if r.get("status") == 200]
+    rows = [a for b in bodies if isinstance(b, dict) and isinstance(b.get("accounts"), list) for a in b["accounts"]]
+    return list(dict.fromkeys(str(a["id"]) for a in rows if isinstance(a, dict) and a.get("id")))
+
+
+def with_refs(opts, refs: Iterable[str]):
+    """The options with the id of the server in the place of each account_key of one of `refs`. A mapping that names
+    the id itself wins."""
+    known = {account_key(r): r for r in refs}
+    if not known.keys() & {*opts.accounts, *opts.ignore_accounts}:
+        return opts
+    plain = {k: v for k, v in opts.accounts.items() if k not in known}
+    accounts = {**{known[k]: v for k, v in opts.accounts.items() if k in known}, **plain}
+    ignore = list(dict.fromkeys(known.get(k, k) for k in opts.ignore_accounts))
+    return opts.model_copy(update={"accounts": accounts, "ignore_accounts": [k for k in ignore if k not in accounts]})
+
+
+def trouble(snap: Snapshot) -> str:
+    """Why a fetch has not all of its data, or "": "limit" (the budget of today), "lapsed", "blocked" (a web firewall),
+    "refused" (the access is no good any more) or "no answer"."""
+    if snap.skipped and not snap.responses:
+        return "limit"
+    bad = next((r for r in snap.responses if r.get("status") != 200), None)
+    if bad is None:
+        return "" if snap.responses else "no answer"
+    body = bad.get("body")
+    if bad.get("status") == 403:
+        return "blocked" if isinstance(body, dict) and body.get("blocked") else "refused"
+    return "lapsed" if bad.get("status") == 402 else "no answer"
 
 
 # Dates.
@@ -305,6 +581,8 @@ class SimpleFIN:
         url = f"{base}/accounts?{urllib.parse.urlencode(params)}"
         req = HttpRequest("GET", url, {**headers, "Accept": "application/json"}, None, timeout)
         resp = (self.http or current_http())(req)
+        if resp.status == 403 and blocked(resp.body):
+            return resp.status, {"blocked": True}  # Never the page itself.
         if resp.status != 200:
             return resp.status, None
         try:
@@ -353,6 +631,10 @@ class SimpleFIN:
                 break  # The next window gets the same answer, and each request counts.
         return snap
 
+    def named(self, opts: Options, snap: Snapshot, others: Iterable[str] = ()) -> Options:
+        """The options for this snapshot: with_refs, for its accounts and for `others` (the ids of a remap)."""
+        return with_refs(opts, [*refs_of(snap), *others])
+
     def normalize(self, snap: Snapshot, opts: Options) -> Batch:
         """The records of a snapshot. Pure."""
         tz = _zone(opts.timezone)
@@ -365,6 +647,11 @@ class SimpleFIN:
             status, body = r.get("status"), r.get("body")
             if status == 402:
                 batch.alerts.append("SIMPLEFIN: the subscription at the server has lapsed (HTTP 402). Renew it there.")
+                continue
+            if status == 403 and isinstance(body, dict) and body.get("blocked"):
+                batch.alerts.append("SIMPLEFIN: the site blocked this program before the server saw the request (HTTP "
+                                    "403, from a web firewall). The access is probably still good: do not make a new "
+                                    "setup token. Try again later or from another network.")
                 continue
             if status == 403:
                 batch.alerts.append(f"SIMPLEFIN: the server refused the access (HTTP 403). It may be revoked. Run "

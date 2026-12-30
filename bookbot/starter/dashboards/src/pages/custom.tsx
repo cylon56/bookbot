@@ -1,18 +1,21 @@
 // Custom pages: the pages of custom-dashboards.yaml, which `bookbot dashboards.save` writes into the one line below
-// (CUSTOM_DASHBOARDS_JSON, between the two marker lines of the built dashboards.tsx). The spec is data only: no code,
-// no query text. This file checks it again here, queries fixed BQL texts only (one per account root), and filters the
-// rows by account, payee and tag in the browser. Every text of the spec is shown as text (React or esc), never as
-// html. bookbot.dashboards.custom computes the same numbers in Python (the dry run of dashboards.save shows them).
+// (CUSTOM_DASHBOARDS_JSON, between the two marker lines of the built dashboards.tsx). The spec is data only: no
+// code, no query text. This file checks it again here, queries fixed BQL texts only (one per account root), and
+// filters the rows by account, payee and tag in the browser. Every text of the spec is shown as text of React or on
+// a canvas, never as html. bookbot.dashboards.custom computes the same numbers in Python (the dry run of
+// dashboards.save shows them).
 //
 // The rules of the numbers are those of docs/dashboards.md: postings in the operating currency (converted at the
 // price of their date); Income, Liabilities and Equity with the sign changed; "this month" is the month of the
 // newest transaction; a category is the next part of the account below the account of the panel. A posting with no
 // price in the operating currency is left out, and the panel says so (the same words as the dry run).
+import React from "react";
 import {
-  MUTED, NEUTRAL, PALETTE, addMonths, cachedQuery, card, cardRow, emptyChart, emptyTable, entryCell, esc,
-  money, monthChart, monthName, monthShort, monthsFrom, once, plural, str, table,
+  AXIS, Card, Cards, MOVED, MUTED, NEUTRAL, PALETTE, SPLIT_LINE, addMonths, cachedQuery, emptyChart, emptyTable, money,
+  monthChart, monthName, monthShort, monthsFrom, once, openTx, panel as onePanel, plural, slug,
+  str, table,
 } from "@kit";
-import { newestEntry } from "./data";
+import { newestEntry, transactions } from "./data";
 
 // BOOKBOT-CUSTOM-DASHBOARDS-START
 const CUSTOM_DASHBOARDS_JSON = "[]";
@@ -177,31 +180,35 @@ const NO_DATA = "No entries for this panel.";
 // A chart with the note on unpriced postings under it.
 function withNote(option, note) {
   if (!note) return option;
-  const style = { color: MUTED, fontSize: 12, fontWeight: "normal" };
+  const style = { color: MUTED, fontSize: 15, fontWeight: "normal" };
   const title = { text: note, left: "center", bottom: 0, textStyle: style };
-  return { ...option, grid: { ...option.grid, bottom: 32 }, title };
+  return { ...option, grid: { ...option.grid, bottom: 36 }, title };
 }
 
 // ---- The panels ----
 
 function kpiTotal(panel) {
-  return {
-    title: panel.title, kind: "html", height: "auto", width: panel.width,
-    spec: async ({ ledger }) => {
+  return onePanel({
+    title: panel.title, width: panel.width,
+    load: async ({ ledger }) => {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
-      if (!now) return cardRow(card({ label: panel.title, value: "–", color: MUTED, note: esc(NO_DATA) }));
+      if (!now) return <Cards><Card label={panel.title} value="–" color={MUTED} note={NO_DATA} /></Cards>;
       const words = `${windowLabel(panel.window, now)} · ${plural(rows.length, "entry", "entries")}`;
-      return cardRow(card({ label: panel.title, value: m.full(sum(rows)), color: NEUTRAL,
-                            note: esc(note ? `${words} · ${note}` : words) }));
+      return (
+        <Cards>
+          <Card label={panel.title} value={m.full(sum(rows))} color={NEUTRAL}
+              note={note ? `${words} · ${note}` : words} />
+        </Cards>
+      );
     },
-  };
+  });
 }
 
 function monthlyTrend(panel) {
-  return {
-    title: panel.title, kind: "echarts", height: "360px", width: panel.width,
-    spec: async ({ ledger }) => {
+  return onePanel({
+    title: panel.title, kind: "chart", height: "360px", width: panel.width,
+    load: async ({ ledger }) => {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
       if (!now) return emptyChart(NO_DATA);
@@ -213,13 +220,13 @@ function monthlyTrend(panel) {
       return withNote(monthChart({ months, labels: months.map(monthShort), axis: m.axis, tooltip: m.short, series,
                                    legend: false }), note);
     },
-  };
+  });
 }
 
 function categoryBreakdown(panel) {
-  return {
-    title: panel.title, kind: "echarts", height: "400px", width: panel.width,
-    spec: async ({ ledger }) => {
+  return onePanel({
+    title: panel.title, kind: "chart", height: "400px", width: panel.width,
+    load: async ({ ledger }) => {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
       if (!now) return emptyChart(NO_DATA);
@@ -236,21 +243,21 @@ function categoryBreakdown(panel) {
       const shown = items.slice().reverse();
       return withNote({
         grid: { left: 8, right: 24, top: 12, bottom: 8, containLabel: true },
-        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short },
-        xAxis: { type: "value", axisLabel: { color: MUTED, formatter: m.axis },
-                 splitLine: { lineStyle: { color: MUTED, opacity: 0.15 } } },
-        yAxis: { type: "category", data: shown.map(([c]) => c), axisLabel: { color: MUTED } },
+        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: m.short,
+            textStyle: { fontSize: 15 } },
+        xAxis: { type: "value", axisLabel: { ...AXIS, formatter: m.axis }, splitLine: SPLIT_LINE },
+        yAxis: { type: "category", data: shown.map(([c]) => c), axisLabel: AXIS },
         series: [{ name: "Amount", type: "bar", data: shown.map(([, v]) => v),
                    itemStyle: { color: PALETTE[0], borderRadius: [0, 3, 3, 0] } }],
       }, note);
     },
-  };
+  });
 }
 
 function yoyComparison(panel) {
-  return {
-    title: panel.title, kind: "echarts", height: "360px", width: panel.width,
-    spec: async ({ ledger }) => {
+  return onePanel({
+    title: panel.title, kind: "chart", height: "360px", width: panel.width,
+    load: async ({ ledger }) => {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
       if (!now) return emptyChart(NO_DATA);
@@ -266,46 +273,56 @@ function yoyComparison(panel) {
       }
       const series = [
         { name: String(year), type: "bar", data: thisYear, itemStyle: { color: PALETTE[0] } },
-        { name: String(year - 1), type: "bar", data: lastYear, itemStyle: { color: MUTED, opacity: 0.45 } },
+        { name: String(year - 1), type: "bar", data: lastYear, itemStyle: { color: MUTED } },
       ];
       return withNote(monthChart({ months: numbers.map((k) => SHORT[k - 1]), axis: m.axis, tooltip: m.short,
                                    series }), note);
     },
-  };
+  });
 }
 
 function topExpenses(panel) {
-  return {
-    title: panel.title, kind: "table", height: "auto", width: panel.width,
-    spec: async ({ ledger }) => {
+  return onePanel({
+    title: panel.title, kind: "table", width: panel.width,
+    load: async ({ ledger }) => {
       const m = money(ledger.ccy);
       const { rows, note, now } = await selected(ledger, panel);
       if (!now) return emptyTable(NO_DATA);
-      const top = rows.slice()
-        .sort((a, b) => b.value - a.value || -order(a.date, b.date) || order(a.account, b.account)
-          || order(a.payee || a.narration, b.payee || b.narration))
-        .slice(0, panel.limit);
+      const bySize = (a, b) => b.value - a.value || -order(a.date, b.date);
+      const byName = (a, b) => order(a.account, b.account) || order(a.payee || a.narration, b.payee || b.narration);
+      const top = rows.slice().sort((a, b) => bySize(a, b) || byName(a, b)).slice(0, panel.limit);
       if (!top.length) {
         return emptyTable(`No entries in ${windowLabel(panel.window, now)}.` + (note ? ` ${note}.` : ""));
       }
-      // The note on unpriced postings is a last row with no date, no account and no amount.
+      // The note on unpriced postings is a last row with no date, no account and no amount: it opens nothing.
       const last = { entry: "", date: "", payee: note, narration: "", account: "", value: null };
       const shown = note ? [...top, last] : top;
+      const byEntry = new Map((await transactions(ledger)).map((t) => [t.entry, t]));
+      const list = top.map((r) => byEntry.get(r.entry));
       return table([
-        { field: "date", headerName: "Date", width: 100, renderCell: entryCell() },
-        { field: "payee", headerName: "Payee", flex: 1, minWidth: 120, valueGetter: (v, r) => r.payee || r.narration },
-        { field: "account", headerName: "Account", flex: 1, minWidth: 140 },
-        { field: "value", headerName: "Amount", width: 110, align: "right", headerAlign: "right",
+        { field: "date", headerName: "Date", minWidth: 110, phone: "plain" },
+        { field: "payee", headerName: "Name", minWidth: 120, valueGetter: (v, r) => r.payee || r.narration,
+          phone: "name", bank: true },
+        { field: "account", headerName: "Account", minWidth: 140 },
+        { field: "value", headerName: "Amount", align: "right",
           valueFormatter: (v) => (typeof v === "number" ? m.full(v) : "") },
-      ], shown);
+      ], shown, { open: (r) => (r.entry ? () => openTx(list, r.id) : null) });
     },
-  };
+  });
 }
 
 const MAKERS = { kpi_total: kpiTotal, monthly_trend: monthlyTrend, category_breakdown: categoryBreakdown,
                  yoy_comparison: yoyComparison, top_expenses: topExpenses };
 
-// The dashboards of the custom pages, after the starter pages (src/pages/index.tsx).
-export function customPages() {
-  return customSpecs().map((page) => ({ name: page.name, panels: page.panels.map((p) => MAKERS[p.kind](p)) }));
+// The dashboards of the custom pages, after the starter pages (src/pages/index.tsx). taken: the names of those. A page
+// from before a starter page got its name keeps working: it gets " (custom)" after its name (free_name of
+// bookbot.dashboards.custom says the same).
+export function customPages(taken = []) {
+  const used = new Set([...taken, ...Object.keys(MOVED)].map(slug));
+  return customSpecs().map((page) => {
+    let { name } = page;
+    for (let n = 1; used.has(slug(name)); n++) name = `${page.name} (custom${n > 1 ? ` ${n}` : ""})`;
+    used.add(slug(name));
+    return { name, panels: page.panels.map((p) => MAKERS[p.kind](p)) };
+  });
 }

@@ -16,7 +16,8 @@ OneDrive, Dropbox, Google Drive or iCloud Drive; in WSL not on a Windows drive u
 Linux when the books use keychain: secrets, and the plugins. For git: the books folder is the top of a git repo, the
 name and the email of git are set (it says whether, never what they are), and commits that are signed (the signing can
 ask for a passphrase where nobody sees it). Also fava-dashboards next to Fava, the state of `bookbot mcp
-lock-household`, and prices of a closed period that no snapshot seals.
+lock-household`, prices of a closed period that no snapshot seals, and a household book whose main file does not lead
+Fava to the dashboards (the first page and the links of the sidebar).
 A repo with its own MCP server (books.yaml `mcp.server: own`, or a client that runs a file of the repo) is fine: the
 client row names "the repo's own server", and the token row checks `mcp.token`.
 It works outside a books folder too: then it checks the machine only. Exit 0, or 1 when a check fails.
@@ -33,17 +34,18 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import bookbot
+from bookbot import platform as system
 from bookbot.config import BookSet
 
 REPO_URL = "https://github.com/cylon56/bookbot"
 MIN_PYTHON = (3, 11, 5)
 TESTED = ((3, 11), (3, 15))  # The Pythons of CI: from, to.
-WINGET_GIT = "winget install --id Git.Git -e --source winget"
+WINGET_GIT = system.WINGET_GIT
 INSTALL = ('uv tool install --force --with-executables-from beancount,beanquery,fava '
            '"bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v{v}"')
 
@@ -56,10 +58,14 @@ class Row:
     fix: str = ""
 
 
-def _run(cmd: list[str], timeout: float = 10) -> tuple[int, str]:
+def _run(cmd: list[str], timeout: float = 10, avoid: Sequence[Path] = ()) -> tuple[int, str]:
+    """(exit code, output) of a program. (-1, the kind of the error) when it cannot be started or does not end. A
+    command "git" is found as every git call of bookbot; avoid: the books folder, where it is never looked for."""
     try:
+        if cmd[0] == "git":
+            cmd = [system.git_command(*avoid, *(cmd[2:3] if cmd[1:2] == ["-C"] else [])), *cmd[1:]]
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", **system.headless_kwargs())
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, type(e).__name__
     return done.returncode, (done.stdout or done.stderr or "").strip()
@@ -92,8 +98,10 @@ def uv_row(which: Callable[[str], str | None] = shutil.which, platform: str = sy
     return Row("uv", "ok" if code == 0 else "warn", out if code == 0 else f"{found} does not run: {out}")
 
 
-def git_row(which: Callable[[str], str | None] = shutil.which, platform: str = sys.platform) -> Row:
-    found = which("git")
+def git_row(which: Callable[[str], str | None] | None = None, platform: str = sys.platform,
+            avoid: Sequence[Path] = ()) -> Row:
+    """Is git there, and does it run? avoid: the books folder. A git in it is not run, not even to ask its version."""
+    found = which("git") if which is not None else system.find_git(*avoid, system=platform)
     if not found:
         return Row("git", "fail", "git is not installed. bookbot keeps each version of the books with git.",
                    f"In PowerShell: {WINGET_GIT}. Then open a new PowerShell window." if platform == "win32" else
@@ -112,9 +120,17 @@ def _git(root: Path | None, *args: str) -> tuple[int, str]:
     return _run(["git", *(["-C", str(root)] if root is not None else []), *args])
 
 
+def _no_git(code: int, out: str) -> bool:
+    """The answer of _run for a git that could not be started."""
+    return code == -1 and out != subprocess.TimeoutExpired.__name__
+
+
 def repo_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Is the books folder the top of a git repo? Without one the books have no history, and nothing can be undone."""
     code, out = git(root, "rev-parse", "--show-toplevel")
+    if _no_git(code, out):  # Not "not a git repo": the folder may be one.
+        return Row("git repo", "warn", "Git is not installed or not found, so bookbot cannot tell whether the books "
+                   "folder is a git repo: no history and no undo until then", f"{system.git_missing()}.")
     if code == 0 and out and Path(out).resolve() == Path(root).resolve():
         return Row("git repo", "ok", "the books folder is a git repo: it keeps each version of the books")
     if code != 0 and "dubious ownership" in out:
@@ -131,6 +147,9 @@ def repo_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
 def identity_row(root: Path | None, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Are the name and the email of git set? It says whether, never what they are."""
     found = {key: git(root, "config", "--get", key) for key in ("user.name", "user.email")}
+    if any(_no_git(code, value) for code, value in found.values()):
+        return Row("git identity", "warn", "Git is not installed or not found, so bookbot cannot tell whether it has a "
+                   "name and an email for your commits", f"{system.git_missing()}.")
     missing = [key for key, (code, value) in found.items() if code != 0 or not value.strip()]
     if not missing:
         return Row("git identity", "ok", "git has a name and an email for your commits")
@@ -144,6 +163,9 @@ def signing_row(root: Path, git: Callable[..., tuple[int, str]] = _git) -> Row:
     """Does git sign the commits of the books? Then the signing can ask for a passphrase, and a server that a client
     started has no window to show the question in."""
     code, out = git(root, "config", "--type=bool", "--get", "commit.gpgsign")
+    if _no_git(code, out):
+        return Row("signing", "warn", "Git is not installed or not found, so bookbot cannot tell whether commits are "
+                   "signed", f"{system.git_missing()}.")
     if code != 0 or out.strip() != "true":
         return Row("signing", "ok", "commits are not signed, so no passphrase is needed to save")
     return Row("signing", "warn", "commits are signed, and the signing can ask for a passphrase where nobody sees it: "
@@ -177,11 +199,11 @@ def path_row(environ=os.environ, platform: str = sys.platform) -> Row:
     return Row("path", "ok", f"bookbot runs from {here.parent if here.parent != Path('.') else 'the PATH'}")
 
 
-def newest_tag(url: str = REPO_URL, timeout: float = 5) -> str:
+def newest_tag(url: str = REPO_URL, timeout: float = 5, avoid: Sequence[Path] = ()) -> str:
     """The newest vX.Y.Z tag of the repo, or "" when it cannot tell (offline, no git)."""
     from packaging.version import InvalidVersion, Version
 
-    code, out = _run(["git", "ls-remote", "--tags", "--refs", url], timeout=timeout)
+    code, out = _run(["git", "ls-remote", "--tags", "--refs", url], timeout=timeout, avoid=avoid)
     if code != 0:
         return ""
     tags = []
@@ -193,7 +215,7 @@ def newest_tag(url: str = REPO_URL, timeout: float = 5) -> str:
     return str(max(tags)) if tags else ""
 
 
-def version_row(online: bool = False, latest: Callable[[], str] = newest_tag) -> Row:
+def version_row(online: bool = False, latest: Callable[..., str] = newest_tag, avoid: Sequence[Path] = ()) -> Row:
     """The version of bookbot. With online, against the newest vX.Y.Z tag of the repo."""
     from packaging.version import Version
 
@@ -201,7 +223,7 @@ def version_row(online: bool = False, latest: Callable[[], str] = newest_tag) ->
     if not online:
         return Row("version", "info", f"bookbot {here} (the newest release was not checked: `bookbot doctor --online` "
                    "checks it)")
-    tag = latest()
+    tag = latest(avoid=avoid) if avoid else latest()
     if not tag:
         return Row("version", "info", f"bookbot {here} (could not check the newest release: no network, or no "
                    "release tag)")
@@ -410,6 +432,45 @@ def books_rows(root: Path | None) -> tuple[list[Row], BookSet | None]:
     rows += month_lock_rows(books)
     rows += unsealed_rows(books)
     return rows, books
+
+
+HOUSEHOLD_SKILL = ".claude/skills/books-household/SKILL.md"  # `bookbot init --household` writes it.
+
+
+def first_page_rows(books) -> list[Row]:
+    """For each household book with the dashboards on: a row when its main file does not name the dashboards as the
+    first page of Fava, or lacks the link of a starter page in the sidebar, with the lines to add. A book of an older
+    bookbot has neither."""
+    from beancount import loader
+    from beancount.core import data
+
+    from bookbot.dashboards import custom, prefs
+    from bookbot.starter import sidebar_links
+
+    rows = []
+    for book in books:
+        if not (Path(books.root) / HOUSEHOLD_SKILL).is_file() and not (
+                book.main_path.parent / prefs.FILE_NAME).is_file():
+            continue
+        try:
+            entries, _, options = loader.load_file(str(book.main_path))
+        except Exception:  # noqa: BLE001  (a book that does not load has its row above)
+            continue
+        found = [(e.type, [str(v.value) for v in e.values or []]) for e in entries if isinstance(e, data.Custom)]
+        if not any(kind == "fava-extension" and values[:1] == ["fava_dashboards"] for kind, values in found):
+            continue
+        year = next((e.date.year for e in entries), 1970)
+        lines = [] if any(kind == "fava-option" and values[:1] == ["default-page"] for kind, values in found) else [
+            f'{year}-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"']
+        there = " ".join(values[1] for kind, values in found if kind == "fava-sidebar-link" and len(values) > 1) + " "
+        links = sidebar_links(str(options.get("title") or ""), year).splitlines()
+        lines += [line for line, page in zip(links, custom.STARTER, strict=True)
+                  if page in custom.TABS and f"dashboard={custom.fava_slug(page[1])} " not in there]
+        if lines:
+            rows.append(Row("first page", "info", f"the main file of the book {book.id} does not lead Fava to all of "
+                            "its dashboards (the first page, and a link in the sidebar for each page)",
+                            "\n".join([f"Add to {book.main}:", *lines])))
+    return rows
 
 
 def unsealed_rows(books) -> list[Row]:
@@ -677,10 +738,22 @@ def client_rows(root: Path | None, home: Path | None = None, platform: str = sys
     return rows
 
 
+def books_folder(root: Path | None) -> Path | None:
+    """The books folder that doctor looks at, also when its books.yaml cannot be read. None: there is none."""
+    from bookbot.config import ConfigError, find_root
+
+    try:
+        return find_root(root)
+    except (OSError, ConfigError):
+        return root
+
+
 def run(root: Path | str | None = None, online: bool = False) -> dict:
     root = Path(root).expanduser() if root else None
-    git = git_row()
-    rows = [python_row(), uv_row(), git, path_row(), version_row(online)]
+    place = books_folder(root)  # Before the first git: a git in the books is never run.
+    avoid = [place] if place is not None else []
+    git = git_row(avoid=avoid)
+    rows = [python_row(), uv_row(), git, path_row(), version_row(online, avoid=avoid)]
     book_rows, books = books_rows(root)
     folder = Path(books.root) if books is not None else None
     if git.status == "ok":
@@ -695,9 +768,46 @@ def run(root: Path | str | None = None, online: bool = False) -> dict:
     rows += household_row(folder)
     rows += folder_row(folder)
     rows += keychain_row(books)
-    rows += [fava_row(), *dashboards_row(), port_row(root=folder)]
+    rows += [fava_row(), *dashboards_row(), *(first_page_rows(books) if books is not None else []),
+             port_row(root=folder)]
     return {"ok": all(r.status != "fail" for r in rows), "bookbot_version": bookbot.__version__,
             "root": str(books.root) if books is not None else "", "checks": [asdict(r) for r in rows]}
+
+
+# What a household reads on the page Settings, "Is everything OK?": check -> (what is wrong, the one thing to do), for a
+# row that is no "ok". No path, no name and no command output comes out.
+PLAIN = {
+    "git": ("Git is not installed, or bookbot cannot find it. Without it nothing can be saved or taken back.",
+            "Install Git, then close your books and open them again."),
+    "git repo": ("Your books folder keeps no history yet, so nothing can be saved or taken back here.",
+                 "Ask for help with step 5 of the setup guide: it starts the history."),
+    "git identity": ("Git does not know your name yet, so it cannot save a change.",
+                     "Ask for help with step 1 of the setup guide: it takes a name and an email."),
+    "signing": ("Each save is signed, and the question for the passphrase may not be seen.",
+                "If a save takes long, look for a window that asks for a passphrase."),
+    "folder": ("Your books are in a folder that is synced or shared. That can damage them.",
+               "Move the books to a plain folder on this computer, for example in your user folder."),
+    "keychain": ("This computer has no keyring that bookbot can use, so it cannot keep the access to a bank.",
+                 "Install the keyring of your system (on Linux: libsecret)."),
+}
+PLAIN_OK = "Your books are in a good place, and each change is saved in their history."
+
+
+def household_rows(root: Path) -> list[dict[str, str]]:
+    """The checks of the computer that matter to a household, in plain words, the problems first: {status, text, fix}.
+    They read, and they ask git. The books themselves are checked by the page."""
+    from bookbot.config import load_books
+
+    git = git_row(avoid=[root])
+    rows = [git]
+    if git.status == "ok":
+        repo = repo_row(root)
+        rows += [repo, identity_row(root), *([signing_row(root)] if repo.status == "ok" else [])]
+    rows += [*folder_row(root), *keychain_row(load_books(root))]
+    order = {"fail": 0, "warn": 1}
+    bad = sorted((r for r in rows if r.status in order and r.check in PLAIN), key=lambda r: order[r.status])
+    said = [{"status": r.status, "text": PLAIN[r.check][0], "fix": PLAIN[r.check][1]} for r in bad]
+    return said or [{"status": "ok", "text": PLAIN_OK, "fix": ""}]
 
 
 MARK = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL", "info": "info"}
@@ -708,7 +818,7 @@ def text(out: dict) -> str:
     for r in out["checks"]:
         lines.append(f"{MARK[r['status']]}  {r['check']}: {r['detail']}")
         if r["fix"] and r["status"] != "ok":
-            lines.append(f"      fix: {r['fix']}")
+            lines.append(f"      fix: {r['fix']}".replace("\n", "\n           "))
     bad = [r for r in out["checks"] if r["status"] in ("fail", "warn")]
     lines += ["", "All good." if not bad else
               f"{sum(r['status'] == 'fail' for r in bad)} problem(s) and {sum(r['status'] == 'warn' for r in bad)} "

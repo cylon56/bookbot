@@ -2,6 +2,8 @@
 answer comes from a fake HTTP function of the test, and any real request fails the test. All rates are invented."""
 
 import datetime as dt
+import http.server
+import threading
 import urllib.parse
 import urllib.request
 from decimal import Decimal
@@ -11,9 +13,11 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+import bookbot
 from bookbot import config, ops, plugins
 from bookbot.catalog import load_operations
 from bookbot.connectors import ConnectorError, Snapshot, load_connector
+from bookbot.connectors import prices as prices_module
 from bookbot.connectors.prices import (
     MAX_BODY,
     Options,
@@ -35,6 +39,9 @@ OUT = "home/sync/prices/prices.beancount"
 FX = {"EUR": {"2026-12-01": "1.0523", "2026-12-02": "1.0511", "2026-12-03": "0", "2026-12-04": "-1.5",
               "2026-12-05": '"NaN"', "2026-11-01": "1.0800"},
       "GBP": {"2026-12-01": "1.2710"}}
+
+
+BUILD_OPENER = urllib.request.build_opener  # The real one, for a server on this computer.
 
 
 @pytest.fixture(autouse=True)
@@ -313,3 +320,34 @@ def test_normalize_is_pure_and_keeps_one_price_per_day_and_currency():
     assert [(str(p.date), p.commodity, str(p.amount), p.currency) for p in batch.prices] == [
         ("2026-12-01", "EUR", "1.05", "USD")]
     assert batch.txns == [] and batch.balances == [] and not batch.alerts
+
+
+def test_each_request_names_the_program_also_after_a_redirect(monkeypatch):
+    """The headers that really came to a server on this computer. The check of the host is taken away for it."""
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append(dict(self.headers.items()))
+            self.send_response(302 if self.path == "/start" else 200)
+            self.send_header("Location", "/end")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(urllib.request, "build_opener", BUILD_OPENER)
+    monkeypatch.setattr(prices_module, "check_url", lambda url: None)
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        assert prices_http(HttpRequest("GET", f"{base}/start", {"user-agent": "someone"}, None, 5)).status == 200
+        with pytest.raises(PricesError) as e:  # The text of http.client.InvalidURL holds the path.
+            prices_http(HttpRequest("GET", f"{base}/a secret", {}, None, 5))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [h["User-Agent"] for h in seen] == [f"bookbot/{bookbot.__version__}"] * 2
+    assert "secret" not in str(e.value)

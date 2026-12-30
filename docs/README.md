@@ -1,6 +1,6 @@
 # bookbot docs
 
-These docs are for bookbot 0.6. Start with the main `README.md`: "Start with Claude" if you are new to the
+These docs are for bookbot 0.7. Start with the main `README.md`: "Start with Claude" if you are new to the
 terminal, else the quickstart.
 
 ## Start
@@ -11,16 +11,18 @@ terminal, else the quickstart.
   and the paths for Windows (native, or WSL).
 - [`setup-with-claude.md`](setup-with-claude.md): the guide for an agent that sets up the books with a person who is
   new to this, on macOS, Linux or Windows: alone, or a helper for a household. Bank exports and SimpleFIN, the
-  guided monthly routine, and Claude with Chrome. The paste-in prompt of the README fetches it.
+  guided monthly routine, the Claude desktop app on Windows, and Claude with Chrome. The paste-in prompt of the README
+  fetches it.
 - [`finding-records.md`](finding-records.md): where bank and card statements are, four ways to find them
   (Downloads, Google Drive, email receipts, Claude in Chrome), who does what, and the limits.
-- [`demo-household.md`](demo-household.md): rehearse the household demo: the commands, what to say to Claude, what
-  appears, what to do when it does not, and a hands-on checklist for Windows.
+- [`demo-household.md`](demo-household.md): rehearse the household demo: what to press in the browser, what to say to
+  Claude, what appears, what to do when it does not, and a hands-on checklist for Windows.
 - [`two-devices.md`](two-devices.md): two computers (Linux and Windows, or a Mac) without merge conflicts: one primary
   device, a one-way backup, a read-only view on the other, and how to move the primary device.
-- [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo.
-- [`dashboards.md`](dashboards.md) (0.5): the starter dashboards in Fava that `init` writes. What each page shows,
-  how the numbers are made, and how to change them.
+- [`init.md`](init.md): `bookbot init`. The files of a new repo, the rules for agents, and the demo. The launcher "My
+  Books", the books at sign-in, and `bookbot update`.
+- [`dashboards.md`](dashboards.md) (0.5): the starter dashboards in Fava that `init` writes. What each page shows, how
+  the numbers are made, and how to change them. Your banks and files, automatic checks and settings in the browser.
 - [`export-and-view.md`](export-and-view.md): a summary of a year for your CPA (`export.summary`, `bookbot export`:
   CSV files and a printable page) and `bookbot view`, a read-only page of the books with no server.
 - [`personal-finance-guide.md`](personal-finance-guide.md): personal books, step by step, in a terminal (the guide

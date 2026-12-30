@@ -14,7 +14,7 @@ same code. An MCP tool is only a wrapper, so no logic exists that the CLI does n
       ...
 
   run("books.show", {"book": "biz"})        -> dict (validated input, validated output)
-  bookbot books.show --book biz             -> one JSON line (cli)
+  bookbot books.show --book biz             -> one JSON line (cli), or a short text for a person at a terminal
   attach(server, confirm=f, context_type=C) -> each operation is an MCP tool (name books_show). A write asks a
                                             person for its word (see attach).
   render_docs()                             -> the Markdown tool list for agent docs
@@ -22,10 +22,12 @@ same code. An MCP tool is only a wrapper, so no logic exists that the CLI does n
 An operation that writes (writes=True) must have a `dry_run: bool = True` input field: a write is never the default.
 
 One operation, four surfaces, the same result on each (call() is the one door for the API and the interface):
-  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run (see cli).
+  cli   `bookbot <name>`. A person at a terminal. A real write needs --no-dry-run, and some also need --confirm with
+        their word (needs_word, see cli).
   mcp   A tool for an agent. The server guards it (token, audit) and asks a person for the word of a real write.
   api   HTTP with JSON (the Fava extension bookbot.fava.ops_ext, or any server that calls call()).
   ui    A button in the interface, for the operations that have a `ui` label. It calls the api.
+current_surface() says inside an operation where the call came from. The caller cannot name it: call() and cli() do.
 On the api and ui surfaces a real write needs the confirmation word of the operation in the request. So a script or
 a page cannot write by accident: a person sees the dry run first, then gives the word.
 
@@ -39,13 +41,15 @@ MCP tool name refuses that one operation, not its module.
 """
 
 import argparse
+import contextlib
 import contextvars
 import inspect
 import json
 import sys
 import types
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Union, cast, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
@@ -101,6 +105,24 @@ _REGISTRY: dict[str, Op] = {}
 # list, not to _REGISTRY. The catalog then checks each one on its own (name, namespace, MCP tool name, surfaces) and
 # keeps it or refuses it. So a taken name refuses one operation, never the module.
 STAGING: contextvars.ContextVar[list[Op] | None] = contextvars.ContextVar("bookbot_ops_staging", default=None)
+
+
+_SURFACE: contextvars.ContextVar[str] = contextvars.ContextVar("bookbot_ops_surface", default="")
+
+
+def current_surface() -> str:
+    """The surface of the operation that runs now, as call() or cli() set it. "" when it is not known (run() alone, as
+    an MCP tool or a script calls it): an operation then keeps to its strictest limit."""
+    return _SURFACE.get()
+
+
+@contextlib.contextmanager
+def _on_surface(surface: str) -> Iterator[None]:
+    token = _SURFACE.set(surface)
+    try:
+        yield
+    finally:
+        _SURFACE.reset(token)
 
 
 def op(name: str, input: type[BaseModel], output: type[BaseModel], *, writes: bool = False, ui: str = "",
@@ -189,7 +211,8 @@ def call(name: str, data: dict | None = None, *, surface: str = "api", confirm: 
     data = dict(data or {})
     if spec.writes and data.get("dry_run", True) is not True and surface in ("api", "ui") and confirm != spec.confirm:
         raise OpError(f"{name} writes. Run it as a dry run first, then send the word {spec.confirm!r} to confirm.")
-    return run(name, data, reg)
+    with _on_surface(surface):
+        return run(name, data, reg)
 
 
 def shown_inputs(spec: Op, data: dict, hidden: tuple[str, ...] | list[str] = ()) -> dict:
@@ -230,7 +253,14 @@ def _plain(annotation) -> tuple[type | None, bool]:
     return (annotation if annotation in (str, int, float, bool) else None), False
 
 
-OUT_DEST = "cli_out_file"  # Not an input field of an operation: the command line takes it away.
+# Not input fields of an operation: the command line takes them away.
+OUT_DEST = "cli_out_file"
+JSON_DEST, JSON_FILE_DEST = "cli_json", "cli_json_file"
+CONFIRM_DEST = "cli_confirm"
+# The writes that need their word on the command line too: they came with 0.7. The older ones need only --no-dry-run,
+# as the scripts of their users have it.
+CLI_WORDS = frozenset({"plan.apply", "cash.add"})
+CLI_WORDS_OF_PLUGINS = frozenset({"simplefin.connect"})  # The same, for a plugin that bookbot ships.
 
 
 def write_out(path: str, text: str) -> None:
@@ -239,11 +269,22 @@ def write_out(path: str, text: str) -> None:
     replace_file(path, text + "\n")
 
 
+def needs_word(spec: Op) -> bool:
+    """A real write of this operation needs --confirm and its word on the command line."""
+    return spec.writes and (spec.name in CLI_WORDS or spec.name in CLI_WORDS_OF_PLUGINS)
+
+
 def _parser(spec: Op) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"bookbot {spec.name}", allow_abbrev=False, description=spec.help)
-    ap.add_argument("--json", dest="json_input", default=None, help="the whole input as one JSON object")
+    ap.add_argument("--json", dest=JSON_DEST, action="append", default=None, metavar="JSON",
+                    help="the whole input as one JSON object; - reads it from standard input")
+    ap.add_argument("--json-file", dest=JSON_FILE_DEST, action="append", default=None, metavar="PATH",
+                    help="read the JSON object from this UTF-8 file (PowerShell takes the quotes out of --json)")
     ap.add_argument("--out", dest=OUT_DEST, default=None, metavar="FILE",
                     help="also write the JSON result to this file (the file changes in one step)")
+    if needs_word(spec):
+        ap.add_argument("--confirm", dest=CONFIRM_DEST, default=None, metavar="WORD",
+                        help=f"the word of a real write: {spec.confirm}, together with --no-dry-run")
     for fname, field in spec.input.model_fields.items():
         flag, (kind, many) = "--" + fname.replace("_", "-"), _plain(field.annotation)
         text = field.description or ""
@@ -264,17 +305,145 @@ COMMANDS = (
             "bookbot mcp setup, bookbot mcp lock-household."),
     ("view", "Write a read-only HTML page of the books and open it: bookbot view [--book ID] [--no-browser]."),
     ("export", "Write a CPA workpaper folder (CSV files, summary.html, manifest.json): bookbot export --out DIR."),
-    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--read-only]."),
-    ("shortcut", "Write double-click launchers for the books (a dry run first): bookbot shortcut [--no-dry-run]."),
+    ("open", "Open your books in the browser, and start them when they do not run: bookbot open [--book ID]."),
+    ("fava", "Start Fava on 127.0.0.1 and open the dashboards: bookbot fava [--book ID] [--household | --read-only]."),
+    ("shortcut", "Write a double-click launcher, My Books (a dry run first): bookbot shortcut [--no-dry-run]."),
+    ("update", "Install a newer bookbot beside this one, check it and switch (a dry run first): bookbot update."),
 )
 
 
-def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) -> int:
-    """`bookbot <operation> [--field value ...] [--json '{...}'] [--out FILE]`. Prints one JSON line. Exit 0, 1 (not
-    ok) or 2. `--out FILE` also writes that line to a file (see write_out). `bookbot help --json` prints the
-    operations as data: for each one its name, `writes`, help text and schemas (see describe).
+def _decoded(raw: bytes, what: str) -> str:
+    """The text of a JSON input: UTF-8, with or without a BOM."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise OpError(f"{what} is not UTF-8 text. In PowerShell, write it with: Set-Content -Encoding utf8") from None
 
-    A real write needs --no-dry-run. The command line is the surface of the person: it asks for no word."""
+
+def json_input(texts: list[str] | None, files: list[str] | None) -> dict:
+    """The input that --json TEXT, --json - (standard input) or --json-file PATH gives; {} for none of them. OpError
+    for two of them, and for a text that is not one JSON object."""
+    given = [*(texts or []), *(files or [])]
+    if len(given) > 1:
+        raise OpError("give the input one time: --json, --json - or --json-file, not two of them. Nothing was done")
+    if not given:
+        return {}
+    if files:
+        what = "--json-file"
+        try:
+            text = _decoded(Path(files[0]).read_bytes(), f"the file {files[0]}")
+        except OSError as e:
+            raise OpError(f"cannot read --json-file {files[0]}: {e.strerror or type(e).__name__}") from None
+    elif given[0] == "-":
+        what = "the standard input (--json -)"
+        stream = getattr(sys.stdin, "buffer", None)
+        text = _decoded(stream.read(), what) if stream is not None else sys.stdin.read().removeprefix("\ufeff")
+    else:
+        what, text = "--json", given[0] or "{}"
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise OpError(f"{what} is not a JSON object: {e}") from None
+    if not isinstance(data, dict):
+        raise OpError(f"{what} is not a JSON object (give {{...}})")
+    return data
+
+
+# A result for a person at a terminal
+
+
+def on_terminal() -> bool:
+    """A person reads the output: it goes to a terminal, not to a pipe, a file or a program."""
+    return sys.stdout.isatty()
+
+
+SHOWN_ROWS = 20  # Lines of one list that an operation read. Then "and N more".
+SHOWN_LINE = 200  # Characters of one such line.
+# Fields that say nothing to a person: ids, places in a file, times and versions.
+TECHNICAL = frozenset({"id", "hash", "short", "file", "line", "digest", "seconds", "at", "version", "pid"})
+
+
+def _visible(value: object, limit: int = 0) -> str:
+    """A value on one line, with no character that a terminal acts on or does not show (bank text is data). limit: the
+    most characters (0: all of them)."""
+    text = " ".join(str(value).split())
+    text = "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in text)
+    return text if not limit or len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _technical(key: str) -> bool:
+    return key.rsplit("_", 1)[-1] in TECHNICAL
+
+
+def _row_line(row: object) -> str:
+    """One item of a list on one line: what it says to a person. `ok` reads as a word, another yes shows its name, a
+    number shows its name too, and what is empty, no or 0 is left out."""
+    if not isinstance(row, dict):
+        return _visible(row, SHOWN_LINE)
+    cells = []
+    for key, value in row.items():
+        name = key.replace("_", " ")
+        if key == "ok":
+            cells.append("fine" if value else "NOT RIGHT")
+        elif not value or isinstance(value, (dict, list)) or _technical(key):
+            continue
+        elif isinstance(value, bool):
+            cells.append(name)
+        else:
+            cells.append(f"{name}: {value}" if isinstance(value, (int, float)) else str(value))
+    return _visible(", ".join(cells), SHOWN_LINE)
+
+
+def _bullets(rows: list) -> list[str]:
+    lines = [f"  - {line}" for line in (_row_line(r) for r in rows[:SHOWN_ROWS]) if line]
+    return lines + ([f"  and {len(rows) - SHOWN_ROWS} more"] if len(rows) > SHOWN_ROWS else [])
+
+
+def plain_text(spec: Op, out: dict, dry_run: bool = True) -> str:
+    """The result of an operation as a short text for a person. Its own words come first (`summary` or `message`), then
+    each change, what is wrong and what to look at. An operation that only reads, or that has no words of its own, also
+    shows its fields and lists. dry_run: the call was a dry run (the result need not say it)."""
+    if out.get("error"):
+        return f"This did not work: {_visible(out['error'])}"
+    ok = out.get("ok", True)
+    dry_run = spec.writes and bool(out.get("dry_run", dry_run))
+    head = next((out[k] for k in ("summary", "message") if isinstance(out.get(k), str) and out[k].strip()), "")
+    lines = [_visible(head) or ("Something is not right." if not ok else "Everything is fine." if not spec.writes else
+                                "This was a dry run: nothing changed." if dry_run else "Done.")]
+    for key, title in (("sentences" if out.get("sentences") else "previews", ""), ("problems", "What is wrong:"),
+                       ("warnings", "Please look at this:"), ("alerts", "Please look at this:")):
+        rows = [r for r in out.get(key) or [] if isinstance(r, str) and r.strip()]
+        lines += [title] if title and rows else []
+        lines += [f"  - {_visible(r)}" for r in rows]
+    flags = f"--no-dry-run --confirm {spec.confirm}" if needs_word(spec) else "--no-dry-run"
+    hint = ([f"Nothing is saved yet. To save it, run the same command again with {flags}."] if ok and dry_run else
+            [] if spec.writes else ['(Each detail as data: add --json "{}")'])
+    if spec.writes and head:
+        return "\n".join([*lines, *hint])
+    shown = {"ok", "summary", "message", "dry_run", "sentences", "previews", "problems", "warnings", "alerts"}
+    for key, value in out.items():
+        name = key.replace("_", " ").capitalize()
+        if key in shown or not value or _technical(key):
+            continue
+        if isinstance(value, dict):
+            value = [f"{k}: {v}" for k, v in value.items() if v and not isinstance(v, (dict, list))]
+        if isinstance(value, list):
+            lines += [f"{name}:", *_bullets(value)] if value else []
+        elif not head:
+            lines.append(f"{name}: {_visible('yes' if value is True else value, SHOWN_LINE)}")
+    return "\n".join([*lines, *hint])
+
+
+def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) -> int:
+    """`bookbot <operation> [--field value ...] [--json '{...}' | --json - | --json-file PATH] [--out FILE]`. Exit 0, 1
+    (not ok) or 2. It prints one JSON line. Only on a terminal, with no --json, no --json-file and no --out, it prints
+    a short text in plain English instead (plain_text): a program always gets the JSON line. `--out FILE` also writes
+    that line to a file (see write_out). `bookbot help --json` prints the operations as data: for each one its name,
+    `writes`, help text and schemas (see describe).
+
+    A real write needs --no-dry-run. The command line is the surface of the person: most writes ask for no word there.
+    A few (needs_word) also need `--confirm WORD`, whatever the JSON says. It is a flag, never a question: a program
+    that has no terminal gets the same answer."""
     argv = list(sys.argv[1:] if argv is None else argv)
     reg = _REGISTRY if registry is None else registry
     if argv and argv[0] in ("-h", "--help", "help") and "--json" in argv[1:]:
@@ -300,35 +469,43 @@ def cli(argv: list[str] | None = None, registry: dict[str, Op] | None = None) ->
         return 2
     args = vars(_parser(reg[name]).parse_args(rest))
     out_file = args.pop(OUT_DEST)
-    try:
-        data = json.loads(args.pop("json_input") or "{}")
-    except ValueError as e:
-        print(json.dumps({"ok": False, "error": f"--json is not a JSON object: {e}"}))
-        return 2
-    if not isinstance(data, dict):
-        print(json.dumps({"ok": False, "error": "--json is not a JSON object (give {...})"}))
-        return 2
+    texts, files = args.pop(JSON_DEST), args.pop(JSON_FILE_DEST)
+    word = args.pop(CONFIRM_DEST, None)
     spec = reg[name]
-    if (spec.writes and isinstance(data, dict) and data.get("dry_run", True) is not True
-            and args.get("dry_run") is None):
+    person = texts is None and files is None and out_file is None and on_terminal()
+
+    def say(result: dict, **how) -> None:
+        print(plain_text(spec, result, data.get("dry_run", True) is True) if person else json.dumps(result, **how))
+
+    def refuse(why: str) -> int:
+        out = {"ok": False, "error": why}
+        say(out)
+        if out_file:
+            write_out(out_file, json.dumps(out))
+        return 2
+
+    data: dict = {}
+    try:
+        data = json_input(texts, files)
+    except OpError as e:
+        say({"ok": False, "error": str(e)})
+        return 2
+    if spec.writes and data.get("dry_run", True) is not True and args.get("dry_run") is None:
         # The flag is the one door of a real write on the command line: the deny rules of an agent
         # (Bash(*--no-dry-run*)) and SECURITY.md count on it.
-        out = {"ok": False, "error": f"{name}: a real write on the command line needs --no-dry-run, not only "
-                                     "dry_run false in --json. Nothing was written."}
-        print(json.dumps(out))
-        if out_file:
-            write_out(out_file, json.dumps(out))
-        return 2
+        return refuse(f"{name}: a real write on the command line needs --no-dry-run, not only dry_run false in --json. "
+                      "Nothing was written.")
     data.update({k: v for k, v in args.items() if v is not None})
+    if needs_word(spec) and data.get("dry_run", True) is not True and word != spec.confirm:
+        return refuse(f"{name}: a real write needs its word on the command line too: look at the dry run, then add "
+                      f"--confirm {spec.confirm} to --no-dry-run"
+                      f"{'' if word is None else ' (the word that you gave is another one)'}. Nothing was written.")
     try:
-        out = run(name, data, reg)
+        with _on_surface("cli"):
+            out = run(name, data, reg)
     except OpError as e:
-        out = {"ok": False, "error": str(e)}
-        print(json.dumps(out))
-        if out_file:
-            write_out(out_file, json.dumps(out))
-        return 2
-    print(json.dumps(out, sort_keys=True))
+        return refuse(str(e))
+    say(out, sort_keys=True)
     if out_file:
         write_out(out_file, json.dumps(out, sort_keys=True))
     return 0 if out.get("ok", True) else 1

@@ -27,7 +27,9 @@ The tools of the `books` server do every job. Use them; do not run commands and 
 | sort waiting transactions | `review_decide` (a preview first) |
 | find a transaction | `tx_find` |
 | fix or split a transaction | `tx_edit` (a preview first) |
-| add a cash purchase | `tx_add` (a preview first) |
+| add a cash purchase, say what became of cash from the bank, or count the wallet | `cash_add` (a preview first) |
+| add another transaction that is in no statement | `tx_add` (a preview first) |
+| do up to 15 of these at once (sort, split, rename, new categories, cash, rules) | `plan_apply` (a preview first) |
 | add an account | `accounts_add` (a preview first) |
 | always sort a shop the same way | `rules_add` (a preview first) |
 | import a statement | `pipeline_plan`, then `pipeline_execute` (a preview first) |
@@ -39,9 +41,9 @@ The tools of the `books` server do every job. Use them; do not run commands and 
 | see what the books have from each bank, and what waits in the inbox | `inbox_status` |
 
 Each change runs as a preview first (`dry_run` true). Show the preview in plain words. Only when the owner says yes,
-call the tool again with `dry_run` false and `commit` true (every write tool but `changes_undo` and `sources_add`
-takes `commit`; those two commit by themselves): bookbot then shows a confirmation box where the owner types a
-word. `commit` true saves the change in the history of the books, so `changes_undo` can take it back.
+call the tool again with `dry_run` false and `commit` true (every write tool but `changes_undo`, `sources_add` and
+`plan_apply` takes `commit`; those three commit by themselves): bookbot then shows a confirmation box where the owner
+types a word. `commit` true saves the change in the history of the books, so `changes_undo` can take it back.
 
 A yes approves the preview that you showed, and nothing else. A suggestion that you made on the side (a category for
 a new line, a rule) waits for its own preview and its own yes.

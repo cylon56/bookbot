@@ -86,3 +86,22 @@ def test_the_error_of_a_secret_value_does_not_show_the_value(tmp_path):
     (tmp_path / "sources.yaml").write_text(SOURCES["a secret value"][0])
     _, out, _ = bookbot(tmp_path, "pipeline.plan")
     assert "abc123" not in out
+
+
+def test_a_file_input_that_cannot_be_read_is_one_json_line(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "books.yaml").write_text("books: {}\n", encoding="utf-8", newline="\n")
+    (tmp_path / "in.json").write_bytes(b"\xff\xfe{\x00}\x00")  # What `>` of PowerShell 5.1 writes: UTF-16.
+    for args, why in ((["--json-file", "no.json"], "cannot read"), (["--json-file", "in.json"], "not UTF-8"),
+                      (["--json", "{}", "--json-file", "in.json"], "one time")):
+        code, out, err = bookbot(tmp_path, "books.list", *args)
+        assert code == 2 and "Traceback" not in err
+        assert why in json.loads(out)["error"]
+
+
+def test_standard_input_gives_the_input(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "books.yaml").write_text("books: {}\n", encoding="utf-8", newline="\n")
+    done = subprocess.run([sys.executable, "-m", "bookbot", "history.list", "--json", "-"], cwd=tmp_path, check=False,
+                          input="\ufeff{\"limit\": \"Été\"}".encode(), capture_output=True, timeout=60)
+    assert done.returncode == 2 and "limit" in json.loads(done.stdout)["error"], done.stderr

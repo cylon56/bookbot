@@ -1,5 +1,5 @@
-; The {{name}} book. This file holds options, plugins and includes, and the one Fava line below: never an entry
-; of the books.
+; The {{name}} book. This file holds options, plugins and includes, and the Fava lines below: never an entry of the
+; books.
 ; bookbot finds it through books.yaml (books: {{name}}: main).
 
 option "title" "{{title}}"
@@ -16,6 +16,10 @@ plugin "bookbot.periods.month_lock"
 ; need the Python package fava-dashboards (in the fava extra: pip install "bookbot-ledger[fava]"). See
 ; docs/dashboards.md of bookbot. Remove the line to turn them off.
 {{year}}-01-01 custom "fava-extension" "fava_dashboards" "{'config': 'dashboards.tsx'}"
+; The first page that Fava opens, and a link in the sidebar to each starter page. The address of a book in Fava is its
+; title: after a change of the title, change the first part of these links too.
+{{year}}-01-01 custom "fava-option" "default-page" "extension/FavaDashboards/"
+{{links}}
 
 include "accounts.beancount"
 include "prices.beancount"

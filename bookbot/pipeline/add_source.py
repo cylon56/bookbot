@@ -39,10 +39,9 @@ from beancount.core import data as bdata
 from beancount.parser import parser as bparser
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from bookbot import checks, dates
+from bookbot import checks, dates, platform
 from bookbot.config import BookSet, load_books
 from bookbot.edit import core
-from bookbot.generated import replace_bytes
 from bookbot.ops import OpError, op
 from bookbot.pipeline import gitfiles
 from bookbot.pipeline.sources import SOURCES_NAME, Pipeline
@@ -305,9 +304,16 @@ def q(text: str) -> str:
 
 
 def step_text(step: dict, indent: int) -> list[str]:
-    """The lines of the new step (a fixed template: each value is checked before)."""
+    """The lines of the new step (a fixed template: each value is checked before). A step with the connector simplefin
+    is the one of simplefin.connect."""
     o = step["options"]
     pad, inner = " " * indent, " " * (indent + 4)
+    if step["connector"] == "simplefin":
+        return [f"{pad}- id: {q(step['id'])}", f"{pad}  name: {q(step['name'])}", f"{pad}  connector: simplefin",
+                f"{pad}  secret: {q(step['secret'])}", f"{pad}  schedule: daily", f"{pad}  windowed: true",
+                f"{pad}  window: {{days: {step['window']['days']}}}", f"{pad}  feeds: [{q(step['feeds'][0])}]",
+                f"{pad}  writes: [{q(step['writes'][0])}]", f"{pad}  options:",
+                *(f"{inner}{k}: {q(o[k])}" for k in ("book", "out", "rules", "mappings") if k in o)]
     lines = [f"{pad}- id: {q(step['id'])}", f"{pad}  name: {q(step['name'])}", f"{pad}  connector: {step['connector']}",
              f"{pad}  schedule: manual", f"{pad}  feeds: [{q(step['feeds'][0])}]",
              f"{pad}  writes: [{q(step['writes'][0])}]", f"{pad}  options:", f"{inner}book: {q(o['book'])}"]
@@ -324,7 +330,7 @@ def step_text(step: dict, indent: int) -> list[str]:
 def source_text(source: dict, indent: int) -> list[str]:
     pad = " " * indent
     return [f"{pad}- id: {q(source['id'])}", f"{pad}  name: {q(source['name'])}", f"{pad}  book: {q(source['book'])}",
-            f"{pad}  files: [{q(source['files'][0])}]", f"{pad}  schedule: manual",
+            f"{pad}  files: [{q(source['files'][0])}]", f"{pad}  schedule: {source['schedule']}",
             f"{pad}  stale_days: {source['stale_days']}", f"{pad}  how: {q(source['how'])}"]
 
 
@@ -595,9 +601,10 @@ def _git_ready(root: Path) -> None:
         raise _refuse(f"sources.add commits sources.yaml, and {why}")
     if SOURCES_NAME not in gitfiles.tracked([SOURCES_NAME], root):
         raise _refuse(f"{SOURCES_NAME} is not saved in git yet: commit it first")
-    if SOURCES_NAME in gitfiles.changed(root):
-        raise _refuse(f"{SOURCES_NAME} has changes that are not committed (or staged). Save them with a commit, or "
-                      f"undo them (git restore --staged --worktree {SOURCES_NAME}), first")
+    if SOURCES_NAME in gitfiles.changed(root) or gitfiles.unlike(root, gitfiles.head(root), [SOURCES_NAME]):
+        raise _refuse(f"{SOURCES_NAME} has changes that are not committed (or staged; or git was told not to look at "
+                      f"it). Save them with a commit, or undo them (git restore --staged --worktree {SOURCES_NAME}), "
+                      "first")
 
 
 def _rules_file(root: Path, book) -> str:
@@ -931,7 +938,7 @@ def make_plan(books: BookSet, inp: SourceAddIn, *, preview: bool) -> SourcePlan:
 def _first_import(root: Path, pipeline: Pipeline, step_id: str, account: str) -> tuple[str, int]:
     """A line on the first import of the new step (a dry run that keeps nothing), and its number of new lines."""
     from bookbot.connectors import ConnectorError
-    from bookbot.connectors.run import run_step
+    from bookbot.connectors.run import held_back, run_step
 
     step = pipeline.step(step_id)
     try:
@@ -939,7 +946,7 @@ def _first_import(root: Path, pipeline: Pipeline, step_id: str, account: str) ->
     except (ConnectorError, OSError, ValueError, ArithmeticError) as why:
         return f"A first import cannot run yet: {' '.join(str(why).split())[:200]}", 0
     report = out.report
-    new, waits = int(report.get("new", 0) or 0), len(report.get("needs_decision") or [])
+    new, waits = int(report.get("new", 0) or 0), int(report.get("waiting_total", 0) or 0)
     money: dict[str, list] = {"out": [0, {}], "in": [0, {}]}
     for text in out.added.values():
         entries, _, _ = bparser.parse_string(text)
@@ -961,7 +968,10 @@ def _first_import(root: Path, pipeline: Pipeline, step_id: str, account: str) ->
         m = re.match(r"([A-Z][A-Z ]+[A-Z]):", a)
         kind = m.group(1) if m else "OTHER"
         kinds[kind] = kinds.get(kind, 0) + 1
-    line = (f"A first import would add {new} new lines ({waits} would wait to be sorted): " + "; ".join(parts)
+    held = held_back(report, waits)  # Lines that look like ones in the books: the import does not add them.
+    also = f", and {held} possible duplicate{'s' if held > 1 else ''} would wait for a decision" if held else ""
+    line = (f"A first import would add {new} new lines ({waits - held} would wait to be sorted{also}): "
+            + "; ".join(parts)
             + (". Alerts: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())) if kinds else ""))
     return line, new
 
@@ -974,9 +984,7 @@ def _put_back(path: Path, old: bytes, new: bytes, made: list[Path]) -> list[str]
     when they are empty). What could not be done, in words."""
     said = []
     try:
-        if path.read_bytes() == new:
-            replace_bytes(path, old)
-        elif path.read_bytes() != old:
+        if not gitfiles.install(path, old, new) and gitfiles.content(path) != old:
             said.append(f"{SOURCES_NAME} changed while bookbot worked (it was saved in another program): it stays as "
                         "it is. Look at it")
     except OSError as e:
@@ -988,27 +996,32 @@ def _put_back(path: Path, old: bytes, new: bytes, made: list[Path]) -> list[str]
 
 
 def _blob(root: Path) -> bytes | None:
-    r = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"HEAD:{SOURCES_NAME}"], capture_output=True,
-                       check=False)
+    r = subprocess.run([platform.git_command(root), "-C", str(root), "cat-file", "blob", f"HEAD:{SOURCES_NAME}"],
+                       capture_output=True, check=False, **platform.headless_kwargs())
     return r.stdout if r.returncode == 0 else None
 
 
-def _write(books: BookSet, plan: SourcePlan, result: dict) -> dict:
-    root = books.root.resolve()
-    path = root / SOURCES_NAME
+def _write(books: BookSet, plan: SourcePlan, result: dict, start: gitfiles.Tip) -> dict:
+    with gitfiles.OwnCommit(books.root.resolve(), [SOURCES_NAME], start) as own:
+        return _write_and_commit(books, plan, result, own)
+
+
+def _write_and_commit(books: BookSet, plan: SourcePlan, result: dict, own: gitfiles.OwnCommit) -> dict:
     from bookbot.pipeline.sources import load_pipeline
 
-    before = core._head(root)
+    root = own.root
+    path = root / SOURCES_NAME
+    notes: list[str] = []
     for folder in plan.made:
         folder.mkdir()
     try:
-        if path.read_bytes() != plan.old:
+        if not gitfiles.install(path, plan.new, plan.old):
             said = _put_back(path, plan.old, plan.new, plan.made)
             return {**result, "ok": False, "problems": [f"{SOURCES_NAME} changed while bookbot read it", *said],
                     "summary": f"Nothing was written: {SOURCES_NAME} changed meanwhile. Try again."}
-        replace_bytes(path, plan.new)
         load_pipeline(path)
-        bad = core.check_all_now(books)
+        live, commands = core.checks_apart(books, own)
+        bad = core.check_all_now(live)
         if bad:
             said = _put_back(path, plan.old, plan.new, plan.made)
             return {**result, "ok": False, "problems": [f"check.all fails after the write: {'; '.join(bad[:3])}",
@@ -1019,21 +1032,24 @@ def _write(books: BookSet, plan: SourcePlan, result: dict) -> dict:
             return {**result, "ok": False, "problems": [f"{SOURCES_NAME} changed while the checks ran", *said],
                     "summary": f"No commit: {SOURCES_NAME} was saved in another program while the checks ran. Its "
                                "text stays as it is."}
-        committed, why = core.commit_files(root, [SOURCES_NAME], plan.message)
-    except BaseException:  # An interrupt too. A commit that was made stays; else nothing stays staged or written.
-        if core._head(root) == before:
-            with contextlib.suppress(Exception):
-                core.git(root, "reset", "-q", "--", SOURCES_NAME)
+        committed, why = core.commit_files(root, [SOURCES_NAME], plan.message, own=own, ours={SOURCES_NAME: plan.new},
+                                           notes=notes, commands=commands)
+    except BaseException:  # An interrupt too. A commit that was made stays; else nothing stays written.
+        if not own.made() and _blob(root) != plan.new:  # Else the commit of another program took the new text.
             _put_back(path, plan.old, plan.new, plan.made)
         raise
+    if not committed and _blob(root) == plan.new:
+        return {**result, "ok": False, "problems": [why],
+                "summary": f"The new step is in {SOURCES_NAME}, in a commit that another program made at the same "
+                           f"time, not in one of its own: {why}. Look at history.list."}
     if not committed:
         said = _put_back(path, plan.old, plan.new, plan.made)
         return {**result, "ok": False, "problems": [why, *said],
                 "summary": f"Nothing was written (the file is back as it was): the commit failed: {why}."}
-    warnings = list(result.get("warnings") or [])
-    if _blob(root) != plan.new:
-        warnings.append(f"the commit holds other bytes of {SOURCES_NAME} than bookbot wrote (a commit hook changed "
-                        "it): look at the commit")
+    warnings = [*(result.get("warnings") or []), *notes, *own.notes()]
+    if gitfiles.content(path) != plan.new:
+        warnings.append(f"{SOURCES_NAME} was saved in another program at the same time: that text stays, it is not in "
+                        f"the commit {committed}, and no check saw it. It may not have the new step. Look at it")
     return {**result, "written": True, "committed": committed, "warnings": warnings, "made_folder": bool(plan.made),
             "summary": f"Done: added the step {plan.step} to {SOURCES_NAME}. check.all passes. Commit {committed}."}
 
@@ -1049,6 +1065,9 @@ def sources_add(inp: SourceAddIn) -> dict:
     root = books.root.resolve()
     try:
         with contextlib.nullcontext() if inp.dry_run else ledger_lock(root, purpose="sources.add"):
+            start = gitfiles.Tip("HEAD", "")
+            with contextlib.suppress(OSError):  # With no git, make_plan says so.
+                start = gitfiles.tip(root)
             plan = make_plan(books, inp, preview=inp.dry_run)
             result = {**SourceAddOut(ok=True, dry_run=inp.dry_run, book=plan.book,
                                      files=[SOURCES_NAME], previews=plan.previews, warnings=plan.warnings,
@@ -1058,6 +1077,6 @@ def sources_add(inp: SourceAddIn) -> dict:
             if inp.dry_run:
                 return {**result, "summary": f"Dry run: nothing changed. A real run would {plan.head}. The checks "
                                              "pass."}
-            return _write(books, plan, result)
+            return _write(books, plan, result, start)
     except LedgerBusy as e:
         raise OpError(f"{e} Try again when it is done. Nothing was written") from None

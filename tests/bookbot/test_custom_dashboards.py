@@ -7,11 +7,13 @@ import json
 import os
 import re
 import subprocess
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import NoReturn
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from bookbot import catalog, ops
@@ -225,6 +227,63 @@ def test_the_pages_are_at_most_twenty_with_unique_ids_and_names():
         CustomDashboards.model_validate({"pages": [], "code": "x"})
 
 
+BOMB = "\n".join(["a0: &a0 [x, x]", *(f"a{n}: &a{n} [*a{n - 1}, *a{n - 1}]" for n in range(1, 25))]) + "\n"
+A_PANEL = "kind: kpi_total, title: Trips, accounts: [Expenses]"
+
+
+def quick(work):
+    """What the work gives, in less than a second."""
+    start = time.perf_counter()
+    out = work()
+    assert time.perf_counter() - start < 1
+    return out
+
+
+@pytest.mark.parametrize("text", [
+    BOMB + f"pages:\n  - {{id: *a24, name: Travel, panels: [{{{A_PANEL}}}]}}\n", BOMB + "pages: *a24\n",
+    BOMB + f"pages:\n  - {{id: travel, name: Travel, panels: [{{{A_PANEL}, tag: *a24}}]}}\n",
+    BOMB + "pages:\n  - {id: travel, name: Travel, panels: [{kind: kpi_total, title: T, accounts: *a24}]}\n",
+    "x: &x {id: travel}\npages:\n  - {<<: *x}\n", "pages: &p []\n"])
+def test_a_file_with_an_alias_is_refused_at_once(repo, text):
+    """A few lines of aliases stand for millions of values, and no error may write them all out."""
+    path = repo / BOOK / custom.FILE_NAME
+    write(path, text)
+    with pytest.raises(OpError, match=r"custom-dashboards.yaml cannot be read: it uses the short forms & and \*"):
+        quick(lambda: custom.load_spec(path, repo))
+
+
+@pytest.mark.parametrize("text", ["pages: [", "pages: 2026-13-45\n", "pages: " + "[" * 5000])
+def test_a_file_that_is_not_yaml_is_refused(text):
+    with pytest.raises(OpError, match="x.yaml is not valid YAML"):
+        custom.parse_spec(text, "x.yaml")
+
+
+def test_an_older_bundle_stays_when_the_file_of_the_pages_has_an_alias(repo):
+    """The start of the household server: it says why, at once, and it changes nothing."""
+    body = build.read_stamp(DASHBOARDS.read_text(encoding="utf-8"))[2] + "// of another version\n"
+    old = f"// Pages.\n// bookbot-dashboards 0.6.0 sha256:{build.body_hash(body)}\n{body}"
+    write(repo / BOOK / "dashboards.tsx", old)
+    write(repo / BOOK / custom.FILE_NAME, BOMB + f"pages:\n  - {{id: *a24, name: T, panels: [{{{A_PANEL}}}]}}\n")
+    commit_all(repo, "older pages")
+    got = quick(lambda: custom.upgrade_pages(repo))
+    assert got.state == "waiting" and "The file of your own pages could not be read" in got.why
+    assert (repo / BOOK / "dashboards.tsx").read_text(encoding="utf-8") == old
+
+
+def test_an_error_names_the_type_of_a_wrong_value_and_not_all_of_it():
+    many: list = ["x", "x"]
+    for _ in range(24):
+        many = [many, many]
+    for work in (lambda: CustomPage(**page(id=many)), lambda: CustomPanel(**panel(tag=many))):
+        with pytest.raises(ValidationError) as e:
+            quick(work)
+        assert "not a list" in quick(lambda e=e: custom.errors_of(e.value))
+    with pytest.raises(ValidationError, match="not 'A B'"):
+        CustomPage(**page(id="A B"))
+    with pytest.raises(ValidationError, match="not '5'"):
+        CustomPanel(**panel(tag=5))
+
+
 def test_hostile_text_is_kept_as_text_and_escaped_in_the_slot():
     """A title may hold any visible text: it is never code. In dashboards.tsx it is one JSON string that no text can
     end: no <, >, &, quote, line break or character that is not ASCII stays as it is."""
@@ -345,6 +404,7 @@ PAGE = page(panels=[panel(title="Food this year", accounts=["Expenses:Food"]),
 
 def test_the_dry_run_computes_each_panel_and_writes_nothing(repo):
     before = tsx(repo)
+    assert custom.bundle_state(before)[0] == "current"
     out = run("dashboards.save", repo, page=PAGE)
     assert out["ok"] and out["dry_run"] and not out["written"]
     assert out["files"] == [f"{BOOK}/custom-dashboards.yaml", f"{BOOK}/dashboards.tsx"] and out["slot"] is True
@@ -378,7 +438,7 @@ def test_a_real_save_changes_only_the_slot_line_and_commits_only_its_files(repo)
         f"{BOOK}/custom-dashboards.yaml", f"{BOOK}/dashboards.tsx"]
     listed = run("dashboards.list", repo, evaluate=True)
     assert listed["slot"] and listed["in_sync"] and listed["turned_on"]
-    assert [p["id"] for p in listed["pages"]] == [*(s[0] for s in custom.STARTER), "travel"]
+    assert [p["id"] for p in listed["pages"]] == [*(s[0] for s in custom.TABS), "travel"]
     assert listed["pages"][-1] == {"id": "travel", "name": "Travel & food", "kind": "custom", "panels": 3,
                                    "description": "3 panels: a total, a monthly trend, the largest items"}
     assert listed["previews"][0] == f'"Travel & food": "Food this year": $140.25 (Jan to Mar 2026, 4 entries){GBP}'
@@ -578,7 +638,8 @@ const out = [];
 for (const d of config.dashboards) {
   if (d.name !== wanted) continue;
   for (const p of d.panels) {
-    out.push({ kind: p.kind, width: p.width, result: await p.spec({ panel: p, ledger, variables: {} }) });
+    const result = await p.spec.load({ panel: p, ledger, variables: {} });
+    out.push({ kind: p.spec.shows, width: p.width, result });
   }
 }
 console.log(JSON.stringify(out, (k, v) => (typeof v === "function" ? undefined : v)));
@@ -621,7 +682,7 @@ def test_fava_renders_the_custom_page_with_the_numbers_of_python(tmp_path):
     except render.FavaUnavailable:
         pytest.skip("fava is not installed here")
     assert lines == []
-    assert counts["personal"][0] == len(custom.STARTER) + 1
+    assert counts["personal"][0] == len(custom.TABS) + 1
     npx = build.find_npx()
     env = {**render.render_env(npx), "LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"}
     fava = render.FavaProcess([book / "main.beancount"], tmp_path / "fava2.log")
@@ -637,8 +698,9 @@ def test_fava_renders_the_custom_page_with_the_numbers_of_python(tmp_path):
     finally:
         fava.stop()
     assert done.returncode == 0, done.stderr[-2000:]
-    browser = json.loads(done.stdout)
-    assert [b["kind"] for b in browser] == ["html"] * 5 + ["echarts"] * 3 + ["table", "html", "html"]
+    strip, *browser = json.loads(done.stdout)
+    assert strip["kind"] == "view"  # The strip at the top of each tab, also of a page of your own.
+    assert [b["kind"] for b in browser] == ["view"] * 5 + ["chart"] * 3 + ["table", "view", "view"]
     assert python[-1].unpriced_currencies == ["GBP", "HOOL"] and python[-1].unpriced_count == 2
     assert python[0].unpriced_count == 1 and python[4].unpriced_count == 0
     assert browser[1]["width"] == "33.33%" and browser[5]["width"] == "100%" and browser[0]["width"] == "50%"
@@ -647,9 +709,10 @@ def test_fava_renders_the_custom_page_with_the_numbers_of_python(tmp_path):
         note = custom.unpriced_note(p.unpriced_count, p.unpriced_currencies, "USD") if p.unpriced_count else ""
         assert (bool(note) and note in json.dumps(r)) or (not note and "left out" not in json.dumps(r)), (p.title, r)
         if p.kind == "kpi_total":
-            shown = re.search(r"font-size:26px[^>]*>([^<]*)<", r).group(1)
+            [card] = r["children"]  # A React element: its texts are props, and React escapes them.
+            assert card["props"]["label"] == p.title and "dangerouslySetInnerHTML" not in json.dumps(r)
+            shown = card["props"]["value"]
             assert _close(re.sub(r"[^0-9.\-]", "", shown.replace("−", "-")), p.total), (p.title, shown)
-            assert "<script" not in r and "<img" not in r
         elif p.kind == "monthly_trend":
             assert all(_close(a, x.value) for a, x in zip(r["series"][0]["data"], p.points, strict=True))
             assert r["series"][0]["type"] == "line"
@@ -706,6 +769,75 @@ def test_unpriced_postings_are_counted_for_the_window_and_the_filters(repo):
 def test_a_name_that_gives_the_fava_link_of_a_starter_page_is_refused(name):
     with pytest.raises(ValidationError, match="reads as the name of a starter page"):
         CustomPage(**page(name=name))
+
+
+# A page of bookbot 0.6 whose name or id a starter page has now
+
+
+OLD_PAGES = [("trips", "Transactions"), ("transactions", "My own list"), ("flow", "money-FLOW"),
+             ("more-charts", "More charts"), ("accounts", "Accounts"), ("sorting", "To sort")]
+
+
+@pytest.mark.parametrize("page_id, name", OLD_PAGES)
+def test_a_new_page_may_not_have_the_name_or_the_id_of_a_new_starter_page(repo, page_id, name):
+    with pytest.raises(OpError, match="starter page"):
+        run("dashboards.save", repo, page=page(id=page_id, name=name))
+    assert not (repo / BOOK / custom.FILE_NAME).exists()
+
+
+@pytest.mark.parametrize("page_id, name", OLD_PAGES)
+def test_a_page_from_before_a_starter_page_had_its_name_still_loads(repo, page_id, name):
+    old = {"pages": [page(id="first", name="First"), page(id=page_id, name=name)]}
+    write(repo / BOOK / custom.FILE_NAME, yaml.safe_dump(old, sort_keys=False))
+    shown = name if name == "My own list" else f"{name} (custom)"
+    # The pages file has the page as bookbot 0.6 wrote it.
+    raw = CustomDashboards.model_validate(old)
+    write(repo / BOOK / "dashboards.tsx", custom.splice(tsx(repo), custom.payload(raw)))
+    listed = run("dashboards.list", repo)
+    assert [p["name"] for p in listed["pages"] if p["kind"] == "custom"] == ["First", shown]
+    assert listed["in_sync"] and not listed["warnings"]
+    # It can still be changed, by the name that it had and by the one that it has now.
+    for given in dict.fromkeys((name, shown)):
+        out = run("dashboards.save", repo, page=page(id=page_id, name=given, panels=[panel(title=f"By {given}")]),
+                  dry_run=False)
+        assert out["written"] and [p.name for p in custom.load_spec(repo / BOOK / custom.FILE_NAME, repo).pages] == [
+            "First", shown]
+    assert [p["name"] for p in json.loads(custom.embedded(tsx(repo)))] == ["First", shown]
+
+
+def test_two_old_names_do_not_meet_in_one_link():
+    spec = custom.parse_spec(yaml.safe_dump({"pages": [
+        page(id="a", name="Transactions (custom)"), page(id="b", name="Transactions"),
+        page(id="c", name="More charts")]}), "x")
+    assert [p.name for p in spec.pages] == ["Transactions (custom)", "Transactions (custom 2)", "More charts (custom)"]
+    assert len({custom.fava_slug(p.name) for p in spec.pages} | custom.RESERVED_SLUGS) == 3 + len(custom.RESERVED_SLUGS)
+
+
+@pytest.mark.node
+def test_the_browser_gives_an_old_page_the_same_name(tmp_path):
+    """A pages file that the owner edited is not written again, so the page code gives the name too."""
+    _esbuild_or_skip()
+    from bookbot.dashboards import render
+
+    pages = [page(id="a", name="Transactions (custom)"), page(id="b", name="Transactions"),
+             page(id="c", name="More-charts"), page(id="d", name="Trips"), page(id="e", name="Accounts")]
+    raw = CustomDashboards.model_validate({"pages": pages})
+    source = tmp_path / "dashboards.tsx"
+    write(source, custom.splice(DASHBOARDS.read_text(encoding="utf-8"), custom.payload(raw)))
+    npx = build.find_npx()
+    env = render.render_env(npx)
+    bundled = render.bundle(npx, env, tmp_path, "names", source)
+    script = tmp_path / "names_run.mjs"
+    write(script, "await import(process.argv[3]);\nconst config = (await import(process.argv[2])).default;\n"
+                  "console.log(JSON.stringify(config.dashboards.map((d) => d.name)));\n")
+    done = subprocess.run([render.find_node(npx), str(script), bundled.as_uri(),
+                           (render.NODE_DIR / "render_react_stub.mjs").as_uri()], capture_output=True, text=True,
+                          timeout=60, env=env, check=False, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-2000:]
+    names = [p.name for p in custom.with_free_names(raw).pages]
+    assert names == ["Transactions (custom)", "Transactions (custom 2)", "More-charts (custom)", "Trips",
+                     "Accounts (custom)"]
+    assert json.loads(done.stdout) == [*(name for _, name, _ in custom.TABS), *names]
 
 
 @pytest.mark.parametrize("name", ["日本語", "---", "€ €", "😀"])

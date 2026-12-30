@@ -147,9 +147,11 @@ def bundle(npx, env, tmp, name, source):
     return out
 
 
-def start_run(node_bin, env, bundle_path, base, slug, mode="default"):
+def start_run(node_bin, env, bundle_path, base, slug, mode="default", answers=None):
+    """answers: a JSON file with what bookbot answers at /_bookbot/ (route -> data). None: nobody answers there."""
     return subprocess.Popen(
-        [node_bin, str(NODE_DIR / "render_run.mjs"), str(bundle_path), f"{base}/{slug}", mode, "6"],
+        [node_bin, str(NODE_DIR / "render_run.mjs"), str(bundle_path), f"{base}/{slug}", mode, "6",
+         *([str(answers)] if answers else [])],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, encoding="utf-8", errors="replace",
     )
 
@@ -183,10 +185,11 @@ def failures(rows, allowlist=None):
     return lines
 
 
-def check_books(books, tmp, passes=("default",), allowlist=None, fava=None):
+def check_books(books, tmp, passes=("default",), allowlist=None, fava=None, answers=None):
     """Run the render check. books: name -> (ledger main file, dashboards file). Return (fault lines, counts).
 
     counts: name -> (dashboards, panels) of the first pass. Starts its own Fava unless `fava` is given.
+    answers: name -> a JSON file with what bookbot answers at /_bookbot/ (start_run).
     """
     npx = find_npx()
     if npx is None:
@@ -204,7 +207,8 @@ def check_books(books, tmp, passes=("default",), allowlist=None, fava=None):
         bundles = {name: bundle(npx, env, tmp, name, path) for name, (_, path) in books.items()}
         rows, counts = [], {}
         for mode in passes:
-            procs = {name: start_run(node_bin, env, bundles[name], fava.base, slugs[name], mode) for name in books}
+            procs = {name: start_run(node_bin, env, bundles[name], fava.base, slugs[name], mode,
+                                     (answers or {}).get(name)) for name in books}
             for name, proc in procs.items():
                 result = finish_run(proc)
                 rows += flatten(result, name)

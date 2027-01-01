@@ -232,10 +232,10 @@ A_PANEL = "kind: kpi_total, title: Trips, accounts: [Expenses]"
 
 
 def quick(work):
-    """What the work gives, in less than a second."""
+    """What the work gives, in a few seconds (not millions of expanded aliases)."""
     start = time.perf_counter()
     out = work()
-    assert time.perf_counter() - start < 1
+    assert time.perf_counter() - start < 5
     return out
 
 

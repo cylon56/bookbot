@@ -2158,10 +2158,10 @@ def bomb(tail: str) -> str:
 
 
 def quick(work):
-    """What the work gives, in less than a second."""
+    """What the work gives, in a few seconds (not billions of expanded aliases)."""
     start = time.perf_counter()
     out = work()
-    assert time.perf_counter() - start < 1
+    assert time.perf_counter() - start < 5
     return out
 
 

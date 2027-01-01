@@ -36,6 +36,9 @@ def test_every_page(book, serve, new_page, name, scheme):
         books.good_in_every_size(page)
         if name == "bad-prefs" and address == "overview":
             assert "dashboard-prefs.yaml" in page.locator("p.bb-warn").inner_text()
+        if name == "closed" and address == "accounts":
+            old = page.locator("tr", has_text="(old)")
+            assert old.count() == 1 and "$160.00" in old.inner_text()
     page.goto(f"{server.origin}/_bookbot/help")
     books.good_in_every_size(page)
 
@@ -172,7 +175,8 @@ def test_a_long_list_of_bank_accounts_says_that_it_goes_on(served_more, new_page
 
 @pytest.mark.parametrize("name", ["demo", "waiting"])
 def test_a_phone_shows_every_amount_and_every_name_of_a_chart(book, serve, new_page, name):
-    server = serve(book(name))
+    root = book(name)
+    server = serve(root)
     page = new_page(size=books.PHONE)
     seen = {}
     for address in books.PAGES:
@@ -190,8 +194,15 @@ def test_a_phone_shows_every_amount_and_every_name_of_a_chart(book, serve, new_p
     assert "Went out (taxes included)" in names and "Came in" in names
     if name == "demo":
         books.go(page, server, "accounts")
-        old = page.locator("tr", has_text="(old)")
-        assert old.count() == 1 and "$160.00" in old.inner_text()
+        txns = books.entries(root)
+        last_day = max(t.date for t in txns)
+        cash_day = max(t.date for t in txns if any(p.account == "Assets:Cash" for p in t.postings))
+        if (last_day - cash_day).days > 45:
+            old = page.locator("tr", has_text="(old)")
+            assert old.count() == 1 and "$160.00" in old.inner_text()
+        else:
+            assert page.locator("tr", has_text="(old)").count() == 0
+            assert page.locator("tr", has_text="$160.00").count() == 1
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

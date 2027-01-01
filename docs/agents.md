@@ -136,7 +136,7 @@ that undo a failed refresh, and git. The agent's own guards are yours to set:
 The same message starts it. Put it in the first message of your agent, in an empty `~/books` folder:
 
 ```
-Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.7.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval.
+Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.8.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval.
 ```
 
 For example `opencode --prompt "…"`, `codex "…"` or `copilot -i "…"`. The guide names Claude Code where a step
@@ -171,7 +171,7 @@ a stronger model saves time; you can move to a local one after.
 
 ## Windows
 
-Native Windows (**provisional in v0.7.0**): bookbot runs in PowerShell with no WSL. The locks use Windows file locks,
+Native Windows (**provisional in v0.8.0**): bookbot runs in PowerShell with no WSL. The locks use Windows file locks,
 a background refresh runs in a process group of its own, and `keychain:` secrets (the MCP token) go to the Windows
 Credential Manager. Keep the books inside your user folder (`C:\Users\<you>\books`): on Windows bookbot trusts a books
 folder there only (or with `BOOKBOT_TRUST_ROOT=1`). CI tests on `windows-latest` with Python 3.13 (Beancount 3.2.3

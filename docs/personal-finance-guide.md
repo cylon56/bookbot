@@ -7,7 +7,7 @@
 This guide takes you from an empty folder to personal books in Beancount that import your bank files, ask you about
 the lines that no rule can decide, close each month, and let an agent help without letting it write alone.
 
-It targets bookbot 0.7. Each command here was originally run on invented data (the names, amounts and accounts are
+It targets bookbot 0.8. Each command here was originally run on invented data (the names, amounts and accounts are
 made up). Your dates will differ: the original walkthrough ran on 2026-12-08, so it closes October 2026 and 2025.
 
 New to the terminal? Start with "Set up with Claude" in the README, or give an agent `docs/setup-with-claude.md`: it
@@ -17,7 +17,7 @@ Time: about one hour for the setup, plus the time to import your history.
 
 ## Contents
 
-1. [What bookbot 0.7 does](#1-what-bookbot-07-does)
+1. [What bookbot 0.8 does](#1-what-bookbot-08-does)
 2. [Install](#2-install)
 3. [Create your books repo](#3-create-your-books-repo)
 4. [The account tree](#4-the-account-tree)
@@ -38,7 +38,7 @@ Time: about one hour for the setup, plus the time to import your history.
 
 ---
 
-## 1. What bookbot 0.7 does
+## 1. What bookbot 0.8 does
 
 Your books are [Beancount](https://beancount.github.io/) text files in a private git repo. Beancount keeps the
 record. bookbot adds the guardrails: checks, locks for closed periods, a refresh pipeline that undoes a bad import,
@@ -55,13 +55,14 @@ and one set of operations that the command line, Fava and an agent all call. `co
 | The MCP token in the keychain, `bookbot mcp setup`, `bookbot doctor` | 0.5 |
 | A review queue: decide a waiting line, and add a rule, from any surface | 0.6 |
 | Pages that save, in the browser (`bookbot open`): sort, edit, split, cash, banks (see `dashboards.md`) | 0.7 |
+| Pipeline log directories and `pipeline.record`, native Windows support (provisional), optional cloud hosting kit (`bookbot serve`, `bookbot mcp serve --http`; see `host-kit.md`) | 0.8 |
 
 You write no importer. A step of the pipeline names a connector (`csv`, `ofx`, `simplefin`) and its options in
 `sources.yaml` (section 7).
 
 ## 2. Install
 
-You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.7.0, or WSL),
+You need Python 3.11.5 or later, macOS, Linux, or Windows (native Windows provisional in v0.8.0, or WSL),
 [uv](https://docs.astral.sh/uv/) and git.
 
 bookbot is not on PyPI yet. The name `bookbot` on PyPI is another project: do not run `pip install bookbot`. The
@@ -72,7 +73,7 @@ on your PATH:
 
 ```
 uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.7.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
 ```
 
 `--python 3.13` makes uv use a Python with Beancount wheels, so it builds nothing. Without it, uv may pick a newer
@@ -87,7 +88,7 @@ mkdir ~/books && cd ~/books
 git init
 uv init --bare --name books --python 3.11.5
 uv python pin 3.13
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.7.0"
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
 ```
 
 The extras: `fava` for the Bookbot page, `mcp` for the MCP server. In a uv project, run each command with `uv run`.
@@ -213,8 +214,7 @@ owner:
 - `provenance.decision_keys`: the metadata key that marks a line that you decided (section 9).
   `report.determinism` counts these lines.
 
-An unknown key inside a section stops the load with an error that names the key. An unknown key at the top level is
-ignored. After each change, run `uv run bookbot check.all` and read the result.
+An unknown key, at the top level or inside a section, stops the load with an error that names the key. After each change, run `uv run bookbot check.all` and read the result.
 
 ## 6. Opening balances
 
@@ -750,12 +750,12 @@ what to fix.
 What the agent gets:
 
 - Each operation as a tool, except the ones for the terminal only (`periods.lock`, `snapshot.write`,
-  `simplefin.claim`, `simplefin.fetch_accounts`). Tools that read: `audit_commits`, `books_list`, `check_all`,
+  `simplefin.claim`, `simplefin.fetch`, `simplefin.fetch_accounts`). Tools that read: `audit_commits`, `books_list`, `check_all`,
   `periods_list`, `pipeline_morning`, `pipeline_plan`, `pipeline_status`, `plugins_list`, `report_determinism`,
   `schedule_render`, `simplefin_accounts`, `simplefin_status`, `snapshot_check`, `task_list`, `whoami`. Tools that
   write: `task_run` (RUN), `pipeline_run` (REFRESH), `pipeline_execute` (REFRESH), `simplefin_remap` (REMAP),
   `simplefin_replay` (REFRESH), and new in 0.7 `plan_apply` (`plan.apply`, APPLY), `cash_add` (`cash.add`, CASH) and
-  `simplefin_connect` (`simplefin.connect`, CONNECT). [`mcp.md`](mcp.md) has the full list, and
+  `simplefin_connect` (`simplefin.connect`, CONNECT) and `pipeline_record` (`pipeline.record`, RECORD). [`mcp.md`](mcp.md) has the full list, and
   [`config-reference.md`](config-reference.md) the words that the command line needs.
 - A tool that writes is a dry run by default. The dry run of `pipeline_execute` has the summary and the new lines
   (section 7). With `dry_run: false` the server runs the dry run, shows it to **you** through the client, and asks

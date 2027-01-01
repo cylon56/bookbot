@@ -85,15 +85,21 @@ steps:
 For a Blockscout explorer: `api: blockscout` and `base_url: "https://eth.blockscout.com/api"`. It sends no key.
 
 Store the key with the keychain of your system (`keychain:`) or give it in the environment (`env:`). It goes to the
-explorer only, in the query. It is never in the snapshot, the output or the step report.
+explorer only, in the query. It is never in the snapshot, the output or the step report. API keys and query-string
+URLs are scrubbed from raised exception messages and alerts.
 
 ## Spam and address poisoning
 
 - Only the tokens in `tokens` are read, by contract address, with the decimals of the step. A token that is not in
   the list (spam, or a fake token with a real name) is left out and counted (`unlisted`).
-- A token transfer of zero (address poisoning) is left out and counted (`zero`).
-- `min` (for a token) and `native_min` (for the coin) leave out small transfers in. The balance check then shows the
+- A token transfer of zero (address poisoning) is left out and counted (`zero`, or `poisoning` when matched as a
+  lookalike).
+- `min` (for a token) and `native_min` (for the coin) leave out small transfers symmetrically for both inbound and
+  outbound events (including spoofed outbound dust where `from == address`). The balance check can then show the
   difference, so use them only for spam dust.
+- Optional `4+4` hex address-poisoning lookalike detection (0.8): set `detect_poisoning: true` (and/or provide
+  `known_addresses`) to check counterparties against known book and wallet addresses. Matches emit `ADDRESS POISONING`
+  alerts and increment `poisoning` when dropped as zero-value or dust transfers.
 - When the explorer gives other decimals for a token than the step, the step gives an `EVM TOKEN` alert.
 
 ## Transfers between your wallets

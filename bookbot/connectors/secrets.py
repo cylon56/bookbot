@@ -79,14 +79,14 @@ def _from_env_fallback(name: str, env: Mapping[str, str]) -> tuple[str | None, l
 def _split(ref: str) -> tuple[str, str]:
     kind, _, name = (ref or "").partition(":")
     if kind not in ("keychain", "env", "file") or not name:
-        raise SecretError(f"{ref!r} is not a secret reference (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME "
+        raise SecretError("value is not a secret reference (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME "
                           "or file:PATH)")
     if kind == "file":
         if not name.strip() or "\x00" in name:
-            raise SecretError(f"{ref!r}: a file secret reference must be a non-empty path without NUL bytes")
+            raise SecretError("a file secret reference must be a non-empty path without NUL bytes")
         return kind, name.strip()
     if kind == "keychain" and not all(NAME.match(part) for part in name.split("/", 1)):
-        raise SecretError(f"{ref!r}: a keychain name is letters, digits and . _ @ + - (and one / between the service "
+        raise SecretError("a keychain name is letters, digits and . _ @ + - (and one / between the service "
                           "and the account)")
     return kind, name
 

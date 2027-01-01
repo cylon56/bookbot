@@ -190,7 +190,7 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: Any, conn, opts, days
         snap, saved = Snapshot.from_json(Path(raw).read_text(encoding="utf-8")), Path(raw)
     else:
         if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
-            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME, env:NAME or file:PATH)")
         ctx = FetchContext(step=step.id, root=root, days=days, today=now.date(),
                            state_dir=root / pipeline.pipeline.state_dir, secret=lambda: resolve(step.secret),
                            options=opts, now=now)

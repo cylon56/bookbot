@@ -97,7 +97,7 @@ class Step(BaseModel):
     writes: list[str] = Field(default_factory=list)  # Globs from the repo root: the only files that it may change.
     windowed: bool = False
     window: Window = Field(default_factory=Window)
-    secret: str = ""  # A reference (keychain:name or env:NAME). Never the value.
+    secret: str = ""  # A reference (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME or file:PATH). Never the value.
     profile: Literal["auto-post", "staged", ""] = ""
     triggers: list[str] = Field(default_factory=list)  # The triggers that may run it (for example the local ones). Empty: all.
     # Who gathers the data of the step outside the pipeline (an agent, a person). Set: the step is never due, and a
@@ -112,8 +112,13 @@ class Step(BaseModel):
     def _one_way_to_run(self, info: ValidationInfo):
         if bool(self.run) == bool(self.connector):
             raise ValueError(f"step {self.id}: give `run` or `connector` (one of them)")
-        if self.secret and not self.secret.startswith(("keychain:", "env:")):
-            raise ValueError(f"step {self.id}: `secret` is a reference (keychain:name or env:NAME), not a value")
+        if self.secret:
+            from bookbot.connectors.secrets import SecretError, check_ref
+
+            try:
+                check_ref(self.secret)
+            except SecretError as e:
+                raise ValueError(f"step {self.id}: `secret`: {e}") from None
         if self.options and not self.connector:
             raise ValueError(f"step {self.id}: `options` is for a connector step only")
         if self.connector:

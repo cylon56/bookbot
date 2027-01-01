@@ -1,11 +1,15 @@
 # The MCP server
 
-bookbot has an MCP server. An MCP client (Claude Code, Claude Desktop, or another) starts it and talks to it on
-stdio. The server gives the operations of your repo to the agent as tools. It is for the owner of the books only.
+bookbot has an MCP server. By default, an MCP client (Claude Code, Claude Desktop, or another) starts it and talks
+to it on stdio; on stdio it is for the owner of the books only. Passing `--http` starts the Streamable HTTP MCP
+server (`bookbot mcp serve --http`), which supports token roles, entity scoping, and optional Cloudflare Access JWT
+verification (see [host-kit.md](host-kit.md) and [SECURITY.md](../SECURITY.md)). The server gives the operations of
+your repo to the agent as tools.
 
 ```
 bookbot mcp serve --root /path/to/books        # The client runs this. So does `bookbot-mcp --root ...`.
 bookbot mcp serve --root /path/to/books --read-only
+bookbot mcp serve --root /path/to/books --http --host 127.0.0.1 --port 8080 --path /mcp
 ```
 
 It needs the extra: `bookbot-ledger[mcp]`.
@@ -249,14 +253,19 @@ bookbot mcp token list           # The tokens, with name, role, expiry and days 
 bookbot mcp token revoke <id>    # The token stops at its next call. No restart is needed.
 ```
 
-In this version each token is an owner token. The server refuses a token with another role.
+On stdio, each token must be an owner token: the stdio server refuses a token with another role. Over HTTP
+(`bookbot mcp serve --http`), bearer tokens with `reader` (mapped to `viewer`), `bookkeeper`, and `owner` roles are
+accepted and enforced per tool kind; in `cloudflare-access` mode, a bearer token's allowed kinds are intersected with
+the authenticated Access user's roles. Revocations are also persisted in SQLite (`mcp_revocations` in `mcp.audit_db`)
+so they take effect immediately without a restart.
 
 ### Where the server finds its token
 
 1. The env variable `BOOKBOT_MCP_TOKEN`, when the client sets it. A value that the client did not expand
    (`${BOOKBOT_MCP_TOKEN}`) counts as not set.
 2. Else `mcp.token` of `books.yaml`: `keychain:NAME` (macOS: the service NAME, the account `bookbot`; Linux:
-   `secret-tool` with service `bookbot` and name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`.
+   `secret-tool` with service `bookbot` and name NAME), `keychain:SERVICE/ACCOUNT`, `env:NAME`, or
+   `file:/path/to/secret` (a read-only trimmed UTF-8 secret file, for example a container/Docker secret).
 
 A second books repo on the same machine needs another name: `token: keychain:bookbot-mcp-work`.
 
@@ -312,6 +321,11 @@ given is still checked. The default is `true`. A command line option or an env v
 after 90 days), with a comment that says how to turn tokens on for more than one client. Then `bookbot doctor` says
 `mcp token: not required (require_token: false)`, and `bookbot mcp setup` says `The token: not required
 (require_token: false).`
+
+**Warning for `--http`:** do not run `bookbot mcp serve --http` in `local` mode with `mcp.require_token: false`
+unless every local process that can reach the port is trusted as the owner. Over local `--http`, `require_token: false`
+gives an unauthenticated caller the `owner` role across all books (`entities: ["*"]`). Set `require_token: true` (or
+use `hosting.mode: cloudflare-access`) whenever serving MCP over HTTP.
 
 ### Lock Claude Code down for a household (after the setup)
 
@@ -537,9 +551,10 @@ On 2026-07-28 a question can take more than one round, and the server runs the d
   Your answer to the old question is not used.
 - A request id takes one answer: a word, a decline or a cancel. If the client sends an answer again, the server
   asks again. It does not write a second time.
-- The server seals `requestState` with a key that it makes at each start (AES-GCM, in the MCP SDK). A client cannot
-  make up or change the state, or use it for another call. A question is open for 10 minutes. A restart of the
-  server ends each open question.
+- The server seals `requestState` (AES-GCM, in the MCP SDK). On stdio it makes a new ephemeral key at each start, so
+  a restart ends each open question. Over HTTP (`--http`), it loads the 32-byte key from `BOOKBOT_MCP_STATE_KEY` or
+  persists it in `<state_dir>/mcp_state.key` (mode `0600`) and binds `requestState` to the caller principal. A client
+  cannot make up or change the state, or use it for another call. A question is open for 10 minutes.
 
 The question shows the arguments because a dry run need not echo each input. An operation of your repo should
 still make its dry run show what each input changes: the person reads the dry run to see what the write does.

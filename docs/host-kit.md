@@ -16,7 +16,8 @@ from bookbot.api.host import mcp_operations, tool_kind
 
 A repo server that keeps its own table of tools (a good safety check: each new tool is named by hand) must build it
 from the operations that may be tools. A new version of bookbot can add operations: 0.5 adds `plugins.list`,
-`plugins.doctor` and the operations of the simplefin plugin.
+`plugins.doctor` and the operations of the simplefin plugin; 0.8 adds `pipeline.record` (`pipeline_record`, kind
+`confirm`, word `RECORD`).
 
 - `mcp_operations(root, *, hidden=(), read_only=False)`: the operations of the catalog of the repo at `root` that
   are on the mcp surface (`Op.on("mcp")`), less the names in `hidden`, less the writes when `read_only`, in name
@@ -138,9 +139,9 @@ the plan, the run log and the alerts, so that its log and its morning summary re
 | `names_of(root)`, `audit_commits(root, allowed, ...)` | The file names of the repo; the audit of the commits of the last days |
 
 These names are in `PROVISIONAL` of `bookbot.api.host`: they may still change in a minor version until bookbot 1.0.
-The end state is a repo on bookbot's runner (`engine: bookbot`), with what the repo does in its own way (a sync of
-`main` before the run, the files a commit may stage, the rotation of its run file) as options of the runner. Plan
-for that move; it is not in 0.5.
+In 0.8, `sources.yaml` `pipeline:` adds `pre_pull`, `derived_files`, `log_dir`, `log_copies`, `commit_failed_log`, and
+`preflight_grace_days`, and `pipeline.record` records external / `fed_by` step runs, so most repos can migrate onto
+bookbot's runner (`engine: bookbot`).
 
 ## Fetch a connector step, post nothing
 
@@ -263,7 +264,7 @@ would_fail = [r for r in rows if not r.ok]
 ## Read a secret reference
 
 A repo server or a sync can read the same references as bookbot (`keychain:NAME`, `keychain:SERVICE/ACCOUNT`,
-`env:NAME`), for example the `mcp.token` of `books.yaml`:
+`env:NAME`, `file:/path/to/secret`), for example the `mcp.token` of `books.yaml`:
 
 ```python
 from bookbot.api.host import SecretError, resolve_secret
@@ -277,6 +278,116 @@ except SecretError as e:
 - `resolve_secret(ref, *, hint="", env=None)`: the value, with spaces cut. `hint` says how to store a missing
   keychain secret (it is put in the error). `env` is the environment for an `env:` reference (default `os.environ`).
 - macOS reads the keychain with `security find-generic-password` (`BOOKBOT_KEYCHAIN_FILE` names another keychain
-  file, for a test); Linux with `secret-tool lookup`. A missing item, a bad reference or an empty env variable is
-  `SecretError`.
+  file, for a test); Linux with `secret-tool lookup`. When `BOOKBOT_HOSTED=1` or Linux `secret-tool` is absent, a
+  `keychain:SERVICE/ACCOUNT` (or `keychain:NAME`) reference falls back deterministically to
+  `BOOKBOT_SECRET_<UPPER_SLUG>`, `BOOKBOT_SECRET_<ACCOUNT>`, or `<ACCOUNT>` in the environment. `file:/path/to/secret`
+  reads a trimmed UTF-8 secret file (read-only; bookbot never writes it). A missing item, a bad reference or an empty
+  env variable is `SecretError`.
 - Never log the value, never put it in argv of another program, never write it to a file of the repo.
+
+## Cloud hosting kit (0.8)
+
+For multi-user or hosted deployments, bookbot 0.8 adds an optional cloud hosting kit. `bookbot-ledger` is not on PyPI
+yet (the name `bookbot` on PyPI is another project: do not run `pip install bookbot` or `pip install bookbot-ledger`).
+Install from the tagged git release with all extras needed by `bookbot serve` (`fava`), `bookbot mcp serve --http`
+(`mcp`), and Cloudflare Access JWT verification (`cloud`, which adds `pyjwt[crypto]>=2.9`, lazy-imported by
+`bookbot.auth.access`):
+
+```sh
+uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
+  "bookbot-ledger[fava,mcp,cloud] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+```
+
+In a uv project, run:
+
+```sh
+uv add "bookbot-ledger[fava,mcp,cloud] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+```
+
+### `hosting:` config and `users.yaml`
+
+Configure `hosting:` in `books.yaml` (see `config-reference.md`). `mode: local` keeps default loopback behavior
+unchanged. `mode: cloudflare-access` requires `hosting.access` (with **distinct** `ui_aud` and `mcp_aud` audience
+tags; startup is refused if they match) and `hosting.users_file`.
+
+When deploying behind Cloudflare Access, **you must set `hosting.public_ui_origin`** (for example
+`https://books.example.com`) and **`hosting.public_mcp_origin`** (for example `https://mcp.example.com`). Without
+them, the public `Host` header is not in the trusted host list (`TRUSTED_HOSTS` for `bookbot serve`,
+`TransportSecuritySettings.allowed_hosts` for `bookbot mcp serve --http`), and proxied requests are rejected.
+
+```yaml
+users:
+  - email: alice@example.com
+    roles: [owner]
+    entities: ["*"]
+  - email: bob@example.com
+    roles: [bookkeeper]
+    entities: [acme, beta]
+  - common_name: ci-sync.example.com
+    roles: [automation]
+    entities: [acme]
+```
+
+Supported roles are `viewer`, `bookkeeper`, `cfo`, `owner`, and `automation`. Set `BOOKBOT_HOSTED=1` in container
+runtimes to allow a non-matching container UID on an explicit `--root` and disable `bookbot.update` endpoints.
+
+### Multi-book web gateway (`bookbot serve`)
+
+```sh
+bookbot serve --root /books --host 127.0.0.1 --port 5077 --mode cloudflare-access
+```
+
+`BookbotWebApp` mounts all books from `books.yaml` via Fava's `create_app(..., read_only=True, poll_watcher=True)` with
+Fava 1.31 XSS escaping, attachment sandboxing, and `clean_path` normalization. In `cloudflare-access` mode:
+
+- Every request verifies `Cf-Access-Jwt-Assertion` (RS256/ES256) against `https://<team_domain>/cdn-cgi/access/certs`
+  via `bookbot.net` and maps `email` or `common_name` against `users.yaml`.
+- Enforces `user.allows_book(book_id)` on `/<book_slug>/*` and blocks Fava's interactive query routes
+  (`/<book>/query/`, `/<book>/api/query`, `/<book>/download-query/`) for `viewer`-only users. Book-scoped dashboard
+  queries (`/<book>/extension/FavaDashboards/query`) remain accessible so starter dashboards load.
+- Issues `__Host-bookbot_session` (`Secure; HttpOnly; SameSite=Lax; Path=/`) bound to the authenticated identity.
+- Exposes `POST /_bookbot/inbox/upload` for `bookkeeper` and `owner` roles: magic-byte-verified PDF, ZIP, CSV, OFX, QIF,
+  PNG, and JPEG uploads up to 25 MB, stored mode `0600` under `<state_dir>/inbox/<yyyy-mm>/` with SHA-256
+  deduplication.
+
+### Streamable HTTP MCP (`bookbot mcp serve --http`)
+
+```sh
+bookbot mcp serve --root /books --http --host 127.0.0.1 --port 8080 --path /mcp
+```
+
+- Persists a 32-byte `RequestStateSecurity` key from `BOOKBOT_MCP_STATE_KEY` (64 hex chars or base64) or
+  `<state_dir>/mcp_state.key` (mode `0600`), bound to the authenticated principal.
+- Persists immediate token revocations in SQLite (`mcp_revocations` in `audit_db`; also `bookbot mcp token revoke ID
+  --db`).
+- Enforces role and entity scoping per tool, authenticating via Cloudflare Access JWT (in `cloudflare-access` mode) and
+  bearer token (`reader` mapped to `viewer`, `bookkeeper`, and `owner`; intersected with Access user roles when both
+  are present).
+- Requires `hosting.public_mcp_origin` behind Cloudflare so the public `Host` and `Origin` are trusted.
+- **Warning:** in `local` mode, `mcp.require_token: false` (written by `bookbot init --household` for stdio) gives
+  `owner` access to every book to any process that can reach the loopback port. Keep `require_token: true` or use
+  `cloudflare-access` mode with `--http`.
+
+### Single-writer lease and signed bundle replication
+
+```sh
+bookbot lease status  --store file:///path/to/store
+bookbot lease take    --store file:///path/to/store --holder worker-1 --ttl 300
+bookbot lease release --store file:///path/to/store --holder worker-1
+
+bookbot bundle publish --store file:///path/to/store --root /books
+bookbot bundle fetch   --store file:///path/to/store --dest /srv/books
+```
+
+- Both `file://` and `s3://bucket[/prefix]` (lazy `boto3` import) are supported. Keys resolve via `--key-ref` or
+  `BOOKBOT_LEASE_KEY` / `BOOKBOT_BUNDLE_KEY`.
+- `lease.json` is HMAC-SHA256 signed with `holder` and monotonic `generation` protected by compare-and-swap.
+- Bundles are deterministic HMAC-SHA256 signed `tar.gz` archives of `.beancount` files (with `document` directives and
+  `option "documents"` stripped) plus `dashboards.tsx`. `fetch` verifies HMAC and SHA-256 manifest hashes, runs
+  `bean-check` in a staging directory, and atomically replaces files via `os.replace`.
+
+### Central TLS (`bookbot.net`)
+
+Outgoing HTTPS requests (connectors, `bookbot update`, and Cloudflare Access JWKS fetches) go through `bookbot.net`,
+honoring `BOOKBOT_CA_BUNDLE` and `SSL_CERT_FILE` (failing closed if a configured path is missing, unreadable, empty, or
+invalid PEM) and sending `User-Agent: bookbot/<version>`.

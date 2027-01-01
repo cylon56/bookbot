@@ -3,7 +3,7 @@
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
 // While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
 // next line tells that: the version, and a hash of all that follows it.
-// bookbot-dashboards 0.7.0 sha256:bf5f522fb857922feb0bef459e91ee1a20e844afd558db1d66ed099feccda155
+// bookbot-dashboards 0.8.0 sha256:bf5f522fb857922feb0bef459e91ee1a20e844afd558db1d66ed099feccda155
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 

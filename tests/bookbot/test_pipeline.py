@@ -37,6 +37,18 @@ def test_order_puts_a_step_after_what_it_needs(pipe):
 
 
 def test_bad_config_is_refused():
+    for good_ref in ("file:/run/secrets/api", "keychain:bookbot-simplefin", "keychain:svc/acct", "env:MY_KEY"):
+        assert Step(id="s", run=["x"], secret=good_ref).secret == good_ref
+    for bad_ref in ("file:", "file:   ", "file:/tmp/a\x00b", "keychain:bad name"):
+        with pytest.raises(ValueError, match="secret") as exc:
+            Pipeline.model_validate({"steps": [{"id": "s", "run": ["x"], "secret": bad_ref}]})
+        if bad_ref not in ("file:", "file:   "):
+            msg = "; ".join(err["msg"] for err in exc.value.errors())
+            assert bad_ref not in msg
+            assert repr(bad_ref) not in msg
+    with pytest.raises(ValueError, match="reference") as exc:
+        Pipeline.model_validate({"steps": [{"id": "a", "run": ["x"], "secret": "hunter2"}]})
+    assert "hunter2" not in "; ".join(err["msg"] for err in exc.value.errors())
     for step, message in [
         ({"id": "a"}, "give `run` or `connector`"),
         ({"id": "a", "run": ["x"], "connector": "m"}, "one of them"),

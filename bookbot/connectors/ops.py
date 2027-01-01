@@ -275,7 +275,7 @@ def simplefin_fetch(inp: FetchIn) -> FetchOut:
     Command line only: requests count toward the daily budget of the step. No ledger file is modified."""
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     if not step.secret:
-        raise OpError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+        raise OpError(f"step {step.id}: give `secret` (keychain:NAME, env:NAME or file:PATH)")
     now = dt.datetime.now().astimezone()
     state = folder / pipeline.pipeline.state_dir
     days = min(inp.days if inp.days is not None else step.window.days, step.window.catch_up_max)
@@ -315,7 +315,7 @@ def simplefin_fetch_accounts(inp: AccountsIn) -> AccountsOut:
     access that asks too often. simplefin.accounts then lists the same answer with no request."""
     folder, pipeline, step, opts = _step(inp.root, inp.step)
     if not step.secret:
-        raise OpError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+        raise OpError(f"step {step.id}: give `secret` (keychain:NAME, env:NAME or file:PATH)")
     now = dt.datetime.now().astimezone()
     state = folder / pipeline.pipeline.state_dir
     ctx = FetchContext(step=step.id, root=folder, days=1, today=now.date(), state_dir=state,

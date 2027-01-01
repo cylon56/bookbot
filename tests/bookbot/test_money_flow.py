@@ -834,7 +834,7 @@ for (const month of input.months) {
     await page_.settle();
   }
 }
-answer({ ...out, good: kit.GOOD, attention: kit.ATTENTION });
+answer({ ...out, good: kit.inColor(kit.GOOD).color, attention: kit.inColor(kit.ATTENTION).color });
 """
 
 

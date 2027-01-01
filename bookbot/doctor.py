@@ -235,6 +235,34 @@ def version_row(online: bool = False, latest: Callable[..., str] = newest_tag, a
     return Row("version", "ok", f"bookbot {here} (the newest release)")
 
 
+def cli_version_rows(which: Callable[[str], str | None] | None = None, home: Path | None = None,
+                     run: Callable[..., tuple[int, str]] = _run, avoid: Sequence[Path] = (),
+                     platform: str = sys.platform) -> list[Row]:
+    """Warn if `bookbot` on PATH points to an older version than ~/.bookbot/current.json."""
+    from bookbot import update
+
+    try:
+        pointer = json.loads((update.home_folder(home) / update.POINTER).read_text(encoding="utf-8"))
+        cur = str(pointer.get("version", ""))
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return []
+    if not update.VERSION.fullmatch(cur):
+        return []
+    cmd = which("bookbot") if which is not None else system.find_program("bookbot", *avoid, system=platform)
+    if not cmd:
+        return []
+    code, out = run([cmd, "--version"], timeout=5)
+    m = re.search(r"([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})", out) if code == 0 else None
+    if not m:
+        return []
+    found = m.group(1)
+    if update.key_of(found) < update.key_of(cur):
+        return [Row("cli version", "warn",
+                    f"bookbot on PATH ({cmd}) is version {found}, older than ~/.bookbot/current.json ({cur})",
+                    f"Update the bookbot command on your PATH to {cur}: {INSTALL.format(v=cur)}")]
+    return []
+
+
 def listener(port: int) -> tuple[str, str] | None:
     """(command line, working folder) of the process that listens on the port of 127.0.0.1, or None when it cannot
     tell (no lsof, a process of another user)."""
@@ -753,7 +781,7 @@ def run(root: Path | str | None = None, online: bool = False) -> dict:
     place = books_folder(root)  # Before the first git: a git in the books is never run.
     avoid = [place] if place is not None else []
     git = git_row(avoid=avoid)
-    rows = [python_row(), uv_row(), git, path_row(), version_row(online, avoid=avoid)]
+    rows = [python_row(), uv_row(), git, path_row(), version_row(online, avoid=avoid), *cli_version_rows(avoid=avoid)]
     book_rows, books = books_rows(root)
     folder = Path(books.root) if books is not None else None
     if git.status == "ok":

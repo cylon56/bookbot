@@ -399,7 +399,7 @@ def _balance_words(amount: Decimal, currency: str, account: str, day: dt.date) -
     from bookbot.dashboards import custom
 
     verb = "you owed" if account.startswith("Liabilities:") else "you had"
-    shown = -amount if account.startswith("Liabilities:") else amount
+    shown = amount.copy_negate() if account.startswith("Liabilities:") else amount
     return f"On {_day_words(day)} {verb} {custom.money(shown, currency)}."
 
 
@@ -483,7 +483,7 @@ def _connect_plan(ledger: Ledger, inp: ConnectIn) -> Plan:
             amount = core.number_of(a.balance, "starting balance")
             if equity not in ledger.opens and equity not in opened:
                 open_account(equity)
-            legs = [(account, amount, home), (equity, -amount, home)]
+            legs = [(account, amount, home), (equity, amount.copy_negate(), home)]
             file, text = edit_ops._new_entry(ledger, day, "*", "Starting balance", "What was there at the start", legs)
             before = texts.get(file) or (core.read_exact(file) if file.exists() else None)
             texts[file] = edit_ops._with_entry(ledger, before, day, text)

@@ -62,7 +62,7 @@ from wsgiref.simple_server import ServerHandler, WSGIRequestHandler, WSGIServer
 from bookbot import __version__
 from bookbot.dashboards import custom
 from bookbot.fava import guard, household_help
-from bookbot.fava.household_actions import UPLOAD_MAX, Household, Refusal, Session, refuse
+from bookbot.fava.household_actions import PAGE, PAGE_MAX, UPLOAD_MAX, Household, Refusal, Session, refuse
 from bookbot.launch import RESERVED_SLUGS
 
 if TYPE_CHECKING:  # Flask comes with the fava extra, so a function that makes one of these imports it.
@@ -77,8 +77,9 @@ QUERY_MAX = 8 * 1024
 FIELDS_MAX = 20  # The fields of one query.
 SESSIONS_MAX = 64
 SESSION_SECONDS = 12 * 3600  # Since its last request.
-GET_ROUTES = ("health", "session", "entry", "waiting", "categories", "store-history", "prefs", "history", "banks",
-              "connections", "doctor", "update", "help")
+GET_ROUTES = ("health", "session", "bootstrap", "entry", "waiting", "categories", "store-history", "prefs", "history",
+              "banks", "connections", "doctor", "update", "help")
+SLUG_POLL_SECONDS = 0.5
 POST_ROUTES = ("preview", "commit", "upload", "simplefin/claim", "simplefin/accounts", "jobs/refresh", "jobs/version",
                "jobs/update")
 FAVA_ROOTS = RESERVED_SLUGS - {PREFIX}  # The first part of an address of Fava that is no book.
@@ -387,15 +388,22 @@ class HouseholdApp:
         if name == "help":
             return self._help()
         args = self._args(request)
+        if name == "bootstrap":
+            if args:
+                refuse("not-allowed", "This page takes no more words in its address.", 400)
+            return self._bootstrap_answer(request)
         if name == "entry":
             return _json(house.entry(args))
         if name == "store-history":
             return _json(house.store_history(args))
         if name == "waiting":
             offset = args.pop("offset", "0")
-            if args or not (offset.isascii() and offset.isdigit()) or len(offset) > 9:
-                refuse("not-allowed", "offset is a whole number.", 400)
-            return _json(house.waiting(int(offset)))
+            limit = args.pop("limit", str(PAGE))
+            if (args or not (offset.isascii() and offset.isdigit()) or len(offset) > 9
+                    or not (limit.isascii() and limit.isdigit()) or len(limit) > 9
+                    or not 1 <= int(limit) <= PAGE_MAX):
+                refuse("not-allowed", f"offset is a whole number, and limit is from 1 to {PAGE_MAX}.", 400)
+            return _json(house.waiting(int(offset), int(limit)))
         if args:
             refuse("not-allowed", "This page takes no more words in its address.", 400)
         views = {"categories": house.categories, "prefs": house.prefs, "history": house.history, "banks": house.banks,
@@ -410,6 +418,35 @@ class HouseholdApp:
         session = self._known(request) or self._new_session()
         answer = _json({"ok": True, "mode": self.mode, "csrf": session.csrf})
         answer.set_cookie(self.cookie, session.id, path=f"/{PREFIX}/", httponly=True, samesite="Strict")
+        return answer
+
+    def _bootstrap_answer(self, request: Request) -> Response:
+        house = self.house
+        session: Session | None = None
+        if self.read_only:
+            sess: dict[str, Any] = {"mode": self.mode}
+        else:
+            if request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                refuse("not-allowed")
+            session = self._known(request) or self._new_session()
+            sess = {"ok": True, "mode": self.mode, "csrf": session.csrf}
+
+        def safe(fn: Callable[[], dict]) -> dict:
+            try:
+                return fn()
+            except Refusal as e:
+                return {"ok": False, "code": e.code, "error": e.sentence, **e.extra}
+
+        answer = _json({
+            "ok": True,
+            "session": sess,
+            "prefs": safe(house.prefs),
+            "categories": safe(house.categories),
+            "banks": safe(house.banks),
+            "history": safe(house.history),
+        })
+        if session is not None:
+            answer.set_cookie(self.cookie, session.id, path=f"/{PREFIX}/", httponly=True, samesite="Strict")
         return answer
 
     def _help(self) -> Response:
@@ -539,18 +576,38 @@ def make_app(root: Path | str, book: str, port: int, mode: str) -> HouseholdApp:
     _use_public_slugs(fava)
     _escape_texts(fava)
     loading, seen = threading.Lock(), [0]
+    checked: list[float] = [0.0]
+    cached: list[str] = [""]
+    main_stat: list[tuple[int, int, int] | None] = [None]
+
+    def _main_stat() -> tuple[int, int, int] | None:
+        try:
+            st = house.book.main_path.stat()
+            return (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return None
 
     def slug() -> str:
         """The address of the book at this moment: Fava makes it from the title. It loads the book again when a file
-        changed, as each page of Fava does, and after a write of this server (that can be a new file)."""
+        changed, as each page of Fava does, and after a write of this server (that can be a new file). External
+        polling of ledger.changed() is cached for SLUG_POLL_SECONDS when no write occurred and main_path is intact."""
         with loading:
             ledger = fava.config["LEDGERS"].ledgers[0]
+            now = time.monotonic()
             if seen[0] != house.writes:
                 seen[0] = house.writes
                 ledger.load_file()
+                checked[0] = now
+                main_stat[0] = _main_stat()
+                cached[0] = next(iter(fava.config["LEDGERS"].ledgers_by_slug))
             else:
-                ledger.changed()
-        return next(iter(fava.config["LEDGERS"].ledgers_by_slug))
+                cur_stat = _main_stat()
+                if not cached[0] or cur_stat != main_stat[0] or now - checked[0] >= SLUG_POLL_SECONDS:
+                    ledger.changed()
+                    checked[0] = now
+                    main_stat[0] = cur_stat
+                    cached[0] = next(iter(fava.config["LEDGERS"].ledgers_by_slug))
+            return cached[0]
 
     return HouseholdApp(house, fava, port, mode, slug)
 

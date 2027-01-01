@@ -29,7 +29,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -456,21 +456,23 @@ def _books_above(path: Path) -> list[Path]:
     return found
 
 
-def find_git(*avoid: Path | str, system: str | None = None, environ: Mapping[str, str] | None = None) -> str | None:
-    """The full path of git, or None: in the folders of the PATH, and on Windows then in WINDOWS_GIT.
+def find_program(name: str, *avoid: Path | str, system: str | None = None,
+                 environ: Mapping[str, str] | None = None, extra: Sequence[Path] = ()) -> str | None:
+    """The full path of `name`, or None: in the folders of the PATH, and then in `extra`.
 
-    The current folder and the books are never looked in: a git that came with a folder of files would then run. (An
-    empty or relative part of the PATH is the current folder, and Windows and shutil.which look there first.) So a
+    The current folder and the books are never looked in: a program that came with a folder of files would then run.
+    (An empty or relative part of the PATH is the current folder, and Windows and shutil.which look there first.) So a
     folder of the PATH counts only when its path is absolute, neither it nor the folder of the program that a link in it
     leads to is the current folder, and neither it nor that program is in one of `avoid`, in the books that hold one of
     `avoid`, or in any other books folder (a books.yaml is in it)."""
     environ = os.environ if environ is None else environ
-    if (system or sys.platform) == "win32":
+    windows = (system or sys.platform) == "win32"
+    if windows:
         env = {k.upper(): v for k, v in environ.items()}  # Windows does not tell Path from PATH.
         folders = [Path(p.strip().strip('"')) for p in env.get("PATH", "").split(";") if p.strip().strip('"')]
-        folders += [Path(env[name.upper()], *parts) for name, parts in WINDOWS_GIT if env.get(name.upper())]
     else:
         folders = [Path(p) for p in environ.get("PATH", os.defpath).split(os.pathsep) if p]
+    folders += list(extra)
     here = _plain_path(Path("."))
     never = [_plain_path(p) for a in avoid for p in (Path(a), *_books_above(Path(os.path.abspath(a))))]
 
@@ -488,17 +490,27 @@ def find_git(*avoid: Path | str, system: str | None = None, environ: Mapping[str
             program = program.parent / os.readlink(program)
         return _plain_path(_real(program).parent) == here
 
+    target = f"{name}.exe" if windows else name
     for folder in folders:
         if not folder.is_absolute() or _plain_path(folder) == here:
             continue
         with contextlib.suppress(OSError):
             # Not shutil.which: on Windows it looks in the current folder too.
-            windows = (system or sys.platform) == "win32"
-            program = folder / ("git.exe" if windows else "git")
+            program = folder / target
             found = str(program) if program.is_file() and (windows or os.access(program, os.X_OK)) else None
             if found and not refused(folder) and not refused(Path(found)) and not in_here(Path(found)):
                 return found
     return None
+
+
+def find_git(*avoid: Path | str, system: str | None = None, environ: Mapping[str, str] | None = None) -> str | None:
+    """The full path of git, or None: in the folders of the PATH, and on Windows then in WINDOWS_GIT."""
+    environ = os.environ if environ is None else environ
+    extra: list[Path] = []
+    if (system or sys.platform) == "win32":
+        env = {k.upper(): v for k, v in environ.items()}  # Windows does not tell Path from PATH.
+        extra = [Path(env[name.upper()], *parts) for name, parts in WINDOWS_GIT if env.get(name.upper())]
+    return find_program("git", *avoid, system=system, environ=environ, extra=extra)
 
 
 def git_command(*avoid: Path | str, system: str | None = None, environ: Mapping[str, str] | None = None) -> str:

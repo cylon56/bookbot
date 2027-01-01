@@ -610,9 +610,10 @@ def test_undo_puts_everything_back_when_check_all_fails(repo, monkeypatch):
     assert git(repo, "rev-parse", "HEAD") == head and clean(repo)
 
 
-def test_undo_needs_a_git_repo(tmp_path):
+def test_undo_needs_a_git_repo(tmp_path, monkeypatch):
     root = copy_repo(FIXTURE, tmp_path / "plain")
-    os.chdir(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    catalog.load_operations(root)
     with pytest.raises(OpError, match="not a git repo"):
         run("changes.undo", root)
     with pytest.raises(OpError, match="not a git repo"):
@@ -1025,6 +1026,69 @@ def test_numbers_and_days_are_ascii_and_strict():
         with pytest.raises(OpError, match="YYYY-MM-DD"):
             core.date_of(bad)
     assert core.date_of(" 2025-11-01 ") == dt.date(2025, 11, 1)
+
+
+def test_number_of_accepts_up_to_18_integer_and_28_fractional_digits():
+    from decimal import Decimal
+
+    assert core.number_of("123456789012345678", "amount") == Decimal("123456789012345678")
+    tiny = "0." + "0" * 27 + "1"
+    assert core.number_of(tiny, "amount") == Decimal(tiny)
+    assert core.number_of("-" + tiny, "amount") == -Decimal(tiny)
+    for bad in ("1" * 19, "0." + "0" * 28 + "1"):
+        with pytest.raises(OpError, match="plain number"):
+            core.number_of(bad, "amount")
+
+
+def test_high_precision_decimals_are_not_rounded_away(repo):
+    from decimal import Decimal
+
+    from bookbot.config import load_books
+    from bookbot.edit import ops as edit_ops
+
+    # Over 28 significant digits: 12.000...001 must not normalize to 12.
+    over_cents = "12." + "0" * 27 + "1"
+    assert edit_ops._digits(Decimal(over_cents)) == 28
+    with pytest.raises(OpError, match="more than 2 digits"):
+        edit_ops._cents(Decimal(over_cents), "USD", "amount")
+    with pytest.raises(OpError, match="more than 2 digits"):
+        run("cash.add", repo, book="biz", amount=over_cents, payee="Tiny", category="Expenses:Groceries",
+            date="2025-10-15")
+
+    # tx.edit split with 1e-28 leftover on a 100.00 entry must be refused as unbalanced.
+    tid = find_id(repo, "Stuff")
+    with pytest.raises(OpError, match="must add up to"):
+        run("tx.edit", repo, book="biz", tx_id=tid, splits=[
+            {"account": "Expenses:Groceries", "amount": "50.00"},
+            {"account": "Expenses:Hobbies", "amount": "50." + "0" * 27 + "1"},
+        ])
+
+    # tx.add postings with 1e-28 leftover must be refused as unbalanced.
+    with pytest.raises(OpError, match="do not balance"):
+        run("tx.add", repo, book="biz", date="2025-10-16", payee="Precise", postings=[
+            {"account": "Expenses:Groceries", "amount": "100"},
+            {"account": "Assets:Bank:Checking", "amount": "-100." + "0" * 27 + "1"},
+        ])
+
+    # tx.add auto-balanced leg must keep full precision without rounding to -12.
+    ledger = core.load_ledger(load_books(repo), "biz")
+    legs = edit_ops._postings(
+        ledger,
+        [edit_ops.PostingSpec(account="Expenses:Groceries", amount=over_cents),
+         edit_ops.PostingSpec(account="Assets:Bank:Checking")],
+        dt.date(2025, 10, 16),
+    )
+    assert legs == [
+        ("Expenses:Groceries", Decimal(over_cents), "USD"),
+        ("Assets:Bank:Checking", Decimal("-" + over_cents), "USD"),
+    ]
+    assert legs[1][1] != Decimal("-12")
+    # tx.add refuses to write when Beancount cannot round-trip the negated >28-digit Decimal.
+    with pytest.raises(OpError, match="does not read back"):
+        run("tx.add", repo, book="biz", date="2025-10-16", payee="Exact", postings=[
+            {"account": "Expenses:Groceries", "amount": over_cents},
+            {"account": "Assets:Bank:Checking"},
+        ])
 
 
 def test_tx_edit_to_a_balance_sheet_account_says_so(repo):

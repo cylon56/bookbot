@@ -20,6 +20,7 @@ Options, separated by ";":
   meta=<key>           Lock only the transactions that have this metadata key (for example the key that records
                        who approved the entry). Write meta=<key>:<value> to ask for one value. Each meta part
                        must hold.
+  lock_opens=<bool>    Set lock_opens=false to exclude Open and Close directives from the lock digest (default true).
 The flag and meta options filter transactions only. They do not filter balances, pads, opens, closes and customs.
 
 A book that cannot load the plugin yet can give the same options in one entry. The month snapshot
@@ -71,15 +72,26 @@ class Options(NamedTuple):
     customs: frozenset[str] = frozenset()
     flags: frozenset[str] = frozenset()  # Empty: every flag.
     meta: tuple[tuple[str, str | None], ...] = ()  # (key, value). A value of None means "the key is there".
+    lock_opens: bool = True  # False: exclude Open and Close directives from the lock digest.
 
 
 NO_OPTIONS = Options()  # Lock every entry of the locked types.
+
+
+def _parse_bool(value: str, key: str) -> bool:
+    low = value.strip().lower()
+    if low in ("true", "1", "yes"):
+        return True
+    if low in ("false", "0", "no"):
+        return False
+    raise ValueError(f"{key} must be true or false, not {value!r}")
 
 
 def parse_options(config: str | None) -> Options:
     """The options of a config text. The scope and custom parts have the syntax of the year lock."""
     scope, customs = yl.parse_options(config)
     flags, meta = set(), []
+    lock_opens = True
     for part in (config or "").split(";"):
         key, _, value = part.strip().partition("=")
         if key == "flag" and value:
@@ -87,7 +99,9 @@ def parse_options(config: str | None) -> Options:
         elif key == "meta" and value.strip():
             name, sep, want = value.strip().partition(":")
             meta.append((name.strip(), want.strip() if sep else None))
-    return Options(scope, customs, frozenset(flags), tuple(meta))
+        elif key == "lock_opens":
+            lock_opens = _parse_bool(value, key)
+    return Options(scope, customs, frozenset(flags), tuple(meta), lock_opens)
 
 
 def book_options(entries, options_map=None) -> str | None:
@@ -106,6 +120,8 @@ def covers(e, opts: Options) -> bool:
     """True when the lock covers this entry: its type is locked and it passes the scope, flag and meta options."""
     if isinstance(e, data.Custom):
         return e.type in opts.customs and e.type not in (LOCK_TYPE, OPTIONS_TYPE, "year-lock")
+    if not opts.lock_opens and isinstance(e, (data.Open, data.Close)):
+        return False
     if yl._line(e) is None:
         return False
     if opts.scope is not None and not any(opts.scope.search(a) for a in yl._accounts(e)):

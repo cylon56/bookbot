@@ -25,6 +25,7 @@ Safety:
 - Each request says `User-Agent: bookbot/<version>` and nothing about the person or the computer. The default of
   Python's urllib is refused by the web firewall of some sites, before the request reaches the SimpleFIN server.
 - `errlist` of the server is shown as alerts: the server asks each app to show it.
+- `simplefin.fetch` saves a raw snapshot and returns a dry-run summary without booking (command line only).
 - simplefin.connect writes no id of the server in a file of settings: the mapping of an account has a key that bookbot
   makes of its id (account_key). `named` puts the id back when a snapshot with that id is there.
 """

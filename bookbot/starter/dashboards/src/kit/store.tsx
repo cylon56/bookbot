@@ -139,7 +139,7 @@ async function loadWaiting(tries = 3) {
   const stores = {};
   let total = null;
   for (let offset = 0; offset !== null;) {
-    const got = await get("waiting", { offset });
+    const got = await get("waiting", { offset, limit: 500 });
     if (total !== null && got.total !== total && tries) return loadWaiting(tries - 1);
     total = got.total;
     items.push(...got.items);

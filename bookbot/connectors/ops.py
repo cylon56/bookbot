@@ -2,6 +2,7 @@
 
   simplefin.claim           Command line only. Read a setup token from the terminal, claim it, store the access URL.
   simplefin.accounts        The accounts of the last saved answer, with their ids and mapping. No network.
+  simplefin.fetch           Command line only. Fetch & save raw snapshot + dry-run summary without booking.
   simplefin.fetch_accounts  Command line only. Ask the server for the accounts now (one request), then the same list.
   simplefin.remap           After a reconnect: record that an old account id is now a new one. A dry run by default.
   simplefin.replay          Post a saved snapshot again, with no network. A dry run by default.
@@ -240,6 +241,69 @@ def simplefin_accounts(inp: AccountsIn) -> AccountsOut:
                            message=f"no saved answer yet. Run `bookbot simplefin.fetch_accounts --step {step.id}` in "
                                    "a terminal (one request), or run the step.")
     return _accounts_from(folder, pipeline, step, opts, path, now)
+
+
+class FetchIn(BaseModel):
+    step: str = Field(description="the id of the SimpleFIN step in sources.yaml")
+    days: int | None = Field(default=None, ge=1, description="days to fetch (default: window.days of the step)")
+    root: str | None = Field(default=None, description=ROOT_HELP)
+
+
+class FetchOut(BaseModel):
+    ok: bool
+    raw: str = Field(default="", description="the saved snapshot file, from the repo root (mode 0600)")
+    requests: int = 0
+    requests_today: int = 0
+    max_requests: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
+    files: list[str] = Field(default_factory=list, description="the files that a real run would change")
+    preview: str = Field(default="", description="the start of the text that a real run would add")
+    alerts: list[str] = Field(default_factory=list)
+    needs_decision: list[dict] = Field(default_factory=list, description="lines that wait for a decision (at most 50)")
+    waiting_total: int = 0
+    would_fail: bool = False
+    check_errors: list[str] = Field(default_factory=list)
+    summary: str = ""
+    message: str = ""
+
+
+@op("simplefin.fetch", FetchIn, FetchOut, cli_only=True)
+def simplefin_fetch(inp: FetchIn) -> FetchOut:
+    """Fetch SimpleFIN transactions, save the raw snapshot (mode 0600), and return a dry-run summary without booking.
+
+    Command line only: requests count toward the daily budget of the step. No ledger file is modified."""
+    folder, pipeline, step, opts = _step(inp.root, inp.step)
+    if not step.secret:
+        raise OpError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+    now = dt.datetime.now().astimezone()
+    state = folder / pipeline.pipeline.state_dir
+    days = min(inp.days if inp.days is not None else step.window.days, step.window.catch_up_max)
+    try:
+        result = run_step(folder, pipeline, step, days, dry_run=True, save=True, check=True, now=now)
+    except (LedgerBusy, ConnectorError, secret_refs.SecretError) as e:
+        budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
+        return FetchOut(ok=False, requests_today=budget.used, max_requests=opts.max_requests_per_day,
+                        alerts=[str(e)], message=str(e))
+    budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
+    requests = int(result.report.get("requests", 0))
+    skipped = bool(result.report.get("skipped")) or (not result.snapshot and requests == 0)
+    waits = int(result.report.get("waiting_total", 0))
+    ok = not result.would_fail and not skipped
+    text = "\n".join(result.added.values())
+    counts = {k: v for k, v in result.report.items()
+              if isinstance(v, int) and not isinstance(v, bool) and k != "waiting_total"}
+    message = (result.report.get("alerts") or ["no request was made"])[0] if skipped and not result.snapshot else (
+        result.report.get("summary", ""))
+    return FetchOut(
+        ok=ok, raw=result.snapshot, requests=requests,
+        requests_today=budget.used, max_requests=opts.max_requests_per_day,
+        counts=counts, files=[] if (skipped and not result.snapshot) else result.files, preview=text[:2000],
+        alerts=list(result.report.get("alerts", [])),
+        needs_decision=list(result.report.get("needs_decision", [])),
+        waiting_total=waits, would_fail=bool(result.would_fail),
+        check_errors=list(result.check_errors), summary=result.report.get("summary", ""),
+        message=message,
+    )
 
 
 @op("simplefin.fetch_accounts", AccountsIn, AccountsOut, cli_only=True)

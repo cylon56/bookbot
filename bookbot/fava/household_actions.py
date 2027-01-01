@@ -78,7 +78,8 @@ REFRESH = "refresh"  # The action of the preview of a refresh job. It is not in 
 PREVIEW_SECONDS = 10 * 60
 PREVIEWS_MAX = 200
 FRESH_NS = 2 * 10**9  # A file with a change this new is read again for the next answer.
-PAGE = 50  # The lines of one page of `waiting`.
+PAGE = 50  # The default lines of one page of `waiting`.
+PAGE_MAX = 500  # The most lines that one page of `waiting` may return.
 SURE_TIMES = 3  # A store with this many earlier lines, all in one category, has a suggestion that can be accepted.
 MEET_DAYS = 10  # The two sides of a payment between two accounts of the household are at most this far apart.
 SENTENCE_MAX = 500  # A longer one goes on in the next line.
@@ -1116,7 +1117,8 @@ class Household:
         self._coming: set[str] = set()  # The uploads whose bytes are not all there yet.
         self.ticker: Any = None  # The clock of the morning check (bookbot.pipeline.autocheck.Ticker).
         self._loading = threading.Lock()
-        self._loaded: tuple[tuple, Ledger] | None = None
+        self._loaded: tuple[tuple, int, Ledger] | None = None
+        self._own_write_ns: int = 0
         self._sorted: tuple[Ledger, dict[str, _Store]] | None = None  # The stores of the ledger that was loaded last.
         self._made: set[str] = set()  # The commits that the pages of this server made.
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # A `git status` for a GET does not write .git/index, whatever was set.
@@ -1145,13 +1147,18 @@ class Household:
     def ledger(self) -> Ledger:
         """The book, loaded again when one of its files changed."""
         with self._loading:
-            if self._loaded is not None and self._stamps(self._loaded[1]) == self._loaded[0]:
-                return self._loaded[1]
+            writes = self.writes
+            if (self._loaded is not None and self._loaded[1] == writes
+                    and self._stamps(self._loaded[2]) == self._loaded[0]):
+                return self._loaded[2]
             ledger = core.load_ledger(self.books, self.book.id)
             stamps = self._stamps(ledger)
-            # A file written just now can have changed after it was read: then this load is for one answer only.
-            fresh = max(s[1] for s in stamps) > time.time_ns() - FRESH_NS
-            self._loaded = None if fresh else (stamps, ledger)
+            # A file written just now outside this server can have changed after it was read: then this load is for one
+            # answer only. Own commits bump self.writes, so concurrent post-save GETs share the fresh load.
+            newest = max(s[1] for s in stamps)
+            fresh = newest > time.time_ns() - FRESH_NS
+            own = self._own_write_ns > 0 and newest <= self._own_write_ns + 50_000_000
+            self._loaded = None if (fresh and not own) else (stamps, writes, ledger)
             return ledger
 
     def _names(self, ledger: Ledger) -> dict[str, str]:
@@ -1203,13 +1210,14 @@ class Household:
     def _why_not(ledger: Ledger, e) -> str:
         """Why the pages cannot change this entry, in a plain sentence, or "" when they can. plan.apply decides: this
         only tells the person before they fill in a form."""
-        home = set(ledger.options.get("operating_currency") or [])
+        currencies = [str(c) for c in ledger.options.get("operating_currency") or [] if str(c)]
         side = core.own_sides(e.postings)
         numbers = [getattr(p.units, "number", None) for p in e.postings]
         if ledger.locked(e.date):
             return "It is in a month or a year that is closed."
-        if len(home) != 1:
+        if not currencies:
             return "Your books do not say which one currency they use."
+        home = {currencies[0]}
         if any(p.cost is not None or p.price is not None for p in e.postings):
             return "It is an investment, or it has an exchange rate."
         if {getattr(p.units, "currency", None) for p in e.postings} != home:
@@ -1250,13 +1258,14 @@ class Household:
         ledger, e = self.find(args)
         return {"ok": True, "entry": self._row(ledger, e, self._names(ledger))}
 
-    def waiting(self, offset: int) -> dict:
+    def waiting(self, offset: int, limit: int = PAGE) -> dict:
         """A page of the lines that wait, and for each store on it how its lines were sorted before."""
         ledger = self.ledger()
         names, settings = self._names(ledger), prefs.of_ledger(ledger).prefs
         lines = sorted((e for e in ledger.transactions() if core.waiting(e)),
                        key=lambda e: (e.date, str(e.meta.get("filename", "")), int(e.meta.get("lineno") or 0)))
-        page = lines[offset:offset + PAGE]
+        size = min(max(1, limit), PAGE_MAX)
+        page = lines[offset:offset + size]
         after = offset + len(page)
         sides = self._sides(ledger)
         items = [{**self._row(ledger, e, names), "store": store_key(self._bank_text(e)),
@@ -1610,14 +1619,13 @@ class Household:
         return name, registry
 
     def _home(self, ledger: Ledger) -> str:
-        """The one currency of the book. Refusal when it names none, or more than one: then nothing says which entries
-        are the ones of the household."""
-        found = {str(c) for c in ledger.options.get("operating_currency") or []}
+        """The operating currency of the book (the first one when multiple are declared, matching docs/dashboards.md)."""
+        found = [str(c) for c in ledger.options.get("operating_currency") or [] if str(c)]
         if not found and ledger.errors:  # A main file that cannot be read has no option either.
             raise explain("load errors")
-        if len(found) != 1:
+        if not found:
             refuse("not-allowed", NO_CURRENCY)
-        return found.pop()
+        return found[0]
 
     def _household_only(self, name: str, data: dict) -> None:
         """Refusal for what the pages do not change: an entry with another currency than the one of the household, a
@@ -1858,6 +1866,7 @@ class Household:
                         more = {"before": out["before"]} if name == "pages.reset" else {}  # Only over that file.
                         with noted_save(self):
                             out = self._call(name, registry, {**place.data, **more}, dry_run=False, **place.how)
+                        self._own_write_ns = time.time_ns()
                         self.writes += 1
                         place.keep = bool(out.get("committed"))
                 if same:
@@ -2186,6 +2195,7 @@ class Household:
                 options = runner.Options(trigger=trigger, commit=True, only=[step_id])
                 done = runner.run(self.root, work.pipeline(), options, sh=work.sh, say=lambda line: None)
                 changed = work.end(done.ok)
+            self._own_write_ns = time.time_ns()
             self.writes += 1
         if work.earlier:
             refuse("check-failed", EARLIER_LINES)

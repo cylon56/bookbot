@@ -384,6 +384,9 @@ def _problems(error: ValidationError, where: str = "") -> str:
                      for e in error.errors())
 
 
+TOP_KEYS = frozenset(BookSet.model_fields) - {"root"}
+
+
 @cache
 def _load(root: str) -> BookSet:
     path = Path(root) / CONFIG_NAME
@@ -393,6 +396,10 @@ def _load(root: str) -> BookSet:
         raise ConfigError(f"{path}: not valid YAML: {' '.join(str(e).split())}") from None
     if not isinstance(raw, dict) or not isinstance(raw.get("books") or {}, dict):
         raise ConfigError(f"{path}: the file must be a mapping, and `books` a mapping of book ids")
+    unknown = sorted(str(k) for k in raw if not isinstance(k, str) or k not in TOP_KEYS)
+    if unknown:
+        raise ConfigError(f"{path}: unknown top-level key(s): {', '.join(unknown)} "
+                          f"(allowed: {', '.join(sorted(TOP_KEYS))})")
     books = {}
     for book_id, spec in (raw.get("books") or {}).items():
         if not isinstance(spec or {}, dict):

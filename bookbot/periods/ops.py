@@ -264,7 +264,18 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
     if errors:
         raise OpError(f"the book {book.id} has {len(errors)} load errors. Fix them first. "
                       f"The first: {' '.join(str(errors[0].message).split())}")
-    waiting = [e for e in entries if isinstance(e, data.Transaction) and first <= e.date <= last and is_waiting(e)]
+    if kind == "year":
+        loaded, config = _plugin_config(options, "year_lock")
+        scope, customs = yl.parse_options(config)
+        wait_scope = scope
+        month_opts = month_lock.NO_OPTIONS
+    else:
+        loaded, _ = _plugin_config(options, "month_lock")
+        month_opts = month_lock.parse_options(month_lock.book_options(entries, options))
+        scope, customs = None, frozenset()
+        wait_scope = None
+    waiting = [e for e in entries if isinstance(e, data.Transaction) and first <= e.date <= last and is_waiting(e)
+               and (wait_scope is None or any(wait_scope.search(a) for a in yl._accounts(e)))]
     if waiting:
         one = len(waiting) == 1
         lines = "line that still waits" if one else "lines that still wait"
@@ -274,8 +285,6 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
 
     warnings = []
     if kind == "year":
-        loaded, config = _plugin_config(options, "year_lock")
-        scope, customs = yl.parse_options(config)
         prints = sorted(fp for fp, _ in yl.fingerprints(entries, int(period), scope, customs))
         digest = yl.digest_of(prints)
         same = bool(old) and old[0].meta.get("version") == "2" and str(old[0].values[1].value) == digest
@@ -283,8 +292,7 @@ def _lock(books: BookSet, book: Book, inp: LockIn) -> LockOut:
                 + _meta_lines(on, reason, len(prints), utc_now()))
         plugin = "bookbot.periods.year_lock"
     else:
-        loaded, _ = _plugin_config(options, "month_lock")
-        opts = month_lock.parse_options(month_lock.book_options(entries, options))
+        opts = month_opts
         entry, prints = month_lock.lock_entry(entries, period, opts)
         digest = yl.digest_of(prints)
         same = bool(old) and old[0].meta.get("version") == month_lock.VERSION and str(old[0].values[1].value) == digest

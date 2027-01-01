@@ -79,6 +79,11 @@ function Choice({ label, name, value, options }) {
 function List({ ledger, settings }) {
   const address = useAddress();
   const { value: rows, error } = useLoaded(ledger, (fresh) => transactions(fresh));
+  const stores = React.useMemo(() => (rows ? [...new Set(rows.map((t) => t.name))].sort() : []), [rows]);
+  const storeList = React.useMemo(
+    () => <datalist id="bb-stores">{stores.map((s) => <option key={s} value={s} />)}</datalist>,
+    [stores],
+  );
   if (error) return <p role="alert">{`Something went wrong here: ${error.message || error}`}</p>;
   if (!rows) return <Empty>One moment…</Empty>;
   if (!rows.length) return <Empty>{NOTHING_YET}</Empty>;
@@ -92,7 +97,6 @@ function List({ ledger, settings }) {
   };
   const total = (kind) => shown.filter((t) => t.kind === kind).reduce((s, t) => s + t.amount, 0);
   const sums = `Money in: ${m.cents(total("in"))}. Money out: ${m.size(total("out"))}.`;
-  const stores = [...new Set(rows.map((t) => t.name))].sort();
   const on = FILTERS.some((k) => k !== "order" && f[k]);
   const filter = filterWords(ledger);
   return (
@@ -102,7 +106,7 @@ function List({ ledger, settings }) {
                set={(q) => setAddress({ q }, { replace: true })} />
         <Typed label="Store" value={f.store} list="bb-stores"
             set={(store) => setAddress({ store }, { replace: true })} />
-        <datalist id="bb-stores">{stores.map((s) => <option key={s} value={s} />)}</datalist>
+        {storeList}
         <Choice label="Category" name="category" value={f.category}
             options={[["", "All categories"], ...accounts("categories")]} />
         <Choice label="Account" name="paid" value={f.paid} options={[["", "All accounts"], ...accounts("paid")]} />

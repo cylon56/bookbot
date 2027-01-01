@@ -8,8 +8,8 @@
 //
 // Each text color has at least 4.5:1 against SURFACE and SOFT, and each color of a chart, a group or a border of a
 // field at least 3:1 (WCAG 2.2 AA). tests/bookbot/test_starter_dashboards.py computes each ratio.
-// The pages follow the color mode of Fava, which follows the system when Fava names none. It is fixed when the page
-// loads.
+// The pages follow the color mode of Fava (which follows the system when Fava names none). DOM styles update live via
+// CSS custom properties; ECharts colors are fixed when the page loads.
 
 export const THEMES = {
   light: {
@@ -29,12 +29,19 @@ export const THEMES = {
 };
 
 // The color mode: the one that Fava's page names, else the one of the system.
-function dark() {
+export function dark() {
   if (typeof window === "undefined") return false;
+  const sys = () => !!window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const root = typeof document !== "undefined" && document.documentElement;
+  const attr = (root && root.getAttribute && root.getAttribute("data-color-scheme")) || "";
+  const scheme = (root && root.dataset && root.dataset.colorScheme) || attr;
+  if (scheme === "light" || scheme === "dark") return scheme === "dark";
+  if (scheme === "light dark") return sys();
+  const themed = (root && root.getAttribute && root.getAttribute("data-theme")) || "";
+  if (themed === "light" || themed === "dark") return themed === "dark";
   const named = (root && root.style && root.style.colorScheme) || "";
   if (named === "light" || named === "dark") return named === "dark";
-  return !!window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return sys();
 }
 export const DARK = dark();
 const THEME = DARK ? THEMES.dark : THEMES.light;
@@ -55,8 +62,17 @@ export function signColor(value, { goodWhen = "up" } = {}) {
 }
 
 // The style of an element in one of the colors above. A color never comes from the books or the preferences.
-export const inColor = (color) => (color ? { color } : undefined);
-export const onColor = (background) => ({ background });
+const CSS_VAR = {
+  [INK]: "var(--bb-ink)",
+  [GOOD]: "var(--bb-good)",
+  [BAD]: "var(--bb-bad)",
+  [ATTENTION]: "var(--bb-attention)",
+  [NEUTRAL]: "var(--bb-neutral)",
+  [MUTED]: "var(--bb-muted)",
+};
+const cssColor = (color) => (Object.hasOwn(CSS_VAR, color) ? CSS_VAR[color] : color);
+export const inColor = (color) => (color ? { color: cssColor(color) } : undefined);
+export const onColor = (background) => ({ background: cssColor(background) });
 
 // The bands of the picture of Money flow have the color of the group that they lead to, this much of it over SURFACE:
 // at least 3:1 against the page in both color modes (tests/bookbot/test_starter_dashboards.py computes it).
@@ -66,11 +82,38 @@ export const BAND = 0.8;
 export const AXIS = { color: MUTED, fontSize: 15 };
 export const SPLIT_LINE = { lineStyle: { color: BORDER } };
 
+const cssVars = (t) => [
+  `--bb-good: ${t.GOOD}; --bb-bad: ${t.BAD}; --bb-attention: ${t.ATTENTION};`,
+  `--bb-neutral: ${t.NEUTRAL}; --bb-on-neutral: ${t.ON_NEUTRAL}; --bb-muted: ${t.MUTED};`,
+  `--bb-ink: ${t.INK}; --bb-surface: ${t.SURFACE}; --bb-surface-0: ${t.SURFACE}00;`,
+  `--bb-soft: ${t.SOFT}; --bb-border: ${t.BORDER}; --bb-field: ${t.FIELD}; --bb-flow: ${t.FLOW};`,
+].join("\n  ");
+
 // The style of the pages, one time in the page. Text has at least 15px, and what a finger can press at least 44px.
 // The names of the classes start with "bb-", so they meet no style of Fava. No text of the books is ever in here.
+// Colors use CSS custom properties so switching light/dark mode updates live without a page reload.
 const STYLE_ID = "bookbot-style";
 const STYLE = `
-.bb { color: ${INK}; font-size: 15px; line-height: 1.5; }
+:root {
+  ${cssVars(THEMES.light)}
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-color-scheme="light"]) {
+    ${cssVars(THEMES.dark)}
+  }
+}
+:root[data-color-scheme="dark"], [data-color-scheme="dark"],
+:root[data-theme="dark"], [data-theme="dark"],
+:root[style*="color-scheme: dark"], [style*="color-scheme: dark"] {
+  ${cssVars(THEMES.dark)}
+}
+:root[data-color-scheme="light"], [data-color-scheme="light"],
+:root[data-theme="light"], [data-theme="light"],
+:root[style*="color-scheme: light"]:not([style*="color-scheme: light dark"]),
+[style*="color-scheme: light"]:not([style*="color-scheme: light dark"]) {
+  ${cssVars(THEMES.light)}
+}
+.bb { color: var(--bb-ink); font-size: 15px; line-height: 1.5; }
 .bb h2, .bb h3, .bb p, .bb ul, .bb dl, .bb dd { margin: 0; }
 .bb ol, .bb ul { padding-left: 24px; }
 .bb ol { list-style: decimal; margin: 0; } /* Fava shows a list with no number and no dot: steps then have no order. */
@@ -80,31 +123,31 @@ const STYLE = `
 .bb-column { display: flex; flex-direction: column; height: 100%; }
 .bb-column > .bb-full { flex: 1; min-height: 0; }
 .bb-stack { display: flex; flex-direction: column; gap: 16px; }
-.bb-muted { color: ${MUTED}; }
-.bb .bb-note { color: ${MUTED}; font-size: 15px; margin-top: 8px; }
+.bb-muted { color: var(--bb-muted); }
+.bb .bb-note { color: var(--bb-muted); font-size: 15px; margin-top: 8px; }
 .bb-cards { display: flex; flex-wrap: wrap; gap: 12px; }
-.bb-card { flex: 1; min-width: 190px; min-height: 44px; padding: 12px 16px; border: 1px solid ${BORDER};
-  border-radius: 8px; background: ${SOFT}; color: ${INK}; font: inherit; text-align: left;
+.bb-card { flex: 1; min-width: 190px; min-height: 44px; padding: 12px 16px; border: 1px solid var(--bb-border);
+  border-radius: 8px; background: var(--bb-soft); color: var(--bb-ink); font: inherit; text-align: left;
   display: flex; flex-direction: column; justify-content: flex-start; box-sizing: border-box; }
-button.bb-card { cursor: pointer; border-color: ${FIELD}; }
-.bb-card-label { display: block; font-size: 15px; color: ${MUTED}; }
+button.bb-card { cursor: pointer; border-color: var(--bb-field); }
+.bb-card-label { display: block; font-size: 15px; color: var(--bb-muted); }
 .bb-card-value { display: block; font-size: 26px; font-weight: 600; margin-top: 4px; line-height: 1.2; }
-.bb-card-note { display: block; font-size: 15px; color: ${MUTED}; margin-top: 4px; line-height: 1.35; }
+.bb-card-note { display: block; font-size: 15px; color: var(--bb-muted); margin-top: 4px; line-height: 1.35; }
 .bb-button { font: inherit; font-size: 15px; min-height: 44px; min-width: 44px; padding: 8px 16px; cursor: pointer;
-  border: 1px solid ${FIELD}; border-radius: 8px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box;
-  display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-.bb-button[aria-pressed="true"], .bb-button.bb-main { background: ${NEUTRAL}; border-color: ${NEUTRAL};
-  color: ${ON_NEUTRAL}; }
+  border: 1px solid var(--bb-field); border-radius: 8px; background: var(--bb-surface); color: var(--bb-ink);
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.bb-button[aria-pressed="true"], .bb-button.bb-main { background: var(--bb-neutral); border-color: var(--bb-neutral);
+  color: var(--bb-on-neutral); }
 .bb-button[aria-pressed="true"] { text-decoration: underline; }
-.bb-button:disabled, .bb-button[aria-disabled="true"] { background: ${SOFT}; border-color: ${BORDER};
-  color: ${MUTED}; cursor: default; }
+.bb-button:disabled, .bb-button[aria-disabled="true"] { background: var(--bb-soft); border-color: var(--bb-border);
+  color: var(--bb-muted); cursor: default; }
 .bb-open { font: inherit; font-size: 15px; min-height: 44px; min-width: 44px; padding: 4px 0; border: 0;
-  background: none; color: ${NEUTRAL}; text-decoration: underline; text-align: left; cursor: pointer; }
+  background: none; color: var(--bb-neutral); text-decoration: underline; text-align: left; cursor: pointer; }
 /* Fava makes a button gray for as long as it has the focus: after a press it would look as if it were still pressed. */
 .bb button:focus:not(:hover, :active) { box-shadow: none; filter: none; }
 /* A field for a date has parts, and with the focus in one of them the field itself is not :focus-visible. */
 .bb :focus-visible, .bb:focus-visible, .bb .bb-field:focus-within {
-  outline: 3px solid ${NEUTRAL}; outline-offset: 2px; }
+  outline: 3px solid var(--bb-neutral); outline-offset: 2px; }
 .bb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bb-row > .bb-grow { flex: 1; min-width: 160px; }
 .bb-row > .bb-grow.bb-wide { flex-grow: 2; min-width: min(300px, 100%); } /* Its example is a long one. */
@@ -113,45 +156,47 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
 .bb div:not([class]) > p + .bb-row { margin-top: 8px; }
 /* What a line is, and nothing to press: with no filled background, so that it looks like no button. */
 .bb-pill { display: inline-block; font-size: 15px; padding: 1px 10px; border-radius: 12px;
-  border: 1px dashed ${ATTENTION}; color: ${ATTENTION}; }
-.bb-field { font: inherit; font-size: 16px; min-height: 44px; padding: 8px 10px; border: 1px solid ${FIELD};
-  border-radius: 8px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; max-width: 100%; margin: 0; }
-.bb-money { display: flex; align-items: center; gap: 8px; color: ${INK}; font-size: 16px; }
+  border: 1px dashed var(--bb-attention); color: var(--bb-attention); }
+.bb-field { font: inherit; font-size: 16px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--bb-field);
+  border-radius: 8px; background: var(--bb-surface); color: var(--bb-ink); box-sizing: border-box; max-width: 100%;
+  margin: 0; }
+.bb-money { display: flex; align-items: center; gap: 8px; color: var(--bb-ink); font-size: 16px; }
 .bb-money .bb-field { flex: 1; min-width: 0; }
-.bb-label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: ${MUTED}; }
+.bb-label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--bb-muted); }
 .bb-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .bb-check input { width: 22px; height: 22px; margin: 0; flex: none; }
 .bb-scroll { overflow-x: auto; }
 .bb-table { width: 100%; border-collapse: collapse; font-size: 15px; }
-.bb-table th, .bb-table td { padding: 6px 10px; text-align: left; border: 0; border-bottom: 1px solid ${BORDER};
-  background: none; color: ${INK}; font-size: 15px; }
+.bb-table th, .bb-table td { padding: 6px 10px; text-align: left; border: 0; border-bottom: 1px solid var(--bb-border);
+  background: none; color: var(--bb-ink); font-size: 15px; }
 .bb-table tbody tr { background: none; }
-.bb-table tbody tr:nth-child(even) { background: ${SOFT}; }
-.bb-table thead th { color: ${MUTED}; font-weight: 600; }
+.bb-table tbody tr:nth-child(even) { background: var(--bb-soft); }
+.bb-table thead th { color: var(--bb-muted); font-weight: 600; }
 .bb-table tbody th { font-weight: 400; }
 .bb-table tbody th.bb-inner { padding-left: 34px; }
 .bb-table .bb-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bb-table tr.bb-total th, .bb-table tr.bb-total td { font-weight: 600; }
-.bb-table .bb-under { display: block; color: ${MUTED}; padding-bottom: 6px; }
+.bb-table .bb-under { display: block; color: var(--bb-muted); padding-bottom: 6px; }
 .bb-table.bb-phone td:first-child { white-space: normal; overflow-wrap: anywhere; }
 .bb-table.bb-phone thead .bb-num { white-space: normal; }
 .bb-table tr.bb-press { cursor: pointer; }
-.bb-table tr.bb-press:hover { background: ${SOFT}; }
+.bb-table tr.bb-press:hover { background: var(--bb-soft); }
 /* A chart: the names of its colors as text above it, on as many lines as they need, and the drawing in what is left. */
 .bb-chart { display: flex; flex-direction: column; height: 100%; }
 .bb-chart > [role="img"] { flex: 1; min-height: 0; }
 .bb .bb-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 20px; list-style: none; margin: 0;
-  padding: 0 0 8px; color: ${MUTED}; }
+  padding: 0 0 8px; color: var(--bb-muted); }
 .bb-legend .bb-swatch { margin-right: 6px; }
 /* A dialog has a head that stays, a part that scrolls, and the buttons of the form at its foot, always in view. */
 .bb-dialog { width: min(720px, calc(100vw - 24px)); max-height: 90vh; max-height: 90dvh; padding: 0; overflow: hidden;
-  border: 1px solid ${FIELD}; border-radius: 12px; background: ${SURFACE}; color: ${INK}; box-sizing: border-box; }
+  border: 1px solid var(--bb-field); border-radius: 12px; background: var(--bb-surface); color: var(--bb-ink);
+  box-sizing: border-box; }
 .bb-dialog[open] { display: flex; flex-direction: column; }
 .bb-dialog > * { flex-shrink: 0; }
 .bb-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 .bb-dialog-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px;
-  background: ${SURFACE}; border-bottom: 1px solid ${BORDER}; }
-.bb-dialog-head h2 { flex: 1; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; color: ${INK}; }
+  background: var(--bb-surface); border-bottom: 1px solid var(--bb-border); }
+.bb-dialog-head h2 { flex: 1; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; color: var(--bb-ink); }
 .bb-dialog-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
 .bb-dialog-body > * { flex-shrink: 0; }
 .bb-dialog-body.bb-ask { padding-bottom: 0; }
@@ -160,24 +205,24 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
 /* The box of a form is no box here: so its buttons can stay at the foot, whatever the part above them holds. */
 .bb-dialog-scroll > :has(> .bb-actions) { display: contents; }
 .bb-dialog .bb-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -16px; padding: 12px 16px;
-  background: ${SURFACE}; border-top: 1px solid ${FIELD}; }
+  background: var(--bb-surface); border-top: 1px solid var(--bb-field); }
 /* A form that goes on below its buttons: it fades out there, and the row of the buttons says so. */
 .bb-dialog .bb-actions.bb-more::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px;
-  background: linear-gradient(to top, ${SURFACE}, ${SURFACE}00); pointer-events: none; }
-.bb-cue { margin-left: auto; color: ${MUTED}; visibility: hidden; }
+  background: linear-gradient(to top, var(--bb-surface), var(--bb-surface-0)); pointer-events: none; }
+.bb-cue { margin-left: auto; color: var(--bb-muted); visibility: hidden; }
 .bb-more .bb-cue { visibility: visible; }
 .bb-amount { font-size: 28px; font-weight: 600; line-height: 1.2; }
 .bb-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 6px 16px; }
 .bb fieldset { min-width: 0; }
-.bb-facts dt { color: ${MUTED}; }
+.bb-facts dt { color: var(--bb-muted); }
 .bb-list li { margin: 0; }
 .bb-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.bb-options { max-height: 260px; overflow-y: auto; border: 1px solid ${FIELD}; border-radius: 8px; }
-.bb-options-title { padding: 8px 12px 2px; color: ${MUTED}; font-weight: 600; font-size: 15px; }
+.bb-options { max-height: 260px; overflow-y: auto; border: 1px solid var(--bb-field); border-radius: 8px; }
+.bb-options-title { padding: 8px 12px 2px; color: var(--bb-muted); font-weight: 600; font-size: 15px; }
 .bb-option { min-height: 44px; padding: 10px 12px; box-sizing: border-box; cursor: pointer; }
-.bb-option[aria-selected="true"] { background: ${NEUTRAL}; color: ${ON_NEUTRAL}; }
+.bb-option[aria-selected="true"] { background: var(--bb-neutral); color: var(--bb-on-neutral); }
 .bb-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; }
-.bb-box { border: 1px solid ${FIELD}; border-radius: 8px; padding: 12px; display: flex; flex-direction: column;
+.bb-box { border: 1px solid var(--bb-field); border-radius: 8px; padding: 12px; display: flex; flex-direction: column;
   gap: 12px; }
 /* While the list is open it has the place of the buttons below it. */
 .bb-dialog .bb-picker:has([aria-expanded="true"]) + .bb-row { display: none; }
@@ -186,19 +231,20 @@ button.bb-card { cursor: pointer; border-color: ${FIELD}; }
 .bb-part > * { flex: 1 1 220px; min-width: 0; }
 .bb-part > .bb-pick:has([aria-expanded="true"]) { flex-basis: 100%; }
 .bb-jump::after { content: "\\a0\\2193" / ""; }
-.bb-warn { border-left: 4px solid ${ATTENTION}; padding: 4px 12px; }
+.bb-warn { border-left: 4px solid var(--bb-attention); padding: 4px 12px; }
 .bb-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex;
   align-items: center; gap: 12px; padding: 8px 16px; max-width: calc(100vw - 24px); box-sizing: border-box;
-  border: 2px solid ${NEUTRAL}; border-radius: 10px; background: ${SURFACE}; color: ${INK}; }
+  border: 2px solid var(--bb-neutral); border-radius: 10px; background: var(--bb-surface); color: var(--bb-ink); }
 .bb-dialog .bb-toast { position: static; transform: none; margin: 0 16px 16px; }
 .bb-footer { position: fixed; left: var(--aside-width, 0); right: 0; bottom: 0; z-index: 2; display: flex;
-  flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 24px; background: ${SURFACE};
-  border-top: 2px solid ${NEUTRAL}; }
+  flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 24px; background: var(--bb-surface);
+  border-top: 2px solid var(--bb-neutral); }
 .bb-stack:has(> .bb-footer) { padding-bottom: 80px; }
 html:has(.bb-footer) .bb-toast { bottom: 96px; }
 html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px; }
-.bb-line { border-top: 1px solid ${BORDER}; padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
-.bb-group { background: ${SOFT}; }
+.bb-line { border-top: 1px solid var(--bb-border); padding-top: 12px; display: flex; flex-direction: column;
+  gap: 12px; }
+.bb-group { background: var(--bb-soft); }
 .bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
 /* fava-dashboards makes the row of panels wider than its place when the window is narrow: the page scrolls sideways. */
 @media (max-width: 767px) {

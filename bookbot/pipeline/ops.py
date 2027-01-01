@@ -392,6 +392,7 @@ class ScheduleOut(BaseModel):
     github_actions: str = ""
     routine_prompt: str = ""
     windows: str = Field(default="", description="the task of the Windows Task Scheduler (save it as UTF-16)")
+    windows_task: str = Field(default="", description="the headless daily Windows Task Scheduler XML for pipeline.execute")
     macos: str = Field(default="", description="the LaunchAgent of macOS")
     add: list[str] = Field(default_factory=list, description="how to add it: this operation adds nothing")
     remove: list[str] = Field(default_factory=list, description="how to remove it")
@@ -431,6 +432,7 @@ def schedule_render(inp: ScheduleIn) -> ScheduleOut:
     log = inp.log or str(Path.home() / "Library" / "Logs" / f"{inp.label}.log")
     return ScheduleOut(ok=True, crontab=schedule.crontab(pipeline, workdir, argv),
                        launchd=schedule.launchd(pipeline, inp.label, workdir, log, argv),
+                       windows_task=schedule.windows_task(pipeline, workdir, user=inp.user),
                        notes=[n for n in (note, f"The plist writes its log to {log}. Its folder must exist.") if n],
                        github_actions=schedule.github_actions(pipeline, weekly_only=inp.weekly_only, argv=plain,
                                                               utc_offset=inp.utc_offset),

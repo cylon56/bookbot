@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import decimal
 import fnmatch
 import hashlib
 import json
@@ -71,7 +72,7 @@ DRY_HELP = "show what would change and write nothing"
 
 ACCOUNT = bean.ACCOUNT  # The one account rule (fullmatch): a part may start with a digit (Assets:US:401k).
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}$")
-NUMBER = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,10})?$")  # ASCII digits only.
+NUMBER = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,28})?$")  # ASCII digits only.
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 TX_ID = re.compile(r"^[0-9a-f]{16}$")
 IMPORT_ID = "import-id"
@@ -195,7 +196,11 @@ def number_of(text: str, what: str) -> Decimal:
 def amount_text(n: Decimal) -> str:
     """Plain digits, at least two after the point."""
     exponent = cast(int, n.as_tuple().exponent)  # An int for every finite Decimal.
-    return format(n.quantize(Decimal("0.01")) if exponent > -2 else n, "f")
+    if exponent > -2:
+        with decimal.localcontext() as ctx:
+            ctx.prec = max(ctx.prec, 64)
+            n = n.quantize(Decimal("0.01"))
+    return format(n, "f")
 
 
 def date_of(text: str, what: str = "date") -> dt.date:

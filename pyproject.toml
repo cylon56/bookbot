@@ -79,6 +79,9 @@ dev = ["pytest>=8", "bookbot-ledger[fava,mcp]"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+# Each test makes temporary git repos (~400k inodes per full run); keeping passing tmp_paths exhausts /tmp inodes.
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = [
     "node: a test that starts Node or npx. It can need a download. It skips when npx or esbuild is not available (set BOOKBOT_NO_NODE=1 to force that).",
     "live: a test that reads live books (not a copy).",

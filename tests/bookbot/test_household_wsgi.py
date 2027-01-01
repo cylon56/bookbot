@@ -1034,12 +1034,11 @@ def test_the_money_of_an_undo_is_checked_again_under_the_lock(root, monkeypatch)
     assert web.commit(seen["preview_id"]).status_code == 200 and held == [True, True]
 
 
-@pytest.mark.parametrize("option", ["", 'option "operating_currency" "USD"\noption "operating_currency" "EUR"\n'])
-def test_a_book_with_no_one_currency_changes_no_money_here(root, option):
+def test_a_book_with_no_one_currency_changes_no_money_here(root):
     main = root / BOOK / "main.beancount"
     text = main.read_text(encoding="utf-8")
     assert 'option "operating_currency" "USD"\n' in text
-    main.write_text(text.replace('option "operating_currency" "USD"\n', option), encoding="utf-8", newline="\n")
+    main.write_text(text.replace('option "operating_currency" "USD"\n', ""), encoding="utf-8", newline="\n")
     commit_all(root)
     add(root, '\n2026-12-16 * "Corner Shop" ""\n  Expenses:Gifts  1.00 USD\n  Assets:Cash\n', "one")
     web = Browser(root)
@@ -2490,3 +2489,78 @@ def test_the_words_of_an_undo_that_is_taken_back():
     words = household_actions.change_words
     assert words("Put it back: bookbot plan.apply: changed 1 entry") == "Put back: Saved your changes"
     assert words('Revert "Put it back: bookbot cash.add: added 1 cash entry"') == "Took back: Put back: Recorded cash"
+
+
+def test_a_book_with_multiple_operating_currencies_uses_the_first(root):
+    main = root / BOOK / "main.beancount"
+    text = main.read_text(encoding="utf-8")
+    assert 'option "operating_currency" "USD"\n' in text
+    main.write_text(
+        text.replace('option "operating_currency" "USD"\n',
+                     'option "operating_currency" "USD"\noption "operating_currency" "EUR"\n'),
+        encoding="utf-8", newline="\n",
+    )
+    commit_all(root)
+    web = Browser(root)
+    # Primary currency (USD) succeeds.
+    assert web.do("accounts.add", account="Expenses:Pets")["written"]
+    # Secondary currency (EUR) or unrelated (MXN) is still refused.
+    for ccy in ("EUR", "MXN"):
+        got = refused(web.post("preview", {"action": "accounts.add",
+                                           "input": {"account": "Expenses:Travel", "currency": ccy}}),
+                      403, "not-allowed")
+        assert got["error"] == household_actions.OTHER_MONEY
+
+
+def test_bootstrap_and_waiting_limit(root):
+    web = Browser(root)
+    boot = web.own("bootstrap")
+    assert boot["ok"] and boot["session"]["mode"] == "household" and boot["session"]["csrf"]
+    for key in ("prefs", "categories", "banks", "history"):
+        assert boot[key]["ok"] is True
+    refused(web.client.get("/_bookbot/bootstrap?extra=1", headers=web.local), 400, "not-allowed")
+    refused(web.get("/_bookbot/bootstrap", **{"Sec-Fetch-Site": "same-site"}), 403, "not-allowed")
+    ro = Browser(root, "read-only")
+    ro_boot = ro.own("bootstrap")
+    assert ro_boot["ok"] and ro_boot["session"] == {"mode": "read-only"} and not ro.app._sessions
+    # waiting limit=1..500 allowed, 0 and 501 refused.
+    one = web.own("waiting?limit=1")
+    assert one["total"] >= 1 and len(one["items"]) == 1
+    many = web.own("waiting?limit=500")
+    assert len(many["items"]) == many["total"]
+    for bad in ("0", "501", "-1", "abc"):
+        refused(web.client.get("/_bookbot/waiting", query_string={"limit": bad}, headers=web.local), 400, "not-allowed")
+
+
+def test_ledger_cache_avoids_post_save_reload_and_slug_caches_poll(root, monkeypatch):
+    from bookbot.edit import core
+
+    web = Browser(root)
+    calls = []
+    real_load = core.load_ledger
+    monkeypatch.setattr(core, "load_ledger", lambda *a, **k: (calls.append(1), real_load(*a, **k))[1])
+    web.own("categories")
+    calls.clear()
+    # Own commit sets self._own_write_ns and bumps self.writes; concurrent/sequential GETs share the single reload.
+    web.do("accounts.add", account="Expenses:Pets")
+    calls.clear()
+    web.own("categories")
+    web.own("prefs")
+    web.own("banks")
+    assert len(calls) == 1
+    # slug() caches ledger.changed() within SLUG_POLL_SECONDS when writes haven't bumped.
+    ledger_cls = type(web.app.fava.config["LEDGERS"].ledgers[0])
+    polls = []
+    real_changed = ledger_cls.changed
+    monkeypatch.setattr(ledger_cls, "changed", lambda self: (polls.append(1), real_changed(self))[1])
+    now = [100.0]
+    monkeypatch.setattr(household_wsgi.time, "monotonic", lambda: now[0])
+    web.app.slug()
+    polls.clear()
+    web.app.slug()
+    now[0] += 0.2
+    web.app.slug()
+    assert polls == []
+    now[0] += 0.4
+    web.app.slug()
+    assert len(polls) == 1

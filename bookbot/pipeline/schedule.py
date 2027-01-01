@@ -154,6 +154,64 @@ def windows_sign_in(argv: list[str], workdir: str, user: str) -> str:
 """
 
 
+def windows_task(p: Pipeline, workdir: str, user: str = "", argv: list[str] | None = None) -> str:
+    """The definition of a standalone headless daily Windows Task Scheduler task running
+    `bookbot pipeline.execute --no-dry-run --commit --scheduled` (or the given argv / external pipeline command)."""
+    if argv is not None:
+        cmd = list(argv)
+    elif p.pipeline.engine == "bookbot":
+        cmd = ["bookbot", "pipeline.execute", "--no-dry-run", "--commit", "--scheduled"]
+    else:
+        cmd = scheduled(p.pipeline.argv())
+    if not cmd:
+        raise ValueError("windows_task command must not be empty")
+    s = p.pipeline
+    e = escape
+    user_xml = f"\n      <UserId>{e(user)}</UserId>" if user else ""
+    start = f"2026-01-01T{s.hour:02d}:{s.minute:02d}:00"
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>{e(HEADER)}</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{start}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">{user_xml}
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{e(cmd[0])}</Command>
+      <Arguments>{e(subprocess.list2cmdline(cmd[1:]))}</Arguments>
+      <WorkingDirectory>{e(workdir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
 def macos_sign_in(argv: list[str], workdir: str, label: str = AGENT) -> str:
     """The LaunchAgent for the same: it runs argv one time when the person signs in. The server that it starts goes on
     after it, so launchd leaves that one alone (AbandonProcessGroup)."""

@@ -163,8 +163,22 @@ def test_scope_and_custom_options():
 def test_parse_options():
     opts = ml.parse_options("scope=^A; custom=x, y ;flag=*,!;meta=decided_by;meta=entity: org")
     assert opts.scope.search("Abc") and opts.customs == {"x", "y"} and opts.flags == {"*", "!"}
-    assert opts.meta == (("decided_by", None), ("entity", "org"))
+    assert opts.meta == (("decided_by", None), ("entity", "org")) and opts.lock_opens is True
+    assert ml.parse_options("lock_opens=false").lock_opens is False
+    assert ml.parse_options("lock_opens=true").lock_opens is True
     assert ml.parse_options(None) == ml.Options()
+    with pytest.raises(ValueError, match="lock_opens"):
+        ml.parse_options("lock_opens=maybe")
+
+
+def test_lock_opens_false_excludes_open_and_close_directives():
+    base = LEDGER + "2026-01-29 close Expenses:Fees\n"
+    with_opens, count_with = _digest(base, "2026-01")
+    without_opens, count_without = _digest(base, "2026-01", "lock_opens=false")
+    assert with_opens != without_opens and count_without == count_with - 6
+    added = base + "2026-01-30 open Expenses:NewAccount USD\n2026-01-30 close Expenses:NewAccount\n"
+    assert _digest(added, "2026-01", "lock_opens=false") == (without_opens, count_without)
+    assert _digest(added, "2026-01")[0] != with_opens
 
 
 def test_last_day_and_bad_month():

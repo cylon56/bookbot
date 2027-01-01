@@ -434,6 +434,35 @@ def test_the_docs_say_that_a_real_pipeline_run_after_the_word_makes_the_request(
         assert "pipeline_execute" in text and "REFRESH" in text and "budget" in text
 
 
+def test_fetch_saves_snapshot_and_returns_dry_run_without_booking(repo, monkeypatch):
+    calls = []
+
+    def http(req):
+        calls.append(req)
+        return HttpResponse(200, (SF / "v2_day1.json").read_bytes())
+
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    ledger_dir = repo / "home" / "ledger"
+    before = {str(p): p.read_bytes() for p in ledger_dir.rglob("*") if p.is_file()}
+    with using_http(http):
+        with pytest.raises(ops.OpError, match="command line only"):
+            ops.call("simplefin.fetch", {"root": str(repo), "step": "bank"})
+        assert calls == []
+        out = ops.run("simplefin.fetch", {"root": str(repo), "step": "bank"})
+    assert out["ok"] and out["raw"] and out["requests"] == 1 and out["requests_today"] == 1
+    assert out["summary"] and out["counts"].get("new", 0) > 0
+    assert (repo / out["raw"]).is_file()
+    assert {str(p): p.read_bytes() for p in ledger_dir.rglob("*") if p.is_file()} == before
+    assert "pw-71ab0c3d5e" not in json.dumps(out)
+    # Respects daily budget.
+    sources = yaml.safe_load((repo / "sources.yaml").read_text())
+    sources["steps"][0]["options"]["max_requests_per_day"] = 1
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    with using_http(http):
+        over = ops.run("simplefin.fetch", {"root": str(repo), "step": "bank"})
+    assert not over["ok"] and len(calls) == 1 and "budget" in " ".join(over["alerts"]).lower()
+
+
 def test_fetch_accounts_is_for_the_command_line_only_and_makes_one_request(repo, monkeypatch):
     calls = []
 

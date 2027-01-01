@@ -250,6 +250,9 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
             raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
         idx = index_book(book, generated_files(root, opts))
         opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
+        with_book = getattr(conn, "with_book", None)
+        if with_book is not None:
+            opts = with_book(opts, idx.entries)
     else:
         idx = index_book(book, [])
     batch = conn.normalize(snap, opts)
@@ -291,6 +294,9 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
                 raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
             idx = index_book(book, generated_files(root, opts))
             opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
+            with_book = getattr(conn, "with_book", None)
+            if with_book is not None:
+                opts = with_book(opts, idx.entries)
             batch = conn.normalize(snap, opts)
             res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
                        today=now.date(), idx=idx)

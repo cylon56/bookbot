@@ -30,8 +30,8 @@ This connector is experimental. The row shapes come from the docs of the explore
 answer: check one answer of your explorer before you rely on it.
 
 Only tokens in `tokens` are read, at the decimals of the config. A token that is not in the list (spam, a fake copy of a
-real token) and a transfer of zero (address poisoning) are left out and counted. `min` leaves out small transfers
-in, but then the balance check shows the difference.
+real token) and a transfer of zero (address poisoning) are left out and counted. `min` (and `native_min`) leaves out
+small transfers (both inbound and outbound), though the balance check may then show the difference.
 
 The balance is asserted at the start of the day of the fetch: the balance now, less the lines of today. Only when the
 book agrees. A chain whose fee has a second part (the L1 data fee of OP Stack chains) is not exact: its coin balance
@@ -48,12 +48,14 @@ import json
 import re
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import Literal, TypeAlias
 
+from beancount.core import data
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from bookbot import net
 from bookbot.connectors import (
     ACCOUNT,
     CURRENCY,
@@ -71,8 +73,58 @@ from bookbot.connectors.secrets import SecretError
 from bookbot.connectors.simplefin import Http, HttpRequest, _zone, current_http, day_of, stamp_of
 
 ADDRESS = re.compile(r"^0x[0-9a-f]{40}$")
+_ADDRESS_ANY = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_QUERY_URL = re.compile(r"(https?://[^\s'\"<>?]+)\?[^\s'\"<>]+", re.I)
+_APIKEY_PARAM = re.compile(r"((?:[?&]|^)apikey=)[^&\s'\"<>]+", re.I)
 DEFAULT_URL = {"etherscan": "https://api.etherscan.io/v2/api"}
 ACTIONS = ("txlist", "txlistinternal", "tokentx")
+
+
+def _scrub(text: object, key: str = "") -> str:
+    """Remove API keys and query-string URLs from error/alert text."""
+    s = str(text or "")
+    if key:
+        for form in (key, urllib.parse.quote(key, safe=""), urllib.parse.quote_plus(key)):
+            if form:
+                s = s.replace(form, "***")
+    s = _APIKEY_PARAM.sub(r"\1***", s)
+    return _QUERY_URL.sub(r"\1", s)
+
+
+def is_lookalike(candidate: str, known: Iterable[str]) -> str | None:
+    """Return the first sorted known address matching candidate's 4+4 hex prefix/suffix, or None.
+
+    An address that is itself in ``known`` is never a lookalike.
+    """
+    c = (candidate or "").strip().lower()
+    if not ADDRESS.match(c):
+        return None
+    known_set = {k for x in known if ADDRESS.match(k := (x or "").strip().lower())}
+    if c in known_set:
+        return None
+    for k in sorted(known_set):
+        if k[:6] == c[:6] and k[-4:] == c[-4:]:
+            return k
+    return None
+
+
+def book_addresses(entries: Iterable) -> set[str]:
+    """Extract lowercase 0x...40 addresses from Open metadata and historical evm import-ids."""
+    found: set[str] = set()
+    for e in entries:
+        meta = getattr(e, "meta", None) or {}
+        if isinstance(e, data.Open):
+            for k, v in meta.items():
+                if k != "filename" and isinstance(v, str) and _ADDRESS_ANY.match(v.strip()):
+                    found.add(v.strip().lower())
+        iid = meta.get("import-id")
+        if isinstance(iid, str) and iid.startswith(("evm:", "evm-balance:")):
+            parts = iid.split(":", 2)
+            if len(parts) == 3:
+                addr = parts[2].split("/", 1)[0].strip().lower()
+                if ADDRESS.match(addr):
+                    found.add(addr)
+    return found
 
 
 class Wallet(BaseModel):
@@ -92,7 +144,7 @@ class Token(BaseModel):
     model_config = ConfigDict(extra="forbid")
     contract: str
     decimals: int = Field(ge=0, le=36)
-    min: Decimal = Decimal(0)  # A transfer in below this is left out.
+    min: Decimal = Decimal(0)  # Transfers (in or out) below this amount are left out.
 
     @field_validator("contract")
     @classmethod
@@ -121,6 +173,20 @@ class Options(PostingOptions):
     min_interval: float = Field(0.25, ge=0, le=10)  # Seconds between requests. The free tier allows 3 to 5 a second.
     timeout: int = Field(30, ge=5, le=300)
     raw_keep_days: int = Field(90, ge=1)
+    detect_poisoning: bool = False
+    known_addresses: list[str] = Field(default_factory=list)
+
+    @field_validator("known_addresses")
+    @classmethod
+    def _known_addresses(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for address in v:
+            a = address.strip().lower()
+            if not ADDRESS.match(a):
+                raise ValueError(f"{address!r} is not an address (0x and 40 hex digits)")
+            if a not in out:
+                out.append(a)
+        return out
 
     @field_validator("wallets")
     @classmethod
@@ -179,6 +245,13 @@ class Evm:
     def __init__(self, http: Http | None = None, sleep: Callable[[float], None] = time.sleep) -> None:
         self.http, self.sleep = http, sleep  # http None: current_http() at each request (see using_http).
 
+    def with_book(self, opts: Options, entries: Iterable) -> Options:
+        """Merge known book addresses into opts.known_addresses when poisoning detection is active."""
+        if not (opts.detect_poisoning or opts.known_addresses):
+            return opts
+        merged = sorted(set(opts.known_addresses) | book_addresses(entries))
+        return opts.model_copy(update={"known_addresses": merged})
+
     # Fetch.
 
     def fetch(self, ctx: FetchContext) -> Snapshot:
@@ -194,7 +267,7 @@ class Evm:
             try:
                 key = ctx.secret()
             except (SecretError, ConnectorError) as e:
-                raise ConnectorError(f"the etherscan api needs a key: give `secret` ({e})") from None
+                raise ConnectorError(f"the etherscan api needs a key: give `secret` ({_scrub(e)})") from None
         state = {"used": 0}
 
         def ask(what: str, params: dict) -> dict | None:
@@ -208,8 +281,17 @@ class Evm:
             state["used"] += 1
             query = {**({"chainid": str(opts.chain_id)} if opts.api == "etherscan" else {}), **params}
             url = f"{opts.url()}?{urllib.parse.urlencode({**query, **({'apikey': key} if key else {})})}"
-            resp = (self.http or current_http())(HttpRequest("GET", url, {"Accept": "application/json"}, None,
-                                                             opts.timeout))
+            req_err: Exception | None = None
+            try:
+                resp = (self.http or current_http())(HttpRequest("GET", url, {"Accept": "application/json"}, None,
+                                                                 opts.timeout))
+            except Exception as e:  # noqa: BLE001  Scrub API keys and query-string URLs before re-raising.
+                if isinstance(e, net.TLSError):
+                    req_err = net.TLSError(_scrub(e, key))
+                else:
+                    req_err = ConnectorError(f"EVM: {what} request failed: {_scrub(e, key)}")
+            if req_err is not None:
+                raise req_err
             try:
                 body = json.loads(resp.body) if resp.status == 200 else None
             except ValueError:
@@ -219,8 +301,8 @@ class Evm:
                 snap.alerts.append(f"EVM: {what} failed (HTTP {resp.status}). The data is not complete.")
                 return None
             if str(body.get("status")) == "0" and not str(body.get("message", "")).startswith("No "):
-                snap.alerts.append(f"EVM: {what}: {clean_text(body.get('message'), 40)} "
-                                   f"{clean_text(body.get('result'), 120)}. The data is not complete.")
+                snap.alerts.append(f"EVM: {what}: {clean_text(_scrub(body.get('message'), key), 40)} "
+                                   f"{clean_text(_scrub(body.get('result'), key), 120)}. The data is not complete.")
                 return None
             return body
 
@@ -291,8 +373,26 @@ class Evm:
                     cur, token = found
                     now_balance[ref(opts.chain, address, cur)] = _units(body.get("result"), token.decimals)
         lines: dict[str, ImportedTxn] = {}
-        counts = {"unlisted": 0, "zero": 0, "dust": 0, "no_hash": 0}
+        counts = {"unlisted": 0, "zero": 0, "dust": 0, "no_hash": 0, "poisoning": 0}
         warned: set[str] = set()
+        check_poison = opts.detect_poisoning or bool(opts.known_addresses)
+        known_addrs = sorted(wallets | set(opts.known_addresses)) if check_poison else []
+        poison_seen: set[tuple[str, str, str]] = set()
+
+        def check_lookalike(address: str, other: str, tx_hash: str) -> bool:
+            if not check_poison:
+                return False
+            matched = is_lookalike(other, known_addrs)
+            if not matched:
+                return False
+            sig = (address, other, matched)
+            if sig not in poison_seen:
+                poison_seen.add(sig)
+                batch.alerts.append(
+                    f"ADDRESS POISONING: {short(other)} ({other}) looks like known address "
+                    f"{short(matched)} ({matched}) in tx {tx_hash}"
+                )
+            return True
 
         def legs(address: str, action: str, order) -> list[tuple[dict, str, int]]:
             """(row, tx hash, number in its transaction) for each row of an action. Pages overlap (the next one starts at
@@ -338,14 +438,20 @@ class Evm:
                 failed = str(t.get("isError", "0")) == "1" or str(t.get("txreceipt_status", "1")) == "0"
                 value = _units(t.get("value"), 18)
                 if not failed and value and frm != to:
-                    if to == address and value >= opts.native_min:
-                        add(address, tx_hash, "v", opts.native, value, t.get("timeStamp"),
-                            f"Received {opts.native} from {short(frm)}", frm)
-                    elif frm == address:
-                        add(address, tx_hash, "v", opts.native, -value, t.get("timeStamp"),
-                            f"Sent {opts.native} to {short(to)}", to)
-                    elif to == address:
-                        counts["dust"] += 1
+                    other = frm if to == address else to if frm == address else ""
+                    if other:
+                        poison = check_lookalike(address, other, tx_hash)
+                        if value < opts.native_min:
+                            if poison:
+                                counts["poisoning"] += 1
+                            else:
+                                counts["dust"] += 1
+                        elif to == address:
+                            add(address, tx_hash, "v", opts.native, value, t.get("timeStamp"),
+                                f"Received {opts.native} from {short(frm)}", frm)
+                        else:
+                            add(address, tx_hash, "v", opts.native, -value, t.get("timeStamp"),
+                                f"Sent {opts.native} to {short(to)}", to)
                 if opts.fees and frm == address:
                     fee = _units(int(t.get("gasUsed") or 0) * int(t.get("gasPrice") or 0), 18)
                     if fee:
@@ -362,10 +468,19 @@ class Evm:
                 leg = "i" + clean_text(trace if trace not in (None, "") else n, 20)
                 if not value or frm == to:
                     continue
-                if to == address and value >= opts.native_min:
+                other = frm if to == address else to if frm == address else ""
+                if not other:
+                    continue
+                poison = check_lookalike(address, other, tx_hash)
+                if value < opts.native_min:
+                    if poison:
+                        counts["poisoning"] += 1
+                    else:
+                        counts["dust"] += 1
+                elif to == address:
                     add(address, tx_hash, leg, opts.native, value, t.get("timeStamp"),
                         f"Received {opts.native} from {short(frm)} (internal)", frm)
-                elif frm == address:
+                else:
                     add(address, tx_hash, leg, opts.native, -value, t.get("timeStamp"),
                         f"Sent {opts.native} to {short(to)} (internal)", to)
             for t, tx_hash, n in legs(address, "tokentx", _token_order):
@@ -381,17 +496,27 @@ class Evm:
                 frm, to = str(t.get("from", "")).lower(), str(t.get("to", "")).lower()
                 value = _units(t.get("value"), token.decimals)
                 leg = f"t{n}"
-                if not value:
-                    counts["zero"] += 1
-                elif frm == to:
+                if frm == to:
                     continue
-                elif to == address and value >= token.min:
+                other = frm if to == address else to if frm == address else ""
+                poison = check_lookalike(address, other, tx_hash) if other else False
+                if not value:
+                    if poison:
+                        counts["poisoning"] += 1
+                    else:
+                        counts["zero"] += 1
+                elif not other:
+                    continue
+                elif value < token.min:
+                    if poison:
+                        counts["poisoning"] += 1
+                    else:
+                        counts["dust"] += 1
+                elif to == address:
                     add(address, tx_hash, leg, cur, value, t.get("timeStamp"), f"Received {cur} from {short(frm)}",
                         frm)
-                elif frm == address:
-                    add(address, tx_hash, leg, cur, -value, t.get("timeStamp"), f"Sent {cur} to {short(to)}", to)
                 else:
-                    counts["dust"] += 1
+                    add(address, tx_hash, leg, cur, -value, t.get("timeStamp"), f"Sent {cur} to {short(to)}", to)
         if counts["no_hash"]:
             batch.alerts.append(f"EVM: {counts['no_hash']} record(s) of the explorer have no transaction hash. They "
                                 "were left out. The data is not complete.")

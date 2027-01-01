@@ -262,3 +262,173 @@ def test_the_summary_of_a_run_tells_held_duplicates_from_the_lines_of_review_lis
     assert "review.list" not in run_summary(report)
     report.waiting_total = 75
     assert "2 waiting for a decision (review.list), 73 possible duplicates waiting" in run_summary(report)
+
+
+def test_pipeline_record_dry_run_and_write_with_log_dir(repo):
+    from bookbot.pipeline import morning
+
+    sources = repo / "sources.yaml"
+    sources.write_text(
+        """
+pipeline:
+  log: pipeline.log
+  log_dir: runs
+  log_copies: [runs_copy]
+  keep_runs: 5
+steps:
+  - {id: mail, name: Mail agent, run: [x], fed_by: the mail agent}
+  - {id: bank, name: Bank, run: [x]}
+sources: []
+""",
+        encoding="utf-8",
+    )
+    (repo / "pipeline.log").write_text('include "runs/*.beancount"\n', encoding="utf-8")
+
+    # Dry run previews without writing.
+    dry = ops.run("pipeline.record", {"root": str(repo), "step": "mail", "status": "ok", "counts": {"new": 3}})
+    assert dry["ok"] and dry["dry_run"] is True and dry["files"] == []
+    assert 'partial: "record"' in dry["entry"] and 'step: "mail"' in dry["entry"]
+    assert not (repo / "runs").exists()
+
+    # Unknown step is refused.
+    with pytest.raises(ops.OpError, match="no step 'nope'"):
+        ops.run("pipeline.record", {"root": str(repo), "step": "nope"})
+
+    # Requires RECORD confirmation word.
+    with pytest.raises(ops.OpError, match="send the word 'RECORD'"):
+        ops.call("pipeline.record", {"root": str(repo), "step": "mail", "dry_run": False})
+
+    # Real write creates run file, copy, and updates last_good_runs while marking partial: "record".
+    done = ops.call(
+        "pipeline.record",
+        {"root": str(repo), "step": "mail", "status": "ok", "trigger": "mail-agent", "counts": {"new": 3},
+         "dry_run": False},
+        confirm="RECORD",
+    )
+    assert done["ok"] and not done["dry_run"]
+    assert any(f.startswith("runs/") and f.endswith("-mail-agent.beancount") for f in done["files"])
+    assert any(f.startswith("runs_copy/") and f.endswith("-mail-agent.beancount") for f in done["files"])
+    assert "pipeline.log" in done["files"]
+
+    pipeline = load_pipeline(sources)
+    assert status.pipeline_last_good_runs(pipeline, repo) == {"mail": dt.date.today()}
+    entries = status.pipeline_log_entries(pipeline, repo)
+    s = morning.summarize(entries, dt.date.today())
+    assert s.newest is not None and s.newest.run == done["run"]
+    # Verify status reads log_dir cleanly when no state file exists.
+    st = ops.run("pipeline.status", {"root": str(repo)})
+    assert st["ok"] and st["source"] == "run log" and st["run"] == done["run"]
+
+
+def test_pipeline_record_handles_ledger_busy(repo, monkeypatch):
+    import contextlib
+
+    from bookbot.write import lock as lock_mod
+
+    sources = repo / "sources.yaml"
+    sources.write_text(
+        """
+pipeline:
+  log: pipeline.log
+  log_dir: runs
+steps:
+  - {id: mail, name: Mail agent, run: [x], fed_by: the mail agent}
+sources: []
+""",
+        encoding="utf-8",
+    )
+
+    @contextlib.contextmanager
+    def busy_lock(*args, **kwargs):
+        raise lock_mod.LedgerBusy("The ledger is busy. Held by test.")
+        yield
+
+    monkeypatch.setattr(lock_mod, "ledger_lock", busy_lock)
+    with pytest.raises(ops.OpError, match="ledger is busy"):
+        ops.call("pipeline.record", {"root": str(repo), "step": "mail", "dry_run": False}, confirm="RECORD")
+
+
+def test_pipeline_record_cli_outputs_json_error_on_ledger_busy(repo, monkeypatch, capsys):
+    import contextlib
+
+    from bookbot.write import lock as lock_mod
+
+    sources = repo / "sources.yaml"
+    sources.write_text(
+        """
+pipeline:
+  log: pipeline.log
+  log_dir: runs
+steps:
+  - {id: mail, name: Mail agent, run: [x], fed_by: the mail agent}
+sources: []
+""",
+        encoding="utf-8",
+    )
+
+    @contextlib.contextmanager
+    def busy_lock(*args, **kwargs):
+        raise lock_mod.LedgerBusy("The ledger is busy. Held by test.")
+        yield
+
+    monkeypatch.setattr(lock_mod, "ledger_lock", busy_lock)
+    code = ops.cli(["pipeline.record", "--root", str(repo), "--step", "mail", "--no-dry-run", "--json", "{}"])
+    out = capsys.readouterr().out.strip()
+    assert code == 2
+    payload = json.loads(out)
+    assert payload["ok"] is False and "ledger is busy" in payload["error"].lower()
+
+
+def test_pipeline_record_chooses_filename_under_lock_without_overwrite(repo, monkeypatch):
+    import contextlib
+
+    from bookbot.pipeline import ops as pipe_ops
+    from bookbot.write import lock as lock_mod
+
+    sources = repo / "sources.yaml"
+    sources.write_text(
+        """
+pipeline:
+  log: pipeline.log
+  log_dir: runs
+  log_copies: [runs_copy]
+steps:
+  - {id: mail, name: Mail agent, run: [x], fed_by: the mail agent}
+sources: []
+""",
+        encoding="utf-8",
+    )
+    fixed = dt.datetime(2026, 12, 31, 12, 0, 0, tzinfo=dt.UTC)
+
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed if tz is None else fixed.astimezone(tz)
+
+    monkeypatch.setattr(pipe_ops.dt, "datetime", FixedDateTime)
+    base = fixed.astimezone().strftime("%Y%m%d-%H%M%S")
+
+    first = ops.call("pipeline.record", {"root": str(repo), "step": "mail", "dry_run": False}, confirm="RECORD")
+    second = ops.call("pipeline.record", {"root": str(repo), "step": "mail", "dry_run": False}, confirm="RECORD")
+    assert first["run"] == base
+    assert second["run"] == f"{base}-2"
+    assert (repo / "runs" / f"{base}-external.beancount").is_file()
+    assert (repo / "runs" / f"{base}-2-external.beancount").is_file()
+    assert (repo / "runs_copy" / f"{base}-external.beancount").is_file()
+    assert (repo / "runs_copy" / f"{base}-2-external.beancount").is_file()
+
+    # Verify filename selection happens after acquiring ledger_lock.
+    raced_file = repo / "runs" / f"{base}-3-external.beancount"
+    real_lock = lock_mod.ledger_lock
+
+    @contextlib.contextmanager
+    def racing_lock(*args, **kwargs):
+        with real_lock(*args, **kwargs):
+            raced_file.write_text("; written by earlier holder\n", encoding="utf-8")
+            yield
+
+    monkeypatch.setattr(lock_mod, "ledger_lock", racing_lock)
+    third = ops.call("pipeline.record", {"root": str(repo), "step": "mail", "dry_run": False}, confirm="RECORD")
+    assert third["run"] == f"{base}-4"
+    assert raced_file.read_text(encoding="utf-8") == "; written by earlier holder\n"
+    assert (repo / "runs" / f"{base}-4-external.beancount").is_file()

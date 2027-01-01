@@ -98,7 +98,19 @@ SAVE = "household-save"  # The note of the change that is saved now, in the same
 WORK = "household-job"  # The folder of the refresh that runs, in the state folder (household_jobs.work_folder).
 MADE_ENV = "BOOKBOT_STEP_FILES"  # For the process of a step: the file for the list of what it writes (_Refresh).
 # The settings of the pipeline that a refresh of the browser does not use: globs of a person, and commands.
-NOT_USED: dict[str, Any] = {"writes": [], "preflight": [], "checks": [], "pre_commit": [], "push": False}
+NOT_USED: dict[str, Any] = {
+    "writes": [],
+    "preflight": [],
+    "checks": [],
+    "pre_commit": [],
+    "push": False,
+    "pre_pull": False,
+    "derived_files": [],
+    "commit_failed_log": False,
+    "preflight_grace_days": 0,
+    "log_dir": "",
+    "log_copies": [],
+}
 JOBS_KEPT = 50
 UPDATE_GATE_OPEN = False  # An install from the browser waits for a check on a real Windows PC.
 SIMPLEFIN_SECRET = "keychain:bookbot-simplefin"  # The reference of the docs, when no step names one.
@@ -751,7 +763,7 @@ def run_bank_step(argv: list[str]) -> int:
 
 # The log of a refresh
 
-LOG_KEYS = "kind|run|started|trigger|status|seconds|committed|summary|step|name|counts|message"
+LOG_KEYS = "kind|run|started|trigger|status|seconds|committed|summary|partial|alerts|not_due|step|name|counts|message"
 LOG_ENTRY = re.compile(r'^\d{4}-\d{2}-\d{2} custom "ingest-(run|step)" "(?:[^"\\\n]|\\.)*"\n'
                        rf'(?:  (?:{LOG_KEYS}): "(?:[^"\\\n]|\\.)*"\n)+', re.M)
 

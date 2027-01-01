@@ -40,7 +40,6 @@ import json
 import re
 import urllib.error
 import urllib.parse
-import urllib.request
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -54,7 +53,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
 
-from bookbot import __version__
+from bookbot import net
 from bookbot.connectors import (
     CURRENCY,
     AccountInfo,
@@ -79,7 +78,7 @@ WINDOW_DAYS = 14  # The days of a daily fetch when the step does not set window.
 # refuse one later. It was 90. Change it only when the Bridge changes it.
 MAX_RANGE_DAYS = 45
 DAY = 86400  # Seconds.
-USER_AGENT = f"bookbot/{__version__}"  # The program and its version. Never a name, a system or a computer.
+USER_AGENT = net.USER_AGENT  # The program and its version. Never a name, a system or a computer.
 # The page of a web firewall that refused the request before the server saw it: the text of an access rule ("error code:
 # 1010"), or an HTML page. A SimpleFIN server answers a program with plain text or JSON.
 FIREWALL_CODE = re.compile(rb"error code: 10\d\d(?!\d)", re.I)
@@ -184,23 +183,17 @@ class HttpResponse:
 Http = Callable[[HttpRequest], HttpResponse]
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
-        return None  # urllib then raises HTTPError with the 3xx status.
-
-
-def with_user_agent(headers: dict[str, str]) -> dict[str, str]:
-    """The headers of a request with the one User-Agent of bookbot (USER_AGENT)."""
-    return {**{k: v for k, v in headers.items() if k.lower() != "user-agent"}, "User-Agent": USER_AGENT}
+_NoRedirect = net.NoRedirect
+with_user_agent = net.with_user_agent
 
 
 def urllib_http(req: HttpRequest) -> HttpResponse:
     """Send one request with urllib. A redirect is not followed. A network error raises SimpleFINError: the host and
     the kind of the error, never its text (the text of an InvalidURL holds the path, so a token)."""
     host = urllib.parse.urlsplit(req.url).hostname or "?"
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = net.build_opener(_NoRedirect())
     try:
-        r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=with_user_agent(req.headers))
+        r = net.request(req.url, method=req.method, headers=req.headers, body=req.body)
         with opener.open(r, timeout=req.timeout) as resp:
             body = resp.read(MAX_BODY + 1)
             if len(body) > MAX_BODY:

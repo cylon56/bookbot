@@ -388,3 +388,113 @@ def test_the_command_reads_the_key_and_a_retry_posts_the_saved_answer_with_no_re
     out = capsys.readouterr().out
     report = json.loads(out.strip().splitlines()[-1])
     assert report["requests"] == 0 and report["new"] == 11 and "with no request" in out and KEY not in out
+
+
+def test_fetch_scrubs_api_key_and_query_url_from_exceptions(repo):
+    from bookbot.connectors import FetchContext
+    from bookbot.connectors.evm import Evm
+
+    pipeline, step = load_step(repo, "chain")
+    opts = check_options("evm", step.options, repo, step.id)
+    ctx = FetchContext(step="chain", root=repo, days=14, today=NOW.date(), state_dir=repo / ".ingest",
+                       secret=lambda: KEY, options=opts, now=NOW)
+
+    def boom(req):
+        raise RuntimeError(f"boom calling {req.url} with key {KEY}")
+
+    with pytest.raises(ConnectorError) as exc_info:
+        Evm(http=boom).fetch(ctx)
+    msg = str(exc_info.value)
+    assert KEY not in msg and "apikey=" not in msg and "timestamp=" not in msg and "?" not in msg
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+
+def test_min_filters_apply_symmetrically_to_outbound_and_inbound_dust():
+    from bookbot.connectors.evm import Options as EvmOpts
+
+    opts = EvmOpts.model_validate({
+        "out": "x/{year}.beancount", "timezone": "UTC", "api": "etherscan",
+        "native_min": "0.01",
+        "wallets": {W: {"account": "Assets:Crypto:Main"}},
+        "tokens": {"USDC": {"contract": C, "decimals": 6, "min": "1"}},
+    })
+    snap = Snapshot("evm", "chain", "2026-12-07T06:37:00+00:00", "2026-11-23", 14, [
+        {"what": "txlist", "params": {"address": W}, "status": 200, "body": {"status": "1", "result": [
+            tx("0xd1", 1, X, W, 10**15, 101),  # 0.001 ETH inbound dust
+            tx("0xd2", 2, W, X, 10**15, 102, gas=0),  # 0.001 ETH outbound dust
+            tx("0xd3", 3, W, X, 10**17, 103, gas=0),  # 0.1 ETH outbound real
+        ]}},
+        {"what": "txlistinternal", "params": {"address": W}, "status": 200, "body": {"status": "1", "result": [
+            {"hash": "0xi_in", "timeStamp": ts(4), "from": X, "to": W, "value": str(10**15), "isError": "0",
+             "traceId": "0"},
+            {"hash": "0xi_out", "timeStamp": ts(4), "from": W, "to": X, "value": str(10**15), "isError": "0",
+             "traceId": "1"},
+        ]}},
+        {"what": "tokentx", "params": {"address": W}, "status": 200, "body": {"status": "1", "result": [
+            ttx("0xu1", 5, X, W, 500_000, 105, 0),  # 0.5 USDC inbound dust
+            ttx("0xu2", 5, W, X, 500_000, 105, 1),  # 0.5 USDC outbound dust
+            ttx("0xu3", 6, W, X, 5_000_000, 106, 0),  # 5 USDC outbound real
+        ]}},
+    ])
+    batch = Evm().normalize(snap, opts)
+    ids = sorted(t.import_id.split("/", 1)[1] for t in batch.txns)
+    assert ids == ["0xd3/v", "0xu3/t0"]
+    assert batch.counts["dust"] == 6
+
+
+def test_address_poisoning_lookalike_detection_and_book_addresses(repo):
+    from bookbot.connectors.evm import Options as EvmOpts
+    from bookbot.connectors.evm import book_addresses, is_lookalike
+
+    trusted = "0x1234" + "5" * 32 + "abcd"
+    trusted2 = "0x1234" + "7" * 32 + "abcd"  # Also known, shares 4+4 prefix/suffix with trusted.
+    lookalike = "0x1234" + "9" * 32 + "abcd"  # Same 4+4 hex prefix and suffix.
+    unrelated = "0x9999" + "5" * 32 + "abcd"
+
+    assert is_lookalike(lookalike, [trusted]) == trusted
+    assert is_lookalike(trusted, [trusted]) is None
+    assert is_lookalike(trusted, [trusted, trusted2]) is None
+    assert is_lookalike(trusted2, [trusted, trusted2]) is None
+    assert is_lookalike(unrelated, [trusted]) is None
+
+    # Default off: no alert.
+    base_opts = {
+        "out": "x/{year}.beancount", "timezone": "UTC", "api": "etherscan",
+        "native_min": "0.01",
+        "wallets": {W: {"account": "Assets:Crypto:Main"}},
+        "tokens": {"USDC": {"contract": C, "decimals": 6, "min": "1"}},
+    }
+    snap = Snapshot("evm", "chain", "2026-12-07T06:37:00+00:00", "2026-11-23", 14, [
+        {"what": "tokentx", "params": {"address": W}, "status": 200, "body": {"status": "1", "result": [
+            ttx("0xp0", 1, W, lookalike, 0, 101, 0),  # zero poisoning
+            ttx("0xp1", 2, lookalike, W, 100_000, 102, 0),  # dust poisoning (0.1 USDC < 1)
+            ttx("0xp2", 3, lookalike, W, 5_000_000, 103, 0),  # non-dust: keep with alert
+        ]}},
+    ])
+    off_batch = Evm().normalize(snap, EvmOpts.model_validate(base_opts))
+    assert not any("ADDRESS POISONING" in a for a in off_batch.alerts)
+
+    # Enabled with known_addresses: flags alert, excludes zero & dust, keeps non-dust.
+    on_opts = EvmOpts.model_validate({**base_opts, "detect_poisoning": True, "known_addresses": [trusted]})
+    on_batch = Evm().normalize(snap, on_opts)
+    poison_alerts = [a for a in on_batch.alerts if a.startswith("ADDRESS POISONING:")]
+    assert len(poison_alerts) == 1 and lookalike in poison_alerts[0] and trusted in poison_alerts[0]
+    assert [t.import_id.split("/", 1)[1] for t in on_batch.txns] == ["0xp2/t0"]
+    assert on_batch.counts["poisoning"] == 2
+
+    # Book Open metadata addresses are discovered automatically via Evm.with_book() in run_step().
+    acct_file = repo / "home" / "ledger" / "evm-accounts.beancount"
+    acct_file.write_text(
+        acct_file.read_text(encoding="utf-8") + f'\n2026-01-01 open Assets:Crypto:Peer\n  address: "{trusted}"\n',
+        encoding="utf-8",
+    )
+    write_sources(repo, detect_poisoning=True, tokens={"USDC": {"contract": C, "decimals": 6, "min": "1"}})
+    data = chain_data()
+    data[("tokentx", W)].append(ttx("0xpp", 5, lookalike, W, 50_000, 108, 1))
+    r, _ = run(repo, Explorer(data, BALANCES), dry_run=True)
+    assert any(a.startswith("ADDRESS POISONING:") and lookalike in a for a in r.report["alerts"])
+    assert "0xpp" not in r.added.get(OUT, "")
+
+    from beancount.parser import parser
+    entries, _, _ = parser.parse_file(str(acct_file))
+    assert trusted in book_addresses(entries)

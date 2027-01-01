@@ -1165,3 +1165,29 @@ def test_each_problem_of_the_books_is_a_problem_with_what_to_do(home, monkeypatc
     monkeypatch.setattr(checks, "check_book", broken)
     first = home.get("doctor")["rows"][0]
     assert first["status"] == "fail" and "could not read the books" in first["text"] and "doctor" in first["fix"]
+
+
+def test_refresh_ignores_pre_pull_and_log_dir_settings(connected, monkeypatch):
+    from bookbot.pipeline import runner
+
+    sources_path = connected.root / "sources.yaml"
+    data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    pipe_cfg = data.setdefault("pipeline", {})
+    pipe_cfg.pop("log", None)
+    pipe_cfg.update({
+        "pre_pull": True,
+        "log_dir": "runs",
+        "log_copies": ["runs_copy"],
+        "derived_files": ["derived.txt"],
+        "commit_failed_log": True,
+        "preflight_grace_days": 3,
+    })
+    sources_path.write_text(yaml.safe_dump(data), encoding="utf-8", newline="\n")
+    git(connected.root, "commit", "-qam", "set pre_pull and log_dir")
+
+    monkeypatch.setattr(runner, "sync_main", lambda *a, **k: pytest.fail("sync_main must not run in household refresh"))
+    got = connected.check()
+    assert got["state"] == "done", got
+    assert "3 new lines" in got["sentences"][0]
+    assert not (connected.root / "runs").exists()
+    assert git(connected.root, "status", "--porcelain") == ""

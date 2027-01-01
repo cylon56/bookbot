@@ -67,9 +67,9 @@ def _plan(folder: Path, pipeline: Pipeline, today: dt.date, only: list[str] | No
           trigger: str | None = None) -> PlanOut:
     """The plan. only, everything and trigger as in bookbot.pipeline.due.plan: a dry run of pipeline.execute gives
     them, so that it shows the steps that the real run would run."""
-    log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
-    rows = plan(pipeline, status.last_good_runs(log) if log else {}, today, only=only, everything=everything,
-                trigger=trigger)
+    has_log = bool(pipeline.pipeline.log or pipeline.pipeline.log_dir)
+    rows = plan(pipeline, status.pipeline_last_good_runs(pipeline, folder) if has_log else {}, today, only=only,
+                everything=everything, trigger=trigger)
     # An old source has an age and a stale_days (status.source_status): `or 0` only narrows the type.
     old = [StaleSource(source=s.id, name=s.name, age=s.age or 0, stale_days=s.stale_days or 0, how=s.how)
            for s in status.source_status(pipeline, folder, today) if s.state == "old"]
@@ -116,8 +116,8 @@ def _from_log(folder: Path, pipeline: Pipeline) -> StatusOut:
     """No status file on this machine (a new clone, a cloud session): the newest run of the run log in git."""
     from bookbot.pipeline import alerts
 
-    log = pipeline.pipeline.log
-    entries = status.log_entries(folder / log) if log else []
+    log = pipeline.pipeline.log or pipeline.pipeline.log_dir
+    entries = status.pipeline_log_entries(pipeline, folder) if log else []
     runs = alerts.sorted_runs(entries)
     runs = [e for e in runs if e.meta.get("partial") != "record"] or runs
     if not runs:
@@ -288,10 +288,10 @@ def _checked_today(folder: Path, pipeline: Pipeline) -> bool:
     other computers have too."""
     from bookbot.pipeline import autocheck
 
-    today, log = dt.date.today(), pipeline.pipeline.log
-    return autocheck.ran_on(folder / names_of(folder).lock_dir, today) or bool(log) and any(
+    today, has_log = dt.date.today(), bool(pipeline.pipeline.log or pipeline.pipeline.log_dir)
+    return autocheck.ran_on(folder / names_of(folder).lock_dir, today) or has_log and any(
         e.date == today and e.meta.get("kind") == "ingest-run" and e.meta.get("trigger") == "morning"
-        for e in status.log_entries(folder / log))
+        for e in status.pipeline_log_entries(pipeline, folder))
 
 
 def waiting_total(r) -> int:
@@ -367,6 +367,94 @@ def _summary(found: list[tuple[str, StepPreview | str]], commit: bool) -> str:
     if any(isinstance(p, StepPreview) and p.would_fail for _, p in found):
         text += " So the real run would be undone: fix the step first."
     return text
+
+
+class RecordIn(BaseModel):
+    step: str = Field(description="id of the step in sources.yaml to record completion for")
+    status: Literal["ok", "failed", "skipped"] = "ok"
+    trigger: str = Field("external", description="who ran the external step (e.g. external, agent, manual)")
+    counts: dict[str, int | float] = Field(default_factory=dict)
+    message: str = ""
+    seconds: int = Field(0, ge=0)
+    summary: str = ""
+    dry_run: bool = True
+    root: str | None = Field(None, description="the repo root (default: the nearest folder with a books.yaml)")
+
+
+class RecordOut(BaseModel):
+    ok: bool
+    dry_run: bool
+    run: str
+    step: str
+    status: str
+    files: list[str] = Field(default_factory=list)
+    entry: str = ""
+
+
+@op("pipeline.record", RecordIn, RecordOut, writes=True, confirm="RECORD")
+def pipeline_record(inp: RecordIn) -> RecordOut:
+    """Record completion of an external or fed_by step in the pipeline run log (with partial: "record").
+
+    A dry run previews the rendered ledger entry without writing. A real write takes the ledger lock and writes via
+    ``log_dir`` / ``log_copies`` / ``log`` according to sources.yaml."""
+    from bookbot.pipeline import runner
+    from bookbot.write.lock import LedgerBusy, ledger_lock
+
+    folder, pipeline = _load(inp.root)
+    cfg = pipeline.pipeline
+    if not (cfg.log or cfg.log_dir):
+        raise OpError("no pipeline.log or pipeline.log_dir configured in sources.yaml")
+    try:
+        step = pipeline.step(inp.step)
+    except KeyError:
+        raise OpError(f"no step {inp.step!r}. Steps: {', '.join(s.id for s in pipeline.steps)}") from None
+    safe_trigger = runner._safe_trigger(inp.trigger)
+    summary = inp.summary or f"recorded {step.id}: {inp.status}"
+    copy_dirs = [folder / c for c in cfg.log_copies if not c.endswith(".beancount")]
+
+    def _build_record() -> tuple[str, str, dict, dict, str]:
+        now = dt.datetime.now().astimezone()
+        base_rid = now.strftime("%Y%m%d-%H%M%S")
+        rid = base_rid
+        filename = ""
+        if cfg.log_dir:
+            candidate = f"{base_rid}-{safe_trigger}.beancount"
+            n = 1
+            while (folder / cfg.log_dir / candidate).exists() or any((d / candidate).exists() for d in copy_dirs):
+                n += 1
+                candidate = f"{base_rid}-{n}-{safe_trigger}.beancount"
+            rid = f"{base_rid}-{n}" if n > 1 else base_rid
+            filename = candidate
+        run_rec = {
+            "id": rid,
+            "started": now.isoformat(timespec="seconds"),
+            "trigger": inp.trigger,
+            "status": inp.status,
+            "seconds": inp.seconds,
+            "commit": "",
+            "summary": summary,
+            "partial": "record",
+        }
+        step_rec = {
+            "id": step.id,
+            "name": step.name,
+            "status": inp.status,
+            "seconds": inp.seconds,
+            "counts": dict(inp.counts),
+            "message": inp.message,
+        }
+        return rid, filename, run_rec, step_rec, runner.log_entries(run_rec, [step_rec])
+
+    if inp.dry_run:
+        rid, _, _, _, entry_text = _build_record()
+        return RecordOut(ok=True, dry_run=True, run=rid, step=step.id, status=inp.status, files=[], entry=entry_text)
+    try:
+        with ledger_lock(folder, wait=30, purpose=f"pipeline.record ({step.id})"):
+            rid, filename, run_rec, step_rec, entry_text = _build_record()
+            files = runner.write_pipeline_log(folder, cfg, run_rec, [step_rec], filename=filename)
+    except LedgerBusy as e:
+        raise OpError(f"{e} Try again when it is done. Nothing was written") from None
+    return RecordOut(ok=True, dry_run=False, run=rid, step=step.id, status=inp.status, files=files, entry=entry_text)
 
 
 class ScheduleIn(BaseModel):

@@ -46,7 +46,8 @@ The sources that it feeds still go old after their `stale_days`:
 """
 
 import fnmatch
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import yaml
@@ -59,6 +60,18 @@ SourceSchedule = Literal["daily", "weekly", "monthly", "manual", "closed"]
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SOURCES_NAME = "sources.yaml"
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+def _normalize_repo_path(field_name: str, item: str) -> str:
+    raw = item.replace("\\", "/")
+    p = PurePosixPath(raw)
+    if not raw or p.is_absolute() or Path(item).is_absolute() or _DRIVE_PREFIX.match(raw) or ".." in p.parts:
+        raise ValueError(f"{field_name}: {item!r} must be a relative path inside the repo (no '..')")
+    norm = p.as_posix()
+    if norm in ("", "."):
+        raise ValueError(f"{field_name}: {item!r} must be a relative path inside the repo (not '.')")
+    return norm
 
 
 class Window(BaseModel):
@@ -156,6 +169,12 @@ class PipelineSettings(BaseModel):
     retry_wait: int = 15  # Seconds before the one retry of a failed step (not after a timeout).
     writes: list[str] = Field(default_factory=list)  # Globs that the runner itself, or a person between runs, may change.
     log: str = ""  # The run log (a ledger file of ingest-run and ingest-step entries), from the repo root.
+    log_dir: str = ""  # Optional folder for one YYYYMMDD-HHMMSS-<trigger>.beancount file per run.
+    log_copies: list[str] = Field(default_factory=list)  # Extra log files or folders to mirror each run into.
+    commit_failed_log: bool = False  # Commit only the run log when checks or preflight fail.
+    preflight_grace_days: int = Field(default=0, ge=0)  # Days to tolerate consecutive preflight failures.
+    pre_pull: bool = False  # Run conflict-free git pull --rebase --autostash before planning steps.
+    derived_files: list[str] = Field(default_factory=list)  # Globs/paths auto-resolved during sync_main().
     state_dir: str = ".ingest"  # The live status (status.json) and the run lock. Not in git.
     # audit.commits: signature statuses of git (%G?) that count as a commit of a person, besides G. E: the key is
     # not on this machine. U: a good signature of a key with no trust. Empty: both are audited. See pipeline/audit.py.
@@ -166,6 +185,17 @@ class PipelineSettings(BaseModel):
         hour, _, minute = self.run_at.partition(":")
         if not (hour.isdigit() and minute.isdigit() and int(hour) < 24 and int(minute) < 60):
             raise ValueError(f"run_at is HH:MM, not {self.run_at!r}")
+        if self.log_dir:
+            self.log_dir = _normalize_repo_path("log_dir", self.log_dir)
+        self.log_copies = [_normalize_repo_path("log_copies", item) for item in self.log_copies]
+        if not self.log_dir:
+            folder_copies = [c for c in self.log_copies if not c.endswith(".beancount")]
+            if folder_copies:
+                raise ValueError(
+                    f"log_copies: folder entries ({', '.join(folder_copies)}) require pipeline.log_dir to be set "
+                    "(or end with '.beancount' for a single-file log copy)"
+                )
+        self.derived_files = [_normalize_repo_path("derived_files", item) for item in self.derived_files]
         return self
 
     def argv(self, trigger: str = "cli") -> list[str]:

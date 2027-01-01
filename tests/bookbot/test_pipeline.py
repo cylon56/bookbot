@@ -56,6 +56,24 @@ def test_bad_config_is_refused():
                                            {"id": "c", "run": ["x"], "needs": ["a"]}]})
     with pytest.raises(ValueError, match="HH:MM"):
         Pipeline.model_validate({"pipeline": {"run_at": "6am"}})
+    normalized = Pipeline.model_validate({"pipeline": {"log_dir": "./runs/", "log_copies": ["./mirror/", "./a.beancount"]}})
+    assert normalized.pipeline.log_dir == "runs"
+    assert normalized.pipeline.log_copies == ["mirror", "a.beancount"]
+    for bad_path in (".", "./", "./.", "..", "../runs", "/abs/runs"):
+        with pytest.raises(ValueError, match="log_dir"):
+            Pipeline.model_validate({"pipeline": {"log_dir": bad_path}})
+        with pytest.raises(ValueError, match="log_copies"):
+            Pipeline.model_validate({"pipeline": {"log_copies": [bad_path]}})
+        with pytest.raises(ValueError, match="log_copies"):
+            Pipeline.model_validate({"pipeline": {"log_dir": "runs", "log_copies": [bad_path]}})
+        with pytest.raises(ValueError, match="derived_files"):
+            Pipeline.model_validate({"pipeline": {"derived_files": [bad_path]}})
+    derived = Pipeline.model_validate({"pipeline": {"derived_files": ["./derived.txt", "./sub//*.txt"]}})
+    assert derived.pipeline.derived_files == ["derived.txt", "sub/*.txt"]
+    with pytest.raises(ValueError, match=r"log_copies.*log_dir"):
+        Pipeline.model_validate({"pipeline": {"log": "runs.beancount", "log_copies": ["mirror_runs"]}})
+    single_copy = Pipeline.model_validate({"pipeline": {"log": "runs.beancount", "log_copies": ["./mirror.beancount"]}})
+    assert single_copy.pipeline.log_copies == ["mirror.beancount"]
 
 
 def test_allowlist_is_the_writes_of_the_pipeline_and_the_steps(pipe):

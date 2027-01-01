@@ -377,6 +377,40 @@ def test_the_run_log_tells_other_computers(tmp_path):
     assert not autocheck.other_run(tmp_path, tmp_path, log, TODAY) and status.log_entries(log)
 
 
+def test_recorded_step_does_not_suppress_morning_check(tmp_path):
+    log = tmp_path / "runs.beancount"
+    rec = (
+        f'{TODAY} custom "ingest-run" "r1"\n'
+        '  kind: "ingest-run"\n'
+        '  run: "r1"\n'
+        '  trigger: "external"\n'
+        '  status: "ok"\n'
+        '  partial: "record"\n'
+    )
+    log.write_text(rec, encoding="utf-8", newline="\n")
+    assert not autocheck.other_run(tmp_path, tmp_path, log, TODAY)
+
+    ext = (
+        f'{TODAY} custom "ingest-run" "r2"\n'
+        '  kind: "ingest-run"\n'
+        '  run: "r2"\n'
+        '  trigger: "external"\n'
+        '  status: "ok"\n'
+    )
+    log.write_text(ext, encoding="utf-8", newline="\n")
+    assert autocheck.other_run(tmp_path, tmp_path, log, TODAY)
+
+    sched = (
+        f'{TODAY} custom "ingest-run" "r3"\n'
+        '  kind: "ingest-run"\n'
+        '  run: "r3"\n'
+        '  trigger: "schedule"\n'
+        '  status: "ok"\n'
+    )
+    log.write_text(rec + "\n" + sched, encoding="utf-8", newline="\n")
+    assert autocheck.other_run(tmp_path, tmp_path, log, TODAY)
+
+
 def test_the_close_of_the_server_waits_for_the_check(home, monkeypatch):
     house = home.web.app.house
     went, go = threading.Event(), threading.Event()

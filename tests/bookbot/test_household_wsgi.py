@@ -1430,11 +1430,12 @@ def test_a_log_with_a_change_of_its_owner_stops_a_refresh(web, root, tracked, ho
 def test_what_the_runner_alone_can_have_done_to_a_log():
     from bookbot.pipeline import runner
 
-    def log(*runs: int, start: str = runner.LOG_HEADER, keep: int = 3) -> str:
+    def log(*runs: int, start: str = runner.LOG_HEADER, keep: int = 3,
+            extra: dict[int, dict[str, str]] | None = None) -> str:
         text = start
         for n in runs:
             run = {"id": f"r{n}", "started": "2026-12-16T07:00", "trigger": "button", "status": "ok",
-                   "summary": 'a "b"'}
+                   "summary": 'a "b"', **(extra or {}).get(n, {})}
             steps = [{"id": "card", "name": "Card", "status": "failed", "counts": {"new": n}, "message": "x\\y"}]
             text = runner.trim_log(text.rstrip("\n") + "\n" + runner.log_entries(run, steps), keep)
         return text
@@ -1442,9 +1443,14 @@ def test_what_the_runner_alone_can_have_done_to_a_log():
     def grew(old: str | None, new: str | None) -> bool:
         return household_actions.log_grew(*(None if x is None else x.encode("utf-8") for x in (old, new)), 3)
 
+    rec = {1: {"partial": "record"}}
+    rec_meta = {2: {"partial": "record", "alerts": "one alert", "not_due": "mail"}}
     for old, new in ((log(1), log(1, 2)), (None, log(1)), (log(1, 2, 3), log(1, 2, 3, 4)), (log(1), log(1)),
                      (log(1, 2, 3), log(1, 2, 3, 4, 5, 6, 7)), (None, None),
-                     (log(1), log(1, 2).replace("\n", "\r\n"))):
+                     (log(1), log(1, 2).replace("\n", "\r\n")),
+                     (None, log(1, extra=rec)),
+                     (log(1), log(1, 2, extra=rec_meta)),
+                     (log(1, 2, 3, extra=rec), log(1, 2, 3, 4, extra=rec))):
         assert grew(old, new), (old, new)
         assert new is None or household_actions.is_log(new)
     for old, new in ((log(1), None), (log(1, 2), log(1)), (log(1, 2), log(2)), (log(1), log(1) + "; x\n"),
@@ -1455,6 +1461,34 @@ def test_what_the_runner_alone_can_have_done_to_a_log():
     for more in ('2026-12-16 * "x" ""\n', 'plugin "x"\n', "nonsense\n"):
         assert not household_actions.is_log(log(1) + more), more
     assert household_actions.is_log('; mine\ninclude "runs/*.beancount"\n')
+
+
+def test_a_refresh_works_after_an_uncommitted_pipeline_record(web, root):
+    settings(root, f"log: {RUNS}", "keep_runs: 1")
+    rec = ops.call(
+        "pipeline.record",
+        {"root": str(root), "step": "everyday-card", "status": "ok", "counts": {"new": 1}, "dry_run": False},
+        confirm="RECORD",
+    )
+    assert rec["ok"] and not rec["dry_run"]
+    assert git(root, "status", "--porcelain") == f"?? {RUNS}\n"
+
+    done = refresh(web)
+    assert done["state"] == "done", done
+    assert done["sentences"][0] == "The refresh is done: 5 new lines."
+    assert RUNS in committed(root) and not git(root, "status", "-s")
+
+    # Commit a partial: "record" run so HEAD:RUNS holds it; next refresh trims it via keep_runs: 1.
+    rec2 = ops.call(
+        "pipeline.record",
+        {"root": str(root), "step": "everyday-card", "status": "ok", "counts": {"new": 1}, "dry_run": False},
+        confirm="RECORD",
+    )
+    assert rec2["ok"]
+    commit_all(root, "recorded")
+    done2 = refresh(web)
+    assert done2["state"] == "done", done2
+    assert not git(root, "status", "-s")
 
 
 def test_a_refresh_runs_no_command_of_the_sources_and_pushes_nothing(web, root, tmp_path):

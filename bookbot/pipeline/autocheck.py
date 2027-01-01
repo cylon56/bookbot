@@ -92,7 +92,8 @@ def other_run(root: Path, state_dir: Path, log: Path | None, day: dt.date) -> bo
     if isinstance(started, str) and started[:10] == day.isoformat() and state.get("trigger") not in ours:
         return True
     return log is not None and any(e.date == day and e.meta.get("kind") == "ingest-run" and e.meta.get("trigger")
-                                   not in ours for e in status.log_entries(log))
+                                   not in ours and e.meta.get("partial") != "record"
+                                   for e in status.log_entries(log))
 
 
 class Ticker:

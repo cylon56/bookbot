@@ -64,6 +64,7 @@ from bookbot.connectors.simplefin import (
     with_refs,
 )
 from bookbot.generated import write_generated
+from bookbot.net import TLSError
 from bookbot.ops import OpError, op
 from bookbot.write.guard import WriteRejected, guarded_write, parse_proposed
 from bookbot.write.lock import LedgerBusy, ledger_lock
@@ -158,7 +159,7 @@ def simplefin_claim(inp: ClaimIn) -> ClaimOut:
         secret_refs.store(step.secret, access)
         if secret_refs.resolve(step.secret) != access:
             raise secret_refs.SecretError("the keychain does not give back the stored value")
-    except (SimpleFINError, secret_refs.SecretError) as e:
+    except (SimpleFINError, secret_refs.SecretError, TLSError) as e:
         return ClaimOut(ok=False, host=host, secret=step.secret, message=str(e))
     note = ""
     try:
@@ -280,7 +281,7 @@ def simplefin_fetch(inp: FetchIn) -> FetchOut:
     days = min(inp.days if inp.days is not None else step.window.days, step.window.catch_up_max)
     try:
         result = run_step(folder, pipeline, step, days, dry_run=True, save=True, check=True, now=now)
-    except (LedgerBusy, ConnectorError, secret_refs.SecretError) as e:
+    except (LedgerBusy, ConnectorError, secret_refs.SecretError, TLSError) as e:
         budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
         return FetchOut(ok=False, requests_today=budget.used, max_requests=opts.max_requests_per_day,
                         alerts=[str(e)], message=str(e))
@@ -321,8 +322,8 @@ def simplefin_fetch_accounts(inp: AccountsIn) -> AccountsOut:
                        secret=lambda: secret_refs.resolve(step.secret), options=opts, now=now)
     try:
         snap = SimpleFIN().fetch(ctx, balances_only=True)
-    except (SimpleFINError, secret_refs.SecretError) as e:
-        return AccountsOut(ok=False, alerts=[str(e)], max_requests=opts.max_requests_per_day)
+    except (SimpleFINError, secret_refs.SecretError, TLSError) as e:
+        return AccountsOut(ok=False, alerts=[str(e)], max_requests=opts.max_requests_per_day, message=str(e))
     if not snap.responses:
         budget = Budget(state, step.id, opts.max_requests_per_day, now.date())
         return AccountsOut(ok=False, alerts=snap.alerts, requests_today=budget.used,

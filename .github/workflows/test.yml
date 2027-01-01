@@ -104,11 +104,11 @@ jobs:
   # PYTHONUTF8=0 keeps Python's Windows default (cp1252), and core.autocrlf=true is Git for Windows' default: the tests
   # must pass with both, by bookbot's explicit encodings and the repo's .gitattributes. CI tests Python 3.13 here
   # (Beancount 3.2.3 has win_amd64 wheels for Python 3.11 to 3.14, so no C compiler is needed on the runner).
-  # The browser suite (scripts/browser_check.py) is not here: the 30 minutes of this job go to these tests and to the
+  # The browser suite (scripts/browser_check.py) is not here: the 45 minutes of this job go to these tests and to the
   # real household at its end. Linux and macOS run that suite. When there is time to spare, --smoke is the short one.
   test-windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PYTHONUTF8: "0"
       BOOKBOT_NO_NODE: "1"

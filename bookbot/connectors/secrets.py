@@ -63,8 +63,7 @@ def _fallback_env_names(name: str) -> list[str]:
         name_slug = _upper_slug(name)
         if name_slug:
             candidates.append(name_slug)
-    seen: set[str] = set()
-    return [c for c in candidates if not (c in seen or seen.add(c))]
+    return list(dict.fromkeys(candidates))
 
 
 def _from_env_fallback(name: str, env: Mapping[str, str]) -> tuple[str | None, list[str]]:

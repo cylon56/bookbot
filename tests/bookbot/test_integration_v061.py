@@ -220,7 +220,7 @@ def test_the_windows_job_runs_the_files_of_a_household_with_the_settings_of_wind
     jobs = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8"))["jobs"]
     assert set(jobs) == {"test", "test-macos", "test-windows", "lint", "secrets"}  # The branch rules name them.
     job = jobs["test-windows"]
-    assert job["env"]["PYTHONUTF8"] == "0" and job["timeout-minutes"] == 30
+    assert job["env"]["PYTHONUTF8"] == "0" and job["timeout-minutes"] == 45
     steps = job["steps"]
     assert "core.autocrlf true" in steps[0]["run"]
     tests = [(step, re.findall(r"tests/bookbot/(\w+)\.py", step["run"])) for step in steps if "pytest" in

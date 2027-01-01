@@ -2286,11 +2286,13 @@ class Household:
                                        self.root / log if log and not self._log_problem(pipeline) else None, day)
 
         def also() -> None:
+            from bookbot.config import is_hosted
+
             if hour[0] and time.monotonic() - hour[0] < 3600:
                 return
             hour[0] = time.monotonic()
             self.clean_uploads()
-            if settings().update_check and not update.asked_on(self.state, core.today()):
+            if not is_hosted() and settings().update_check and not update.asked_on(self.state, core.today()):
                 update.look(self.state)
 
         self.ticker = autocheck.Ticker(self.state, settings, lambda day: household_jobs.morning(self, day), other,
@@ -2351,12 +2353,20 @@ class Household:
     def version(self) -> dict:
         """What the page Settings says of updates: the version that runs, and the newest one that bookbot knows of."""
         from bookbot import update
+        from bookbot.config import is_hosted
 
+        if is_hosted():
+            return {"ok": True, "running": update.__version__, "latest": "", "ready": False, "day": "", "steps": [],
+                    "can_install": False, "hosted": True}
         return {"ok": True, **update.info(self.state), "can_install": UPDATE_GATE_OPEN}
 
     def look_for_version(self, session: Session) -> dict:
         """Ask GitHub one time for the newest release, because the person pressed the button."""
         from bookbot import update
+        from bookbot.config import is_hosted
+
+        if is_hosted():
+            refuse("not-allowed", "Updates are disabled in hosted mode.", 403)
 
         def work(job: Job) -> None:
             job.progress = "Looking for a new version…"
@@ -2368,6 +2378,10 @@ class Household:
 
     def update(self, version: str) -> dict:
         """Install a version. Refused while the gate is closed: then nothing starts."""
+        from bookbot.config import is_hosted
+
+        if is_hosted():
+            refuse("not-allowed", "Updates are disabled in hosted mode.", 403)
         if not UPDATE_GATE_OPEN:
             refuse("update-gated")
         from bookbot import update

@@ -233,12 +233,15 @@ def test_each_earlier_entry_stays_byte_for_byte_and_new_lines_are_sorted_by_the_
 def test_a_connector_that_changes_an_earlier_line_adds_nothing(home, monkeypatch):
     """The check of the bytes is a wall of its own: it does not rest on how the posting code writes."""
     real = household_actions._Refresh._run
-    path = home.root / IMPORTS
+    [path] = [home.root / p for p in jobs.bank_imports(home)
+              if "CORNER SHOP" in (home.root / p).read_text(encoding="utf-8")]
 
     def run(self, cmd, *args):
         got = real(self, cmd, *args)
         if "bookbot.connectors.run" in cmd:
-            text = path.read_text(encoding="utf-8").replace("CORNER SHOP", "corner shop")
+            before_text = path.read_text(encoding="utf-8")
+            text = before_text.replace("CORNER SHOP", "corner shop")
+            assert text != before_text
             path.write_text(text, encoding="utf-8", newline="\n")
             made = json.loads(self.made_file.read_text(encoding="utf-8"))
             from bookbot.dashboards import custom

@@ -13,17 +13,24 @@ All paths are from the repo root. Code reads them here, so a move of a book is a
 
 import os
 import re
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 CONFIG_NAME = "books.yaml"
 # Not a book id: the top-level keys of the snapshot file that record the versions that wrote it (bookbot.snapshot).
 RESERVED_BOOK_IDS = ("bookbot_version", "beancount_version")
 TRUST_ENV = "BOOKBOT_TRUST_ROOT"  # Set it to 1 to use a books.yaml that another user owns.
+HOSTED_ENV = "BOOKBOT_HOSTED"  # Set to 1 in a managed container runtime.
+
+
+def is_hosted(env: Mapping[str, str] | None = None) -> bool:
+    """True when running in hosted container mode (BOOKBOT_HOSTED=1)."""
+    return (os.environ if env is None else env).get(HOSTED_ENV) == "1"
 
 
 class UntrustedRoot(PermissionError):
@@ -140,12 +147,54 @@ class FavaConfig(BaseModel):
     writes: bool = False  # True: the Fava extension may run an operation that writes (with its word). Default: dry runs only.
 
 
+class AccessConfig(BaseModel):
+    """Cloudflare Access JWT verification settings for hosted mode (books.yaml `hosting.access`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    team_domain: str = ""  # Hostname only, e.g. acme.cloudflareaccess.com.
+    ui_aud: str = ""  # Application Audience (AUD) tag for the web UI.
+    mcp_aud: str = ""  # Application Audience (AUD) tag for the HTTP MCP endpoint (must differ from ui_aud).
+    certs_url: str = ""  # Optional override for the JWKS certs endpoint.
+    certs_ttl_seconds: int = Field(default=3600, ge=30, le=86400)
+    leeway_seconds: int = Field(default=60, ge=0, le=300)
+
+    @model_validator(mode="after")
+    def _distinct_audiences(self) -> "AccessConfig":
+        ui = self.ui_aud.strip()
+        mcp = self.mcp_aud.strip()
+        if ui and mcp and ui == mcp:
+            raise ValueError("access.ui_aud and access.mcp_aud must not be the same audience")
+        return self
+
+
+class HostingConfig(BaseModel):
+    """Optional cloud hosting settings (books.yaml `hosting`). Defaults keep local mode 100% unchanged."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["local", "cloudflare-access"] = "local"
+    public_ui_origin: str = ""
+    public_mcp_origin: str = ""
+    bind_host: str = "127.0.0.1"
+    access: AccessConfig | None = None
+    users_file: str = ""
+
+    @model_validator(mode="after")
+    def _check_access(self) -> "HostingConfig":
+        if self.mode == "cloudflare-access" and self.access is not None:
+            ui = self.access.ui_aud.strip()
+            mcp = self.access.mcp_aud.strip()
+            if ui and mcp and ui == mcp:
+                raise ValueError("hosting.access.ui_aud and hosting.access.mcp_aud must not be the same audience")
+        return self
+
+
 Surface = Literal["cli", "mcp", "api", "ui"]
 
 
 def _secret_ref(value: str) -> str:
-    if not value.startswith(("keychain:", "env:")) or len(value.split(":", 1)[1].strip()) == 0:
-        raise ValueError("a secret is a reference (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME), never the value itself")
+    if not value.startswith(("keychain:", "env:", "file:")) or len(value.split(":", 1)[1].strip()) == 0:
+        raise ValueError("a secret is a reference (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME or file:PATH), "
+                         "never the value itself")
     return value
 
 
@@ -246,6 +295,7 @@ class BookSet(BaseModel):
     tasks: list[Task] = Field(default_factory=list)
     names: Names = Field(default_factory=Names)
     fava: FavaConfig = Field(default_factory=FavaConfig)
+    hosting: HostingConfig = Field(default_factory=HostingConfig)
     facts: dict[str, str] = Field(default_factory=dict)  # Public facts of the owner that code needs (a key id, an address).
     books: dict[str, Book]
 
@@ -318,11 +368,15 @@ def _no_owner_ids() -> bool:
     return not hasattr(os, "geteuid")
 
 
-def check_owner_file(path: Path) -> None:
+def check_owner_file(path: Path, *, explicit_root: bool = False) -> None:
     """Raise UntrustedRoot when the file at path belongs to another user (as check_owner does for books.yaml). For a
     file that names code to import, for example a `connector: package.module:Class` of sources.yaml. On Windows: when
-    the file is outside the user's profile (_check_windows)."""
-    if os.environ.get(TRUST_ENV) == "1":
+    the file is outside the user's profile (_check_windows).
+
+    In hosted mode (``BOOKBOT_HOSTED=1``), the owner check is skipped only when ``explicit_root=True`` (matching
+    ``find_root`` with an explicit root).
+    """
+    if os.environ.get(TRUST_ENV) == "1" or (explicit_root and is_hosted()):
         return
     geteuid = getattr(os, "geteuid", None)
     if _no_owner_ids() or geteuid is None:
@@ -364,10 +418,12 @@ def find_root(start: Path | None = None) -> Path:
     here = Path(start or Path.cwd()).resolve()
     if start is not None and (here / CONFIG_NAME).is_file():
         return here
+    skip_owner = start is not None and is_hosted()
     home = _home()
     for folder in (here, *here.parents):
         if (folder / CONFIG_NAME).is_file():
-            check_owner(folder)
+            if not skip_owner:
+                check_owner(folder)
             return folder
         if folder == home or (folder / ".git").exists():
             break
@@ -428,7 +484,8 @@ def _load(root: str) -> BookSet:
         fields: dict[str, Any] = {
             "root": Path(root), "owner": raw.get("owner"), "mcp": raw.get("mcp"), "checks": raw.get("checks") or [],
             "operations": raw.get("operations") or [], "plugins": plugins, "tasks": raw.get("tasks") or [],
-            "names": raw.get("names") or {}, "fava": raw.get("fava") or {}, "facts": raw.get("facts") or {},
+            "names": raw.get("names") or {}, "fava": raw.get("fava") or {},
+            "hosting": raw.get("hosting") or {}, "facts": raw.get("facts") or {},
             "books": books}
         return BookSet(**fields)
     except ValidationError as e:

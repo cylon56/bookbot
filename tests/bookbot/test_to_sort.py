@@ -70,13 +70,15 @@ def balance(root: Path, account: str) -> Decimal:
 
 
 @pytest.fixture
-def root(tmp_path):
+def root(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "today", lambda: household.END)
     return household.make_books(tmp_path / "home")
 
 
 @pytest.fixture
-def empty(tmp_path):
+def empty(tmp_path, monkeypatch):
     """A household book with no entry yet."""
+    monkeypatch.setattr(core, "today", lambda: household.END)
     return household.make_books(tmp_path / "home", demo=False)
 
 

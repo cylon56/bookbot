@@ -65,6 +65,18 @@ def main() -> int:
         from bookbot.launch import fava_main
 
         return fava_main(sys.argv[2:])
+    if sys.argv[1:2] == ["serve"]:  # `bookbot serve`: multi-book web gateway (bookbot.fava.web_gateway).
+        from bookbot.fava.web_gateway import serve_main
+
+        return serve_main(sys.argv[2:])
+    if sys.argv[1:2] == ["lease"]:  # `bookbot lease`: single-writer lease (bookbot.storage.lease).
+        from bookbot.storage.lease import main as lease_main
+
+        return lease_main(sys.argv[2:])
+    if sys.argv[1:2] == ["bundle"]:  # `bookbot bundle`: signed bundle publish/fetch (bookbot.storage.bundle).
+        from bookbot.storage.bundle import main as bundle_main
+
+        return bundle_main(sys.argv[2:])
     if sys.argv[1:2] == ["open"]:  # `bookbot open`: the books in the browser, started if needed (bookbot.launch).
         from bookbot.launch import open_main
 

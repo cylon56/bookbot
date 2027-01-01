@@ -444,10 +444,18 @@ def _helper(argv: list[str]) -> int:
 # The command
 
 
+def _refuse_if_hosted() -> None:
+    from bookbot.config import is_hosted
+
+    if is_hosted():
+        raise UpdateError("self-update is disabled when BOOKBOT_HOSTED=1")
+
+
 def update(root: Path, book: str, port: int, version: str, sha: str, *, home: Path | None = None,
            run: Run = subprocess.run, command: Callable[[str, str], list[str]] | None = None,
            say: Callable[[str], None] = _say) -> str:
     """Do it: install, check, switch, restart. The text for the person. UpdateError when the old version stays."""
+    _refuse_if_hosted()
     before, (old_version, old_python) = current(home), in_use(home)
     say(f"Installing version {version} beside the one that you have. This can take some minutes.")
     folder = install(version, sha, home, run, command)
@@ -475,6 +483,7 @@ def update(root: Path, book: str, port: int, version: str, sha: str, *, home: Pa
 def start(root: Path, book: str, version: str, popen: Callable[..., Any] = subprocess.Popen) -> None:
     """Start `bookbot update` in the background, for the page. The household server calls it only while its gate is open
     (household_actions.UPDATE_GATE_OPEN)."""
+    _refuse_if_hosted()
     popen([sys.executable, "-P", "-m", "bookbot", "update", "--version", checked(version), "--root", str(root),
            "--book", book, "--no-dry-run"], cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
           stderr=subprocess.DEVNULL, **platform.detached_kwargs())
@@ -505,6 +514,7 @@ def main(argv: list[str] | None = None, *, run: Run = subprocess.run, home: Path
         return code
 
     try:
+        _refuse_if_hosted()
         wanted = checked(args.version) if args.version else ""
         if not PORTS[0] <= args.port <= PORTS[1]:
             raise UpdateError(f"--port is a number from {PORTS[0]} to {PORTS[1]}")

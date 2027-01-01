@@ -40,7 +40,7 @@ API = {
     'BalanceObs': 'dataclass account_ref on amount currency reported_at',
     'Batch': 'dataclass txns balances accounts alerts seen window_start skipped counts',
     'Book': 'model id entity main ledger_dir locks accounts rules dirs files provenance root',
-    'BookSet': 'model root owner mcp checks operations plugins tasks names fava facts books',
+    'BookSet': 'model root owner mcp checks operations plugins tasks names fava hosting facts books',
     'Candidate': 'model text account category amount date placeholders',
     'Capabilities': 'dataclass writes network secrets subprocess',
     'ConfigError': 'class',

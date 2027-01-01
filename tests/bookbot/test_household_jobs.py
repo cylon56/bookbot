@@ -38,6 +38,11 @@ TODAY = dt.date.today()
 IMPORTS = f"books/personal/imports/bank-{TODAY.year}.beancount"
 
 
+def bank_imports(home) -> list[str]:
+    years = sorted({when.year for _, _, when, _, _ in home.bank.lines} | {TODAY.year})
+    return [f"books/personal/imports/bank-{year}.beancount" for year in years]
+
+
 class Home:
     """A household with its server, the bank and the keyring. It keeps each answer of the server."""
 
@@ -180,7 +185,7 @@ def test_the_whole_way_from_the_token_to_the_lines_with_one_request_for_each_loo
     assert got["state"] == "done" and got["sentences"] == ["The refresh is done: 3 new lines.", "3 lines wait for you."]
     assert home.bank.fetches == 1 and git(home.root, "rev-parse", "HEAD^") == head
     assert home.get("history")["changes"][0]["here"]  # The person confirmed it on the page.
-    text = (home.root / IMPORTS).read_text(encoding="utf-8")
+    text = "\n".join((home.root / p).read_text(encoding="utf-8") for p in bank_imports(home))
     assert "CORNER SHOP" in text and "GARDEN CENTER" in text
     # The starting balance and the lines make the balance of the bank.
     assert re.search(r"balance Assets:Bank:Checking +1500.00 USD", text) and "observed-balance" not in text
@@ -537,8 +542,9 @@ def test_a_server_that_is_killed_leaves_no_half_and_the_next_one_goes_on(home, w
     got = subprocess.run([sys.executable, "-c", STOPPED, str(home.root), str(answer), digest, when], check=False,
                          capture_output=True, timeout=120)
     assert got.returncode == 9, got.stderr.decode()
-    assert (home.root / IMPORTS).is_file() and git(home.root, "status", "--porcelain")
-    assert household_jobs.recover(home.web.app.house) == [IMPORTS]
+    expected = bank_imports(home)
+    assert all((home.root / p).is_file() for p in expected) and git(home.root, "status", "--porcelain")
+    assert sorted(household_jobs.recover(home.web.app.house)) == expected
     assert files(home.root, ".git", ".ingest") == before and git(home.root, "status", "--porcelain") == ""
     assert git(home.root, "rev-parse", "HEAD") == head and household_jobs.recover(home.web.app.house) == []
     assert home.check()["sentences"][0] == "The refresh is done: 3 new lines."

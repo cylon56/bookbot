@@ -543,6 +543,10 @@ def _asking(write: Callable, prepare: Callable, *, asker: AskPerson, context_typ
             asker.check()
         except Exception as e:  # noqa: BLE001  (the tool raises it, so the server logs it)
             return _Plan("stop", PermissionError(f"{e}. Nobody was asked and nothing was written."))
+        try:
+            asker.authorize(name, args)
+        except Exception as e:  # noqa: BLE001  (the tool raises it, so the server logs it)
+            return _Plan("stop", e if isinstance(e, PermissionError) else PermissionError(str(e)))
         if not can_elicit(ctx):
             text = asker.unavailable(word)
             if cli is not None:

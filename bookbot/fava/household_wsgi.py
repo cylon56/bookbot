@@ -325,6 +325,10 @@ class HouseholdApp:
             answer = _error(Refusal("not-allowed", "This page does not take that kind of request.", 405))
             answer.headers["Allow"] = "GET" if known_get else "POST"
             return answer
+        from bookbot.config import is_hosted
+
+        if is_hosted() and name in ("update", "jobs/version", "jobs/update"):
+            refuse("not-allowed", "Updates are disabled in hosted mode.", 403)
         if guard.household(request.headers, self.port, post):
             refuse("not-allowed", "bookbot answers its own pages on this computer only.")
         return self._post(request, name, self._session(request)) if post else self._get(request, name, job)

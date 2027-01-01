@@ -564,7 +564,7 @@ def _text_io_problems(path: Path) -> list[str]:
             mode = mode_of(node, 1)
         elif name == "open" and isinstance(fn, ast.Attribute):
             receiver = fn.value
-            if isinstance(receiver, ast.Name) and receiver.id in ("os", "io", "webbrowser"):
+            if isinstance(receiver, ast.Name) and receiver.id in ("os", "io", "tarfile", "webbrowser"):
                 continue
             if node.args and not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
                 continue  # Not Path.open(mode): urllib's opener.open(request), and the like.

@@ -6,7 +6,7 @@ rem in such a file. See "Claude Desktop App on Windows" in docs/setup-with-claud
 setlocal DisableDelayedExpansion
 
 rem The release of bookbot that this file installs.
-set "BOOKBOT_VERSION=0.7.0"
+set "BOOKBOT_VERSION=0.8.0"
 
 rem All of it goes under your user folder, and nothing into AppData: an app from the Windows store sees another AppData.
 set "UV_PYTHON_INSTALL_DIR=%USERPROFILE%\.bookbot\python"

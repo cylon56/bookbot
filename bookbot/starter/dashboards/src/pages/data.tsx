@@ -394,6 +394,13 @@ export const largestExpenses = once(async (ledger, month, limit, withTaxes) => {
 // The transactions that wait, the newest first.
 export const waitingLines = once(async (ledger) => (await transactions(ledger)).filter((t) => t.waiting));
 
+// Count of transactions that wait, without scanning every historical posting.
+export const waitingCount = once(async (ledger) => {
+  const cond = `flag = ${str(WAITING_FLAG)} OR account ~ ${str(UNCATEGORIZED)}`;
+  const rows = await cachedQuery(ledger, `SELECT DISTINCT id WHERE ${cond}`);
+  return rows.length;
+});
+
 // The totals of the Uncategorized accounts: [{ account, value }] (income negative, as in the ledger).
 export const uncategorizedTotals = once(async (ledger) => {
   const ccy = ledger.ccy;

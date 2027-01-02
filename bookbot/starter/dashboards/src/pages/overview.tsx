@@ -8,7 +8,7 @@ import {
 } from "@kit";
 import {
   EXPENSES, INCOME, NOTHING_YET, category, flowRows, isFlow, isSpending, isTax, largestExpenses, monthTotals,
-  newestEntry, openPostings, periodOf, spendingByCategory, taxWords, thisMonth, waitingLines,
+  newestEntry, openPostings, periodOf, spendingByCategory, taxWords, thisMonth, waitingCount, waitingLines,
 } from "./data";
 
 // The 12 months before this month (only those in the book).
@@ -24,7 +24,7 @@ const cards = panel({
   load: async ({ ledger, settings }) => {
     const m = money(ledger.ccy);
     const now = thisMonth(ledger);
-    const [rows, waiting, newest] = await Promise.all([flowRows(ledger), waitingLines(ledger), newestEntry(ledger)]);
+    const [rows, waiting, newest] = await Promise.all([flowRows(ledger), waitingCount(ledger), newestEntry(ledger)]);
     const warning = settings.warning ? <p className="bb-warn" role="status">{settings.warning}</p> : null;
     if (!newest) return <div>{warning}<Empty>{NOTHING_YET}</Empty></div>;
     const first = rows.length ? rows.map((r) => r.month).sort()[0] : now;
@@ -60,11 +60,11 @@ const cards = panel({
                 onOpen={() => openPostings(`All that came in and went out, ${period.name}`, period,
                                            (p) => isFlow(p.account),
                                            { address: { from: period.from, to: period.to } })} />
-          <Card label="Waits for you" value={String(waiting.length)} color={waiting.length ? ATTENTION : GOOD}
-                note={waiting.length ? `${plural(waiting.length, "line")} to sort` : "Nothing waits"}
+          <Card label="Waits for you" value={String(waiting)} color={waiting ? ATTENTION : GOOD}
+                note={waiting ? `${plural(waiting, "line")} to sort` : "Nothing waits"}
                 onOpen={() => openList("Waits for you", waitingLines, { sort: true })} />
         </Cards>
-        {waiting.length ? (
+        {waiting ? (
           <p className="bb-note">
             <a className="bb-button" href={dashboardUrl(ledger, "To sort")}>Sort the lines that wait</a>
           </p>

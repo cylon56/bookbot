@@ -191,3 +191,19 @@ def test_json_of_the_sign_in(root, capsys):
     assert shortcut(root, "--platform", "win32", "--json")[0] == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] and out["dry_run"] and "pythonw.exe" in out["text"]
+
+
+def test_windows_task_xml_for_headless_pipeline_execute(root):
+    (root / "sources.yaml").write_text("pipeline: {run_at: '06:30'}\nsteps:\n  - {id: a, run: [echo, ok]}\n",
+                                       encoding="utf-8", newline="\n")
+    out = schedule_render(ScheduleIn(root=str(root), user="PC\\Alice"))
+    assert out.windows_task
+    tree = task(out.windows_task)
+    assert value(tree, "Triggers/CalendarTrigger/StartBoundary") == "2026-01-01T06:30:00"
+    assert value(tree, "Triggers/CalendarTrigger/ScheduleByDay/DaysInterval") == "1"
+    assert value(tree, "Principals/Principal/UserId") == "PC\\Alice"
+    assert value(tree, "Principals/Principal/LogonType") == "InteractiveToken"
+    assert value(tree, "Principals/Principal/RunLevel") == "LeastPrivilege"
+    assert value(tree, "Settings/Hidden") == "true"
+    assert value(tree, "Actions/Exec/Command") == "bookbot"
+    assert value(tree, "Actions/Exec/Arguments") == "pipeline.execute --no-dry-run --commit --scheduled"

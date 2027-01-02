@@ -350,12 +350,15 @@ posted.
 
    ```sh
    bookbot simplefin.fetch_accounts --step bank   # One request (no lines). Command line only.
+   bookbot simplefin.fetch --step bank            # Fetch, save raw snapshot (0600) and preview dry run. No booking.
    bookbot simplefin.accounts --step bank         # The last saved answer. No request.
    ```
 
    `simplefin.accounts` never asks the server: it lists the newest saved answer (of a run of the step, or of
    `fetch_accounts`) and says how old it is (`as_of`, `age_hours`). It is the one an agent can call through MCP.
-   `simplefin.fetch_accounts` makes a request, so it is for the command line only, like `simplefin.claim`.
+   `simplefin.fetch_accounts` and `simplefin.fetch` make requests (counting toward the daily budget), so they are for
+   the command line only, like `simplefin.claim`. `simplefin.fetch` saves the raw snapshot (mode `0600`) and returns
+   a dry-run summary without modifying any ledger file.
 
 4. Run the step: `bookbot pipeline.run` (or `pipeline.execute --only bank --no-dry-run`).
 
@@ -491,7 +494,9 @@ affects. The mapping of the old id is still the one place that says which book a
 - HTTP 403 from a web firewall (its body is a web page, or has `error code: 10xx`): the site blocked this program
   before the server saw the request. The access is probably still good. Do not make a new token: try again later or from
   another network.
-- Each request says `User-Agent: bookbot/<version>`. It says nothing about you or your computer.
+- Each request says `User-Agent: bookbot/<version>`. It says nothing about you or your computer. Outgoing HTTPS
+  requests go through `bookbot.net`, honoring `BOOKBOT_CA_BUNDLE` and `SSL_CERT_FILE` (failing closed if a configured
+  path is missing, unreadable, empty, or invalid PEM).
 - `NOT MAPPED`, `NOT OPEN`, `CURRENCY`, `BALANCE OLD`, `BALANCE DRIFT`, `CLOSED PERIOD` and `SIMPLEFIN BUDGET` alerts
   say what to fix. `LATE LINE` and `LIKELY CAUSE`: see "A late line". `WOULD FAIL`: see "A dry run checks what it
   would write". `BAD AMOUNT`: an amount that is not a plain number (NaN, Infinity, more than 15 digits before the
@@ -562,6 +567,9 @@ optionally `window_days` (the days of a daily fetch). Only `fetch` may use the n
 - An `import-id` is `<source>:<account ref>/<line id>`. Then `custom "<source>-remap" "<old ref>" "<new ref>"` works
   for it too.
 - A connector that needs no secret (a file connector) sets `needs_secret = False`.
+- `PostingOptions.extra_meta: list[str]` (0.8) lets a step declare keys from `ImportedTxn.extra` to sanitize and
+  render onto Beancount entries. `bookbot.connectors.post.post(...)` and `_guard(...)` also accept optional
+  `validators` forwarded to `parse_proposed(..., validators=...)`.
 - A line may suggest its other account in `extra["to"]`, and say why in `extra["why"]` (the `rule` metadata). A rule of
   the step wins over it. `csv` uses it for its `categories` map, `evm` for `transfer_account`.
 - Give a balance at the start of its day, less the lines of that day (see "Balances").

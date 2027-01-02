@@ -56,6 +56,7 @@ from beancount.core import data
 from beancount.parser import parser
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from bookbot import net
 from bookbot.config import Book, load_books
 from bookbot.connectors import Batch, ConnectorError, FetchContext, Snapshot, amount_of, clean_text
 from bookbot.connectors.post import Index, Result, _closed, _guard, book_loads, check_path, index_book
@@ -65,7 +66,6 @@ from bookbot.connectors.simplefin import (
     HttpResponse,
     current_http,
     urllib_http,
-    with_user_agent,
 )
 from bookbot.periods.closed import last_closed_year
 from bookbot.periods.month_close import closed_months
@@ -197,9 +197,9 @@ def prices_http(req: HttpRequest) -> HttpResponse:
     """Send one request with urllib: an allowed host, a redirect only to one, a timeout and a cap on the answer."""
     check_url(req.url)
     host = urllib.parse.urlsplit(req.url).hostname or "?"
-    opener = urllib.request.build_opener(_AllowlistRedirect())
+    opener = net.build_opener(_AllowlistRedirect())
     try:
-        r = urllib.request.Request(req.url, data=req.body, method=req.method, headers=with_user_agent(req.headers))
+        r = net.request(req.url, method=req.method, headers=req.headers, body=req.body)
         with opener.open(r, timeout=min(req.timeout, TIMEOUT)) as resp:
             body = resp.read(MAX_BODY + 1)
             return HttpResponse(resp.status, body)

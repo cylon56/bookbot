@@ -433,12 +433,41 @@ asking you. Two ways to change it:
    `pages/`). Copy them into your repo, change them, and bundle them into one file. This needs Node and npx:
 
    ```
-   python -m bookbot.dashboards.build --entry mydashboards/pages --kit mydashboards/kit \
-     --out books/personal/dashboards.tsx
+   python -m bookbot.dashboards.build --entry mydashboards/pages --out books/personal/dashboards.tsx
    ```
 
    fava-dashboards reads one file and resolves only the imports `fava-dashboards` and `react`, so the build puts
-   the kit and the pages into that one file. A page imports the kit as `@kit`.
+   the kit and the pages into that one file. When `--kit` is omitted, it defaults to the packaged starter kit dir.
+   A page imports the kit as `@kit` (from `--kit`) or `@bookbot-kit` (always aliased to the packaged starter kit dir,
+   so downstream repos do not need to vendor a copy).
+
+   Optional build flags (0.8):
+
+   - `--minify`: minify whitespace and syntax without mangling identifiers (keeps `CUSTOM_DASHBOARDS_JSON` and the
+     deterministic `{stamp}` `body_hash` intact).
+   - `--pretransform-jsx`: transform JSX to `React.createElement` / `React.Fragment` at build time instead of
+     preserving JSX for browser compilation.
+
+   New formatting helpers in `@bookbot-kit/format` (0.8):
+
+   - `units(commodity, value, maxDecimals?)`: adaptive decimal unit formatting (up to 8–18 decimals without `0.00`
+     truncation); accepts a number or a plain decimal string.
+   - `compactMoney(ccy, value)`: compact display for large figures (for example `compactMoney("USD", 245900000)`
+     gives `"$245.9M"`).
+
+   UI and server updates in 0.8:
+
+   - **Live dark mode and calm charts:** `.bb-*` theme colors use CSS custom properties (`--bb-*`) responding live to
+     `@media (prefers-color-scheme: dark)` and Fava `[data-theme="dark"]` / `color-scheme: dark` with no reload.
+     `monthChart()` sets `animation: false`.
+   - **Performance:** Overview uses a targeted waiting count (`waitingCount(ledger)` via `/_bookbot/waiting?limit=1`
+     `total` or targeted BQL) instead of scanning all historical postings; `GET /_bookbot/bootstrap` returns
+     `{session, prefs, categories, banks, history}` in one round trip; `/_bookbot/waiting` accepts `limit` up to `500`;
+     the household server avoids repeated reloads across concurrent GETs after a save (keying loaded state by
+     `(file_stamps, writes)`) and caches `slug()` `ledger.changed()` polling for 500ms; and Transactions memoizes its
+     `<datalist id="bb-stores">`.
+   - **Multiple operating currencies:** `Household._home()` uses `operating_currency[0]` when more than one
+     operating currency is declared.
 
 Check a change with the render check. It runs every panel against a read-only Fava, with no browser, and names each
 panel that fails (an error, a rejected query, NaN, "undefined"):

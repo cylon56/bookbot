@@ -434,6 +434,35 @@ def test_the_docs_say_that_a_real_pipeline_run_after_the_word_makes_the_request(
         assert "pipeline_execute" in text and "REFRESH" in text and "budget" in text
 
 
+def test_fetch_saves_snapshot_and_returns_dry_run_without_booking(repo, monkeypatch):
+    calls = []
+
+    def http(req):
+        calls.append(req)
+        return HttpResponse(200, (SF / "v2_day1.json").read_bytes())
+
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    ledger_dir = repo / "home" / "ledger"
+    before = {str(p): p.read_bytes() for p in ledger_dir.rglob("*") if p.is_file()}
+    with using_http(http):
+        with pytest.raises(ops.OpError, match="command line only"):
+            ops.call("simplefin.fetch", {"root": str(repo), "step": "bank"})
+        assert calls == []
+        out = ops.run("simplefin.fetch", {"root": str(repo), "step": "bank"})
+    assert out["ok"] and out["raw"] and out["requests"] == 1 and out["requests_today"] == 1
+    assert out["summary"] and out["counts"].get("new", 0) > 0
+    assert (repo / out["raw"]).is_file()
+    assert {str(p): p.read_bytes() for p in ledger_dir.rglob("*") if p.is_file()} == before
+    assert "pw-71ab0c3d5e" not in json.dumps(out)
+    # Respects daily budget.
+    sources = yaml.safe_load((repo / "sources.yaml").read_text())
+    sources["steps"][0]["options"]["max_requests_per_day"] = 1
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    with using_http(http):
+        over = ops.run("simplefin.fetch", {"root": str(repo), "step": "bank"})
+    assert not over["ok"] and len(calls) == 1 and "budget" in " ".join(over["alerts"]).lower()
+
+
 def test_fetch_accounts_is_for_the_command_line_only_and_makes_one_request(repo, monkeypatch):
     calls = []
 
@@ -490,6 +519,31 @@ def test_claim_is_for_the_command_line_only_and_never_shows_the_secret(repo, mon
         out = ops.run("simplefin.claim", {"root": str(repo), "step": "bank", "dry_run": False})
     assert out["claimed"] and store == {"keychain:bookbot-test-simplefin": ACCESS} and len(requests) == 1
     assert "pw-71ab0c3d5e" not in json.dumps(out) and token not in json.dumps(out)
+
+
+def test_simplefin_ops_catch_tls_error_without_traceback(repo, tmp_path, monkeypatch):
+    import base64
+
+    sources = yaml.safe_load((repo / "sources.yaml").read_text())
+    monkeypatch.setenv("BOOKBOT_CA_BUNDLE", str(tmp_path / "missing.pem"))
+
+    # simplefin.fetch and simplefin.fetch_accounts use env:TEST_SIMPLEFIN_URL.
+    monkeypatch.setenv("TEST_SIMPLEFIN_URL", ACCESS)
+    fetch_out = ops.run("simplefin.fetch", {"root": str(repo), "step": "bank"})
+    assert not fetch_out["ok"] and "missing CA bundle" in fetch_out["message"]
+    assert any("missing CA bundle" in a for a in fetch_out["alerts"])
+
+    accts_out = ops.run("simplefin.fetch_accounts", {"root": str(repo), "step": "bank"})
+    assert not accts_out["ok"] and "missing CA bundle" in accts_out["message"]
+    assert any("missing CA bundle" in a for a in accts_out["alerts"])
+
+    # simplefin.claim requires keychain:.
+    sources["steps"][0]["secret"] = "keychain:bookbot-test-simplefin"
+    (repo / "sources.yaml").write_text(yaml.safe_dump(sources))
+    token = base64.b64encode(b"https://bridge.example.org/simplefin/claim/DEMO-0001").decode()
+    monkeypatch.setattr(sf_ops, "read_setup_token", lambda: token + "\n")
+    claim_out = ops.run("simplefin.claim", {"root": str(repo), "step": "bank", "dry_run": False})
+    assert not claim_out["ok"] and "missing CA bundle" in claim_out["message"]
 
 
 @pytest.mark.parametrize("name", ['bank" -a "x\ndelete-generic-password -s "other', "a b", "a'b", "a\\b", "", "x" * 101])
@@ -1139,3 +1193,89 @@ def test_a_result_with_its_old_fields_by_position_still_counts(repo, monkeypatch
     report = replay(repo, "v2_day1", 7).report
     assert report["waiting_total"] == 73 and len(report["needs_decision"]) == 50
     assert report.get("late_lines", []) == late
+
+
+def test_post_guard_and_post_forward_validators(repo):
+    from decimal import Decimal
+
+    from bookbot.config import load_books
+    from bookbot.connectors import Batch, ImportedTxn, PostingOptions
+    from bookbot.connectors import post as post_mod
+
+    with pytest.raises(ConnectorError, match="blocked by validator"):
+        post_mod._guard(
+            '2026-12-01 * "Shop" "Note"\n  Assets:Bank:Checking  -10.00 USD\n  Expenses:Office  10.00 USD\n',
+            validators=[lambda e: "blocked by validator"],
+        )
+
+    book = load_books(repo)["home"]
+    opts = PostingOptions(out="home/sync/simplefin/{year}.beancount",
+                          accounts={"ACT-1": {"account": "Assets:Bank:Checking"}})
+    batch = Batch(txns=[ImportedTxn(
+        import_id="simplefin:ACT-1/T1", account_ref="ACT-1", date=dt.date(2026, 12, 1),
+        amount=Decimal("-10.00"), currency="USD", narration="Coffee",
+    )])
+    with pytest.raises(ConnectorError, match="custom refusal"):
+        post_mod.post(batch, book, repo, opts, source="simplefin", today=dt.date(2026, 12, 7),
+                      validators=[lambda e: "custom refusal"])
+
+    # A generator validator must not be exhausted on the first output file.
+    (repo / "home" / "sync" / "simplefin").mkdir(parents=True, exist_ok=True)
+    two_year_batch = Batch(txns=[
+        ImportedTxn(import_id="simplefin:ACT-1/Y2025", account_ref="ACT-1", date=dt.date(2025, 12, 1),
+                    amount=Decimal("-10.00"), currency="USD", narration="Coffee 2025"),
+        ImportedTxn(import_id="simplefin:ACT-1/Y2026", account_ref="ACT-1", date=dt.date(2026, 12, 1),
+                    amount=Decimal("-10.00"), currency="USD", narration="Coffee 2026"),
+    ])
+
+    def reject_2026(entry):
+        return "2026 rejected" if entry.date.year == 2026 else None
+
+    with pytest.raises(ConnectorError, match="2026 rejected"):
+        post_mod.post(two_year_batch, book, repo, opts, source="simplefin", today=dt.date(2026, 12, 7),
+                      validators=(fn for fn in [reject_2026]))
+
+
+def test_posting_options_extra_meta_validates_and_sanitizes(repo):
+    from decimal import Decimal
+
+    from pydantic import ValidationError
+
+    from bookbot.config import load_books
+    from bookbot.connectors import Batch, ImportedTxn, PostingOptions
+    from bookbot.connectors import post as post_mod
+
+    reserved = ("import-id", "filename", "lineno", "rule", "raw-description", "transacted", "category")
+    for bad in (*([k] for k in reserved), ["BadKey"], ["has space"], ["1abc"]):
+        with pytest.raises(ValidationError):
+            PostingOptions(out="home/sync/simplefin/{year}.beancount", extra_meta=bad)
+
+    # render_txn skips reserved keys even when called directly.
+    txn = ImportedTxn(
+        import_id="simplefin:ACT-1/T-RES", account_ref="ACT-1", date=dt.date(2026, 12, 1),
+        amount=Decimal("-5.00"), currency="USD", narration="Tea",
+        extra={k: f"evil-{k}" for k in reserved} | {"tx-ref": "ok-val"},
+    )
+    rendered = post_mod.render_txn(txn, "Assets:Bank:Checking", "Expenses:Uncategorized", "!",
+                                   extra_meta=[*reserved, "tx-ref"])
+    for k in reserved:
+        assert f"evil-{k}" not in rendered
+    assert '  tx-ref: "ok-val"' in rendered
+
+    opts = PostingOptions(
+        out="home/sync/simplefin/{year}.beancount",
+        accounts={"ACT-1": {"account": "Assets:Bank:Checking"}},
+        extra_meta=["tx-ref", "memo-note", "tx-ref"],
+    )
+    assert opts.extra_meta == ["tx-ref", "memo-note"]
+    book = load_books(repo)["home"]
+    batch = Batch(txns=[ImportedTxn(
+        import_id="simplefin:ACT-1/T2", account_ref="ACT-1", date=dt.date(2026, 12, 1),
+        amount=Decimal("-5.00"), currency="USD", narration="Tea",
+        extra={"tx-ref": "ref\nwith\x00\"ctrl\"", "memo-note": "clean note", "secret-extra": "should not appear"},
+    )])
+    res = post_mod.post(batch, book, repo, opts, source="simplefin", today=dt.date(2026, 12, 7))
+    text = res.added[repo / OUT]
+    assert '  tx-ref: "ref with \\"ctrl\\""' in text
+    assert '  memo-note: "clean note"' in text
+    assert "secret-extra" not in text and "should not appear" not in text

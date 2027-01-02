@@ -237,6 +237,7 @@ export function Table({ columns, rows, message, open, caption = "" }) {
 // The common parts of a chart with a category axis of months (x) and amounts (y).
 export function monthChart({ months, labels, series, axis, tooltip, legend = true, extra = {} }) {
   return {
+    animation: false,
     grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
     names: legend,
     tooltip: { trigger: "axis", valueFormatter: tooltip, textStyle: { fontSize: 15 } },

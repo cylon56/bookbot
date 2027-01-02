@@ -190,7 +190,7 @@ def _take(root: Path, pipeline: Pipeline, step: Step, cls: Any, conn, opts, days
         snap, saved = Snapshot.from_json(Path(raw).read_text(encoding="utf-8")), Path(raw)
     else:
         if getattr(cls, "needs_secret", True) and not step.secret:  # A file connector needs none.
-            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME or env:NAME)")
+            raise ConnectorError(f"step {step.id}: give `secret` (keychain:NAME, env:NAME or file:PATH)")
         ctx = FetchContext(step=step.id, root=root, days=days, today=now.date(),
                            state_dir=root / pipeline.pipeline.state_dir, secret=lambda: resolve(step.secret),
                            options=opts, now=now)
@@ -250,6 +250,9 @@ def fetch_step(root: Path | str, step_id: str, *, days: int | None = None, now: 
             raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
         idx = index_book(book, generated_files(root, opts))
         opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
+        with_book = getattr(conn, "with_book", None)
+        if with_book is not None:
+            opts = with_book(opts, idx.entries)
     else:
         idx = index_book(book, [])
     batch = conn.normalize(snap, opts)
@@ -291,6 +294,9 @@ def run_step(root: Path, pipeline: Pipeline, step: Step, days: int, *, connector
                 raise ConnectorError(f"connector {step.connector}: Options must subclass PostingOptions")
             idx = index_book(book, generated_files(root, opts))
             opts = posting_options(conn, opts, snap, Remaps.of(idx, cls.source))
+            with_book = getattr(conn, "with_book", None)
+            if with_book is not None:
+                opts = with_book(opts, idx.entries)
             batch = conn.normalize(snap, opts)
             res = post(batch, book, root, opts, source=cls.source, profile=step.profile, writes=step.writes,
                        today=now.date(), idx=idx)

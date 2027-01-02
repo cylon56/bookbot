@@ -49,6 +49,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--read-only", action="store_true", help="serve the tools that read only: no write tool")
     s.add_argument("--no-fallback", action="store_true", help="when the server cannot start, exit 1. Default: serve "
                    "one tool, setup_problem, that tells the client why")
+    s.add_argument("--http", action="store_true", help="serve Streamable HTTP instead of stdio")
+    s.add_argument("--host", default=None, help="HTTP bind host (default: books.yaml hosting.bind_host)")
+    s.add_argument("--port", type=int, default=8080, help="HTTP port (default: %(default)s)")
+    s.add_argument("--path", default="/mcp", help="HTTP MCP endpoint path (default: %(default)s)")
     from bookbot.mcp import setup  # No MCP SDK import.
 
     u = sub.add_parser("setup", allow_abbrev=False,
@@ -99,6 +103,7 @@ def _parser() -> argparse.ArgumentParser:
     tsub.add_parser("list", allow_abbrev=False, help="the tokens, never a secret")
     r = tsub.add_parser("revoke", allow_abbrev=False, help="revoke a token")
     r.add_argument("id", help="the id of the token (see list)")
+    r.add_argument("--db", action="store_true", help="revoke in SQLite mcp_revocations (audit_db) only")
     for p in (m, n, tsub.choices["list"], r):
         p.add_argument("--root", default=None, help="the repo root (a folder with books.yaml)")
     return ap
@@ -135,6 +140,10 @@ def _token(args) -> int:
         if args.token_command == "list":
             rows = [r | {"days_left": auth.days_left(r["expires_at"])} for r in auth.list_tokens(settings)]
             print(json.dumps({"ok": True, "tokens": rows, "warnings": auth.expiry_warnings(settings)}, sort_keys=True))
+            return 0
+        if getattr(args, "db", False):
+            auth.revoke_in_db(settings, args.id, reason="cli")
+            print(json.dumps({"ok": True, "id": args.id, "db": True}))
             return 0
         ok = auth.revoke(settings, args.id)
         print(json.dumps({"ok": ok, "id": args.id} | ({} if ok else {"error": f"no active token {args.id!r}"})))
@@ -231,6 +240,13 @@ def main(argv: list[str] | None = None) -> int:
         from bookbot.mcp.client_check import main as client_check
 
         return client_check(args)
+    if args.http:
+        try:
+            from bookbot.mcp.http_server import serve_http
+        except ImportError as e:
+            print(f"bookbot MCP: the HTTP server needs the MCP SDK: install bookbot-ledger[mcp] ({e})", file=sys.stderr)
+            return 1
+        return serve_http(args.root, read_only=args.read_only, host=args.host, port=args.port, path=args.path)
     try:
         from bookbot.mcp.server import serve
     except ImportError as e:

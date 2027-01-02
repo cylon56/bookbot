@@ -12,9 +12,13 @@ import bookbot
 
 PACKAGE = Path(bookbot.__file__).resolve().parent
 TESTS = Path(__file__).resolve().parent
-# The import names of the dependencies (core: beancount, packaging, pydantic, pyyaml; extras: mcp, fava, and flask, which
-# fava brings).
-DEPENDENCIES = {"beancount", "packaging", "pydantic", "yaml", "mcp", "fava", "flask"}
+# The import names of the dependencies (core: beancount, packaging, pydantic, pyyaml; extras: mcp, fava and flask
+# which fava brings, cloud: pyjwt/cryptography; HTTP MCP runtime: uvicorn which mcp brings; optional S3 store: boto3).
+DEPENDENCIES = {
+    "beancount", "packaging", "pydantic", "yaml",
+    "mcp", "fava", "flask",
+    "jwt", "cryptography", "uvicorn", "boto3",
+}
 ALLOWED = {"bookbot"} | DEPENDENCIES | set(sys.stdlib_module_names)
 # beanquery (which fava brings) is the independent oracle of test_golden_corpus.py: the tests may import it, the code
 # of bookbot may not (it is no dependency of bookbot).

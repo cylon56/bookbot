@@ -40,7 +40,7 @@ API = {
     'BalanceObs': 'dataclass account_ref on amount currency reported_at',
     'Batch': 'dataclass txns balances accounts alerts seen window_start skipped counts',
     'Book': 'model id entity main ledger_dir locks accounts rules dirs files provenance root',
-    'BookSet': 'model root owner mcp checks operations plugins tasks names fava facts books',
+    'BookSet': 'model root owner mcp checks operations plugins tasks names fava hosting facts books',
     'Candidate': 'model text account category amount date placeholders',
     'Capabilities': 'dataclass writes network secrets subprocess',
     'ConfigError': 'class',
@@ -56,7 +56,7 @@ API = {
     'PeriodPolicy': 'class',
     'Plugin': 'dataclass name api summary ops config connectors surfaces capabilities doctor',
     'PostingOptions': ('model book out pending pending_out balances balance_every_days accounts ignore_accounts rules '
-                       'unmatched_out unmatched_in rotation_days timezone known_ids mappings'),
+                       'unmatched_out unmatched_in rotation_days timezone known_ids mappings extra_meta'),
     'Profile': 'model id text text_join flags money_out amount accounts placeholders',
     'Rule': 'model id match to action extra',
     'RuleError': 'class',

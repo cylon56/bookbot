@@ -10,17 +10,22 @@ a machine that other people use.
 
 ## Threat model
 
-bookbot is a tool for one person and one machine.
+In local mode (the default: `hosting.mode: local`, `bookbot fava`, `bookbot open`, and stdio `bookbot mcp serve`),
+bookbot is a tool for one person and one machine. For multi-user deployments behind Cloudflare Access, see
+[Hosted mode (0.8)](#hosted-mode-08) below.
 
-- **One user.** The person who runs bookbot owns the repo, the ledger and the machine account. bookbot does not
-  protect the books from that person, or from a program that already runs as that person.
-- **Localhost only.** The Fava surface must listen on `127.0.0.1` (`fava --host 127.0.0.1`). Do not bind it to
-  another address.
-- **Never behind a proxy.** Do not put Fava behind a reverse proxy, a tunnel or a port forward. Behind a proxy each
-  request comes from `127.0.0.1`, so bookbot cannot tell the local person from a remote one.
-- **Fava has no login.** Each process that can reach the port can read the books. Fava itself can also edit the
-  ledger files (its editor, its "add entry" form and its file upload). bookbot does not change that. If the port is
-  not safe, the books are not safe, with or without bookbot.
+- **One user (local mode).** The person who runs bookbot owns the repo, the ledger and the machine account. bookbot
+  does not protect the books from that person, or from a program that already runs as that person.
+- **Localhost only.** In local mode, the Fava surface (`bookbot fava`, `bookbot open`) and local `bookbot serve` /
+  `bookbot mcp serve --http` must listen on loopback (`127.0.0.1`, `localhost` or `::1`). Do not bind them to another
+  address.
+- **Never behind a proxy.** Do not put plain Fava or the household server behind a reverse proxy, a tunnel or a port
+  forward. Behind a proxy each request comes from `127.0.0.1`, so bookbot cannot tell the local person from a remote
+  one. Proxied multi-user access requires `hosting.mode: cloudflare-access` with `bookbot serve` or
+  `bookbot mcp serve --http` (see "Hosted mode (0.8)").
+- **Fava has no login.** On plain Fava and the household server, each process that can reach the port can read the
+  books. Plain Fava itself can also edit the ledger files (its editor, its "add entry" form and its file upload).
+  bookbot does not change that. If the port is not safe, the books are not safe, with or without bookbot.
 - **A `books.yaml` is code.** It names commands (`checks`, `tasks`) and modules (`operations`) that bookbot runs
   and imports. A `sources.yaml` names the commands of the pipeline. Treat a change of these files as a change of
   code. Use only the files of a repo that you trust.
@@ -44,18 +49,25 @@ bookbot is a tool for one person and one machine.
 
 `bookbot mcp serve` (or `bookbot-mcp`) is the MCP server of bookbot. See `docs/mcp.md` for the setup.
 
-- stdio only. The client starts the server as you. There is no HTTP surface.
+- By default (`bookbot mcp serve` / `bookbot-mcp`), the server runs on stdio: the client starts it as you. Passing
+  `--http` starts the Streamable HTTP MCP server (`bookbot mcp serve --http`); see [Hosted mode (0.8)](#hosted-mode-08).
 - The root is fixed at start (`--root`, or the repo of the current folder). No tool takes `root` or `trigger`.
-- The server needs `owner:` and `mcp:` in `books.yaml`, and a valid token: in `BOOKBOT_MCP_TOKEN` when the client
-  sets it, else at the reference `mcp.token` of `books.yaml` (the keychain). It does not serve the books with a bad,
-  expired or revoked token, or with no token. It checks the token again at a call when the token file changed, so a
-  revoke works with no restart.
+- On stdio, the server needs `owner:` and `mcp:` in `books.yaml`, and a valid token: in `BOOKBOT_MCP_TOKEN` when the
+  client sets it, else at the reference `mcp.token` of `books.yaml` (the keychain, `env:` or `file:`). It does not
+  serve the books with a bad, expired or revoked token, or with no token. It checks the token again at a call when
+  the token file changed or when `mcp_revocations` in SQLite records a revocation, so a revoke works with no restart.
 - A server that cannot start serves one read tool in place of the others, `setup_problem`: the reason and the fix,
   after `redact`. No other tool, no book, no prompt, no resource. `--no-fallback` exits at once instead.
-- Each token must be an owner token. A token with another role (`reader`, `bookkeeper`) is refused: roles are not
-  enforced yet, so such a token must not get the rights of the owner.
-- `mcp: {require_token: false}` lets the server start with no token. On stdio a token does not stop another user
-  (the file permissions do that), so this is a choice for one person on one machine. Only `books.yaml` can make it.
+- On stdio, each token must be an owner token. A token with another role (`reader`, `bookkeeper`) is refused on stdio.
+  Over HTTP (`bookbot mcp serve --http`), bearer tokens with `reader` (mapped to `viewer`), `bookkeeper` and `owner`
+  roles are accepted and enforced per tool kind; in `cloudflare-access` mode, a bearer token's allowed kinds are
+  intersected with the authenticated Access user's roles.
+- `mcp: {require_token: false}` (which `bookbot init --household` writes for local stdio) lets the server start with
+  no token. On stdio a token does not stop another user (the file permissions do that), so this is a choice for one
+  person on one machine. Only `books.yaml` can make it. **Warning:** with `mcp.require_token: false` and
+  `bookbot mcp serve --http` in `local` mode, any unauthenticated process that can reach the loopback port receives an
+  `owner` caller (`entities: ["*"]`) with full MCP rights. Keep `require_token: true` (or use `cloudflare-access`
+  mode) whenever running `bookbot mcp serve --http`.
 - Each operation that writes is a confirming tool: a real write needs the person to type its word, through MCP form
   elicitation. A client that cannot ask gets a refusal. `--read-only` serves no write tool.
 - The question works on each MCP protocol version: in the middle of the call up to 2025-11-25, and in an
@@ -69,10 +81,12 @@ bookbot is a tool for one person and one machine.
   its own quotation and write below it. A hidden character in it (zero-width, bidirectional, private use, a control
   character) shows as an escape such as `\u202e`. The word to type comes right after the dry run; the tool, the
   arguments and the digest follow, for checking.
-- On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM) with a key that the server
-  makes at each start, for 10 minutes, and for one tool and one set of arguments. So a client cannot make up a
-  state that says the person answered. Each question also has a request id on the server that takes one answer, so
-  an answer that is sent again does not write again.
+- On 2026-07-28 the client sends back a `requestState`. The MCP SDK seals it (AES-GCM), for 10 minutes, and for one
+  tool and one set of arguments. On stdio the server makes a new ephemeral key at each start. Over HTTP (`--http`), the
+  32-byte key is loaded from `BOOKBOT_MCP_STATE_KEY` or persisted in `<state_dir>/mcp_state.key` (mode `0600`), and
+  `requestState` is also bound to the authenticated principal. So a client cannot make up a state that says the person
+  answered. Each question also has a request id on the server that takes one answer, so an answer that is sent again
+  does not write again.
 - The word proves what the client sent, not who typed it. A client that lets the model answer an elicitation makes
   the word useless. Check your client (`docs/mcp.md`, "Tested clients").
 - Something other than the person can answer the question, with no change to bookbot: a Claude Code `Elicitation`
@@ -144,8 +158,59 @@ ops.attach(server, wrap=guard, read_only=True)                             # No 
 - `unconfirmed_writes=True` adds each write as a plain tool: an agent can then write with nobody asked. Do not use it
   for a server that an agent calls.
 
-Not in the model: more than one user on one server, a network between the person and Fava, and a machine account
-that an attacker controls.
+Not in the local-mode model: more than one user on one server, a network between the person and Fava, and a machine
+account that an attacker controls. For multi-user deployments over a network behind Cloudflare Access, see
+[Hosted mode (0.8)](#hosted-mode-08) below.
+
+## Hosted mode (0.8)
+
+bookbot 0.8 adds two hosted surfaces: the multi-book read-only web gateway (`bookbot serve`) and the Streamable HTTP
+MCP server (`bookbot mcp serve --http`). Both are configured under `hosting:` in `books.yaml` (see `docs/host-kit.md`
+and `docs/config-reference.md`).
+
+- **Loopback-only binding in local mode.** When `hosting.mode` is `local` (the default), both `bookbot serve` and
+  `bookbot mcp serve --http` refuse to bind to any address other than `127.0.0.1`, `localhost` or `::1`.
+  `bookbot serve` in local mode also rejects proxy headers (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
+  `X-Real-IP`) and non-loopback `Host` headers.
+- **Cloudflare Access JWT verification on every request.** When `hosting.mode` is `cloudflare-access`, every request
+  to `bookbot serve` and `bookbot mcp serve --http` must carry a valid `Cf-Access-Jwt-Assertion` JWT (RS256/ES256),
+  verified against `https://<team_domain>/cdn-cgi/access/certs` via `bookbot.net`. Requests with a missing or invalid
+  assertion get HTTP 401; authenticated identities missing from `users.yaml` or lacking permission get HTTP 403.
+- **Separate UI and MCP audiences.** `hosting.access.ui_aud` (for `bookbot serve`) and `hosting.access.mcp_aud` (for
+  `bookbot mcp serve --http`) must be distinct. Startup is refused if they match, preventing a JWT minted for one
+  surface from being replayed against the other.
+- **`users.yaml` roles and entity scoping.** Authenticated identities (`email` or `common_name`) are matched against
+  `hosting.users_file`, which assigns `roles` (`viewer`, `bookkeeper`, `cfo`, `owner`, `automation`) and `entities`
+  (book ids or `"*"`).
+  - `bookbot serve` mounts all books with Fava `read_only=True` behind the same `clean_path`, template escaping,
+    attachment sandboxing and CSP wall as the household server. It scopes visible books and slugs per request, blocks
+    interactive query routes (`/<book>/query/`, `/<book>/api/query`, `/<book>/download-query/`) for `viewer`-only
+    users (book-scoped dashboard queries under `/<book>/extension/FavaDashboards/query` remain available), binds
+    `__Host-bookbot_session` (`Secure; HttpOnly; SameSite=Lax; Path=/`) to the authenticated identity, and restricts
+    `POST /_bookbot/inbox/upload` to `bookkeeper` and `owner` with CSRF, `Origin`/`Sec-Fetch-Site` checks,
+    magic-byte validation (PDF, ZIP, CSV, OFX, QIF, PNG, JPEG; 25 MB max), and mode `0600` storage under
+    `<state_dir>/inbox/<yyyy-mm>/`.
+  - `bookbot mcp serve --http` enforces role (tool kind) and entity (book) scoping on every tool call (filtering
+    `books_list` and `check_all` warnings), enables DNS-rebinding protection via `TransportSecuritySettings`, and
+    accepts `reader` (mapped to `viewer`), `bookkeeper` and `owner` bearer tokens. In `cloudflare-access` mode, a
+    bearer token's allowed kinds are intersected with the Access user's roles.
+  - Set `hosting.public_ui_origin` and `hosting.public_mcp_origin` behind Cloudflare so the public `Host` header and
+    origin are in the trusted lists (`TRUSTED_HOSTS` for `bookbot serve`, `TransportSecuritySettings` for `--http`).
+- **Persisted `mcp_state.key` and SQLite revocations.** Over HTTP, the 32-byte AES-GCM `RequestStateSecurity` key is
+  loaded from `BOOKBOT_MCP_STATE_KEY` (64 hex chars or base64) or created and persisted at `<state_dir>/mcp_state.key`
+  (mode `0600`; symlinks are refused), and `requestState` is bound to the caller principal. Immediate token revocations
+  are stored in the SQLite `mcp_revocations` table in `mcp.audit_db` (`bookbot mcp token revoke <id>` writes there
+  when `audit_db` exists, or pass `--db`). Both stdio and HTTP check `mcp_revocations`, so revocations take effect
+  immediately without restarting.
+- **Warning: `mcp.require_token: false` with local `--http`.** `bookbot init --household` writes
+  `mcp.require_token: false` for local stdio convenience. If you run `bookbot mcp serve --http` in `local` mode with
+  `require_token: false`, **any unauthenticated process that can reach the loopback port gets an `owner` caller with
+  access to every book (`entities: ["*"]`)** (`bookbot/mcp/http_server.py`). Do not enable `require_token: false`
+  with `--http` unless every local process that can reach the port is trusted as owner; set `mcp.require_token: true`
+  or run in `cloudflare-access` mode.
+- **Container runtime (`BOOKBOT_HOSTED=1`).** Allows non-matching file UIDs on an explicit `--root` only (implicit
+  auto-discovery still enforces owner checks), enables deterministic environment-variable fallback for `keychain:`
+  secrets, and disables `bookbot update` and household update routes.
 
 ## The repo root
 
@@ -453,8 +518,8 @@ can read the balances and lines of each connected account until it is revoked at
   from stdin, never from an argument (argv is in the shell history and the process list). It sends one POST to the
   claim URL and stores the answer, the access URL, at the `keychain:` reference of the step (macOS `security`
   through stdin, Linux `secret-tool` through stdin, Windows Credential Manager via `advapi32`), then reads it back
-  to check it. `sources.yaml` holds only the reference
-  (`keychain:NAME`, `keychain:SERVICE/ACCOUNT` or `env:NAME`), never the value. A keychain name (NAME, or SERVICE
+  to check it. `sources.yaml` holds only the reference (`keychain:NAME`, `keychain:SERVICE/ACCOUNT`, `env:NAME` or
+  `file:PATH`), never the value. A keychain name (NAME, or SERVICE
   and ACCOUNT) is letters, digits, `.`, `_`, `@`, `+` and `-` only, so it cannot change the command that stores the
   secret. The connector process (`python -m bookbot.connectors.run`) reads the secret itself: it is not in the
   environment or the argv of the runner, and a replay never reads it.
@@ -539,7 +604,8 @@ cannot sandbox it. What bookbot controls is exposure:
 ## Files that bookbot writes
 
 The MCP audit database is made with mode 600, in a new folder with mode 700: it holds the arguments of each call.
-The token store is written with mode 600 (it holds hashes only). The files of `bookbot init` hold no secret and
+The token store is written with mode 600 (it holds hashes only). The HTTP MCP state key
+(`<state_dir>/mcp_state.key`) and inbox uploads (`<state_dir>/inbox/<yyyy-mm>/`) are written with mode 600. The files of `bookbot init` hold no secret and
 follow your umask. The log of a background run is mode 600. The saved answers of a connector are mode 600 in a
 folder of mode 700. `bookbot mcp setup` keeps a copy of each client config that it changes, with mode 600
 (`*.bookbot-backup-*`, in the starter `.gitignore`). `bookbot doctor` writes nothing and never shows a secret. On

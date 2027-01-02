@@ -218,8 +218,8 @@ def pipeline_morning(inp: MorningIn) -> MorningOut:
     """Give the morning summary of the refresh: the last runs, the alerts that changed, the steps that failed and the old sources. It reads files only."""
     folder, pipeline = _load(inp.root)
     today = date_of(inp.today, "today") if inp.today else dt.date.today()
-    log = folder / pipeline.pipeline.log if pipeline.pipeline.log else None
-    summary = summarize(status.log_entries(log) if log else [], today,
+    has_log = bool(pipeline.pipeline.log or pipeline.pipeline.log_dir)
+    summary = summarize(status.pipeline_log_entries(pipeline, folder) if has_log else [], today,
                         fed={s.id: s.fed_by for s in pipeline.steps if s.fed_by})
     rows = [OldSource(source=s.id, name=s.name, last=s.last, age=s.age or 0, stale_days=s.stale_days or 0)
             for s in status.source_status(pipeline, folder, today) if s.state == "old"]

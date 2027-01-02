@@ -47,12 +47,21 @@ from beancount.parser import parser
 
 from bookbot.bean import is_uncategorized, quote
 from bookbot.config import Book
-from bookbot.connectors import Batch, ConnectorError, ImportedTxn, PostingOptions, amount_of, clean_text
+from bookbot.connectors import (
+    META_KEY,
+    RESERVED_EXTRA_META,
+    Batch,
+    ConnectorError,
+    ImportedTxn,
+    PostingOptions,
+    amount_of,
+    clean_text,
+)
 from bookbot.connectors.identity import LEGACY, for_account, legacy_id
 from bookbot.periods.closed import last_closed_year
 from bookbot.periods.month_close import closed_months
 from bookbot.rules import Candidate, Format, Profile, RuleSet, load_yaml
-from bookbot.write.guard import WriteRejected, parse_proposed
+from bookbot.write.guard import Validator, WriteRejected, parse_proposed
 
 IMPORT_ID = "import-id"
 IGNORE_TYPE = "import-ignore"
@@ -318,14 +327,16 @@ def _closed(idx: Index, day: dt.date) -> bool:
 
 
 def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = "", narration: str = "",
-               category: str = "") -> str:
+               category: str = "", extra_meta: Iterable[str] = ()) -> str:
     """The ledger text of one imported line. The text of the service is quoted on one line. category: the category
-    of the app (a csv preset) that the category map did not have, kept as metadata for the person who decides."""
+    of the app (a csv preset) that the category map did not have, kept as metadata for the person who decides.
+    extra_meta: declared metadata keys from t.extra to emit safely (sanitized)."""
     head = f"{t.date} {flag}"
     if t.payee:
         head += f" {quote(clean_text(t.payee), oneline=True)}"
     head += f" {quote(clean_text(narration or t.narration), oneline=True)}"
     lines = [head, f"  {IMPORT_ID}: {quote(t.import_id, oneline=True)}"]
+    emitted = set(RESERVED_EXTRA_META)
     if rule:
         lines.append(f"  rule: {quote(rule, oneline=True)}")
     if narration and narration != t.narration:
@@ -334,6 +345,17 @@ def render_txn(t: ImportedTxn, account: str, other: str, flag: str, rule: str = 
         lines.append(f"  transacted: {t.transacted}")
     if category:
         lines.append(f"  category: {quote(clean_text(category, 80), oneline=True)}")
+    for key in extra_meta:
+        if not META_KEY.fullmatch(key) or key in emitted:
+            continue
+        raw = t.extra.get(key)
+        if raw is None:
+            continue
+        val = clean_text(raw, 200)
+        if not val:
+            continue
+        lines.append(f"  {key}: {quote(val, oneline=True)}")
+        emitted.add(key)
     amount = _amount(t.amount)
     neg = _amount(-t.amount)
     lines += [f"  {account:<40} {amount:>12} {t.currency}", f"  {other:<40} {neg:>12} {t.currency}"]
@@ -488,10 +510,13 @@ class OlderIds:
 
 
 def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: str, profile: str = "",
-         writes: list[str] | None = None, today: dt.date | None = None, idx: Index | None = None) -> Result:
+         writes: list[str] | None = None, today: dt.date | None = None, idx: Index | None = None,
+         validators: Iterable[Validator] = ()) -> Result:
     """The ledger text for a Batch. Pure apart from reading the book and the rule file: nothing is written here.
-    idx: the index of the book, when the caller has it (run_step reads the remaps before normalize)."""
+    idx: the index of the book, when the caller has it (run_step reads the remaps before normalize).
+    validators: optional entry validators forwarded to parse_proposed()."""
     today = today or dt.date.today()
+    validators = tuple(validators)
     res = Result(alerts=list(batch.alerts))
     counts = defaultdict(int, batch.counts)
     idx = idx or index_book(book, generated_files(root, opts))
@@ -611,7 +636,8 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         # person (or the agent) can decide without opening the bank file again.
         category = str(t.extra.get("category") or "") if rule is None and not hint else ""
         text = render_txn(t, account, other, flag, rule.id if rule else why,
-                          str(rule.extra.get("narration") or "") if rule else "", category)
+                          str(rule.extra.get("narration") or "") if rule else "", category,
+                          extra_meta=opts.extra_meta)
         entries.append(((t.date, account, t.import_id), text, t))
         posted.append((t, account, other))
         new_lines[(account, t.currency)].append((t.date, t.amount))
@@ -675,7 +701,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
     for path, texts in by_path.items():
         check_path(path, root, writes, book, idx)
         block = "\n".join(texts)
-        _guard(block)
+        _guard(block, validators=validators)
         old = path.read_text(encoding="utf-8") if path.exists() else HEADER.format(source=source)
         res.files[path] = old.rstrip("\n") + "\n\n" + block
         res.added[path] = block
@@ -702,7 +728,7 @@ def post(batch: Batch, book: Book, root: Path, opts: PostingOptions, *, source: 
         if (path.read_text(encoding="utf-8") if path.exists() else None) != text:
             check_path(path, root, writes, book, idx)
             if notes:
-                _guard("\n".join(notes))
+                _guard("\n".join(notes), validators=validators)
             res.files[path] = text
             res.added[path] = "\n".join(notes)
     else:
@@ -736,8 +762,8 @@ def check_path(path: Path, root: Path, writes: list[str] | None, book: Book, idx
                              f'example: include "{folder}/*.beancount"')
 
 
-def _guard(text: str) -> None:
+def _guard(text: str, validators: Iterable[Validator] = ()) -> None:
     try:
-        parse_proposed(text, allowed_custom=(OBSERVED_TYPE,))
+        parse_proposed(text, allowed_custom=(OBSERVED_TYPE,), validators=validators)
     except WriteRejected as e:
         raise ConnectorError(f"the generated text was refused by the write guard: {e}") from None

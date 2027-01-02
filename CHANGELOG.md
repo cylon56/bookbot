@@ -3,6 +3,110 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.8.0 (2027-01-01)
+
+0.8.0 brings faster dashboards with a `@bookbot-kit` build split, live CSS-variable dark mode, high-precision unit
+formatting, unified pipeline runner parity, a central fail-closed TLS transport, EVM connector hardening, and an
+optional cloud hosting kit with Cloudflare Access JWT RBAC, a multi-book web gateway, Streamable HTTP MCP, and
+single-writer lease and signed bundle replication. `API_VERSION = (1, 0)` did not change, zero new mandatory runtime
+dependencies were added (`[cloud]` is an optional lazy-imported extra), and all existing year-lock, month-lock,
+snapshot, and import-id digests are byte-for-byte identical.
+
+### Changes that a repo must act on
+
+- **`books.yaml` rejects unknown top-level keys with `ConfigError`.** Previously unknown top-level keys were ignored
+  silently. Remove typos or unused top-level keys before upgrading.
+- **New MCP write tool `pipeline_record` (operation `pipeline.record`, confirm word `RECORD`).** A host whose MCP
+  server maintains a hand-written `TOOL_KINDS` table must add `pipeline_record: confirm` (or derive it from
+  `mcp_operations()`).
+- **`evm` connector `token.min` and `native_min` apply symmetrically to outbound and inbound transfers.** Spoofed
+  outbound dust (`from == address`) is now filtered alongside inbound dust.
+
+### UI performance, `@bookbot-kit`, dark mode & precision
+
+- **Overview avoids a full-ledger scan.** `waitingCount(ledger)` reads `/_bookbot/waiting?limit=1` `total` (or runs a
+  targeted BQL query) instead of scanning every historical posting.
+- **Faster household reloads and fewer lock conflicts.** `Household._loaded` is keyed by `(file_stamps, self.writes)`
+  so own commits inside `Household.commit()` do not self-invalidate across concurrent `/_bookbot/*` GETs within
+  `FRESH_NS = 2s`. `HouseholdApp.slug()` caches `ledger.changed()` polling for 500ms while `seen[0] == house.writes`.
+- **`GET /_bookbot/bootstrap`** returns `{session, prefs, categories, banks, history}` in one round trip (existing
+  endpoints remain intact). `/_bookbot/waiting` raises its maximum `limit` from `50` to `500`. `<datalist id="bb-stores">`
+  in Transactions is memoized.
+- **`bookbot.dashboards.build` split and build options.** `--kit` defaults to the packaged starter kit directory when
+  omitted, and `@bookbot-kit` always aliases it automatically. Optional `--minify` / `minify=True` and
+  `--pretransform-jsx` / `pretransform_jsx=True` (`--jsx=transform --jsx-factory=React.createElement
+  --jsx-fragment=React.Fragment`) preserve `CUSTOM_DASHBOARDS_JSON` and deterministic `{stamp}` `body_hash`.
+- **Live CSS-variable dark mode and calm charts.** `.bb-*` theme colors use CSS custom properties (`--bb-*`) responding
+  live to `@media (prefers-color-scheme: dark)` and Fava `[data-theme="dark"]` / `color-scheme: dark` without a page
+  reload. `monthChart()` sets `animation: false`.
+- **High-precision formatters and numbers.** `@bookbot-kit/format` adds `units(commodity, value, maxDecimals?)`
+  (adaptive up to 8–18 decimals without `0.00` truncation) and `compactMoney(ccy, value)` (such as `$245.9M`).
+  `bookbot/edit/core.py:NUMBER` widens its fractional limit from 10 to 28 digits. `Household._home()` uses
+  `operating_currency[0]` when multiple operating currencies are declared.
+
+### Period locks & v0.7.0 polish
+
+- **`bookbot.periods.month_lock` adds `lock_opens=false`.** The default stays `true`, keeping all existing month-lock
+  digests byte-for-byte identical. With `lock_opens=false`, `Open` and `Close` directives are excluded from hashing.
+- **`periods.lock` scopes its waiting-line refusal.** When `year_lock` configures `scope=<regex>`, the `is_waiting`
+  refusal applies only to transactions matching that regex.
+- **`schedule.render` adds `windows_task`**, a standalone headless daily Windows Task Scheduler XML definition running
+  `bookbot pipeline.execute --no-dry-run --commit --scheduled`.
+- **`simplefin.fetch`** (CLI-only) fetches and saves a raw snapshot (mode `0600`) and returns a dry-run summary without
+  booking, respecting the daily request budget.
+- **`bookbot doctor`** warns when `bookbot` on `PATH` points to an older version than `~/.bookbot/current.json`.
+
+### Pipeline runner parity, central TLS transport & EVM hardening
+
+- **Pipeline runner parity (`sources.yaml` `pipeline:`).** Optional `log_dir` writes
+  `YYYYMMDD-HHMMSS-<trigger>.beancount` per run (pruned to `keep_runs`, touching `pipeline.log` mtime so Fava reloads
+  includes), alongside optional `log_copies`, `commit_failed_log` (default `false`), `preflight_grace_days` (default
+  `0`), `pre_pull` (default `false`), and `derived_files`. Defaults preserve exact v0.7.0 behavior.
+- **`sync_main(root, derived_files=...)`** runs conflict-free `git pull --rebase --autostash -c merge.renames=false
+  -X find-renames=100%` with automatic resolution of configured `derived_files`.
+- **`pipeline.record`** (MCP `pipeline_record`, confirm word `RECORD`) records completion of external / `fed_by` steps
+  in the pipeline run log.
+- **Central TLS and HTTP transport (`bookbot.net`).** Honors `BOOKBOT_CA_BUNDLE` and `SSL_CERT_FILE` (failing closed if
+  the configured path is missing, unreadable, empty, or invalid PEM) and attaches `User-Agent: bookbot/<version>`. Wired
+  through `simplefin`, `evm`, `prices`, `update`, and Cloudflare Access JWKS fetches.
+- **Connector guard and metadata (`bookbot/connectors/post.py`).** Optional `validators` are forwarded to
+  `parse_proposed(..., validators=...)` in `_guard()`, and `PostingOptions.extra_meta: list[str]` renders declared
+  `ImportedTxn.extra` keys onto Beancount entries safely (sanitized).
+- **EVM connector hardening.** Scrubs API keys and query-string URLs from raised errors and alerts; enforces `token.min`
+  and `native_min` symmetrically on inbound and outbound transfers; adds optional `4+4` hex address-poisoning lookalike
+  detection (`detect_poisoning: true`, `known_addresses`, `ADDRESS POISONING` alerts, and `poisoning` count).
+
+### Cloud hosting kit, multi-book gateway, HTTP MCP & storage
+
+- **`hosting:` configuration and container mode.** Optional `hosting:` section in `books.yaml` (`mode: local |
+  cloudflare-access`, `public_ui_origin`, `public_mcp_origin`, `bind_host`, `access`, `users_file`). `mode: local`
+  keeps existing behavior unchanged. When `BOOKBOT_HOSTED=1`, explicit `--root` allows non-matching container UIDs and
+  `bookbot.update` endpoints are disabled.
+- **Secret file references and Linux env fallback.** `bookbot/connectors/secrets.py` adds `file:/path/to/secret` and,
+  when `BOOKBOT_HOSTED=1` or Linux `secret-tool` is absent, falls back deterministically for `keychain:` references to
+  `BOOKBOT_SECRET_<UPPER_SLUG>`, `BOOKBOT_SECRET_<ACCOUNT>`, or `<ACCOUNT>`.
+- **Cloudflare Access JWT verifier and multi-user RBAC.** Optional extra `bookbot-ledger[cloud]` (`pyjwt[crypto]>=2.9`,
+  lazy-imported in `bookbot/auth/access.py`) verifies `Cf-Access-Jwt-Assertion` RS256/ES256 against Cloudflare Access
+  JWKS (via `bookbot.net`), validates `iss`, `aud` (refusing startup if `ui_aud == mcp_aud`), `exp`, and `iat`, and maps
+  `email` or service-token `common_name` against `users.yaml` (`roles`: `viewer`, `bookkeeper`, `cfo`, `owner`,
+  `automation`; `entities`: list of book IDs).
+- **Multi-book web gateway and mobile inbox drop (`bookbot serve`).** `BookbotWebApp` mounts all books from `books.yaml`
+  via `create_app(..., read_only=True, poll_watcher=True)` with Fava 1.31 XSS escaping, attachment sandboxing, and
+  `clean_path` normalization. In `cloudflare-access` mode it verifies the Access JWT on every request, enforces
+  `user.allows_book()`, blocks interactive `/<book>/query/` routes for `viewer` roles, issues `__Host-bookbot_session`
+  (`Secure; HttpOnly; SameSite=Lax`), and adds `POST /_bookbot/inbox/upload` (authenticated `bookkeeper`/`owner` upload
+  of magic-byte-verified PDF, ZIP, CSV, OFX, QIF, PNG, and JPEG up to 25 MB into `<state_dir>/inbox/<yyyy-mm>/`, mode
+  `0600`, with SHA-256 deduplication).
+- **Hosted Streamable HTTP MCP (`bookbot mcp serve --http`).** Supports `--host`, `--port`, and `--path`, a persisted
+  32-byte `RequestStateSecurity` key (`BOOKBOT_MCP_STATE_KEY` or `<state_dir>/mcp_state.key`, mode `0600`),
+  SQLite-backed token revocations (`mcp_revocations` in `audit_db`, and `bookbot mcp token revoke ID --db`), role and
+  entity scoping per tool, and Access JWT plus bearer-token authentication.
+- **Single-writer lease and signed bundle replication.** `bookbot lease status|take|release` and
+  `bookbot bundle publish|fetch` use a pluggable `file://` and lazy-`boto3` `s3://` object store with HMAC-SHA256 signed
+  `lease.json` (`holder`, monotonic `generation`, CAS) and HMAC-SHA256 signed `tar.gz` bundles of `.beancount` (with
+  `document` directives and `option "documents"` stripped) plus `dashboards.tsx`, verified by SHA-256 manifest and
+  temp-dir `bean-check` before atomic `os.replace`.
+
 ## 0.7.0 (2026-12-29)
 
 0.7.0 lets a household do its everyday bookkeeping in the browser: see where the money went, open any transaction,

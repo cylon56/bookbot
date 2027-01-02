@@ -653,3 +653,52 @@ def test_doctor_finds_git_where_its_windows_installer_puts_it(tmp_path, monkeypa
     monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=10: (0, f"git version 2 from {cmd[0]}"))
     row = doctor.git_row(platform="win32")
     assert row.status == "ok" and str(place / "git.exe") in row.detail
+
+
+def test_cli_version_warns_when_path_bookbot_is_older_than_current_json(tmp_path):
+    assert doctor.cli_version_rows(which=lambda n: "/usr/bin/bookbot", home=tmp_path,
+                                   run=lambda cmd, timeout=5: (0, "bookbot 0.5.0")) == []
+    folder = tmp_path / ".bookbot"
+    folder.mkdir()
+    (folder / "current.json").write_text(json.dumps({"version": "0.8.0"}), encoding="utf-8")
+    [row] = doctor.cli_version_rows(which=lambda n: "/usr/bin/bookbot", home=tmp_path,
+                                    run=lambda cmd, timeout=5: (0, "bookbot 0.7.0"))
+    assert row.check == "cli version" and row.status == "warn"
+    assert "0.7.0" in row.detail and "0.8.0" in row.detail
+    assert doctor.cli_version_rows(which=lambda n: "/usr/bin/bookbot", home=tmp_path,
+                                   run=lambda cmd, timeout=5: (0, "bookbot 0.8.0")) == []
+    assert doctor.cli_version_rows(which=lambda n: "/usr/bin/bookbot", home=tmp_path,
+                                   run=lambda cmd, timeout=5: (0, "bookbot 0.9.0")) == []
+    assert doctor.cli_version_rows(which=lambda n: None, home=tmp_path,
+                                   run=lambda cmd, timeout=5: (0, "bookbot 0.7.0")) == []
+
+
+def test_doctor_never_runs_bookbot_from_books_folder(tmp_path, monkeypatch):
+    books = tmp_path / "books"
+    books.mkdir()
+    (books / "books.yaml").write_text("books: {}\n", encoding="utf-8")
+    fake = books / "bookbot"
+    fake.write_text("#!/bin/sh\necho 'bookbot 0.1.0'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".bookbot").mkdir(parents=True)
+    (home / ".bookbot" / "current.json").write_text(json.dumps({"version": "0.8.0"}), encoding="utf-8")
+    called = []
+
+    def record(cmd, timeout=5):
+        called.append(cmd)
+        return (0, "bookbot 0.1.0")
+
+    monkeypatch.setenv("PATH", str(books))
+    monkeypatch.chdir(books)
+    assert doctor.cli_version_rows(home=home, run=record, avoid=[books], platform="linux") == []
+    assert called == []
+    monkeypatch.setenv("PATH", ".")
+    assert doctor.cli_version_rows(home=home, run=record, avoid=[books], platform="linux") == []
+    assert called == []
+    monkeypatch.setattr(doctor, "_run", record)
+    monkeypatch.setenv("PATH", str(books))
+    monkeypatch.setattr(doctor.Path, "home", staticmethod(lambda: home))
+    report = doctor.run(books)
+    assert not any(str(fake) in str(c[0]) for c in called)
+    assert report is not None

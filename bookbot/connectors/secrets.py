@@ -7,6 +7,7 @@
   keychain:SERVICE/ACCT  The same, with the service SERVICE and the account ACCT. Linux: attributes
                          service=SERVICE, account=ACCT. Windows: the credential `ACCT@SERVICE` (user ACCT).
   env:NAME               The environment variable NAME. For a cloud or CI run. bookbot cannot store it.
+  file:/path/to/secret   A UTF-8 file holding the secret (trimmed). For containers/Docker secrets. bookbot cannot store it.
 
 The value goes to the process that needs it only (a connector, the MCP server). It is never in argv, in output or in
 a file of the repo.
@@ -27,13 +28,17 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 SERVICE = "bookbot"  # The account (macOS) or the service attribute (Linux) of a keychain:NAME secret.
 KEYCHAIN_FILE_ENV = "BOOKBOT_KEYCHAIN_FILE"
+HOSTED_ENV = "BOOKBOT_HOSTED"
 NAME = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")  # A service or an account name: no space, quote or slash.
+_SLUG = re.compile(r"[^A-Za-z0-9]+")
 Run = Callable[..., subprocess.CompletedProcess]
 
 
@@ -41,18 +46,52 @@ class SecretError(Exception):
     """A secret cannot be read or stored. The message never holds the value."""
 
 
+def _upper_slug(text: str) -> str:
+    return _SLUG.sub("_", text).strip("_").upper()
+
+
+def _fallback_env_names(name: str) -> list[str]:
+    """Deterministic environment variable fallbacks for a keychain: reference in hosted/headless Linux environments."""
+    _service, _, account = name.partition("/")
+    candidates = [f"BOOKBOT_SECRET_{_upper_slug(name)}"] if _upper_slug(name) else []
+    if account:
+        acct_slug = _upper_slug(account)
+        if acct_slug:
+            candidates.append(f"BOOKBOT_SECRET_{acct_slug}")
+            candidates.append(acct_slug)
+    else:
+        name_slug = _upper_slug(name)
+        if name_slug:
+            candidates.append(name_slug)
+    return list(dict.fromkeys(candidates))
+
+
+def _from_env_fallback(name: str, env: Mapping[str, str]) -> tuple[str | None, list[str]]:
+    names = _fallback_env_names(name)
+    for var in names:
+        val = env.get(var, "").strip()
+        if val:
+            return val, names
+    return None, names
+
+
 def _split(ref: str) -> tuple[str, str]:
     kind, _, name = (ref or "").partition(":")
-    if kind not in ("keychain", "env") or not name:
-        raise SecretError(f"{ref!r} is not a secret reference (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME)")
+    if kind not in ("keychain", "env", "file") or not name:
+        raise SecretError("value is not a secret reference (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME "
+                          "or file:PATH)")
+    if kind == "file":
+        if not name.strip() or "\x00" in name:
+            raise SecretError("a file secret reference must be a non-empty path without NUL bytes")
+        return kind, name.strip()
     if kind == "keychain" and not all(NAME.match(part) for part in name.split("/", 1)):
-        raise SecretError(f"{ref!r}: a keychain name is letters, digits and . _ @ + - (and one / between the service "
+        raise SecretError("a keychain name is letters, digits and . _ @ + - (and one / between the service "
                           "and the account)")
     return kind, name
 
 
 def check_ref(ref: str) -> str:
-    """The reference, if it is one (keychain:NAME, keychain:SERVICE/ACCOUNT or env:NAME). Else SecretError."""
+    """The reference, if it is one (keychain:NAME, keychain:SERVICE/ACCOUNT, env:NAME or file:PATH). Else SecretError."""
     _split(ref)
     return ref
 
@@ -80,6 +119,24 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
         if not value:
             raise SecretError(f"the env variable {name} is not set")
         return value
+    if kind == "file":
+        path = Path(name)
+        if not path.exists():
+            raise SecretError(f"secret file {name!r} does not exist")
+        if not path.is_file():
+            raise SecretError(f"secret file {name!r} is not a regular file")
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as e:
+            raise SecretError(f"cannot read secret file {name!r} ({type(e).__name__})") from None
+        if not value:
+            raise SecretError(f"secret file {name!r} is empty")
+        return value
+    if env.get(HOSTED_ENV) == "1":
+        fallback, tried = _from_env_fallback(name, env)
+        if fallback is not None:
+            return fallback
+        raise SecretError(f"no secret {name!r} in hosted environment (set one of: {', '.join(tried)})")
     if platform == "win32":
         service, _, account = name.partition("/")
         stored = (CredentialManager() if store_ is None else store_).read(service, account or SERVICE)
@@ -87,9 +144,23 @@ def resolve(ref: str, *, env: Mapping[str, str] | None = None, run: Run = subpro
             raise SecretError(f"no secret {name!r} in the Credential Manager. Store it first"
                               + (f" ({hint})" if hint else ""))
         return stored
+    linux = platform not in ("darwin", "win32")
+    if linux and run is subprocess.run and shutil.which("secret-tool") is None:
+        fallback, tried = _from_env_fallback(name, env)
+        if fallback is not None:
+            return fallback
+        raise SecretError(f"no secret {name!r}: secret-tool is not available and none of {', '.join(tried)} is set")
     cmd = _keychain_cmd(name, platform, env)
     try:
         out = run(cmd, capture_output=True, text=True, check=False, timeout=30, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        if linux:
+            fallback, tried = _from_env_fallback(name, env)
+            if fallback is not None:
+                return fallback
+            raise SecretError(
+                f"no secret {name!r}: {cmd[0]} is not available and none of {', '.join(tried)} is set") from None
+        raise SecretError(f"cannot read the keychain ({cmd[0]}): FileNotFoundError") from None
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SecretError(f"cannot read the keychain ({cmd[0]}): {type(e).__name__}") from None
     value = (out.stdout or "").strip()
@@ -113,6 +184,8 @@ def store(ref: str, value: str, *, run: Run = subprocess.run, platform: str = sy
     if kind == "env":
         raise SecretError(f"bookbot cannot store {ref}: an env variable is set by the machine or the CI. Use a "
                           "keychain: reference to claim, then copy the value to the secret store of the CI")
+    if kind == "file":
+        raise SecretError(f"bookbot cannot store {ref}: a file secret is managed outside bookbot")
     if any(c.isspace() or c in "\"'\\" for c in value):
         raise SecretError("the value has a space or a quote. It was not stored")
     service, _, account = name.partition("/")

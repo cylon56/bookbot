@@ -59,6 +59,9 @@ GROUP = "bookbot.connectors"  # The older entry point group (an alias): a plugin
 ACCOUNT = bean.ACCOUNT  # The one account rule of bookbot (bookbot.bean): use fullmatch.
 CURRENCY = re.compile(r"^[A-Z][A-Z0-9'._-]{0,22}[A-Z0-9]$")
 META_KEY = re.compile(r"^[a-z][a-zA-Z0-9_-]*$")
+RESERVED_EXTRA_META = frozenset({
+    "import-id", "filename", "lineno", "rule", "raw-description", "transacted", "category",
+})
 # The `mappings` option: a relative POSIX path inside the repo to a .yaml or .yml file, each part plain (no "..", no
 # hidden part, no drive, no backslash).
 MAPPINGS_PATH = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml$")
@@ -252,6 +255,19 @@ class PostingOptions(BaseModel):
     # A data-only mappings file (bookbot.connectors.mappings), from the repo root: its entry for this step adds to
     # `accounts`, `categories` (csv) and `ignore_accounts`. Empty: none.
     mappings: str = ""
+    # Metadata keys from ImportedTxn.extra to render safely onto posted Beancount transactions.
+    extra_meta: list[str] = Field(default_factory=list)
+
+    @field_validator("extra_meta")
+    @classmethod
+    def _extra_meta(cls, v: list[str]) -> list[str]:
+        for key in v:
+            if not isinstance(key, str) or not META_KEY.fullmatch(key):
+                raise ValueError(f"{key!r} is not a Beancount metadata key (a lower-case letter, then letters, "
+                                 "digits, - or _)")
+            if key in RESERVED_EXTRA_META:
+                raise ValueError(f"{key!r} is reserved and cannot be listed in extra_meta")
+        return list(dict.fromkeys(v))
 
     @field_validator("unmatched_out", "unmatched_in")
     @classmethod

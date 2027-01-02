@@ -57,6 +57,11 @@ CREATE TRIGGER IF NOT EXISTS mcp_audit_no_update BEFORE UPDATE ON mcp_audit
 BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
 CREATE TRIGGER IF NOT EXISTS mcp_audit_no_delete BEFORE DELETE ON mcp_audit
 BEGIN SELECT RAISE(ABORT, 'mcp_audit is insert-only'); END;
+CREATE TABLE IF NOT EXISTS mcp_revocations (
+  token_id   TEXT PRIMARY KEY,
+  revoked_at TEXT NOT NULL,
+  reason     TEXT NOT NULL DEFAULT ''
+);
 """
 
 # Columns that came after the first version of the table: connect() adds them to an old table (ALTER TABLE ADD
@@ -267,6 +272,66 @@ def mint(s: McpSettings, name: str, days: int = 90, path: Path | None = None,
     return token_id, f"{s.prefix}_{token_id}_{secret}"
 
 
+def revoke_in_db(s: McpSettings, token_id: str, reason: str = "", db_path: Path | None = None) -> None:
+    """Persist a token revocation in SQLite ``mcp_revocations`` so running servers reject it immediately."""
+    tid = (token_id or "").strip()
+    if not tid:
+        raise ValueError("token_id must not be empty")
+    db = connect(s, db_path)
+    try:
+        with db:
+            db.execute(
+                "INSERT INTO mcp_revocations (token_id, revoked_at, reason) VALUES (?, ?, ?) "
+                "ON CONFLICT(token_id) DO UPDATE SET revoked_at = excluded.revoked_at, reason = excluded.reason",
+                (tid, _now().isoformat(), reason[:200]),
+            )
+    finally:
+        db.close()
+
+
+def is_revoked_in_db(s: McpSettings, token_id: str, db_path: Path | None = None) -> bool:
+    """Return True if ``token_id`` is revoked in SQLite ``mcp_revocations``.
+
+    Never creates a database file if ``audit_db`` does not exist yet.
+    """
+    target = Path(db_path or s.audit_db)
+    if not target.is_file():
+        return False
+    tid = (token_id or "").strip()
+    if not tid:
+        return False
+    try:
+        db = sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error as e:
+        raise AuthError(f"cannot read the revocation database: {e}") from e
+    try:
+        has = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_revocations'").fetchone()
+        if not has:
+            return False
+        row = db.execute("SELECT 1 FROM mcp_revocations WHERE token_id = ?", (tid,)).fetchone()
+        return row is not None
+    except sqlite3.Error as e:
+        raise AuthError(f"cannot read the revocation database: {e}") from e
+    finally:
+        db.close()
+
+
+def list_db_revocations(s: McpSettings, db_path: Path | None = None) -> list[dict]:
+    """List persisted revocations from SQLite ``mcp_revocations``."""
+    target = Path(db_path or s.audit_db)
+    if not target.is_file():
+        return []
+    db = sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    try:
+        has = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_revocations'").fetchone()
+        if not has:
+            return []
+        rows = db.execute("SELECT token_id, revoked_at, reason FROM mcp_revocations ORDER BY revoked_at, token_id").fetchall()
+        return [{"token_id": r[0], "revoked_at": r[1], "reason": r[2]} for r in rows]
+    finally:
+        db.close()
+
+
 def verify(s: McpSettings, token: str, path: Path | None = None, now: dt.datetime | None = None) -> Token:
     """Return the token record. Raise AuthError for a bad, expired or revoked token."""
     parts = (token or "").split("_", 2)
@@ -283,6 +348,8 @@ def verify(s: McpSettings, token: str, path: Path | None = None, now: dt.datetim
     if row is None or not matches:
         raise AuthError("invalid token")
     if row["revoked_at"]:
+        raise AuthError("token revoked")
+    if is_revoked_in_db(s, token_id):
         raise AuthError("token revoked")
     now = now or _now()
     try:
@@ -355,6 +422,8 @@ def revoke(s: McpSettings, token_id: str, path: Path | None = None) -> bool:
             if r["id"] == token_id and not r["revoked_at"]:
                 r["revoked_at"] = _now().isoformat()
                 save_tokens(s, rows, path)
+                if path is None and s.audit_db.is_file():
+                    revoke_in_db(s, token_id, reason="revoked")
                 return True
     return False
 
@@ -408,7 +477,7 @@ def migrate_from_db(s: McpSettings, db: Path, path: Path | None = None) -> list[
     """
     if not Path(db).exists():
         return []
-    con = sqlite3.connect(f"file:{Path(db).resolve()}?mode=ro", uri=True)
+    con = sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True)
     try:
         has = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_tokens'").fetchone()
         old = con.execute(f"SELECT {', '.join(FIELDS)} FROM mcp_tokens ORDER BY created_at, id").fetchall() \

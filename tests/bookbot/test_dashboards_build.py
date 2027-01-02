@@ -96,14 +96,65 @@ def test_a_kit_folder_of_the_fixtures_builds(tmp_path):
     assert out.stat().st_mtime_ns == stamp and not build.differs(page, out, kit=KIT, root=tmp_path)
 
 
-def test_there_is_no_default_kit(tmp_path, capsys):
+def test_the_default_kit_is_the_packaged_starter_kit(tmp_path):
     page = tmp_path / "page.tsx"
-    page.write_text("export default { dashboards: [] };\n")
-    assert not hasattr(build, "default_kit")
-    assert build.main(["--entry", str(page), "--out", str(tmp_path / "o.tsx")]) == 1
-    assert "pass --kit" in capsys.readouterr().err and not (tmp_path / "o.tsx").exists()
+    page.write_text('import { pct } from "@kit/format";\n'
+                    'import { compactMoney } from "@bookbot-kit/format";\n'
+                    "export default { dashboards: [], p: pct(0.5), c: compactMoney };\n")
+    assert build.STARTER_KIT.is_dir()
+    if not os.environ.get("BOOKBOT_NO_NODE"):
+        try:
+            _npx_or_skip()
+        except pytest.skip.Exception:
+            pass
+        else:
+            out = tmp_path / "out.tsx"
+            assert build.main(["--entry", str(page), "--out", str(out), "--root", str(tmp_path)]) == 0
+            text = out.read_text(encoding="utf-8")
+            assert "@kit" not in text and "@bookbot-kit" not in text and "compactMoney" in text
     with pytest.raises(FileNotFoundError, match="kit folder not found"):
         build.build(page, tmp_path / "o.tsx", kit=tmp_path / "none")
+    with pytest.raises(FileNotFoundError, match="kit folder not found"):
+        build.build(page, tmp_path / "o.tsx", kit="")
+
+
+@pytest.mark.node
+def test_build_minify_pretransform_jsx_and_bookbot_kit_alias(tmp_path):
+    from bookbot.dashboards import custom
+
+    _npx_or_skip()
+    kit = tmp_path / "customkit"
+    kit.mkdir()
+    (kit / "custom.tsx").write_text('export const tag = (): string => "CUSTOMKIT";\n', encoding="utf-8")
+    page = tmp_path / "page.tsx"
+    page.write_text(
+        'import React from "react";\n'
+        'import { tag } from "@kit/custom";\n'
+        'import { compactMoney } from "@bookbot-kit/format";\n'
+        'const CUSTOM_DASHBOARDS_JSON = "[]";\n'
+        'export const View = () => <div className="x"><span>{tag()}</span><span>{compactMoney("USD", 1000)}</span>'
+        '{CUSTOM_DASHBOARDS_JSON}</div>;\n'
+        "export default { dashboards: [] };\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "dashboards.tsx"
+    code = build.main([
+        "--entry", str(page), "--out", str(out), "--kit", str(kit), "--root", str(tmp_path),
+        "--minify", "--pretransform-jsx",
+    ])
+    assert code == 0
+    text = out.read_text(encoding="utf-8")
+    assert "React.createElement" in text and "<div" not in text
+    assert "CUSTOMKIT" in text and "@kit" not in text and "@bookbot-kit" not in text
+    assert build.START in text and build.END in text
+    assert build.main([
+        "--entry", str(page), "--out", str(out), "--kit", str(kit), "--root", str(tmp_path),
+        "--minify", "--pretransform-jsx", "--check",
+    ]) == 0
+    # Custom-page slot replacement and body_hash stay stable on minified output.
+    patched = custom.splice(text, '[{"id":"p","name":"P","panels":[]}]')
+    assert build.body_hash(patched) == build.body_hash(text)
+    assert custom.embedded(patched) == '[{"id":"p","name":"P","panels":[]}]'
 
 
 def test_a_local_esbuild_replaces_npx(tmp_path, monkeypatch):

@@ -8,6 +8,7 @@ import pytest
 
 CASES = {
     "an unknown key": "books:\n  biz:\n    main: m.beancount\n    ledger_dir: l\n    nope: 1\n",
+    "an unknown top-level key": "books: {}\nbogus: 1\n",
     "bad YAML": "books: [\n",
     "a wrong type": "books:\n  biz:\n    main: [1, 2]\n    ledger_dir: l\n",
     "not a mapping": "- a\n- b\n",

@@ -38,6 +38,11 @@ TODAY = dt.date.today()
 IMPORTS = f"books/personal/imports/bank-{TODAY.year}.beancount"
 
 
+def bank_imports(home) -> list[str]:
+    years = sorted({when.year for _, _, when, _, _ in home.bank.lines} | {TODAY.year})
+    return [f"books/personal/imports/bank-{year}.beancount" for year in years]
+
+
 class Home:
     """A household with its server, the bank and the keyring. It keeps each answer of the server."""
 
@@ -180,7 +185,7 @@ def test_the_whole_way_from_the_token_to_the_lines_with_one_request_for_each_loo
     assert got["state"] == "done" and got["sentences"] == ["The refresh is done: 3 new lines.", "3 lines wait for you."]
     assert home.bank.fetches == 1 and git(home.root, "rev-parse", "HEAD^") == head
     assert home.get("history")["changes"][0]["here"]  # The person confirmed it on the page.
-    text = (home.root / IMPORTS).read_text(encoding="utf-8")
+    text = "\n".join((home.root / p).read_text(encoding="utf-8") for p in bank_imports(home))
     assert "CORNER SHOP" in text and "GARDEN CENTER" in text
     # The starting balance and the lines make the balance of the bank.
     assert re.search(r"balance Assets:Bank:Checking +1500.00 USD", text) and "observed-balance" not in text
@@ -537,8 +542,9 @@ def test_a_server_that_is_killed_leaves_no_half_and_the_next_one_goes_on(home, w
     got = subprocess.run([sys.executable, "-c", STOPPED, str(home.root), str(answer), digest, when], check=False,
                          capture_output=True, timeout=120)
     assert got.returncode == 9, got.stderr.decode()
-    assert (home.root / IMPORTS).is_file() and git(home.root, "status", "--porcelain")
-    assert household_jobs.recover(home.web.app.house) == [IMPORTS]
+    expected = bank_imports(home)
+    assert all((home.root / p).is_file() for p in expected) and git(home.root, "status", "--porcelain")
+    assert sorted(household_jobs.recover(home.web.app.house)) == expected
     assert files(home.root, ".git", ".ingest") == before and git(home.root, "status", "--porcelain") == ""
     assert git(home.root, "rev-parse", "HEAD") == head and household_jobs.recover(home.web.app.house) == []
     assert home.check()["sentences"][0] == "The refresh is done: 3 new lines."
@@ -1165,3 +1171,29 @@ def test_each_problem_of_the_books_is_a_problem_with_what_to_do(home, monkeypatc
     monkeypatch.setattr(checks, "check_book", broken)
     first = home.get("doctor")["rows"][0]
     assert first["status"] == "fail" and "could not read the books" in first["text"] and "doctor" in first["fix"]
+
+
+def test_refresh_ignores_pre_pull_and_log_dir_settings(connected, monkeypatch):
+    from bookbot.pipeline import runner
+
+    sources_path = connected.root / "sources.yaml"
+    data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    pipe_cfg = data.setdefault("pipeline", {})
+    pipe_cfg.pop("log", None)
+    pipe_cfg.update({
+        "pre_pull": True,
+        "log_dir": "runs",
+        "log_copies": ["runs_copy"],
+        "derived_files": ["derived.txt"],
+        "commit_failed_log": True,
+        "preflight_grace_days": 3,
+    })
+    sources_path.write_text(yaml.safe_dump(data), encoding="utf-8", newline="\n")
+    git(connected.root, "commit", "-qam", "set pre_pull and log_dir")
+
+    monkeypatch.setattr(runner, "sync_main", lambda *a, **k: pytest.fail("sync_main must not run in household refresh"))
+    got = connected.check()
+    assert got["state"] == "done", got
+    assert "3 new lines" in got["sentences"][0]
+    assert not (connected.root / "runs").exists()
+    assert git(connected.root, "status", "--porcelain") == ""

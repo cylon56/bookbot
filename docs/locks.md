@@ -42,7 +42,8 @@ bookbot periods.lock --period 2026-01 --no-dry-run
 
 A month lock adds two entries: `custom "period-close" "2026-01"` (dated on the lock date) and
 `custom "month-lock" "2026-01" "<sha256>"` (dated on the last day of the month). The main file must load the plugin
-`bookbot.periods.month_lock`. `bookbot init` adds it.
+`bookbot.periods.month_lock`. `bookbot init` adds it. Set the plugin option `lock_opens=false` to exclude `Open` and
+`Close` directives from the month-lock digest (the default is `true`, keeping existing digests unchanged).
 
 ## When it refuses
 
@@ -50,7 +51,8 @@ A month lock adds two entries: `custom "period-close" "2026-01"` (dated on the l
 
 - the book has a load error,
 - the period has not ended (the lock date must be after its last day),
-- a line of the period waits for a decision (flag `!`),
+- a line of the period waits for a decision (flag `!`); when `year_lock` configures `scope=<regex>`, this refusal is
+  scoped to transactions with an account matching that regex,
 - the period is locked already (a relock needs `--relock`),
 - a relock has no `--reason`, or would change nothing.
 

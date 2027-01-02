@@ -42,7 +42,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from bookbot import __version__, platform
+from bookbot import __version__, net, platform
 from bookbot.generated import ignored_folder, replace_file
 
 REPO = "https://github.com/cylon56/bookbot"  # The one place that a version comes from.
@@ -92,15 +92,18 @@ def _question_env() -> dict[str, str]:
     """The environment of the question to GitHub: with no git settings of the person (they can hold a name, a token or
     another address), and no question at a terminal."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    bundle = net.validated_ca_bundle()
+    ca = {"GIT_SSL_CAINFO": str(bundle), "SSL_CERT_FILE": str(bundle)} if bundle is not None else {}
     return {**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-            "GIT_USER_AGENT": "bookbot", "LC_ALL": "C"}
+            "GIT_USER_AGENT": "bookbot", "LC_ALL": "C", **ca}
 
 
 def releases(run: Run = subprocess.run) -> dict[str, str]:
     """version -> the commit of its release tag. {}: bookbot cannot tell (no network, no Git)."""
+    env = _question_env()
     try:
         with tempfile.TemporaryDirectory(prefix="bookbot-update-") as folder:  # No settings of a repo count there.
-            out = run([platform.git_command(), "ls-remote", "--tags", REPO], cwd=folder, env=_question_env(),
+            out = run([platform.git_command(), "ls-remote", "--tags", REPO], cwd=folder, env=env,
                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
                       stdin=subprocess.DEVNULL, **platform.headless_kwargs())
     except (OSError, subprocess.SubprocessError):
@@ -119,7 +122,10 @@ def look(state: Path, run: Run = subprocess.run, today: dt.date | None = None) -
     """Ask for the newest release and keep the answer for the page Settings. Only when the person asked, or once a day
     after they turned that on: the caller sees to it. False when there is no answer."""
     day = (today or dt.date.today()).isoformat()
-    found = releases(run)
+    try:
+        found = releases(run)
+    except net.TLSError:
+        return False
     latest = max(found, key=key_of, default="") or _news(state).get("latest", "")
     with contextlib.suppress(OSError):
         replace_file(ignored_folder(state) / NEWS, json.dumps({**NEWS_HEAD, "day": day, "latest": latest,
@@ -233,8 +239,10 @@ def install_command(uv: str, sha: str) -> list[str]:
 def install_env(folder: Path, home: Path | None = None) -> dict[str, str]:
     """All of a version goes into its own folder, and its Python too stays out of AppData. Copies, no links into a
     cache."""
+    bundle = net.validated_ca_bundle()
+    ca = {"GIT_SSL_CAINFO": str(bundle), "SSL_CERT_FILE": str(bundle)} if bundle is not None else {}
     return own_env(UV_TOOL_DIR=str(folder / "tools"), UV_TOOL_BIN_DIR=str(folder / "bin"),
-                   UV_PYTHON_INSTALL_DIR=str(home_folder(home) / "python"), UV_LINK_MODE="copy")
+                   UV_PYTHON_INSTALL_DIR=str(home_folder(home) / "python"), UV_LINK_MODE="copy", **ca)
 
 
 def _say(text: str) -> None:
@@ -436,10 +444,18 @@ def _helper(argv: list[str]) -> int:
 # The command
 
 
+def _refuse_if_hosted() -> None:
+    from bookbot.config import is_hosted
+
+    if is_hosted():
+        raise UpdateError("self-update is disabled when BOOKBOT_HOSTED=1")
+
+
 def update(root: Path, book: str, port: int, version: str, sha: str, *, home: Path | None = None,
            run: Run = subprocess.run, command: Callable[[str, str], list[str]] | None = None,
            say: Callable[[str], None] = _say) -> str:
     """Do it: install, check, switch, restart. The text for the person. UpdateError when the old version stays."""
+    _refuse_if_hosted()
     before, (old_version, old_python) = current(home), in_use(home)
     say(f"Installing version {version} beside the one that you have. This can take some minutes.")
     folder = install(version, sha, home, run, command)
@@ -467,6 +483,7 @@ def update(root: Path, book: str, port: int, version: str, sha: str, *, home: Pa
 def start(root: Path, book: str, version: str, popen: Callable[..., Any] = subprocess.Popen) -> None:
     """Start `bookbot update` in the background, for the page. The household server calls it only while its gate is open
     (household_actions.UPDATE_GATE_OPEN)."""
+    _refuse_if_hosted()
     popen([sys.executable, "-P", "-m", "bookbot", "update", "--version", checked(version), "--root", str(root),
            "--book", book, "--no-dry-run"], cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
           stderr=subprocess.DEVNULL, **platform.detached_kwargs())
@@ -497,6 +514,7 @@ def main(argv: list[str] | None = None, *, run: Run = subprocess.run, home: Path
         return code
 
     try:
+        _refuse_if_hosted()
         wanted = checked(args.version) if args.version else ""
         if not PORTS[0] <= args.port <= PORTS[1]:
             raise UpdateError(f"--port is a number from {PORTS[0]} to {PORTS[1]}")
@@ -522,7 +540,7 @@ def main(argv: list[str] | None = None, *, run: Run = subprocess.run, home: Path
         say = (lambda text: None) if args.json else _say
         said = update(root, book, args.port, version, found[version], home=home, run=run, command=command, say=say)
         return end(said, 0, updated=True)
-    except (UpdateError, LaunchError, ConfigError, FileNotFoundError) as e:
+    except (UpdateError, LaunchError, ConfigError, FileNotFoundError, net.TLSError) as e:
         return end(f"{e}.", 2)
     except OSError as e:
         return end(f"this computer refused a step ({e.strerror or type(e).__name__}). You still use version "

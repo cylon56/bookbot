@@ -19,28 +19,33 @@ an alert names the copy: a restore never throws away the work of a person.
 
 import contextlib
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from bookbot import ops
 from bookbot.bean import quote
-from bookbot.config import names_of
+from bookbot.config import ConfigError, names_of
 from bookbot.generated import ignored_folder, replace_bytes, write_generated
+from bookbot.pipeline import alerts as pipeline_alerts
 from bookbot.pipeline import gitfiles, proc, status
 from bookbot.pipeline.due import plan
-from bookbot.pipeline.sources import Pipeline, Step
+from bookbot.pipeline.sources import SOURCES_NAME, Pipeline, PipelineSettings, Step, load_pipeline
 from bookbot.security import redact
 from bookbot.write.lock import LedgerBusy, held_names, ledger_lock
 
 RUN_START = re.compile(r'^\d{4}-\d{2}-\d{2} custom "ingest-run" ', re.M)
 LOG_HEADER = "; Ingestion runs (bookbot.pipeline.runner). Generated: do not edit.\n"
 KEPT = "kept"  # The folder in the state folder for the newer bytes of a file that a restore wrote over.
+PREFLIGHT_STATE = "preflight.json"
+SAFE_TRIGGER = re.compile(r"[^A-Za-z0-9_-]+")
+RUN_FILE = re.compile(r"^\d{8}-\d{6}-.+\.beancount$")
 COMMIT_TIMEOUT = 600  # Seconds for git commit (its hooks and the signing run in it), as in bookbot.edit.core.
 Sh = Callable[..., tuple[int, str]]
 
@@ -184,6 +189,9 @@ def log_entries(run: dict, steps: list[dict]) -> str:
              f'  started: {_q(run["started"])}', f'  trigger: {_q(run["trigger"])}', f'  status: {_q(run["status"])}',
              f'  seconds: {_q(run.get("seconds", ""))}', f'  committed: {_q(run.get("commit", ""))}',
              f'  summary: {_q(run.get("summary", ""))}']
+    for opt_key in ("partial", "alerts", "not_due"):
+        if opt_key in run and run[opt_key] != "":
+            lines.append(f'  {opt_key}: {_q(run[opt_key])}')
     for s in steps:
         lines += [f'{day} custom "ingest-step" {_q(run["id"] + " " + s["id"])}', '  kind: "ingest-step"',
                   f'  run: {_q(run["id"])}', f'  step: {_q(s["id"])}', f'  name: {_q(s["name"])}',
@@ -197,6 +205,235 @@ def log_entries(run: dict, steps: list[dict]) -> str:
 def write_log(path: Path, run: dict, steps: list[dict], keep: int) -> None:
     text = path.read_text(encoding="utf-8") if path.exists() else LOG_HEADER
     write_generated(path, trim_log(text.rstrip("\n") + "\n" + log_entries(run, steps), keep))
+
+
+def _safe_trigger(trigger: str) -> str:
+    cleaned = SAFE_TRIGGER.sub("-", str(trigger or "").strip()).strip("-_")
+    return cleaned or "run"
+
+
+def _prune_run_dir(folder: Path, keep: int) -> None:
+    if keep <= 0:
+        return
+    files = sorted((p for p in folder.glob("*.beancount") if p.is_file() and RUN_FILE.match(p.name)),
+                   key=lambda p: p.name)
+    for old in files[:-keep]:
+        old.unlink(missing_ok=True)
+
+
+def _touch_mtime(path: Path) -> None:
+    try:
+        st = path.stat()
+        now_ns = max(time.time_ns(), st.st_mtime_ns + 1_000_000)
+        os.utime(path, ns=(now_ns, now_ns))
+    except OSError:
+        pass
+
+
+def _rel_include_glob(main_log: Path, log_dir: Path) -> str:
+    rel = Path(os.path.relpath(log_dir.resolve(), main_log.resolve().parent)).as_posix()
+    return f"{rel.rstrip('/')}/*.beancount" if rel not in ("", ".") else "*.beancount"
+
+
+def _is_run_file_in(folder: str, path: str) -> bool:
+    prefix = folder.rstrip("/") + "/"
+    if not path.startswith(prefix):
+        return False
+    rest = path[len(prefix):]
+    return "/" not in rest and bool(RUN_FILE.match(rest))
+
+
+def _is_log_path(cfg: PipelineSettings, path: str) -> bool:
+    if cfg.log and path == cfg.log:
+        return True
+    if cfg.log_dir and _is_run_file_in(cfg.log_dir, path):
+        return True
+    for copy_spec in cfg.log_copies:
+        if copy_spec.endswith(".beancount"):
+            if path == copy_spec:
+                return True
+        elif cfg.log_dir and _is_run_file_in(copy_spec, path):
+            return True
+    return False
+
+
+def write_pipeline_log(root: Path, cfg: PipelineSettings, run: dict, steps: list[dict], *,
+                       filename: str = "") -> list[str]:
+    """Write a run record according to ``cfg.log``, ``cfg.log_dir``, and ``cfg.log_copies``.
+
+    When ``cfg.log_dir`` is set: writes ``YYYYMMDD-HHMMSS-<trigger>.beancount`` (or ``filename``), prunes the folder
+    to ``cfg.keep_runs``, mirrors to ``cfg.log_copies``, and touches ``cfg.log`` mtime (creating it with an
+    ``include`` directive if missing) so Fava reloads ``include "runs/*.beancount"``.
+    When ``cfg.log_dir`` is empty: appends/trims ``cfg.log`` (exact v0.7.0 behavior) and any `.beancount` copies.
+    """
+    root = Path(root)
+    written: list[str] = []
+    if cfg.log_dir:
+        name = filename or f"{run['id']}-{_safe_trigger(run['trigger'])}.beancount"
+        content = LOG_HEADER + log_entries(run, steps)
+        log_dir = root / cfg.log_dir
+        log_dir.mkdir(parents=True, exist_ok=True)
+        target = log_dir / name
+        write_generated(target, content)
+        _prune_run_dir(log_dir, cfg.keep_runs)
+        written.append(target.relative_to(root).as_posix())
+        for copy_spec in cfg.log_copies:
+            dest = root / copy_spec
+            if copy_spec.endswith(".beancount"):
+                write_log(dest, run, steps, cfg.keep_runs)
+                written.append(dest.relative_to(root).as_posix())
+            else:
+                dest.mkdir(parents=True, exist_ok=True)
+                copy_file = dest / name
+                write_generated(copy_file, content)
+                _prune_run_dir(dest, cfg.keep_runs)
+                written.append(copy_file.relative_to(root).as_posix())
+        if cfg.log:
+            main_log = root / cfg.log
+            if main_log.exists():
+                _touch_mtime(main_log)
+            else:
+                rel_glob = _rel_include_glob(main_log, log_dir)
+                write_generated(main_log, LOG_HEADER + f'include "{rel_glob}"\n')
+            written.append(main_log.relative_to(root).as_posix())
+        return written
+    if cfg.log:
+        main_log = root / cfg.log
+        write_log(main_log, run, steps, cfg.keep_runs)
+        written.append(main_log.relative_to(root).as_posix())
+    for copy_spec in cfg.log_copies:
+        if copy_spec.endswith(".beancount"):
+            dest = root / copy_spec
+            write_log(dest, run, steps, cfg.keep_runs)
+            written.append(dest.relative_to(root).as_posix())
+    return written
+
+
+def _matches_derived(path: str, derived_files: Iterable[str]) -> bool:
+    norm = PurePosixPath(path.replace("\\", "/")).as_posix()
+    patterns = (PurePosixPath(p.replace("\\", "/")).as_posix() for p in derived_files)
+    return any(norm == p or fnmatch.fnmatchcase(norm, p) for p in patterns)
+
+
+def _rebase_in_progress(root: Path, sh: Sh) -> bool:
+    for marker in ("rebase-merge", "rebase-apply"):
+        code, out = sh(["git", "rev-parse", "--git-path", marker], root, 30)
+        if code == 0 and out.strip():
+            p = Path(out.strip())
+            if not p.is_absolute():
+                p = root / p
+            if p.exists():
+                return True
+    return False
+
+
+def _unmerged(root: Path, sh: Sh) -> list[str]:
+    with gitfiles.english():
+        _, out = sh(["git", "diff", "--name-only", "--diff-filter=U"], root, 30)
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _autostash_conflict_msg(paths: list[str]) -> str:
+    return f"autostash conflicted in {', '.join(paths)}; your work is safe in git stash"
+
+
+def sync_main(root: Path | str, derived_files: Iterable[str] = (), *, sh: Sh = proc.sh,
+              timeout: float = 120) -> tuple[bool, str]:
+    """Pull with rebase and autostash, auto-resolving conflicts only in ``derived_files``."""
+    root = Path(root)
+    derived = list(derived_files)
+    if _rebase_in_progress(root, sh):
+        return False, "a rebase is already in progress"
+    with gitfiles.english():
+        code, out = sh(["git", "-c", "merge.renames=false", "pull", "--rebase", "--autostash",
+                        "-X", "find-renames=100%"], root, timeout)
+    if code == 0:
+        unmerged = _unmerged(root, sh)
+        if unmerged:
+            return False, _autostash_conflict_msg(unmerged)
+        return True, ""
+    if not _rebase_in_progress(root, sh):
+        unmerged = _unmerged(root, sh) if "autostash" in out.lower() else []
+        if unmerged:
+            return False, _autostash_conflict_msg(unmerged)
+        return False, summary_line(out) or "git pull failed"
+    last_err = ""
+    for _ in range(50):
+        conflicts = _unmerged(root, sh)
+        if not conflicts or not all(_matches_derived(c, derived) for c in conflicts):
+            with gitfiles.english():
+                sh(["git", "rebase", "--abort"], root, 30)
+            bad = ", ".join(c for c in conflicts if not _matches_derived(c, derived))
+            msg = f"rebase conflict in non-derived file(s): {bad}" if bad else (last_err or "unknown rebase conflict")
+            return False, msg
+        for path in conflicts:
+            spec = f":(literal){path}"
+            with gitfiles.english():
+                co_code, _ = sh(["git", "checkout", "--ours", "--", spec], root, 30)
+                if co_code == 0:
+                    sh(["git", "add", "--", spec], root, 30)
+                else:
+                    sh(["git", "rm", "-f", "--", spec], root, 30)
+        with gitfiles.english():
+            empty_code, _ = sh(["git", "diff", "--cached", "--quiet"], root, 30)
+            step_cmd = ["git", "-c", "core.editor=true", "rebase", "--skip" if empty_code == 0 else "--continue"]
+            code, out = sh(step_cmd, root, timeout, env={**os.environ, "GIT_EDITOR": "true", "LC_ALL": "C"})
+        if code == 0:
+            unmerged = _unmerged(root, sh)
+            if unmerged:
+                return False, _autostash_conflict_msg(unmerged)
+            return True, ""
+        last_err = summary_line(out) or "git rebase failed"
+        if not _rebase_in_progress(root, sh):
+            unmerged = _unmerged(root, sh)
+            if unmerged:
+                return False, _autostash_conflict_msg(unmerged)
+            return False, last_err
+    with gitfiles.english():
+        sh(["git", "rebase", "--abort"], root, 30)
+    return False, "rebase exceeded maximum conflict steps"
+
+
+def _read_preflight_state(folder: Path) -> dict[str, str]:
+    path = folder / PREFLIGHT_STATE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _write_preflight_state(folder: Path, state: dict[str, str]) -> None:
+    path = folder / PREFLIGHT_STATE
+    if state:
+        write_generated(path, json.dumps(state, indent=1, sort_keys=True) + "\n")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _preflight_first_failed(p: Pipeline, root: Path, check_id: str, today: dt.date,
+                            saved: dict[str, str]) -> dt.date:
+    raw = saved.get(check_id)
+    if raw:
+        try:
+            return dt.date.fromisoformat(raw)
+        except ValueError:
+            pass
+    entries = status.pipeline_log_entries(p, root)
+    runs = pipeline_alerts.sorted_runs(entries)
+    grace_prefix = f"PREFLIGHT GRACE: preflight {check_id} failed"
+    fatal_status = f"not run: preflight {check_id} failed"
+    earliest: dt.date | None = None
+    for entry in reversed(runs):
+        if entry.meta.get("partial") == "record":
+            continue
+        st = str(entry.meta.get("status", ""))
+        summary = str(entry.meta.get("summary", ""))
+        if st == fatal_status or grace_prefix in summary:
+            earliest = entry.date
+        else:
+            break
+    return earliest or today
 
 
 def _new_folder(parent: Path, name: str) -> Path:
@@ -250,18 +487,39 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
     started = o.now or dt.datetime.now().astimezone()
     today = o.today or started.date()
     rid = started.strftime("%Y%m%d-%H%M%S")
-    log = root / cfg.log if cfg.log else None
+    has_log = bool(cfg.log or cfg.log_dir)
+    run_file_name = f"{rid}-{_safe_trigger(o.trigger)}.beancount" if cfg.log_dir else ""
+    folder = status.state_dir(p, root)
 
-    def keep(path):
-        return bool(cfg.log) and path == cfg.log
+    def keep(path: str) -> bool:
+        return _is_log_path(cfg, path)
 
-    rows = plan(p, status.last_good_runs(log) if log else {}, today, only=o.only, everything=o.everything,
-                trigger=o.trigger)
-    todo = [(p.step(r.step), r) for r in rows if r.due]
-    state = _State(status.state_dir(p, root), {
+    def snapshot_logs() -> dict[str, bytes | None]:
+        tracked_paths: set[str] = set()
+        if cfg.log:
+            tracked_paths.add(cfg.log)
+        if cfg.log_dir:
+            tracked_paths.add(f"{cfg.log_dir.rstrip('/')}/{run_file_name}")
+        for copy_spec in cfg.log_copies:
+            if copy_spec.endswith(".beancount"):
+                tracked_paths.add(copy_spec)
+            elif cfg.log_dir:
+                tracked_paths.add(f"{copy_spec.rstrip('/')}/{run_file_name}")
+        return {rel: ((root / rel).read_bytes() if (root / rel).exists() else None) for rel in sorted(tracked_paths)}
+
+    def restore_logs(before_logs: dict[str, bytes | None]) -> None:
+        for rel, data in before_logs.items():
+            target = root / rel
+            if data is None:
+                target.unlink(missing_ok=True)
+            else:
+                replace_bytes(target, data)
+
+    report = Report(ok=True, run=rid, status="ok")
+    why = gitfiles.problem(root)
+    state = _State(folder, {
         "run": rid, "trigger": o.trigger, "started": started.isoformat(timespec="seconds"), "running": True,
-        "pid": os.getpid(), "phase": "preflight", "checks": [], "alerts": [],
-        "steps": [{"id": s.id, "name": s.name, "status": "waiting"} for s, _ in todo]})
+        "pid": os.getpid(), "phase": "preflight", "checks": [], "alerts": [], "steps": []})
     state.write()
 
     def finish(report: Report, run_rec: dict, problem: str = "") -> Report:
@@ -273,6 +531,43 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         say(f"Run {rid}: {report.status}. {('Commit ' + report.commit) if report.commit else 'Not committed.'}")
         say(report.result_line)
         return report
+
+    if why and why != gitfiles.NOT_A_REPO:  # With no git, a failed run could not put its files back either.
+        report.ok, report.status = False, "not run: Git is not installed or not found"
+        report.not_saved = f"{why}. Nothing ran"
+        return finish(report, {}, report.status)
+    if o.commit and why:  # Nothing could be committed, and nothing could be put back.
+        report.ok, report.status = False, "not run: not a git repo"
+        report.not_saved = f"{why}, so there is no place to save a change. Nothing ran"
+        return finish(report, {}, report.status)
+    # 1b. Pre-pull.
+    if cfg.pre_pull:
+        pulled, pull_err = sync_main(root, derived_files=cfg.derived_files, sh=sh)
+        if not pulled:
+            report.ok, report.status = False, "not run: pre-pull failed"
+            report.not_saved = pull_err
+            report.alerts.append(f"PRE-PULL FAILED: {pull_err}")
+            return finish(report, {}, report.status)
+        sources_path = root / SOURCES_NAME
+        if sources_path.is_file():
+            try:
+                p = load_pipeline(sources_path)
+            except (ConfigError, OSError) as exc:
+                err = summary_line(str(exc)) or str(exc)
+                report.ok, report.status = False, "not run: sources.yaml invalid after pre-pull"
+                report.not_saved = err
+                report.alerts.append(f"PRE-PULL FAILED: {err}")
+                return finish(report, {}, report.status)
+            cfg = p.pipeline
+            has_log = bool(cfg.log or cfg.log_dir)
+            run_file_name = f"{rid}-{_safe_trigger(o.trigger)}.beancount" if cfg.log_dir else ""
+            folder = status.state_dir(p, root)
+            state.path = folder / "status.json"
+
+    rows = plan(p, status.pipeline_last_good_runs(p, root) if has_log else {}, today, only=o.only,
+                everything=o.everything, trigger=o.trigger)
+    todo = [(p.step(r.step), r) for r in rows if r.due]
+    state.write(steps=[{"id": s.id, "name": s.name, "status": "waiting"} for s, _ in todo])
 
     def put_back(report: Report, index_before: dict | None = None) -> None:
         """Undo the files of the run (not its log), and give each file with older changes its bytes back. Then say what
@@ -316,11 +611,47 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         rec = {"id": rid, "started": state.data["started"], "trigger": o.trigger, "status": report.status,
                "seconds": round((dt.datetime.now().astimezone() - started).total_seconds()), "summary": summary,
                "commit": commit_note}
-        if log:
+        if has_log:
             # Lines that went back are not imported: no step of such a run is a good run (status.last_good_runs), so
             # the next run finds it due and asks for the same days.
             lost = {"status": "failed", "message": f"not saved: {report.not_saved}"} if report.not_saved else {}
-            write_log(log, rec, [{**s, **lost} if s["status"] == "ok" else s for s in report.steps], cfg.keep_runs)
+            write_pipeline_log(root, cfg, rec, [{**s, **lost} if s["status"] == "ok" else s for s in report.steps],
+                               filename=run_file_name)
+        return rec
+
+    def _commit_log_only(report: Report, problem: str) -> dict:
+        logs_before = snapshot_logs()
+        rec = record(report, "this commit")
+        log_files = sorted({path for path in gitfiles.changed(root) if keep(path)})
+        staged = gitfiles.stageable(log_files, root)
+        if not staged:
+            return rec
+        staged_before = gitfiles.index_entries(root, staged)
+        head = gitfiles.head(root)
+        with gitfiles.english():
+            code, _ = sh(["git", "add", "--", *gitfiles.literal(staged)], root)
+        if code != 0:
+            restore_logs(logs_before)
+            gitfiles.restore_index(root, staged_before)
+            return record(report, "")
+        if cfg.pre_commit:
+            code, _ = sh(cfg.pre_commit, root, 600)
+            if code != 0:
+                restore_logs(logs_before)
+                gitfiles.restore_index(root, staged_before)
+                return record(report, "")
+        message = redact(f"Log failed refresh {rid} ({problem})\n\nTrigger: {o.trigger}. {rec['summary'][:500]}\n")
+        with gitfiles.english():
+            code, _ = sh(["git", "commit", "-q", "-m", message, "--", *gitfiles.literal(staged)], root, COMMIT_TIMEOUT)
+        if code != 0 and gitfiles.head(root) == head:
+            restore_logs(logs_before)
+            gitfiles.restore_index(root, staged_before)
+            return record(report, "")
+        _, report.commit = sh(["git", "rev-parse", "--short", "HEAD"], root)
+        if cfg.push:
+            code, _ = sh(["git", "push", "-q"], root, 120)
+            if code != 0:
+                report.commit += " (not pushed)"
         return rec
 
     def not_saved(report: Report, problem: str, why: str) -> Report:
@@ -329,10 +660,7 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         must not say that a commit was made (else the next run does not ask for the same lines). git checkout restores
         from the index, so the files are unstaged before they are put back."""
         report.ok, report.status, report.not_saved = False, "failed", why
-        if log and log_before is None:
-            log.unlink(missing_ok=True)
-        elif log and log_before is not None:
-            replace_bytes(log, log_before)
+        restore_logs(logs_before)
         if not gitfiles.restore_index(root, staged_before):
             report.alerts.append("some files are still marked for the next commit: another git program is busy")
         put_back(report, index_before)
@@ -340,31 +668,43 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
         say(f"        {problem}: nothing was saved. {why}")
         return finish(report, record(report), problem)
 
-    report = Report(ok=True, run=rid, status="ok")
-    why = gitfiles.problem(root)
-    if why and why != gitfiles.NOT_A_REPO:  # With no git, a failed run could not put its files back either.
-        report.ok, report.status = False, "not run: Git is not installed or not found"
-        report.not_saved = f"{why}. Nothing ran"
-        return finish(report, {}, report.status)
-    if o.commit and why:  # Nothing could be committed, and nothing could be put back.
-        report.ok, report.status = False, "not run: not a git repo"
-        report.not_saved = f"{why}, so there is no place to save a change. Nothing ran"
-        return finish(report, {}, report.status)
     # 2. Preflight.
+    preflight_state = _read_preflight_state(folder)
+    preflight_changed = False
     for check in cfg.preflight if o.checks else []:
         code, out = sh(check.run, root, check.timeout, group=True)
-        report.checks.append({"name": f"preflight {check.id}", "ok": code == 0, "message": summary_line(out)})
+        msg = summary_line(out)
+        report.checks.append({"name": f"preflight {check.id}", "ok": code == 0, "message": msg})
         state.write(checks=report.checks)
-        say(f"{'ok' if code == 0 else 'FAILED':<7} preflight {check.id}  {summary_line(out)}")
-        if code != 0:
-            report.ok, report.status = False, f"not run: preflight {check.id} failed"
-            rec = record(report)
-            return finish(report, rec, report.status)
+        say(f"{'ok' if code == 0 else 'FAILED':<7} preflight {check.id}  {msg}")
+        if code == 0:
+            if check.id in preflight_state:
+                preflight_state.pop(check.id, None)
+                preflight_changed = True
+            continue
+        if cfg.preflight_grace_days > 0:
+            first_failed = _preflight_first_failed(p, root, check.id, today, preflight_state)
+            if check.id not in preflight_state:
+                preflight_state[check.id] = first_failed.isoformat()
+                preflight_changed = True
+            age = (today - first_failed).days
+            if age < cfg.preflight_grace_days:
+                report.alerts.append(
+                    f"PREFLIGHT GRACE: preflight {check.id} failed (day {age + 1} of {cfg.preflight_grace_days}): {msg}"
+                )
+                continue
+        if preflight_changed:
+            _write_preflight_state(folder, preflight_state)
+        report.ok, report.status = False, f"not run: preflight {check.id} failed"
+        rec = _commit_log_only(report, report.status) if (o.commit and cfg.commit_failed_log and has_log) else record(report)
+        return finish(report, rec, report.status)
+    if preflight_changed:
+        _write_preflight_state(folder, preflight_state)
     # 3. The steps. before: the files with changes that are not of this run. Git has no copy of them, so keep one.
     before = gitfiles.changed(root)
     modes_before = gitfiles.modes(root)
-    saved = stack.enter_context(gitfiles.Saved(root, before - {cfg.log}, p.allowed, _new_folder(
-        ignored_folder(status.state_dir(p, root)) / KEPT, rid)))
+    saved = stack.enter_context(gitfiles.Saved(root, {path for path in before if not keep(path)}, p.allowed, _new_folder(
+        ignored_folder(folder) / KEPT, rid)))
     for i, (step, due) in enumerate(todo):
         state.data["steps"][i]["status"] = "running"
         state.write(phase=f"step {step.id}")
@@ -413,7 +753,7 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
     if problem:
         put_back(report)
         report.ok, report.status = False, "checks failed"
-        rec = record(report)
+        rec = _commit_log_only(report, problem) if (o.commit and cfg.commit_failed_log and has_log) else record(report)
         return finish(report, rec, problem)
     failed = [s["id"] for s in report.steps if s["status"] == "failed"]
     report.status = "ok, some steps failed" if failed else "ok"
@@ -424,7 +764,7 @@ def _run_steps(root: Path, p: Pipeline, o: Options, sh: Sh, say, sleep, stack: c
     now = gitfiles.changed(root)
     refused = sorted(path for path in now - before if not p.allowed(path) and not keep(path))
     report.alerts += [f"not committed: {path}" for path in refused]
-    log_before = log.read_bytes() if log and log.exists() else None
+    logs_before = snapshot_logs()
     rec = record(report, "this commit")
     files = sorted({path for path in gitfiles.changed(root) if p.allowed(path) or keep(path)})
     staged = gitfiles.stageable(files, root)

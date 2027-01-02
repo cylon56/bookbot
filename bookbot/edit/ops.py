@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import decimal
 import json
 import re
 from collections import defaultdict
@@ -255,7 +256,7 @@ def _alike(ledger: Ledger, day: dt.date, legs: list[Leg], own=None) -> list[str]
         if both:
             amount, currency = both[0]  # What is the same in the two: the total, not one part of a split.
             return [f"this looks like an entry that the books have already: {e.date} "
-                    f"{e.payee or e.narration or '(no payee)'}, {core.amount_text(abs(amount))} {currency} (the same "
+                    f"{e.payee or e.narration or '(no payee)'}, {core.amount_text(amount.copy_abs())} {currency} (the same "
                     f"amount, at most {LIKE_DAYS} days apart)"]
     return []
 
@@ -326,9 +327,10 @@ def _wrong_way(ledger: Ledger, day: dt.date, payee: str, narration: str, legs: l
         wrong = sorted({a for a, n, c in legs if c == currency and a.startswith(root) and n and (n < 0) == (total < 0)})
         if not wrong:
             continue
-        if total < 0 and _refund(ledger, day, payee or narration, f"{payee} {narration}", -total, currency, own):
+        if total < 0 and _refund(ledger, day, payee or narration, f"{payee} {narration}", total.copy_negate(),
+                                 currency, own):
             continue
-        out.append(f"{core.amount_text(abs(total))} {currency} {way}, and it goes to the {kind} account "
+        out.append(f"{core.amount_text(total.copy_abs())} {currency} {way}, and it goes to the {kind} account "
                    f"{', '.join(wrong)}" + (" (right for a refund only)" if total < 0 else ""))
     return out
 
@@ -830,25 +832,27 @@ def _split(ledger: Ledger, legs: list[SplitLeg], e, old, body, new_body, lines, 
     if main.units is None or not isinstance(main.units.number, Decimal):
         raise OpError(f"the bank or card posting of the entry of {e.date} has no amount")
     currency = str(main.units.currency)
-    total = Decimal(0)
-    parsed = []
-    for n, leg in enumerate(legs, 1):
-        account = _open(ledger, leg.account, e.date)
-        if account == main.account:
-            raise OpError(f"leg {n}: {account} is the bank or card side of the entry")
-        amount = core.number_of(leg.amount, f"amount of leg {n}")
-        if amount == 0:
-            raise OpError(f"leg {n}: the amount is 0")
-        cur = leg.currency.strip() or currency
-        if cur != currency:
-            raise OpError(f"leg {n}: the currency is {cur}, and the bank or card side is in {currency}. A split stays "
-                          "in one currency")
-        total += amount
-        parsed.append((account, amount, cur))
-    if total != -main.units.number:
-        raise OpError(f"the splits add up to {core.amount_text(total)} {currency}; they must add up to "
-                      f"{core.amount_text(-main.units.number)} {currency} (the bank or card side, with the other "
-                      "sign). Nothing was written")
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, DECIMAL_PREC)
+        total = Decimal(0)
+        parsed = []
+        for n, leg in enumerate(legs, 1):
+            account = _open(ledger, leg.account, e.date)
+            if account == main.account:
+                raise OpError(f"leg {n}: {account} is the bank or card side of the entry")
+            amount = core.number_of(leg.amount, f"amount of leg {n}")
+            if amount == 0:
+                raise OpError(f"leg {n}: the amount is 0")
+            cur = leg.currency.strip() or currency
+            if cur != currency:
+                raise OpError(f"leg {n}: the currency is {cur}, and the bank or card side is in {currency}. A split stays "
+                              "in one currency")
+            total += amount
+            parsed.append((account, amount, cur))
+        if total != main.units.number.copy_negate():
+            raise OpError(f"the splits add up to {core.amount_text(total)} {currency}; they must add up to "
+                          f"{core.amount_text(main.units.number.copy_negate())} {currency} (the bank or card side, "
+                          "with the other sign). Nothing was written")
     indent = body[lines[others[0]]][:len(body[lines[others[0]]]) - len(body[lines[others[0]]].lstrip(" \t"))]
     eol = "\r\n" if body[0].endswith("\r\n") else "\n"
     end = core.amount_end(body[lines[others[0]]]) or core.amount_end(body[lines[primary]])
@@ -966,23 +970,25 @@ def _postings(ledger: Ledger, specs: list[PostingSpec], day: dt.date) -> list[tu
         rows.append((account, amount, currency))
     if len(missing) > 1:
         raise OpError("at most one posting may leave out its amount (it gets the balance)")
-    sums: dict[str, Decimal] = defaultdict(Decimal)
-    for _account, value, currency in rows:
-        if value is not None:
-            sums[currency] += value
-    if missing:
-        row = rows[missing[0]]
-        if set(sums) != {row[2]}:
-            raise OpError("the posting with no amount gets the balance, so the other postings must be in its currency")
-        if sums[row[2]] == 0:
-            raise OpError("the other postings balance already: the posting with no amount would be 0")
-        rows[missing[0]] = (row[0], -sums[row[2]], row[2])
-    else:
-        off = {c: s for c, s in sums.items() if s != 0}
-        if off:
-            raise OpError("the postings do not balance: " + ", ".join(f"{core.amount_text(s)} {c}" for c, s in
-                                                                      sorted(off.items()))
-                          + " left over. Nothing was written")
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, DECIMAL_PREC)
+        sums: dict[str, Decimal] = defaultdict(Decimal)
+        for _account, value, currency in rows:
+            if value is not None:
+                sums[currency] += value
+        if missing:
+            row = rows[missing[0]]
+            if set(sums) != {row[2]}:
+                raise OpError("the posting with no amount gets the balance, so the other postings must be in its currency")
+            if sums[row[2]] == 0:
+                raise OpError("the other postings balance already: the posting with no amount would be 0")
+            rows[missing[0]] = (row[0], sums[row[2]].copy_negate(), row[2])
+        else:
+            off = {c: s for c, s in sums.items() if s != 0}
+            if off:
+                raise OpError("the postings do not balance: " + ", ".join(f"{core.amount_text(s)} {c}" for c, s in
+                                                                          sorted(off.items()))
+                              + " left over. Nothing was written")
     return [(a, cast(Decimal, n), c) for a, n, c in rows]  # Every amount is set: the one missing got the balance.
 
 
@@ -1575,8 +1581,8 @@ class _Words:
     def money(amount: Decimal, currency: str) -> str:
         from bookbot.dashboards import custom
 
-        amount = abs(amount)
-        exact = amount == amount.quantize(Decimal("0.01"))
+        amount = amount.copy_abs()
+        exact = _digits(amount) <= 2
         return custom.money(amount, currency) if exact else f"{amount:f} {currency}"
 
     @staticmethod
@@ -2041,7 +2047,7 @@ class _Draft:
             if found:  # The same request again, in each part of it. With no date: also after midnight.
                 # As the plan leaves it: a row that asks for something else than an edit of the same plan is refused.
                 e, legs = self.after.get(id(found[0]), found[0]), [(a, n, money) for a, n in parts.items()]
-                legs.append((row.cash_account.strip(), -amount, money))
+                legs.append((row.cash_account.strip(), amount.copy_negate(), money))
                 if len(found) > 1:
                     raise OpError(f"{len(found)} entries of the book have the key {key!r}. Give this one a key of its "
                                   "own")
@@ -2058,7 +2064,7 @@ class _Draft:
                               "in, or that went to a bank account, use tx.add")
             _category(self.ledger, account, day)
         wallet, money, opened = self.wallet(row.cash_account, day, money)
-        legs = [*((a, n, money) for a, n in parts.items()), (wallet, -amount, money)]
+        legs = [*((a, n, money) for a, n in parts.items()), (wallet, amount.copy_negate(), money)]
         self.add(day, payee, note, legs, {CASH_KEY: key} if key else {})
         self.new_keys |= {key} if key else set()
         where = "for " + (self.words.account(next(iter(parts))) if len(parts) == 1 else
@@ -2161,9 +2167,22 @@ def _positive(text: str, what: str) -> Decimal:
     return number
 
 
+DECIMAL_PREC = 64
+
+
 def _digits(number: Decimal) -> int:
     """The digits after the point, with no zeros at the end."""
-    return max(0, -cast(int, number.normalize().as_tuple().exponent))
+    t = number.as_tuple()
+    exp = cast(int, t.exponent)
+    if exp >= 0:
+        return 0
+    digits = t.digits
+    i = len(digits) - 1
+    while i >= 0 and digits[i] == 0:
+        i -= 1
+    if i < 0:
+        return 0
+    return max(0, -exp - (len(digits) - 1 - i))
 
 
 def _cents(number: Decimal, currency: str, what: str) -> None:
@@ -2177,19 +2196,21 @@ def _merged(parts: Sequence[PlanPart], total: Decimal, currency: str) -> dict[st
     together, and the sum the total to the cent. In each currency: a total with a third digit is not split."""
     if _digits(total) > 2:
         raise OpError(f"the total, {core.amount_text(total)} {currency}, is not in whole cents, so it cannot be split")
-    out: dict[str, Decimal] = {}
-    for n, part in enumerate(parts, 1):
-        account = part.category.strip()
-        amount = _positive(part.amount, f"amount of part {n}")
-        if _digits(amount) > 2:
-            raise OpError(f"the amount of part {n}, {core.amount_text(amount)}, is smaller than a cent")
-        out[account] = out.get(account, Decimal(0)) + amount
-    off = total - sum(out.values(), Decimal(0))
-    if off:
-        raise OpError(f"the parts add up to {core.amount_text(total - off)} {currency}, and the total is "
-                      f"{core.amount_text(total)} {currency}: {core.amount_text(abs(off))} "
-                      f"{'is left' if off > 0 else 'too much'}")
-    return out
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, DECIMAL_PREC)
+        out: dict[str, Decimal] = {}
+        for n, part in enumerate(parts, 1):
+            account = part.category.strip()
+            amount = _positive(part.amount, f"amount of part {n}")
+            if _digits(amount) > 2:
+                raise OpError(f"the amount of part {n}, {core.amount_text(amount)}, is smaller than a cent")
+            out[account] = out.get(account, Decimal(0)) + amount
+        off = total - sum(out.values(), Decimal(0))
+        if off:
+            raise OpError(f"the parts add up to {core.amount_text(total - off)} {currency}, and the total is "
+                          f"{core.amount_text(total)} {currency}: {core.amount_text(off.copy_abs())} "
+                          f"{'is left' if off > 0 else 'too much'}")
+        return out
 
 
 def _simple(e) -> tuple[Decimal, str]:
@@ -2212,7 +2233,9 @@ def _simple(e) -> tuple[Decimal, str]:
 def _booked(entry, currency: str):
     """A parsed entry of one currency with the amount that Beancount works out for a posting that has none."""
     numbers = [core._units(p)[0] for p in entry.postings]
-    rest = -sum((Decimal(n) for n in numbers if n), Decimal(0))
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, DECIMAL_PREC)
+        rest = sum((Decimal(n) for n in numbers if n), Decimal(0)).copy_negate()
     return entry._replace(postings=[p._replace(units=Amount(Decimal(n) if n else rest, currency))
                                     for p, n in zip(entry.postings, numbers, strict=True)])
 
@@ -2463,16 +2486,19 @@ def _set_wallet(draft: _Draft, inp: CashIn) -> _Done:
     _open_day(draft.ledger, day)
     account, currency, opened = draft.wallet(inp.cash_account, day, inp.currency)
     _cents(counted, currency, "counted amount")
-    booked = sum((p.units.number for e in draft.before.transactions() if e.date <= day for p in e.postings
-                  if p.account == account and core._units(p)[1] == currency and core._units(p)[0]), Decimal(0))
-    words, off = draft.words, counted - booked
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, DECIMAL_PREC)
+        booked = sum((p.units.number for e in draft.before.transactions() if e.date <= day for p in e.postings
+                      if p.account == account and core._units(p)[1] == currency and core._units(p)[0]), Decimal(0))
+        words, off = draft.words, counted - booked
+        neg_off = off.copy_negate()
     if not off:
         draft.accounts.clear()  # No entry needs the account.
         return _Done(f"The books say {words.money(counted, currency)} in cash too: nothing changes.", change=False)
     target = _spending(inp.untracked, "untracked category")
     opened += draft.open_missing(target, day, currency)
     note = core.clean_text(inp.note, "note") or f"The wallet has {core.amount_text(counted)} {currency}"
-    legs = [(target, -off, currency), (account, off, currency)]
+    legs = [(target, neg_off, currency), (account, off, currency)]
     draft.add(day, "Cash count", note, legs, {})
     have = f"{'-' if booked < 0 else ''}{words.money(booked, currency)}"
     said = (f"The books say {have} in cash, and you counted {words.money(counted, currency)}. ")

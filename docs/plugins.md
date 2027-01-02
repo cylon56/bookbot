@@ -98,7 +98,7 @@ One entry point in the group `bookbot.plugins`: the plugin name, then the manife
 name = "bookbot-hello"
 version = "0.1.0"
 requires-python = ">=3.11.5"
-dependencies = ["bookbot-ledger>=0.5,<0.7"]   # The pip range. bookbot also checks the API version of the manifest.
+dependencies = ["bookbot-ledger>=0.5,<0.9"]   # The pip range. bookbot also checks the API version of the manifest.
 keywords = ["bookbot-plugin", "beancount"]
 
 [project.entry-points."bookbot.plugins"]

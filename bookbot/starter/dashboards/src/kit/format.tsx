@@ -56,6 +56,114 @@ export function money(ccy) {
   };
 }
 
+// compactMoney(ccy, value): compact display for large figures, e.g. compactMoney("USD", 245900000) -> "$245.9M".
+export function compactMoney(ccy, value) {
+  return numberFormat(ccy, 1, true)(clean(value));
+}
+
+// Adaptive decimal unit formatting (up to 8-18 decimals without 0.00 truncation).
+// Accepts a number or a plain decimal string so high-precision values are not rounded by float parsing.
+const PLAIN_DEC = /^(-?)(\d+)(?:\.(\d+))?$/;
+const intCache = new Map();
+function separators() {
+  if (!intCache.has("sep")) {
+    let decimal = ".";
+    let group;
+    try {
+      const decPart = new Intl.NumberFormat(undefined).formatToParts(1.1).find((p) => p.type === "decimal");
+      if (decPart) decimal = decPart.value;
+      const grpFmt = new Intl.NumberFormat(undefined, { useGrouping: true });
+      const grpPart = grpFmt.formatToParts(10000).find((p) => p.type === "group");
+      if (grpPart) group = grpPart.value;
+    } catch (e) {
+      // Keep fallback separators below.
+    }
+    intCache.set("sep", { decimal, group: group != null ? group : decimal === "," ? "." : "," });
+  }
+  return intCache.get("sep");
+}
+function groupInt(digits) {
+  if (!intCache.has("int")) intCache.set("int", new Intl.NumberFormat(undefined, { useGrouping: true }));
+  const text = digits.replace(/^0+(?=\d)/, "") || "0";
+  try {
+    return intCache.get("int").format(BigInt(text));
+  } catch (e) {
+    return text.replace(/\B(?=(\d{3})+(?!\d))/g, separators().group);
+  }
+}
+
+export function units(commodity, value, maxDecimals = null) {
+  if (value == null || value === "") return "";
+  const raw = typeof value === "string" ? value.trim() : null;
+  let neg = false;
+  let intPart = "0";
+  let fracPart = "";
+  let num;
+  if (raw !== null) {
+    if (!PLAIN_DEC.test(raw)) {
+      num = Number(raw);
+      if (!isFinite(num)) return "";
+    } else {
+      const m = PLAIN_DEC.exec(raw);
+      neg = m[1] === "-";
+      intPart = m[2];
+      fracPart = m[3] || "";
+      num = Number(raw);
+    }
+  } else {
+    num = Number(value);
+    if (!isFinite(num)) return "";
+  }
+  const hasExplicit = maxDecimals != null && isFinite(Number(maxDecimals));
+  const absNum = Math.abs(num);
+  let limit;
+  if (hasExplicit) {
+    limit = Math.min(18, Math.max(0, Math.trunc(Number(maxDecimals))));
+  } else if (raw !== null && PLAIN_DEC.test(raw)) {
+    const sigFrac = fracPart.replace(/0+$/, "").length;
+    const adaptive = absNum === 0 || absNum >= 1e-8 ? 8 : Math.ceil(-Math.log10(absNum)) + 3;
+    limit = Math.min(18, Math.max(8, adaptive, sigFrac));
+  } else if (absNum === 0 || absNum >= 1e-8) {
+    limit = 8;
+  } else {
+    limit = Math.min(18, Math.max(8, Math.ceil(-Math.log10(absNum)) + 3));
+  }
+  if (raw !== null && PLAIN_DEC.test(raw)) {
+    if (fracPart.length > limit) {
+      const cut = fracPart.slice(0, limit);
+      const roundUp = Number(fracPart[limit]) >= 5;
+      if (!roundUp) {
+        fracPart = cut;
+      } else {
+        const digits = (intPart + cut).split("").map(Number);
+        let carry = 1;
+        for (let i = digits.length - 1; i >= 0 && carry; i--) {
+          const sum = digits[i] + carry;
+          digits[i] = sum % 10;
+          carry = sum >= 10 ? 1 : 0;
+        }
+        const joined = (carry ? "1" : "") + digits.join("");
+        const splitAt = joined.length - limit;
+        intPart = limit > 0 ? joined.slice(0, splitAt) : joined;
+        fracPart = limit > 0 ? joined.slice(splitAt) : "";
+      }
+    }
+  } else {
+    const fixed = absNum.toFixed(limit);
+    neg = num < 0;
+    const parts = fixed.split(".");
+    intPart = parts[0];
+    fracPart = parts[1] || "";
+  }
+  const trimmedFrac = fracPart.replace(/0+$/, "");
+  const cleanInt = intPart.replace(/^0+(?=\d)/, "") || "0";
+  const isZero = cleanInt === "0" && !trimmedFrac;
+  const dec = separators().decimal;
+  const body = (neg && !isZero ? "-" : "") + groupInt(cleanInt) + (trimmedFrac ? `${dec}${trimmedFrac}` : "");
+  const code = commodity ? String(commodity).trim() : "";
+  return code ? `${body} ${code}` : body;
+}
+
 // A share as a whole percent: pct(0.237) "24%". An empty text for a missing or infinite value.
 export const pct = (v) => (v == null || !isFinite(v) ? "" : `${Math.round(v * 100)}%`);
 

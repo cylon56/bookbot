@@ -634,3 +634,121 @@ def test_the_filters_are_in_the_address(pages, tmp_path):
     # The router of fava-dashboards reads a value as JSON: with no quotes, 1.50 would come back as 1.5.
     assert got["address"][2] == "?dashboard=transactions&show=waiting&q=%221.50%22"
     assert got["steps"] == 3 and got["back"] == [True, "?dashboard=transactions"]
+
+
+@pytest.mark.node
+def test_waiting_count_formatters_chart_animation_and_css_vars(pages):
+    script = """
+const calls = [];
+const ledger = {
+  query: async (bql) => {
+    calls.push(bql);
+    return [{ id: "tx-1" }, { id: "tx-2" }, { id: "tx-3" }];
+  },
+};
+const count = await data.waitingCount(ledger);
+const emptyCount = await data.waitingCount({ query: async () => [] });
+const chart = kit.monthChart({ months: ["2026-01"], series: [], axis: (v) => v, tooltip: (v) => v });
+answer({
+  count,
+  emptyCount,
+  calls,
+  animation: chart.animation,
+  compact: [
+    kit.compactMoney("USD", 245900000),
+    kit.compactMoney("USD", -0.001),
+    kit.compactMoney("POINTS", 1500),
+  ],
+  units: [
+    kit.units("ETH", 0.00000123),
+    kit.units("BTC", "0.000000000123456789"),
+    kit.units("TOK", "1234.56000000"),
+    kit.units("ETH", 0.0000123456, 4),
+    kit.units("ETH", 0),
+    kit.units("ETH", null),
+  ],
+});
+"""
+    got = pages.run(script)
+    assert got["count"] == 3 and got["emptyCount"] == 0
+    assert len(got["calls"]) == 1 and "SELECT DISTINCT id WHERE" in got["calls"][0]
+    assert got["animation"] is False
+    assert got["compact"][0] == "$245.9M" and got["compact"][1] == "$0" and "POINTS" in got["compact"][2]
+    assert got["units"][0] == "0.00000123 ETH"
+    assert got["units"][1] == "0.000000000123456789 BTC"
+    assert got["units"][2] == "1,234.56 TOK"
+    assert got["units"][3] == "0 ETH"
+    assert got["units"][4] == "0 ETH"
+    assert got["units"][5] == ""
+    theme = sources()["kit/theme.tsx"]
+    assert "prefers-color-scheme: dark" in theme
+    assert '[data-theme="dark"]' in theme
+    assert 'color-scheme: dark' in theme
+    assert "--bb-ink:" in theme and "var(--bb-ink)" in theme
+
+
+@pytest.mark.node
+def test_data_color_scheme_semantic_css_vars_and_locale_units(pages):
+    # 1. data-color-scheme handling in dark() + CSS rules in theme.tsx.
+    scheme_script = """
+const h = (type, props, ...children) => ({ type, props: props || {}, children });
+const root = document.documentElement;
+let sysDark = false;
+window.matchMedia = () => ({ matches: sysDark });
+const check = (scheme, sys) => {
+  sysDark = sys;
+  root.dataset = scheme == null ? {} : { colorScheme: scheme };
+  return kit.dark();
+};
+const ui = await mount(() => h(kit.Card, { label: "Cash", value: "$10" }), {});
+const cardVal = ui.nodes().find((n) => n.props && n.props.className === "bb-card-value");
+const hex = kit.groupColor("orange");
+answer({
+  schemes: [
+    check("dark", false),
+    check("light", true),
+    check("light dark", false),
+    check("light dark", true),
+    check(null, true),
+  ],
+  cardColor: cardVal.props.style.color,
+  inColors: [kit.INK, kit.GOOD, kit.BAD, kit.ATTENTION, kit.NEUTRAL, kit.MUTED].map((c) => kit.inColor(c).color),
+  onColors: [kit.GOOD, kit.BAD, hex].map((c) => kit.onColor(c).background),
+  hex,
+});
+"""
+    got = pages.run(scheme_script)
+    assert got["schemes"] == [True, False, False, True, True]
+    assert got["cardColor"] == "var(--bb-ink)"
+    assert got["inColors"] == ["var(--bb-ink)", "var(--bb-good)", "var(--bb-bad)",
+                               "var(--bb-attention)", "var(--bb-neutral)", "var(--bb-muted)"]
+    assert got["onColors"] == ["var(--bb-good)", "var(--bb-bad)", got["hex"]]
+    assert got["hex"].startswith("#")
+    theme = sources()["kit/theme.tsx"]
+    assert ':root[data-color-scheme="dark"]' in theme
+    assert ':root[data-color-scheme="light"]' in theme
+    assert ':root:not([data-theme="light"]):not([data-color-scheme="light"])' in theme
+    assert ':not([style*="color-scheme: light dark"])' in theme
+
+    # 2. de-DE locale decimal & grouping separators in units() and groupInt fallback.
+    de_script = """
+const OrigNF = Intl.NumberFormat;
+Intl.NumberFormat = function(locale, opts) { return new OrigNF(locale === undefined ? "de-DE" : locale, opts); };
+Intl.NumberFormat.prototype = OrigNF.prototype;
+const bundle = await import(process.argv[1]);
+const normal = [
+  bundle.kit.units("TOK", "1234.56000000"),
+  bundle.kit.units("ETH", 0.00000123),
+  bundle.kit.units("TOK", "1234567.89"),
+];
+globalThis.BigInt = () => { throw new Error("no BigInt"); };
+const fallback = bundle.kit.units("TOK", "1234567.89");
+console.log(JSON.stringify({ normal, fallback }));
+"""
+    done = subprocess.run([pages.node, "--input-type=module", "-e", de_script, pages.bundle.as_uri()],
+                          cwd=pages.tmp, capture_output=True, text=True, timeout=60, env=pages.env, check=False,
+                          encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-2000:]
+    de = json.loads(done.stdout)
+    assert de["normal"] == ["1.234,56 TOK", "0,00000123 ETH", "1.234.567,89 TOK"]
+    assert de["fallback"] == "1.234.567,89 TOK"

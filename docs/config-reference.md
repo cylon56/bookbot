@@ -1,6 +1,6 @@
 # Configuration reference
 
-This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.7 reads them. Keys added in 0.5 or later
+This page gives each key of `books.yaml` and `sources.yaml`, as bookbot 0.8 reads them. Keys added in 0.5 or later
 are noted. The source of truth is the pydantic models in `bookbot/config.py` and `bookbot/pipeline/sources.py`. If
 this page and the code do not agree, the code is right: please report the difference.
 
@@ -17,10 +17,9 @@ How to read the tables:
 
 ## How a file is checked
 
-- `books.yaml`: each section is strict. An unknown key inside `books.<id>`, `owner`, `mcp`, `checks`, `tasks`,
-  `names`, `fava` or `provenance` stops the load. **An unknown key at the top level is ignored with no error.** So a
-  typo such as `check:` (for `checks:`) gives no error and no check. Read the output of `bookbot check.all` after a
-  change.
+- `books.yaml`: every section is strict, including the top level (0.8). An unknown key at the top level or inside
+  `books.<id>`, `owner`, `mcp`, `checks`, `tasks`, `names`, `fava`, `hosting` or `provenance` stops the load with a
+  `ConfigError`.
 - A bad `books.yaml` (bad YAML, an unknown key, a value of the wrong type) is a `ConfigError`. The command line
   prints one JSON line and exits with 2:
 
@@ -54,6 +53,7 @@ How to read the tables:
 | `tasks` | list of [task](#tasks) | `[]` | `task.list`, `task.run` | Named commands of the repo. |
 | `names` | [names](#names) | the defaults below | the ledger lock, the runner, the snapshot, the year lock | Names and paths that a repo may change. |
 | `fava` | [fava](#fava) | `{writes: false}` | the Bookbot page of Fava | The settings of the Bookbot page. |
+| `hosting` | [hosting](#hosting) | `{mode: local}` | `bookbot serve`, `bookbot mcp serve --http`, `bookbot.auth` | 0.8. Optional cloud hosting settings (`cloudflare-access` mode, origins, Access JWT, `users.yaml`). |
 | `facts` | map: `str` -> `str` | `{}` | accessor only (`BookSet.fact(name)`) | Public facts that the code of the repo needs (a key id, a first invoice number). Not secrets. |
 
 ### plugins.NAME
@@ -116,8 +116,8 @@ The MCP server needs `owner` and `mcp`. The audit log records `name <email>` as 
 | `token_prefix` | `str` | - | yes | A token looks like `<token_prefix>_<id>_<secret>`. A letter, then up to 31 letters or digits: no `_`, `-` or space. |
 | `tokens_file` | path | - | yes | The token store (YAML). It holds a sha256 of each secret, never a secret. You can commit it. |
 | `audit_db` | path | - | yes | The audit log (SQLite, insert-only). Keep it out of git. `bookbot init` puts it in `.ingest/`. |
-| `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. See `mcp.md`. |
-| `token` | `str` | - | no | 0.5. Where the server finds its token when the env variable `BOOKBOT_MCP_TOKEN` is not set: a reference, never the token. `keychain:NAME` (macOS: service NAME, account `bookbot`; Linux: `secret-tool`, service `bookbot`, name NAME), `keychain:SERVICE/ACCOUNT`, or `env:NAME`. `bookbot init` writes `keychain:bookbot-mcp`. `bookbot mcp token mint --name X --keychain` stores a new token there and prints no secret. |
+| `require_token` | `bool` | `true` | no | `false`: `bookbot mcp serve` also starts with no token (the audit log then has the token id `none`). A token that is given is still checked. Only `books.yaml` can turn the token off. **Warning:** with `bookbot mcp serve --http` in `local` mode, `require_token: false` grants `owner` access to every book to any process that can reach the port. See `mcp.md`. |
+| `token` | `str` | - | no | 0.5. Where the server finds its token when the env variable `BOOKBOT_MCP_TOKEN` is not set: a reference, never the token. `keychain:NAME` (macOS: service NAME, account `bookbot`; Linux: `secret-tool`, service `bookbot`, name NAME), `keychain:SERVICE/ACCOUNT`, `env:NAME`, or `file:/path/to/secret` (0.8). When `BOOKBOT_HOSTED=1` or Linux `secret-tool` is absent, `keychain:` falls back deterministically to `BOOKBOT_SECRET_<UPPER_SLUG>`, `BOOKBOT_SECRET_<ACCOUNT>`, or `<ACCOUNT>`. `bookbot init` writes `keychain:bookbot-mcp`. `bookbot mcp token mint --name X --keychain` stores a new token there and prints no secret. |
 | `server` | `bookbot` or `own` | `bookbot` | no | 0.5. `own`: the clients start a server of the repo (built on `bookbot.api.host`), not `bookbot-mcp`. Only `bookbot doctor` reads it: a client that starts another command is then fine, and the token row checks the reference in `token` (not `BOOKBOT_MCP_TOKEN`). See "A repo with its own MCP server" in `mcp.md`. |
 | `config_file` | path | none | no | Server settings of the repo. bookbot does not read it. |
 
@@ -165,6 +165,32 @@ Each default is the value of a repo in use. Change one only if your repo uses an
 |---|---|---|---|
 | `writes` | `bool` | `false` | `true`: a button or an API call may run a real write, with the word of the operation. `false`: dry runs only. `BOOKBOT_FAVA_WRITES=0` turns writes off for one Fava process, whatever this says. |
 
+### hosting
+
+0.8. Optional cloud hosting settings (`books.yaml` `hosting:`). Defaults keep local mode unchanged. See `host-kit.md`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `mode` | `local` or `cloudflare-access` | `local` | `local`: loopback-only behavior. `cloudflare-access`: verify Access JWTs and enforce `users.yaml` RBAC. |
+| `public_ui_origin` | `str` | `""` | Public HTTPS origin of the web gateway (for example `https://books.example.com`). Must be set behind Cloudflare Access so the public `Host` header is in the trusted host list. |
+| `public_mcp_origin` | `str` | `""` | Public HTTPS origin of the HTTP MCP server (for example `https://mcp.example.com`). Must be set behind Cloudflare Access so the public `Host` header is in the trusted host list. |
+| `bind_host` | `str` | `127.0.0.1` | Bind host for `bookbot serve` and `bookbot mcp serve --http`. |
+| `access` | [hosting.access](#hostingaccess) | none | Required when `mode` is `cloudflare-access`. |
+| `users_file` | path | `""` | Path to `users.yaml` mapping `email` or `common_name` to `roles` and `entities`. |
+
+### hosting.access
+
+0.8. Cloudflare Access JWT verification settings (`books.yaml` `hosting.access:`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `team_domain` | `str` | `""` | Bare hostname of the Cloudflare Access team (for example `acme.cloudflareaccess.com`). |
+| `ui_aud` | `str` | `""` | Application Audience (AUD) tag for the web UI. Must differ from `mcp_aud`. |
+| `mcp_aud` | `str` | `""` | Application Audience (AUD) tag for the HTTP MCP endpoint. Startup is refused if equal to `ui_aud`. |
+| `certs_url` | `str` | `""` | Optional override for `https://<team_domain>/cdn-cgi/access/certs`. |
+| `certs_ttl_seconds` | `int` | `3600` | JWKS cache TTL in seconds (`30` to `86400`). |
+| `leeway_seconds` | `int` | `60` | Clock skew leeway in seconds (`0` to `300`). |
+
 ---
 
 ## sources.yaml
@@ -200,8 +226,18 @@ source, and the steps do not need each other in a circle.
 | `retry_wait` | `int` (seconds) | `15` | The wait before the one retry of a failed step. No retry after a timeout. |
 | `writes` | `list[str]` (globs) | `[]` | Files that a run may commit besides the `writes` of the steps. Put the run log here. |
 | `log` | path | `""` | The run log (a Beancount file of `custom "ingest-run"` and `"ingest-step"` entries). The main file does not need to include it. Empty: no log, so no step has a last good run and each step is due at each run. |
+| `log_dir` | path | `""` | 0.8. Optional folder writing one `YYYYMMDD-HHMMSS-<trigger>.beancount` file per run (pruned to `keep_runs`, touching `log` mtime so Fava reloads includes). |
+| `log_copies` | `list[path]` | `[]` | 0.8. Extra `.beancount` files or folders (folder entries require `log_dir`) to mirror each run into. |
+| `commit_failed_log` | `bool` | `false` | 0.8. Commit only the run log when checks or preflight fail. |
+| `preflight_grace_days` | `int` | `0` | 0.8. Days to tolerate consecutive preflight failures before failing the run. |
+| `pre_pull` | `bool` | `false` | 0.8. Run conflict-free `git pull --rebase --autostash` before planning steps (`sync_main`). |
+| `derived_files` | `list[str]` | `[]` | 0.8. Globs/paths auto-resolved during `sync_main()`. |
 | `state_dir` | path | `.ingest` | `status.json`, the run lock and `last-run.log`. Keep it out of git. |
 | `audit_trust` | list of `E`, `U` | `[]` | Git signature states that `audit.commits` trusts besides `G`. See `SECURITY.md`. |
+
+`schedule.render` also emits `windows_task` (0.8), a standalone headless daily Windows Task Scheduler XML running
+`bookbot pipeline.execute --no-dry-run --commit --scheduled`. `pipeline.record` (0.8, confirm word `RECORD`) records
+completion entries for external or `fed_by` steps in the run log.
 
 ### command
 
@@ -229,7 +265,7 @@ An item of `preflight` or `checks`.
 | `writes` | `list[str]` (globs) | `[]` | no | The only files that the step may change. A run commits only these (and `pipeline.writes`). |
 | `windowed` | `bool` | `false` | no | `true`: the runner replaces the value after `--days` in `run` with the fetch window. |
 | `window` | [window](#window) | the defaults below | no | |
-| `secret` | `str` | `""` | no | A reference: `keychain:NAME`, `keychain:SERVICE/ACCOUNT` (an item that another tool stored: macOS service and account) or `env:NAME`. A keychain name is letters, digits and `. _ @ + -`. A value is refused at load. A `run:` step reads the secret itself. A connector step reads it in the connector process: never in argv or in the output. |
+| `secret` | `str` | `""` | no | A reference: `keychain:NAME`, `keychain:SERVICE/ACCOUNT` (an item that another tool stored: macOS service and account), `env:NAME`, or `file:/path/to/secret` (0.8). A keychain name is letters, digits and `. _ @ + -`. A value is refused at load. A `run:` step reads the secret itself. A connector step reads it in the connector process: never in argv or in the output. |
 | `profile` | `auto-post`, `staged`, `""` | `""` | no | A connector step: `staged` gives each new line the flag `!`, also a line that a rule matched. Else a matched line gets `*`. |
 | `triggers` | `list[str]` | `[]` (all) | no | The triggers that may run the step (`cli`, `button`, `api`, `mcp`, and `morning`: the morning check of the household pages). A check that a person starts on the page runs it whatever the list says. |
 | `fed_by` | `str` | `""` | no | 0.5. Who gathers the data of the step outside the pipeline: an agent, a person (for example `"the mail agent"`). Set: the step is never due, also not with `everything` or as a `needs` of a due step. `pipeline.plan` lists it in `not_due_steps` with the reason `fed by <who>`, and `pipeline.morning` lists it under "Fed elsewhere", not as skipped or not due. It runs only when asked by name (`--only ID`). The sources that it feeds still go old after their `stale_days`. |
@@ -323,6 +359,13 @@ file and does not say that everything is back.
 | Variable | Meaning |
 |---|---|
 | `BOOKBOT_MCP_TOKEN` | The token of the MCP server, when the client sets it. It wins over `mcp.token` of `books.yaml` (the keychain). Never put it in git. |
+| `BOOKBOT_CA_BUNDLE` | 0.8. Path to a PEM CA bundle for `bookbot.net` outgoing HTTPS requests (takes precedence over `SSL_CERT_FILE`). Fails closed if missing, unreadable, empty, or invalid PEM. |
+| `SSL_CERT_FILE` | 0.8. Standard CA bundle path honored by `bookbot.net` when `BOOKBOT_CA_BUNDLE` is unset (fails closed if invalid). |
+| `BOOKBOT_HOSTED` | 0.8. Set to `1` in hosted container runtimes: allows non-matching UIDs on explicit `--root`, enables env fallback for `keychain:` secrets, and disables `bookbot.update` endpoints. |
+| `BOOKBOT_SECRET_<UPPER_SLUG>` | 0.8. Deterministic fallback env variable for `keychain:` secrets when `BOOKBOT_HOSTED=1` or Linux `secret-tool` is absent (also tries `BOOKBOT_SECRET_<ACCOUNT>` and `<ACCOUNT>`). |
+| `BOOKBOT_MCP_STATE_KEY` | 0.8. 32-byte key (64 hex chars or base64) for `RequestStateSecurity` in `bookbot mcp serve --http`. Defaults to `<state_dir>/mcp_state.key` (mode `0600`). |
+| `BOOKBOT_LEASE_KEY` | 0.8. HMAC-SHA256 signing key for `bookbot lease status\|take\|release` when `--key-ref` is omitted. |
+| `BOOKBOT_BUNDLE_KEY` | 0.8. HMAC-SHA256 signing key for `bookbot bundle publish\|fetch` when `--key-ref` is omitted. |
 | `BOOKBOT_KEYCHAIN_FILE=<file>` | 0.5. macOS: a keychain file to use in place of the default one, for a test or a sandbox. Not for daily use. |
 | `BOOKBOT_TRUST_ROOT=1` | Use a `books.yaml` that another user owns (for example in a container). |
 | `BOOKBOT_PLUGINS_STRICT=1` | 0.5. A plugin (or an `operations:` module) that fails to load is an error: the command line exits 2, and the MCP server does not start. Set it in CI and in the pre-commit hook. |
@@ -367,5 +410,6 @@ system it never runs a Git that is in the current folder or in a books folder, a
 - `bookbot help` lists the operations. `bookbot help --json` gives them as data, with the JSON Schema of each input
   and output.
 - A list field takes its values after one flag: `--only a b`. A second `--only` replaces the first.
-- `bookbot init`, `bookbot doctor`, `bookbot mcp` and `bookbot --version` are commands, not operations. `init` and
-  `doctor` need no `books.yaml`; `mcp` reads it itself.
+- `bookbot init`, `bookbot doctor`, `bookbot mcp`, `bookbot serve`, `bookbot lease`, `bookbot bundle`, `bookbot fava`,
+  `bookbot open`, `bookbot update`, `bookbot shortcut`, `bookbot export`, `bookbot view` and `bookbot --version` are
+  commands, not operations. `init` and `doctor` need no `books.yaml`; `mcp` reads it itself.

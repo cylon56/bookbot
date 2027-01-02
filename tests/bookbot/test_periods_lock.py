@@ -126,6 +126,47 @@ def test_the_lock_refusals(repo):
         lock(repo, period="2025")
 
 
+def test_periods_lock_scopes_waiting_refusal_to_year_lock_scope(repo):
+    main = repo / "home/main.beancount"
+    main.write_text(
+        main.read_text().replace(
+            'plugin "bookbot.periods.year_lock"\n',
+            'plugin "bookbot.periods.year_lock" "scope=^Expenses:Utilities"\n',
+        )
+    )
+    # Remove the pre-existing unscoped 2024 lock from the fixture copy.
+    (repo / "home/ledger/locks.beancount").write_text("; empty\n")
+    year = repo / "home/ledger/2025.beancount"
+    base = year.read_text()
+    # Waiting line outside scope=^Expenses:Utilities does not block locking.
+    year.write_text(base + '\n2025-06-01 ! "Outside shop"\n  Expenses:Groceries  1.00 USD\n'
+                    '  Assets:Bank:Checking\n')
+    out = lock(repo, period="2025")
+    assert out["ok"] and out["dry_run"]
+    # Waiting line matching scope=^Expenses:Utilities DOES block locking.
+    year.write_text(base + '\n2025-06-01 ! "Scoped utility"\n  Expenses:Utilities  1.00 USD\n'
+                    '  Assets:Bank:Checking\n')
+    with pytest.raises(OpError, match="has 1 line that still waits"):
+        lock(repo, period="2025")
+
+
+def test_scoped_month_lock_still_refuses_out_of_scope_waiting_line(repo):
+    main = repo / "home/main.beancount"
+    plugins = 'plugin "bookbot.periods.year_lock"\n'
+    main.write_text(
+        main.read_text().replace(plugins, plugins + 'plugin "bookbot.periods.month_lock" "scope=^Expenses:Utilities"\n')
+    )
+    year = repo / "home/ledger/2025.beancount"
+    text = year.read_text().replace(
+        "2025-03-31 balance Assets:Bank:Checking   8355.35 USD",
+        "2025-03-31 balance Assets:Bank:Checking   8354.35 USD",
+    )
+    year.write_text(text + '\n2025-02-15 ! "Outside shop"\n  Expenses:Groceries  1.00 USD\n'
+                    '  Assets:Bank:Checking\n')
+    with pytest.raises(OpError, match="has 1 line that still waits"):
+        lock(repo, period="2025-02", on="2025-03-05")
+
+
 def test_a_book_with_no_locks_file_is_refused(repo):
     _load.cache_clear()  # books.yaml is read one time for each root.
     (repo / "books.yaml").write_text((repo / "books.yaml").read_text().replace(

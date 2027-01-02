@@ -25,26 +25,50 @@ from bookbot.pipeline import runlock
 from bookbot.pipeline.sources import Pipeline
 
 
-def log_entries(log: Path) -> list:
-    """The entries of a run log: the entries of the file, and those of the files that it includes.
-    A log can hold all runs in one file, or include one file for each run (`include "runs/*.beancount"`, a glob from
-    the folder of the log). The parser does not follow an include, so this function does. No file: no entry."""
+def _log_entries_seen(log: Path, seen: set[Path]) -> list:
     log = Path(log)
+    if not log.exists():
+        return []
+    resolved = log.resolve()
+    if resolved in seen:
+        return []
+    seen.add(resolved)
+    if log.is_dir():
+        out: list = []
+        for child in sorted(log.glob("*.beancount")):
+            out += _log_entries_seen(child, seen)
+        return out
     if not log.is_file():
         return []
     entries, _errors, options = parser.parse_file(str(log))
     out = list(entries)
     for pattern in options.get("include", []):
         for name in sorted(glob.glob(str(log.parent / pattern))):
-            if Path(name).resolve() != log.resolve():
-                out += log_entries(Path(name))
+            out += _log_entries_seen(Path(name), seen)
     return out
 
 
-def last_good_runs(log: Path, kept_only: bool = True) -> dict[str, dt.date]:
-    """Step id -> the date of its last run with status "ok" (a skipped step did not read its source).
-    kept_only: leave out the runs that failed their checks (their files were put back)."""
-    entries = log_entries(log)
+def log_entries(log: Path) -> list:
+    """The entries of a run log: the entries of the file (and those of the files that it includes), or all
+    ``*.beancount`` files when given a folder. A log can hold all runs in one file, or include one file for each run
+    (`include "runs/*.beancount"`, a glob from the folder of the log). The parser does not follow an include, so this
+    function does. No file: no entry."""
+    return _log_entries_seen(Path(log), set())
+
+
+def pipeline_log_entries(pipeline: Pipeline, root: Path) -> list:
+    """All run-log entries for a pipeline, reading ``log`` (with includes) and ``log_dir`` without double-counting."""
+    root = Path(root)
+    seen: set[Path] = set()
+    out: list = []
+    if pipeline.pipeline.log:
+        out += _log_entries_seen(root / pipeline.pipeline.log, seen)
+    if pipeline.pipeline.log_dir:
+        out += _log_entries_seen(root / pipeline.pipeline.log_dir, seen)
+    return out
+
+
+def _last_good_from_entries(entries: list, kept_only: bool = True) -> dict[str, dt.date]:
     lost = {e.meta.get("run") for e in entries if e.meta.get("kind") == "ingest-run" and e.meta.get("status") == "checks failed"}
     good: dict[str, dt.date] = {}
     for e in entries:
@@ -52,6 +76,17 @@ def last_good_runs(log: Path, kept_only: bool = True) -> dict[str, dt.date]:
             step = str(e.meta.get("step"))
             good[step] = max(good.get(step, e.date), e.date)
     return good
+
+
+def last_good_runs(log: Path, kept_only: bool = True) -> dict[str, dt.date]:
+    """Step id -> the date of its last run with status "ok" (a skipped step did not read its source).
+    kept_only: leave out the runs that failed their checks (their files were put back)."""
+    return _last_good_from_entries(log_entries(log), kept_only=kept_only)
+
+
+def pipeline_last_good_runs(pipeline: Pipeline, root: Path, kept_only: bool = True) -> dict[str, dt.date]:
+    """Step id -> the date of its last good run across ``log`` and ``log_dir``."""
+    return _last_good_from_entries(pipeline_log_entries(pipeline, root), kept_only=kept_only)
 
 
 def input_date(spec: dict, today: dt.date, root: Path) -> str | None:

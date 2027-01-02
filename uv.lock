@@ -157,6 +157,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cloud = [
+    { name = "pyjwt", extra = ["crypto"] },
+]
 fava = [
     { name = "fava" },
     { name = "fava-dashboards" },
@@ -179,9 +182,10 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "packaging", specifier = ">=22" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'cloud'", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6" },
 ]
-provides-extras = ["fava", "mcp"]
+provides-extras = ["cloud", "fava", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [

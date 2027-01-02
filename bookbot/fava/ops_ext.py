@@ -5,6 +5,7 @@ Load it in a book:  2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"
 Endpoints (for example http://127.0.0.1:5000/<book>/extension/BookbotOps/...):
   GET  operations   Each operation on the api surface as JSON: name, help, input schema, and its button label if it
                     has one. Also `plugins` (the state of each plugin) and `problems` (one line per failed plugin).
+  GET  ui_config    UI preferences from books.yaml `fava` (currently `compact_sidebar`, default true).
   POST run          Body {"name": ..., "input": {...}, "confirm": "..."}. Returns the same JSON as the CLI and MCP.
 The page "Bookbot" in the sidebar shows a button for each operation that has a `ui` label.
 
@@ -23,8 +24,9 @@ Each ledger has the operations of its own repo (bookbot.plugins.current(root)): 
 process do not share plugins or grants. A plugin that fails to load is a note on the page; the other operations work.
 
 A bad or missing books.yaml must not stop Fava: an error in after_load_file makes each page of Fava fail. The
-extension keeps the error, shows it on the Bookbot page, and each endpoint answers it (HTTP 500). Fix the file; the
-next load of the book (Fava reloads when a file of the book changes, or restart Fava) tries again.
+extension keeps the error, shows it on the Bookbot page, and `operations` and `run` answer it (HTTP 500), while
+`ui_config` answers HTTP 200 with the default `compact_sidebar: true` so other Fava pages do not log errors. Fix the
+file; the next load of the book (Fava reloads when a file of the book changes, or restart Fava) tries again.
 """
 
 import os
@@ -76,6 +78,22 @@ class BookbotOps(FavaExtensionBase):
     def writes_on(self) -> bool:
         """True when this surface may run a real write: books.yaml allows it and the env variable does not forbid it."""
         return os.environ.get(WRITES_ENV) != "0" and load_books(self._root()).fava.writes
+
+    def compact_sidebar_on(self) -> bool:
+        """True when Fava collapses its sidebar into its drawer at <=1100px (`books.yaml` `fava.compact_sidebar`)."""
+        if self.load_error:
+            return True
+        try:
+            return load_books(self._root()).fava.compact_sidebar
+        except Exception:  # noqa: BLE001
+            return True
+
+    @extension_endpoint
+    def ui_config(self):
+        why = guard.check(request, post=False)
+        if why:
+            return jsonify({"ok": False, "error": why}), 403
+        return jsonify({"ok": True, "compact_sidebar": self.compact_sidebar_on()})
 
     @extension_endpoint
     def operations(self):

@@ -434,3 +434,216 @@ await button(nodes["bookbot-buttons"], "Check my books").listeners.click();
 console.log(JSON.stringify({ result: out.textContent }));
 """, dom)
     assert seen["result"].startswith("Check my books: could not finish Problems personal load: 2 errors")
+
+
+SIDEPANE_DOM = r"""
+const styles = [];
+const docListeners = {};
+const queries = new Map();
+globalThis.focused = null;
+function makeClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    contains: (c) => set.has(c),
+    list: () => [...set],
+  };
+}
+function element(tag, classes = []) {
+  const node = {
+    tag, children: [], listeners: {}, attrs: {}, value: "", disabled: false, _text: "", id: "",
+    classList: makeClassList(classes), removed: false,
+    get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join(" ") : this._text; },
+    set textContent(v) { this._text = String(v); this.children = []; },
+    replaceChildren(...kids) { this.children = kids; },
+    append(...kids) { this.children.push(...kids); },
+    appendChild(child) {
+      this.children.push(child);
+      if (child.tag === "style") styles.push(child);
+      return child;
+    },
+    remove() {
+      this.removed = true;
+      const idx = styles.indexOf(this);
+      if (idx >= 0) styles.splice(idx, 1);
+    },
+    addEventListener(kind, fn) { this.listeners[kind] = fn; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    focus() { globalThis.focused = this; globalThis.document.activeElement = this; },
+    contains(other) { return other === this || this.children.some((c) => c && c.contains && c.contains(other)); },
+    style: {},
+  };
+  return node;
+}
+const nodes = {};
+for (const id of ["bookbot-read", "bookbot-write", "bookbot-confirm", "bookbot-result", "bookbot-write-hint"]) {
+  nodes[id] = element("div");
+}
+const head = element("head");
+globalThis.window = { location: { pathname: "/books/example/extension/BookbotOps/" },
+                      prompt: () => { throw new Error("window.prompt was called"); } };
+globalThis.document = {
+  head,
+  activeElement: null,
+  getElementById: (id) => styles.find((s) => s.id === id) || nodes[id] || null,
+  createElement: (tag) => element(tag),
+  querySelector: (sel) => queries.get(sel) || null,
+  addEventListener: (kind, fn) => { docListeners[kind] = fn; },
+};
+function uiCtx(answer) {
+  return { api: { async get(endpoint) {
+    if (endpoint === "ui_config") return typeof answer === "function" ? answer() : answer;
+    return { ok: true, writes: false, operations: [] };
+  } } };
+}
+const mod = (await import(process.argv[1])).default;
+"""
+
+
+@pytest.mark.node
+def test_sidepane_init_injects_style_once_and_respects_opt_out():
+    seen = page(r"""
+await mod.init(uiCtx({ ok: true, compact_sidebar: true }));
+await mod.init(uiCtx({ ok: true, compact_sidebar: true }));
+const enabledCount = styles.length;
+const css = styles[0]?.textContent || "";
+await mod.init(uiCtx({ ok: true, compact_sidebar: false }));
+const disabledCount = styles.length;
+await mod.init(uiCtx(() => { throw new Error("offline"); }));
+const fallbackCount = styles.length;
+console.log(JSON.stringify({ enabledCount, disabledCount, fallbackCount, css, styleId: styles[0]?.id }));
+""", SIDEPANE_DOM)
+    assert seen["enabledCount"] == 1
+    assert seen["disabledCount"] == 0
+    assert seen["fallbackCount"] == 1
+    assert seen["styleId"] == "bookbot-sidepane-style"
+    css = seen["css"]
+    for needle in ("--aside-width: 0px", "--bb-drawer-width: 200px", "--bb-drawer-z: 10", "min-width: 340px",
+                   ".MuiStack-root:last-of-type", "@media screen and (width <= 1100px)",
+                   "@media screen and (width >= 700px) and (width <= 1100px)",
+                   "position: absolute", "position: fixed",
+                   "@media print", ":root body > .overlay { display: none; }",
+                   "visibility: hidden", "visibility: visible", "transition-property: margin-left",
+                   "@media (width >= 986px)", "@media (width <= 767px)"):
+        assert needle in css, needle
+
+
+@pytest.mark.node
+def test_sidepane_drawer_closes_on_page_load_and_escape_with_guards():
+    seen = page(r"""
+await mod.init(uiCtx({ ok: true, compact_sidebar: true }));
+const aside = element("aside", ["active"]);
+const link = element("a");
+aside.append(link);
+const buttons = element("div", ["aside-buttons", "active"]);
+const toggle = element("button");
+buttons.append(toggle);
+let overlayClicks = 0;
+const overlay = element("div", ["overlay"]);
+overlay.click = () => {
+  overlayClicks += 1;
+  aside.classList.remove("active");
+  buttons.classList.remove("active");
+  queries.delete("body > aside.active");
+  queries.delete("body > .aside-buttons.active");
+  queries.delete("body > .overlay");
+};
+const setOpen = () => {
+  aside.classList.add("active");
+  buttons.classList.add("active");
+  queries.set("body > aside.active", aside);
+  queries.set("body > .aside-buttons.active", buttons);
+  queries.set("body > .overlay", overlay);
+  queries.set("body > .aside-buttons > button", toggle);
+};
+// 1. No-op when closed.
+mod.onPageLoad();
+const noopClicks = overlayClicks;
+// 2. Closes via overlay click on navigation and restores focus when focus was inside aside.
+setOpen();
+document.activeElement = link;
+globalThis.focused = null;
+mod.onPageLoad();
+const afterNav = {
+  overlayClicks,
+  asideActive: aside.classList.contains("active"),
+  focusOnToggle: globalThis.focused === toggle,
+};
+// 3. Fallback class removal when overlay has no click handler.
+const plainAside = element("aside", ["active"]);
+const plainButtons = element("div", ["aside-buttons", "active"]);
+const plainOverlay = element("div", ["overlay"]);
+queries.set("body > aside.active", plainAside);
+queries.set("body > .aside-buttons.active", plainButtons);
+queries.set("body > .overlay", plainOverlay);
+queries.delete("body > .aside-buttons > button");
+mod.onPageLoad();
+const afterFallback = {
+  asideActive: plainAside.classList.contains("active"),
+  buttonsActive: plainButtons.classList.contains("active"),
+  overlayRemoved: plainOverlay.removed,
+};
+// 4. Escape closes drawer and restores focus when focus was inside aside.
+setOpen();
+document.activeElement = link;
+let prevented = false;
+docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() { prevented = true; } });
+const afterEscape = { overlayClicks, prevented, focusOnToggle: globalThis.focused === toggle };
+// 5. Escape ignored when a dialog is open.
+setOpen();
+queries.set("dialog[open]", element("dialog"));
+docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} });
+const dialogBlocked = overlayClicks === afterEscape.overlayClicks;
+queries.delete("dialog[open]");
+// 6. Escape ignored when confirmation form is open.
+const listing = { ok: true, writes: true, operations: [
+  { name: "pipeline.run", ui: "Refresh", help: "Run.", writes: true, confirm: "REFRESH", required: [],
+    input: { properties: {} } }] };
+const extCtx = { api: {
+  async request(endpoint, method, params, body, output) {
+    const data = endpoint === "operations" ? listing : { ok: true, dry_run: true, summary: "Preview" };
+    return output === "raw" ? { status: 200, json: async () => data } : data;
+  },
+  async get(endpoint) { return endpoint === "ui_config" ? { ok: true, compact_sidebar: true } : listing; },
+} };
+await mod.onExtensionPageLoad(extCtx);
+const refresh = nodes["bookbot-write"].children[0].children.find((c) => c.tag === "button");
+const pending = refresh.listeners.click();
+await new Promise((r) => setTimeout(r, 10));
+docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} });
+const formBlocked = overlayClicks === afterEscape.overlayClicks;
+nodes["bookbot-confirm"].children[0].listeners.keydown({ key: "Escape", preventDefault() {} });
+await pending;
+// 7. Navigating away from a pending confirmation clears stale openForm so Escape closes the drawer.
+const stalePending = refresh.listeners.click();
+await new Promise((r) => setTimeout(r, 10));
+const staleForm = nodes["bookbot-confirm"].children[0];
+staleForm.isConnected = false;
+setOpen();
+mod.onPageLoad();
+await stalePending;
+const afterStaleNav = overlayClicks;
+setOpen();
+docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} });
+const staleCleared = overlayClicks === afterStaleNav + 1;
+// 8. Opt-out leaves drawer untouched on navigation and Escape.
+setOpen();
+const beforeOptOut = overlayClicks;
+await mod.init(uiCtx({ ok: true, compact_sidebar: false }));
+mod.onPageLoad();
+docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} });
+const optOutLeftOpen = overlayClicks === beforeOptOut && aside.classList.contains("active");
+console.log(JSON.stringify({ noopClicks, afterNav, afterFallback, afterEscape, dialogBlocked, formBlocked,
+  staleCleared, optOutLeftOpen }));
+""", SIDEPANE_DOM)
+    assert seen == {
+        "noopClicks": 0,
+        "afterNav": {"overlayClicks": 1, "asideActive": False, "focusOnToggle": True},
+        "afterFallback": {"asideActive": False, "buttonsActive": False, "overlayRemoved": True},
+        "afterEscape": {"overlayClicks": 2, "prevented": True, "focusOnToggle": True},
+        "dialogBlocked": True,
+        "formBlocked": True,
+        "staleCleared": True,
+        "optOutLeftOpen": True,
+    }

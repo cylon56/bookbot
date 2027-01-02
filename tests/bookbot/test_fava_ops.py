@@ -132,6 +132,8 @@ def test_the_endpoints_work_under_a_url_prefix(client):
     assert c.get(f"{client.base}/operations", headers=LOCAL).status_code == 404  # Not under the prefix.
     r = c.get(f"/books{client.base}/operations", headers=LOCAL)
     assert r.status_code == 200 and r.get_json()["ok"] is True
+    ui = c.get(f"/books{client.base}/ui_config", headers=LOCAL)
+    assert ui.status_code == 200 and ui.get_json() == {"ok": True, "compact_sidebar": True}
     r = c.post(f"/books{client.base}/run", headers=LOCAL, json={"name": "check.all", "input": {"commands": False}})
     assert r.status_code == 200 and r.get_json()["ok"] is True
 
@@ -164,6 +166,8 @@ def test_a_bad_or_missing_books_yaml_does_not_take_fava_down(tmp_path, bad):
     r = c.get(f"/{slug}/extension/BookbotOps/operations", headers=LOCAL)
     assert r.status_code == 500 and r.get_json()["error"].startswith("bookbot could not load")
     assert "books.yaml" in r.get_json()["error"]  # The error names the file (ConfigError, or no books.yaml).
+    ui = c.get(f"/{slug}/extension/BookbotOps/ui_config", headers=LOCAL)
+    assert ui.status_code == 200 and ui.get_json() == {"ok": True, "compact_sidebar": True}
     r = c.post(f"/{slug}/extension/BookbotOps/run", headers=LOCAL, json={"name": "books.list"})
     assert r.status_code == 500 and r.get_json()["ok"] is False
 
@@ -225,4 +229,52 @@ def test_the_page_runs_nothing_in_the_household_server(client):
         assert second.status_code == 401  # The second wall: Fava is read-only itself.
         web, local = Client(app), {"Host": "127.0.0.1:5077"}
         assert web.get(f"{base}/operations", headers=local).status_code == 200
+        ui = web.get(f"{base}/ui_config", headers=local)
+        assert ui.status_code == 200 and ui.get_json() == {"ok": True, "compact_sidebar": True}
         assert web.post(f"{base}/run", headers=local, json=body).status_code == 403
+
+
+def test_fava_compact_sidebar_config_validation(tmp_path):
+    from bookbot import config
+
+    assert config.FavaConfig().compact_sidebar is True
+    assert config.FavaConfig(compact_sidebar=False).compact_sidebar is False
+    assert config.FavaConfig(compact_sidebar=True).compact_sidebar is True
+
+    for label, extra in (
+        ("unknown", "\nfava:\n  nope: true\n"),
+        ("bad_type", "\nfava:\n  compact_sidebar: [1]\n"),
+        ("int_zero", "\nfava:\n  compact_sidebar: 0\n"),
+        ("int_one", "\nfava:\n  compact_sidebar: 1\n"),
+        ("str_false", '\nfava:\n  compact_sidebar: "false"\n'),
+        ("str_true", '\nfava:\n  compact_sidebar: "true"\n'),
+    ):
+        repo = copy_repo(FIXTURE, tmp_path / label)
+        with (repo / "books.yaml").open("a", encoding="utf-8") as f:
+            f.write(extra)
+        config._load.cache_clear()
+        with pytest.raises(config.ConfigError):
+            config.load_books(repo)
+
+
+@pytest.mark.parametrize(("extra", "expected"), [
+    ("", True),
+    ("\nfava:\n  compact_sidebar: true\n", True),
+    ("\nfava:\n  compact_sidebar: false\n", False),
+])
+def test_ui_config_endpoint_reflects_books_yaml(tmp_path, extra, expected):
+    from bookbot import config
+
+    repo = copy_repo(FIXTURE, tmp_path / f"repo-{expected}-{len(extra)}")
+    if extra:
+        with (repo / "books.yaml").open("a", encoding="utf-8") as f:
+            f.write(extra)
+    config._load.cache_clear()
+    main = repo / "biz" / "main.beancount"
+    main.write_text(main.read_text(encoding="utf-8") + '\n2020-01-01 custom "fava-extension" "bookbot.fava.ops_ext"\n',
+                    encoding="utf-8")
+    app = create_app([str(main)])
+    app.testing = True
+    slug = next(iter(app.config["LEDGERS"].ledgers_by_slug))
+    r = app.test_client().get(f"/{slug}/extension/BookbotOps/ui_config", headers=LOCAL)
+    assert r.status_code == 200 and r.get_json() == {"ok": True, "compact_sidebar": expected}

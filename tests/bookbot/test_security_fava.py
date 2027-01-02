@@ -73,6 +73,9 @@ def test_the_endpoints_refuse_a_proxy_and_a_host_trick(tmp_path):
     assert c.get(f"{c.base}/operations", headers=LOCAL).status_code == 200
     assert c.get(f"{c.base}/operations", headers={**LOCAL, "X-Forwarded-For": "203.0.113.9"}).status_code == 403
     assert c.get(f"{c.base}/operations", headers={"Host": "127.0.0.1.evil.example"}).status_code == 403
+    assert c.get(f"{c.base}/ui_config", headers=LOCAL).status_code == 200
+    assert c.get(f"{c.base}/ui_config", headers={**LOCAL, "X-Forwarded-For": "203.0.113.9"}).status_code == 403
+    assert c.get(f"{c.base}/ui_config", headers={"Host": "127.0.0.1.evil.example"}).status_code == 403
     body = {"name": "check.all", "input": {"commands": False}}
     assert c.post(f"{c.base}/run", headers={**POST, "X-Real-IP": "203.0.113.9"}, json=body).status_code == 403
     assert c.post(f"{c.base}/run", headers=POST, json=body).status_code == 200

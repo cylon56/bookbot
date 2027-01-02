@@ -19,7 +19,16 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 CONFIG_NAME = "books.yaml"
 # Not a book id: the top-level keys of the snapshot file that record the versions that wrote it (bookbot.snapshot).
@@ -145,6 +154,7 @@ class FavaConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     writes: bool = False  # True: the Fava extension may run an operation that writes (with its word). Default: dry runs only.
+    compact_sidebar: StrictBool = True  # True: collapse Fava's sidebar into its drawer at <=1100px (and keep header/panels compact).
 
 
 class AccessConfig(BaseModel):

@@ -331,11 +331,22 @@ function readFields(fields) {
   return { input };
 }
 
-// The open confirmation form, if any: its close function.
+// The open confirmation form, if any: its close function and element.
 let openForm = null;
+let openFormEl = null;
 
 function closeForm() {
   if (openForm) openForm(null);
+}
+
+function hasActiveForm() {
+  if (!openForm) return false;
+  if (openFormEl && openFormEl.isConnected === false) return false;
+  if (typeof document !== "undefined" && typeof document.getElementById === "function" &&
+      !document.getElementById("bookbot-confirm") && !document.getElementById("bookbot-result")) {
+    return false;
+  }
+  return true;
 }
 
 // The action buttons of the page. While a request runs, or while the form asks for a word, they are off, so a
@@ -375,10 +386,12 @@ function askWord(box, op, label, result) {
     const finish = (word) => {
       if (openForm !== finish) return;
       openForm = null;
+      openFormEl = null;
       box.replaceChildren();
       resolve(word);
     };
     openForm = finish;
+    openFormEl = form;
     input.addEventListener("input", () => {
       const ready = String(input.value ?? "").trim() === op.confirm;
       confirm.setAttribute("aria-disabled", ready ? "false" : "true");
@@ -476,7 +489,122 @@ function row(api, op, page, writesOn) {
   return el("div", { className: "bookbot-op" }, ...parts, button, hint);
 }
 
+const SIDEPANE_STYLE_ID = "bookbot-sidepane-style";
+const SIDEPANE_CSS = `
+@media screen and (width <= 1100px) {
+  :root { --aside-width: 0px; --bb-drawer-width: 200px; --bb-drawer-z: 10; }
+  :root body { grid-template: "header" auto "main" 1fr / minmax(0,1fr); }
+  :root body > aside { position: fixed; inset: 0 auto 0 0; z-index: var(--bb-drawer-z); width: var(--bb-drawer-width); margin-left: calc(-1 * var(--bb-drawer-width)); visibility: hidden; transition: var(--transitions); transition-property: margin-left; }
+  :root body > aside.active { margin-left: 0; visibility: visible; }
+  :root body > .overlay { position: fixed; inset: 0; z-index: var(--bb-drawer-z); background: var(--overlay-wrapper-background); cursor: pointer; }
+  :root body > .aside-buttons { position: absolute; top: 5px; left: 4px; z-index: var(--z-index-floating-ui); display: flex; flex-direction: row; gap: 2px; }
+  :root body > .aside-buttons.active { position: fixed; left: calc(var(--bb-drawer-width) + 4px); z-index: var(--bb-drawer-z); }
+  :root body > .aside-buttons > * { width: 40px; height: 42px; display: grid; place-items: center; padding: 0; color: #fff; background: transparent; border: 0; }
+  :root body > .aside-buttons.active > * { background: var(--sidebar-background); color: var(--mobile-button-text); }
+  :root body > header { padding-left: 88px; }
+  :root body > header h1 { white-space: nowrap; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+  :root body > header .flex-row { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  :root body > header .flex-row > span { flex: 1 1 0; min-width: 3.5em; }
+  :root body > header .flex-row input { width: 100%; min-width: 0; }
+}
+@media screen and (width >= 700px) and (width <= 1100px) {
+  :root body > header { flex-wrap: nowrap; }
+  :root body > header h1 { min-width: 9em; }
+  :root body > header .flex-row { flex-wrap: nowrap; }
+}
+@media print {
+  :root body > .overlay { display: none; }
+}
+@media (width >= 986px) { #favaDashboardsApp .MuiBox-root:has(> .MuiCard-root) { min-width: 340px; } }
+@media (width <= 767px) { #favaDashboardsApp > div > .MuiStack-root:last-of-type { margin: 0 -16px -16px; } }
+`;
+
+let compactSidebarEnabled = false;
+let escapeBound = false;
+
+function installSidepaneStyle() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (typeof document.getElementById === "function" && document.getElementById(SIDEPANE_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = SIDEPANE_STYLE_ID;
+  style.textContent = SIDEPANE_CSS;
+  document.head.appendChild(style);
+}
+
+function removeSidepaneStyle() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  const existing = document.getElementById(SIDEPANE_STYLE_ID);
+  if (existing && typeof existing.remove === "function") existing.remove();
+}
+
+async function loadSidepaneConfig(ctx) {
+  if (!ctx || !ctx.api || typeof ctx.api.get !== "function") return true;
+  try {
+    const cfg = await ctx.api.get("ui_config", {});
+    if (cfg && typeof cfg.compact_sidebar === "boolean") return cfg.compact_sidebar;
+  } catch {
+    return true;
+  }
+  return true;
+}
+
+// Close Fava 1.31's sidebar drawer through its Svelte click handler so component state stays in sync.
+function closeDrawer({ restoreFocus = false } = {}) {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return false;
+  const aside = document.querySelector("body > aside.active");
+  const buttons = document.querySelector("body > .aside-buttons.active");
+  const overlay = document.querySelector("body > .overlay");
+  if (!aside && !buttons && !overlay) return false;
+  const toggle = document.querySelector("body > .aside-buttons > button");
+  const focusWasInsideAside = Boolean(
+    restoreFocus &&
+    aside &&
+    typeof aside.contains === "function" &&
+    document.activeElement &&
+    aside.contains(document.activeElement),
+  );
+  if (overlay && typeof overlay.click === "function") {
+    overlay.click();
+  } else if (toggle && typeof toggle.click === "function") {
+    toggle.click();
+  } else {
+    aside?.classList?.remove("active");
+    buttons?.classList?.remove("active");
+    overlay?.remove?.();
+  }
+  if (focusWasInsideAside && toggle && typeof toggle.focus === "function") toggle.focus();
+  return true;
+}
+
+function onKeyDown(event) {
+  if (!compactSidebarEnabled || !event || event.key !== "Escape" || event.defaultPrevented) return;
+  if (hasActiveForm()) return;
+  if (typeof document !== "undefined" && typeof document.querySelector === "function" &&
+      document.querySelector("dialog[open]")) {
+    return;
+  }
+  if (closeDrawer({ restoreFocus: true }) && typeof event.preventDefault === "function") {
+    event.preventDefault();
+  }
+}
+
 export default {
+  async init(ctx) {
+    compactSidebarEnabled = await loadSidepaneConfig(ctx);
+    if (!compactSidebarEnabled) {
+      removeSidepaneStyle();
+      return;
+    }
+    installSidepaneStyle();
+    if (!escapeBound && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", onKeyDown);
+      escapeBound = true;
+    }
+  },
+  onPageLoad() {
+    if (openForm && !hasActiveForm()) closeForm();
+    if (compactSidebarEnabled) closeDrawer({ restoreFocus: true });
+  },
   async onExtensionPageLoad(ctx) {
     const out = document.getElementById("bookbot-result");
     const legacy = document.getElementById("bookbot-buttons");  // The page of an older template: one box.
@@ -490,6 +618,7 @@ export default {
     runSeq += 1;
     inFlight = false;
     openForm = null;
+    openFormEl = null;
     if (writeBox !== readBox) writeBox.replaceChildren();
     if (listing.ok === false) {
       say(out, `Bookbot: ${listing.error}`);

@@ -3,7 +3,7 @@
 // docs/dashboards.md of bookbot). Built from src/pages/index.tsx of bookbot and the files it imports.
 // While nobody edits it, `bookbot fava --household` replaces it with the pages of a newer bookbot. The
 // next line tells that: the version, and a hash of all that follows it.
-// bookbot-dashboards 0.8.0 sha256:bf5f522fb857922feb0bef459e91ee1a20e844afd558db1d66ed099feccda155
+// bookbot-dashboards 0.8.0 sha256:98250cff3849f5851908aaeaa2bf73708efda115e04e25fcfd0bab73240956ea
 // src/pages/index.tsx
 import { defineConfig } from "fava-dashboards";
 
@@ -259,9 +259,13 @@ html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px
   gap: 12px; }
 .bb-group { background: var(--bb-soft); }
 .bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+/* Keep 2-column dashboard rows side-by-side down to 986px, stacking to 1 column below 986px. */
+@media (width >= 986px) {
+  #favaDashboardsApp .MuiBox-root:has(> .MuiCard-root) { min-width: 340px; }
+}
 /* fava-dashboards makes the row of panels wider than its place when the window is narrow: the page scrolls sideways. */
-@media (max-width: 767px) {
-  #favaDashboardsApp > div > .MuiStack-root { margin: 0 -16px -16px; }
+@media (width <= 767px) {
+  #favaDashboardsApp > div > .MuiStack-root:last-of-type { margin: 0 -16px -16px; }
 }
 /* A narrow phone, or a window at a large zoom. */
 @media (max-width: 340px) {

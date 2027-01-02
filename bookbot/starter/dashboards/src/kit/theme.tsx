@@ -246,9 +246,13 @@ html:has(.bb-footer), html:has(.bb-footer) article { scroll-padding-bottom: 96px
   gap: 12px; }
 .bb-group { background: var(--bb-soft); }
 .bb-group h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+/* Keep 2-column dashboard rows side-by-side down to 986px, stacking to 1 column below 986px. */
+@media (width >= 986px) {
+  #favaDashboardsApp .MuiBox-root:has(> .MuiCard-root) { min-width: 340px; }
+}
 /* fava-dashboards makes the row of panels wider than its place when the window is narrow: the page scrolls sideways. */
-@media (max-width: 767px) {
-  #favaDashboardsApp > div > .MuiStack-root { margin: 0 -16px -16px; }
+@media (width <= 767px) {
+  #favaDashboardsApp > div > .MuiStack-root:last-of-type { margin: 0 -16px -16px; }
 }
 /* A narrow phone, or a window at a large zoom. */
 @media (max-width: 340px) {

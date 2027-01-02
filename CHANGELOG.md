@@ -3,6 +3,22 @@
 One part for each version, the newest first. The version is `__version__` in `bookbot/__init__.py`. Change it only in
 a commit that changes bookbot, and add a part here in the same commit.
 
+## 0.8.1 (2027-01-02)
+
+0.8.1 improves the Fava UI in narrow and near-square side panes (`<=1100px`, such as tiled terminal/agent workspaces)
+while leaving wide desktop layouts unchanged. `API_VERSION = (1, 0)` and all ledger, lock, snapshot, and import-id
+digests are unchanged.
+
+- **Collapsible Fava sidebar drawer at `<=1100px` (on by default).** `BookbotOps.js` activates Fava 1.31's built-in
+  `☰` drawer across every Fava page at `<=1100px`, keeps the header and all three filter inputs on a single row down
+  to `700px`, aligns `.bb-footer` flush left (`--aside-width: 0px`), and auto-closes the drawer on sidebar navigation
+  or `Escape` with focus restoration.
+- **Opt-out in `books.yaml`.** `FavaConfig` (`fava.compact_sidebar`, default `true`) lets a repo disable the drawer
+  override; `GET ui_config` exposes the setting behind `guard.check`.
+- **Two-column dashboard panels from `986px` up.** `BookbotOps.js` and `starter/dashboards/src/kit/theme.tsx` lower
+  the `fava-dashboards` card wrapper minimum width from `400px` to `340px` at `>=986px` so 60/40 and 50/50 rows stay
+  side-by-side in `~1000px` panes and stack cleanly below `986px`.
+
 ## 0.8.0 (2027-01-01)
 
 0.8.0 brings faster dashboards with a `@bookbot-kit` build split, live CSS-variable dark mode, high-precision unit

@@ -6,7 +6,7 @@ few things that only the owner may do.
 
 Read the whole page before you start. Follow the steps in order. Stop at each checkpoint and wait for the person.
 
-Written for bookbot 0.8.0, with Claude Code, on macOS, Linux, or Windows (provisional). There are two setups:
+Written for bookbot 0.8.1, with Claude Code, on macOS, Linux, or Windows (provisional). There are two setups:
 
 - **Solo:** the person sets up their own books, and they are fine with a terminal window now and then.
 - **Helper and owner (household):** a helper sets up the books for an owner who will not use a terminal. The owner
@@ -40,7 +40,7 @@ gives the Windows form.
 
 Windows notes:
 
-- **Native Windows support is provisional in v0.8.0 (what a household uses is tested in CI, awaiting real-world
+- **Native Windows support is provisional in v0.8.1 (what a household uses is tested in CI, awaiting real-world
   hand-testing on a Windows PC).** Say so to the person. CI runs Python 3.13 on Windows: file locks, writes and
   rollback, edit tools, Windows Credential Manager, MCP token store and `bookbot mcp client-check`,
   `connectors.peek`, mappings, custom dashboards, `init --demo`, `check.all`, the CSV, OFX and QIF imports,
@@ -207,7 +207,7 @@ If step 1 found uv in another place, put that path in place of `~/.local/bin/uv`
 
 ```sh
 ~/.local/bin/uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.1"
 ~/.local/bin/uv tool dir --bin
 ~/.local/bin/bookbot --version
 ~/.local/bin/bookbot doctor
@@ -853,7 +853,7 @@ these two ways, for the whole setup:
   ```powershell
   $env:UV_PYTHON_INSTALL_DIR = "$HOME\.bookbot\python"
   $env:UV_TOOL_DIR = "$HOME\.bookbot\tools"
-  & "$HOME\.local\bin\uv.exe" tool install --python 3.13 --with-executables-from beancount,beanquery,fava "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+  & "$HOME\.local\bin\uv.exe" tool install --python 3.13 --with-executables-from beancount,beanquery,fava "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.1"
   ```
 
 - **Or use the Terminal panel** of the app, or a PowerShell window from the Start menu, and let the person run the
@@ -864,7 +864,7 @@ what is missing, installs bookbot, makes the demo and opens it. It needs no admi
 person pastes this line in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/cylon56/bookbot/v0.8.0/scripts/windows/setup-bookbot.cmd -OutFile "$HOME\setup-bookbot.cmd"; & "$HOME\setup-bookbot.cmd"
+irm https://raw.githubusercontent.com/cylon56/bookbot/v0.8.1/scripts/windows/setup-bookbot.cmd -OutFile "$HOME\setup-bookbot.cmd"; & "$HOME\setup-bookbot.cmd"
 ```
 
 When they download the file with a browser and double-click it, Windows shows a blue window, "Windows protected your

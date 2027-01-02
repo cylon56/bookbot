@@ -52,7 +52,7 @@ How to read the tables:
 | `plugins` | map: plugin name -> [plugin](#pluginsname) | `{}` | each surface | 0.5. The installed plugins that this repo turns on (`docs/plugins.md`). A plugin that is not listed is never imported, except the plugins of bookbot that are on by default (`simplefin`, `csv`, `ofx`, `qif`); `evm` and `prices` are opt-in. |
 | `tasks` | list of [task](#tasks) | `[]` | `task.list`, `task.run` | Named commands of the repo. |
 | `names` | [names](#names) | the defaults below | the ledger lock, the runner, the snapshot, the year lock | Names and paths that a repo may change. |
-| `fava` | [fava](#fava) | `{writes: false}` | the Bookbot page of Fava | The settings of the Bookbot page. |
+| `fava` | [fava](#fava) | `{writes: false, compact_sidebar: true}` | the Bookbot page and Fava UI | The settings of the Bookbot Fava extension. |
 | `hosting` | [hosting](#hosting) | `{mode: local}` | `bookbot serve`, `bookbot mcp serve --http`, `bookbot.auth` | 0.8. Optional cloud hosting settings (`cloudflare-access` mode, origins, Access JWT, `users.yaml`). |
 | `facts` | map: `str` -> `str` | `{}` | accessor only (`BookSet.fact(name)`) | Public facts that the code of the repo needs (a key id, a first invoice number). Not secrets. |
 
@@ -164,6 +164,7 @@ Each default is the value of a repo in use. Change one only if your repo uses an
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `writes` | `bool` | `false` | `true`: a button or an API call may run a real write, with the word of the operation. `false`: dry runs only. `BOOKBOT_FAVA_WRITES=0` turns writes off for one Fava process, whatever this says. |
+| `compact_sidebar` | `bool` | `true` | 0.8.1. `true`: collapse Fava's sidebar into its `☰` drawer at `<=1100px` with a single-row header down to `700px` and auto-close on navigation. `false`: keep Fava's default breakpoint (`<=767px`). |
 
 ### hosting
 

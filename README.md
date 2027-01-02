@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.cylon56/bookbot -->
 
-[v0.8.0](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
+[v0.8.1](CHANGELOG.md) · [MIT](LICENSE) · [Beancount](https://beancount.github.io/) · [AI optional](docs/agents.md)
 
 **Your money, in plain text, on your own computer.**
 
@@ -107,13 +107,13 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile && exec zsh -l
 **3. Start the setup.** Copy this whole line, paste it in Terminal, press Return:
 
 ```
-mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.8.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir -p ~/books && cd ~/books && claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.8.1/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 In Windows PowerShell, the start of the line differs. The books go in `C:\Users\<you>\books`, outside OneDrive:
 
 ```
-mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.8.0/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
+mkdir ~\books -Force; cd ~\books; claude "Set up bookbot for me, step by step. I am new to the terminal. First read the whole guide with: curl.exe -fsSL https://raw.githubusercontent.com/cylon56/bookbot/v0.8.1/docs/setup-with-claude.md and then follow it from step 0, stopping at each checkpoint. Never ask me for a password, a bank login or a token, and never make a real change to my books without my approval."
 ```
 
 That is the only line you paste to start. The first time, Claude Code asks you to pick colors (any choice is fine)
@@ -160,7 +160,7 @@ Git Bash; in PowerShell, one line per command, `;` for `&&`):
 
 ```
 uv tool install --python 3.13 --with-executables-from beancount,beanquery,fava \
-  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+  "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.1"
 bookbot doctor           # checks the setup and says what to fix
 ```
 
@@ -204,7 +204,7 @@ first. Use port 5077: port 5000, Fava's default, is often taken by AirPlay on a 
 To pin the version in a uv project (set `requires-python = ">=3.11.5"` in its `pyproject.toml`):
 
 ```
-uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.0"
+uv add "bookbot-ledger[fava,mcp] @ git+https://github.com/cylon56/bookbot@v0.8.1"
 uv run bookbot init .
 ```
 
@@ -223,7 +223,7 @@ uv run bookbot init .
   made-up SimpleFIN server, the task at sign-in, and `bookbot update`. Not run on Windows CI: the real SimpleFIN
   service, `scripts/windows/setup-bookbot.cmd`, the tests of the pages in a real browser (Linux and macOS run them),
   and what needs Node (the build of the pages and the tests of their code). Native Windows support stays provisional
-  in v0.8.0, until a person has used it on a physical Windows PC.
+  in v0.8.1, until a person has used it on a physical Windows PC.
 - bookbot sets no upper pin. It excludes Beancount 3.2.1 and 3.2.2 (they change lock digests), and it needs Fava
   1.31 or later and fava-dashboards 2.0.3 or later.
 
